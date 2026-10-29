@@ -1322,10 +1322,10 @@ Acceptance: ready video is cue-addressable and failure leaves live stable.
 Depends on: M2-02, M1-10, M0-02. Tests: U, I, N, H.
 
 Progress (video-playback, 2026-10-23; implemented-unqualified): Play, Pause
-and Restart from a Live pane transport row (wire kind 8 MEDIA on the Safety
-lane), the renderer's reports (wire kind 9 STATUS: state, presented frame
-time, length) shown in that row, looping (Repeating, SRC-10) and play-once
-holding the last frame, masks never pausing a video (best guess). Rules are
+and Restart from a Live pane transport row (wire kind 8 MEDIA, on its own
+Transport lane since safety-lane 2026-10-29), the renderer's reports (wire
+kind 9 STATUS: state, presented frame time, length) shown in that row,
+looping (Repeating, SRC-10) and play-once holding the last frame, masks never pausing a video (best guess). Rules are
 UNOBSERVED best guesses (EW8-OBS-VP-4..10); seek, a start position and stop
 are not built. Evidence: `playback::tests`, `tests/output_process.rs`,
 GPUI `tests::video_playback`, `scripts/video-x11.py`.
@@ -1338,10 +1338,11 @@ GPUI `tests::video_playback`, `scripts/video-x11.py`.
   Black/Clear/Logo continuation/restore; actual audio qualification belongs to M2-04.
 - [ ] Test seek while loading, repeated toggles, loop boundary, end-of-stream under
   mask, rapid cue change and failed seek while previous scene is active.
-- [ ] Masks never wait behind a transport command: today both share the
-  one-command Safety lane, so Black/Clear/Logo pressed while Pause/Play/
-  Restart is in flight waits one round trip (review round 1); a lane of
-  its own needs a wire and renderer acceptance change.
+- [x] Masks never wait behind a transport command. (safety-lane, 2026-10-29:
+  a third `Lane::Transport`, lane byte 2, with its own slot at both ends;
+  the renderer applies a mask ahead of earlier transport and refuses a
+  kind on the wrong lane. U/I/GPUI fake-renderer tests; the Windows step
+  in `scripts/video-windows.py` is not run; docs/delivery.md.)
 - [ ] Keyboard routes for Play/Pause and Restart once EW's media shortcuts
   are observed (PP-VP-07; buttons only today).
 - [x] Inspect transport feedback against actual presented position, not only requests.

@@ -449,10 +449,14 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 ### Transport, masks and reports
 
 - `playback::MediaAction` Play, Pause, Restart travel as wire kind 8 MEDIA on
-  the Safety lane (after masks: a mask wanted at the same time goes first),
-  never waiting for a slide in preparation. The renderer applies them to the
-  applied scene's video and acknowledges Applied; with no video applied it
-  answers RenderFailed. Restart reopens the decoder on the playback thread
+  the Transport lane (lane byte 2, M2-03), never waiting for a slide in
+  preparation. A mask never waits for a transport command and the reverse:
+  each lane has its own slot, a mask wanted in the same pump is sent first,
+  and the renderer applies a mask ahead of transport accepted before it
+  (a transport command never passes a slide); see
+  [delivery.md](delivery.md#m2-03--transport-lane-safety-lane-2026-10-29).
+  The renderer applies them to the applied scene's video and acknowledges
+  Applied; with no video applied it answers RenderFailed. Restart reopens the decoder on the playback thread
   (bounded 5 s) and plays from the first frame; Play after the end replays.
 - `playback::Timeline` is the media clock (fake-clock unit tests). Masks
   never touch it: under Black and Logo the video runs on, Clear shows it
@@ -603,13 +607,16 @@ or hardware claim (M2-08).
   new frames.
 - I: `tests/media_decode.rs` (`cover_and_stretch_fill_the_cue_extent_without_bars`,
   `looping_continues_past_the_end_with_increasing_timestamps`),
-  `tests/output_process.rs` (`media_commands_need_a_scene_and_the_status_follows_the_live_scene`).
+  `tests/output_process.rs` (`media_commands_need_a_scene_and_the_status_follows_the_live_scene`,
+  `a_mask_is_applied_while_a_transport_command_awaits_its_receipt`).
 - R (real GPU adapter, lavapipe here; skipped without one unless
   `SELA_REQUIRE_GPU=1`): `audience::video::tests` (primed first frame, start,
   pause, play, restart, loop; shared playback; play once and end; failures
   before the first frame; a tone's audio follows the clock, pauses and
   restarts, a silent clip opens no output).
-- GPUI: `tests::video_playback` (10, the transport row's sound note; review
+- GPUI: `tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt`
+  (M2-03 transport lane, fake renderer holding each transport receipt);
+  `tests::video_playback` (10, the transport row's sound note; review
   round 1 added `a_video_replaced_or_deleted_after_it_played_is_caught_on_the_next_go_live`
   and `videos_list_posters_follow_the_rows_scrolled_into_view`, and the
   Media-tab rescan in `the_media_tab_lists_videos_by_name_and_imports_off_the_ui_thread`),
@@ -629,11 +636,6 @@ or hardware claim (M2-08).
   list context menu (delete, rename, relink) and Locate… for videos; videos
   in the schedule preflight report and the Go Live missing-file dialog
   (backlog M2-02 open box).
-- A transport command in flight holds the next Black/Clear/Logo for one
-  Safety-lane round trip (masks and transport share the one-command Safety
-  lane; a mask still goes before a queued transport command). A lane of its
-  own changes the wire protocol and the renderer's per-lane acceptance
-  (backlog M2-03 open box).
 - A virtualized Videos list (`uniform_list`) with a keyboard model.
 - Resizing the audience restarts a background video (the new extent is a new
   playback).

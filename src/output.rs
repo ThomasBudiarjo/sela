@@ -80,8 +80,10 @@ type Spawned = io::Result<(Child, PipeWorkers)>;
 
 /// One renderer session. Holds at most one cue awaiting acknowledgment and
 /// one newer wanted cue; a later request replaces the unsent one, so rapid
-/// input cannot apply an older scene after a newer one. Masks and the logo
-/// image have their own slots with the same rule; masks use the safety lane.
+/// input cannot apply an older scene after a newer one. Masks, the logo
+/// image and video transport have their own slots with the same rule; masks
+/// use the Safety lane and transport the Transport lane, so neither waits
+/// for the other.
 pub struct Supervisor {
     epoch: Epoch,
     status: Status,
@@ -104,7 +106,7 @@ pub struct Supervisor {
     logo_in_flight: Option<(Stamp, ContentVersion)>,
     logo_rejected: Option<(ContentVersion, DeliveryError)>,
     /// Video transport (M2-03): one wanted and one in-flight command on the
-    /// Safety lane after masks, and the renderer's latest report.
+    /// Transport lane, and the renderer's latest report.
     wanted_media: Option<MediaAction>,
     media_in_flight: Option<(Stamp, MediaAction)>,
     media_rejected: Option<(MediaAction, DeliveryError)>,
@@ -471,7 +473,6 @@ impl Supervisor {
         let logo_busy = self.wanted_logo.is_some() || self.logo_in_flight.is_some();
         // A Logo mask waits for the logo image so the renderer can draw it.
         if self.mask_in_flight.is_none()
-            && self.media_in_flight.is_none()
             && !(self.wanted_mask == Some(Layer::Logo) && logo_busy)
             && let Some(layer) = self.wanted_mask.take()
         {
@@ -481,10 +482,9 @@ impl Supervisor {
                 Err(error) => return self.lose(Loss::Delivery(error)),
             }
         }
-        // Transport commands share the Safety lane after masks.
-        if self.mask_in_flight.is_none()
-            && self.wanted_mask.is_none()
-            && self.media_in_flight.is_none()
+        // Transport has its own lane: it neither waits for a mask nor holds
+        // one back. Sent after a mask wanted at the same time.
+        if self.media_in_flight.is_none()
             && let Some(action) = self.wanted_media.take()
         {
             match self.delivery.submit_media(action, now, deadline) {

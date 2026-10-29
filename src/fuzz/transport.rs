@@ -142,7 +142,7 @@ fn seeds() -> Vec<Vec<u8>> {
     ));
     let media = Command::from_wire(
         stamp(),
-        Lane::Safety,
+        Lane::Transport,
         Payload::Media(crate::playback::MediaAction::Restart),
         deadline,
     );
@@ -194,6 +194,10 @@ fn check(bytes: &[u8]) {
             let _ = Frame::read(Cursor::new(&written)).unwrap().into_status();
         }
         if let Ok(command) = frame.into_command(Instant::now(), CAPS) {
+            assert!(
+                command.lane().carries(command.payload()),
+                "a decoded command is on a lane its payload may use"
+            );
             if let Payload::Scene(cue) | Payload::Logo(cue) = command.payload() {
                 assert!(cue.extent().width <= CAPS.max_texture_dimension);
                 assert!(cue.extent().height <= CAPS.max_texture_dimension);

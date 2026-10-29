@@ -17,18 +17,36 @@ pub struct Stamp {
 }
 
 /// Reserved capacity: one outstanding command per lane. Masks use Safety so a
-/// slide still being prepared never delays them.
+/// slide still being prepared never delays them; video transport has its own
+/// lane so an unacknowledged Play/Pause/Restart never delays a mask (M2-03).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
     Cue,
     Safety,
+    Transport,
 }
+
+/// One outstanding command per lane, so at most this many in flight.
+const LANES: usize = 3;
 
 impl Lane {
     fn index(self) -> usize {
         match self {
             Self::Cue => 0,
             Self::Safety => 1,
+            Self::Transport => 2,
+        }
+    }
+
+    /// Slides travel on Cue (or Safety, the diagnostic replacement lane),
+    /// the logo on Cue, masks on Safety and transport only on Transport, so
+    /// neither scenes nor masks can borrow the transport slot or the reverse.
+    pub fn carries(self, payload: &Payload) -> bool {
+        match payload {
+            Payload::Scene(_) => matches!(self, Self::Cue | Self::Safety),
+            Payload::Logo(_) => self == Self::Cue,
+            Payload::Mask(_) => self == Self::Safety,
+            Payload::Media(_) => self == Self::Transport,
         }
     }
 }
@@ -40,8 +58,8 @@ pub enum Payload {
     /// The image drawn for `Layer::Logo`; never shown by itself.
     Logo(Arc<PreparedCue>),
     Mask(Layer),
-    /// A transport command for the applied scene's video (M2-03). Nothing
-    /// to prepare; it never replaces the scene.
+    /// A transport command for the applied scene's video (M2-03), on the
+    /// Transport lane. Nothing to prepare; it never replaces the scene.
     Media(MediaAction),
 }
 
@@ -165,8 +183,9 @@ struct Pending {
     accepted: bool,
 }
 
-/// One outstanding cue plus one outstanding safety command, including in-flight
-/// commands awaiting terminal acknowledgment. Submission cannot grow a side queue.
+/// One outstanding command per lane (cue, safety, transport), including
+/// in-flight commands awaiting terminal acknowledgment. Submission cannot grow
+/// a side queue.
 pub struct Delivery {
     epoch: Epoch,
     next: u64,
@@ -185,7 +204,7 @@ impl Delivery {
             epoch,
             next: 0,
             connected: true,
-            pending: VecDeque::with_capacity(2),
+            pending: VecDeque::with_capacity(LANES),
             last_confirmed: None,
             confirmed_logo: None,
             confirmed_mask: (0, Layer::None),
@@ -223,15 +242,16 @@ impl Delivery {
         self.submit_payload(Payload::Mask(layer), Lane::Safety, now, deadline)
     }
 
-    /// A video transport command. Safety lane, like masks: it must not wait
-    /// for a slide (or a video's first frame) in preparation.
+    /// A video transport command. Transport lane: like a mask it never waits
+    /// for a slide (or a video's first frame) in preparation, and a mask
+    /// never waits for it.
     pub fn submit_media(
         &mut self,
         action: MediaAction,
         now: Instant,
         deadline: Instant,
     ) -> Result<Stamp, DeliveryError> {
-        self.submit_payload(Payload::Media(action), Lane::Safety, now, deadline)
+        self.submit_payload(Payload::Media(action), Lane::Transport, now, deadline)
     }
 
     fn submit_payload(
@@ -241,6 +261,10 @@ impl Delivery {
         now: Instant,
         deadline: Instant,
     ) -> Result<Stamp, DeliveryError> {
+        assert!(
+            lane.carries(&payload),
+            "{lane:?} lane cannot carry this payload"
+        );
         if !self.connected {
             return Err(DeliveryError::Disconnected);
         }
@@ -283,7 +307,7 @@ impl Delivery {
         Ok(stamp)
     }
 
-    /// FIFO across both lanes. Reserved capacity does not silently reorder intent.
+    /// FIFO across lanes. Reserved capacity does not silently reorder intent.
     pub fn take_next(&mut self) -> Option<Command> {
         self.pending.iter_mut().find_map(|p| p.command.take())
     }
@@ -412,24 +436,24 @@ impl Delivery {
 /// still being prepared does not make that slide stale.
 pub struct RendererSession {
     epoch: Epoch,
-    consumed: [u64; 2],
+    consumed: [u64; LANES],
     pending: VecDeque<Command>,
     applied: Option<Arc<PreparedCue>>,
     logo: Option<Arc<PreparedCue>>,
     layer: Layer,
-    applied_stamps: [Option<Stamp>; 2],
+    applied_stamps: [Option<Stamp>; LANES],
 }
 
 impl RendererSession {
     pub fn new(epoch: Epoch) -> Self {
         Self {
             epoch,
-            consumed: [0; 2],
-            pending: VecDeque::with_capacity(2),
+            consumed: [0; LANES],
+            pending: VecDeque::with_capacity(LANES),
             applied: None,
             logo: None,
             layer: Layer::None,
-            applied_stamps: [None; 2],
+            applied_stamps: [None; LANES],
         }
     }
 
@@ -486,7 +510,9 @@ impl RendererSession {
             Some(DeliveryError::Stale)
         } else {
             self.consumed[lane] = stamp.sequence;
-            if now >= command.deadline {
+            if !command.lane.carries(&command.payload) {
+                Some(DeliveryError::RenderFailed)
+            } else if now >= command.deadline {
                 Some(DeliveryError::TimedOut)
             } else if self.pending.iter().any(|p| p.lane == command.lane) {
                 Some(DeliveryError::Busy)
@@ -503,8 +529,25 @@ impl RendererSession {
         Acknowledgment { stamp, outcome }
     }
 
+    /// The command `present` takes next.
     pub fn pending(&self) -> Option<&Command> {
-        self.pending.front()
+        self.pending.get(self.next()?)
+    }
+
+    /// Oldest first, except that a mask goes ahead of transport commands
+    /// accepted before it: they touch only the applied video, never the
+    /// layer, so the mask does not wait behind them. A mask still waits for
+    /// an earlier slide or logo, which a transport command must not pass
+    /// (a Pause meant for the applied video would reach the next one).
+    fn next(&self) -> Option<usize> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let first_other = self.pending.iter().position(|c| c.lane != Lane::Transport);
+        Some(match first_other {
+            Some(at) if matches!(self.pending[at].payload, Payload::Mask(_)) => at,
+            _ => 0,
+        })
     }
     pub fn applied(&self) -> Option<&Arc<PreparedCue>> {
         self.applied.as_ref()
@@ -523,7 +566,7 @@ impl RendererSession {
         now: Instant,
         submit: impl FnOnce(&Payload) -> Result<(), DeliveryError>,
     ) -> Option<Acknowledgment> {
-        let command = self.pending.pop_front()?;
+        let command = self.pending.remove(self.next()?)?;
         let outcome = if now >= command.deadline {
             Outcome::Rejected(DeliveryError::TimedOut)
         } else if submit(&command.payload).is_err() {

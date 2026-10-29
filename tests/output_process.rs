@@ -47,6 +47,11 @@ fn fake_audience() {
     }
     let mut session = RendererSession::new(epoch);
     let (mut applied, mut presented, mut logos) = (0, 0, 0);
+    // "hold-media": the first transport command stays pending (Accepted, no
+    // terminal receipt) until a slide or logo arrives, then everything
+    // pending is presented in the renderer's order. A mask meanwhile is
+    // presented on its own.
+    let (mut holding, mut held) = (false, false);
     while let Ok(frame) = Frame::read(std::io::stdin()) {
         let now = Instant::now();
         let stamp = frame.command_stamp().unwrap();
@@ -59,59 +64,76 @@ fn fake_audience() {
         if ack.outcome != Outcome::Accepted || mode == "hang" {
             continue;
         }
-        // Slow presentation lets the controller queue newer intent meanwhile.
-        std::thread::sleep(Duration::from_millis(150));
-        let has_logo = session.logo().is_some();
-        let has_scene = session.applied().is_some();
-        let media = matches!(
-            session.pending().map(|c| c.payload()),
-            Some(Payload::Media(_))
-        );
-        let ack = session
-            .present(Instant::now(), |payload| {
-                let reject = match payload {
-                    Payload::Scene(_) => {
-                        presented += 1;
-                        mode == "reject" && presented == 2
-                    }
-                    Payload::Logo(_) => {
-                        logos += 1;
-                        mode == "logo-once" && logos == 2
-                    }
-                    // Mirrors the renderer: nothing to draw for a Logo mask.
-                    Payload::Mask(layer) => *layer == Layer::Logo && !has_logo,
-                    // Mirrors the renderer: no applied video to control.
-                    Payload::Media(_) => !has_scene,
-                };
-                if reject {
-                    Err(DeliveryError::RenderFailed)
-                } else {
-                    Ok(())
+        let mut release = false;
+        if mode == "hold-media" {
+            match session.pending().map(|c| c.payload()) {
+                Some(Payload::Media(_)) if !held => {
+                    (holding, held) = (true, true);
+                    continue;
                 }
-            })
-            .unwrap();
-        Frame::acknowledgment(ack).write(out()).unwrap();
-        if media && ack.outcome == Outcome::Applied {
-            // The renderer's report follows a transport command.
-            let scene = session.applied().unwrap().version();
-            Frame::status(
-                epoch,
-                MediaStatus {
-                    scene,
-                    state: PlayState::Paused,
-                    position: Duration::from_millis(1500),
-                    duration: Some(Duration::from_secs(10)),
-                    audio: sela::playback::AudioState::None,
-                },
-            )
-            .write(out())
-            .unwrap();
-            continue;
+                Some(Payload::Mask(_)) => {}
+                _ => {
+                    release = holding;
+                    holding = false;
+                }
+            }
         }
-        if ack.outcome == Outcome::Applied {
-            applied += 1;
-            if mode == "resize" && applied == 1 {
-                Frame::surface(epoch, RESIZED).write(out()).unwrap();
+        loop {
+            // Slow presentation lets the controller queue newer intent meanwhile.
+            std::thread::sleep(Duration::from_millis(150));
+            let has_logo = session.logo().is_some();
+            let has_scene = session.applied().is_some();
+            let media = matches!(
+                session.pending().map(|c| c.payload()),
+                Some(Payload::Media(_))
+            );
+            let ack = session
+                .present(Instant::now(), |payload| {
+                    let reject = match payload {
+                        Payload::Scene(_) => {
+                            presented += 1;
+                            mode == "reject" && presented == 2
+                        }
+                        Payload::Logo(_) => {
+                            logos += 1;
+                            mode == "logo-once" && logos == 2
+                        }
+                        // Mirrors the renderer: nothing to draw for a Logo mask.
+                        Payload::Mask(layer) => *layer == Layer::Logo && !has_logo,
+                        // Mirrors the renderer: no applied video to control.
+                        Payload::Media(_) => !has_scene,
+                    };
+                    if reject {
+                        Err(DeliveryError::RenderFailed)
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap();
+            Frame::acknowledgment(ack).write(out()).unwrap();
+            if media && ack.outcome == Outcome::Applied {
+                // The renderer's report follows a transport command.
+                let scene = session.applied().unwrap().version();
+                Frame::status(
+                    epoch,
+                    MediaStatus {
+                        scene,
+                        state: PlayState::Paused,
+                        position: Duration::from_millis(1500),
+                        duration: Some(Duration::from_secs(10)),
+                        audio: sela::playback::AudioState::None,
+                    },
+                )
+                .write(out())
+                .unwrap();
+            } else if ack.outcome == Outcome::Applied {
+                applied += 1;
+                if mode == "resize" && applied == 1 {
+                    Frame::surface(epoch, RESIZED).write(out()).unwrap();
+                }
+            }
+            if !release || session.pending().is_none() {
+                break;
             }
         }
     }
@@ -393,13 +415,13 @@ fn media_commands_need_a_scene_and_the_status_follows_the_live_scene() {
     until(&mut output, "scene", |o| {
         o.live() == LiveState::Confirmed(cue(1, EXTENT).version())
     });
-    // A transport command waits for a mask in flight on the Safety lane.
+    // Transport has its own lane: it is sent while a mask is in flight.
     output.set_mask(Layer::Black, Instant::now()).unwrap();
     output
         .set_media(MediaAction::Pause, Instant::now())
         .unwrap();
     assert_eq!(output.media_rejected(), None, "a new command clears it");
-    assert_eq!(output.counters().submitted, 3, "only the mask was sent");
+    assert_eq!(output.counters().submitted, 4, "the mask and the Pause");
     until(&mut output, "status", |o| o.media_status().is_some());
     assert_eq!(output.mask(), Some(Layer::Black));
     let status = output.media_status().unwrap();
@@ -412,4 +434,52 @@ fn media_commands_need_a_scene_and_the_status_follows_the_live_scene() {
         o.live() == LiveState::Confirmed(cue(2, EXTENT).version())
     });
     assert_eq!(output.media_status(), None);
+}
+
+#[test]
+fn a_mask_is_applied_while_a_transport_command_awaits_its_receipt() {
+    let mut output = connected("hold-media");
+    output.present(cue(1, EXTENT), Instant::now()).unwrap();
+    until(&mut output, "scene", |o| o.live() == confirmed(1));
+    output
+        .set_media(MediaAction::Pause, Instant::now())
+        .unwrap();
+    output.set_mask(Layer::Black, Instant::now()).unwrap();
+    assert_eq!(
+        output.counters().submitted,
+        3,
+        "Black is sent without waiting for the Pause receipt"
+    );
+    assert_eq!(output.mask_pending(), Some(Layer::Black));
+    assert_eq!(output.mask(), Some(Layer::None), "sent is not acknowledged");
+    // The renderer holds the Pause until a slide arrives, so Black can only
+    // be lit by its own receipt.
+    until(&mut output, "Black applied", |o| {
+        o.mask() == Some(Layer::Black)
+    });
+    assert_eq!(output.media_pending(), Some(MediaAction::Pause));
+    assert_eq!(
+        output.media_status(),
+        None,
+        "no report before the Pause applies"
+    );
+    assert!(matches!(output.status(), Status::Connected { .. }));
+    // A second transport command waits for the first one's slot.
+    output.set_media(MediaAction::Play, Instant::now()).unwrap();
+    assert_eq!(
+        output.counters().submitted,
+        3,
+        "one transport command in flight"
+    );
+    assert_eq!(output.media_pending(), Some(MediaAction::Play));
+    // A slide releases the held Pause: it applies to the video it was meant
+    // for, before the new slide, then the queued Play goes out.
+    output.present(cue(2, EXTENT), Instant::now()).unwrap();
+    until(&mut output, "slide, Pause and Play settled", |o| {
+        o.live() == confirmed(2) && o.media_pending().is_none()
+    });
+    assert_eq!(output.media_rejected(), None);
+    assert_eq!(output.mask(), Some(Layer::Black), "the mask stays");
+    assert_eq!(output.counters().submitted, 5);
+    assert_eq!(output.counters().applied, 5);
 }

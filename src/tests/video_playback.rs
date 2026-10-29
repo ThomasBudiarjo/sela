@@ -14,12 +14,12 @@ use sela::playback::{MediaAction, PlayState};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-const MOTION: &str = "Motion Hymn";
+pub(super) const MOTION: &str = "Motion Hymn";
 const STILL: &str = "Still Hymn";
 
 /// A located FFmpeg whose executables are never run by these tests (the
 /// fake renderer does not decode).
-fn located() -> Located {
+pub(super) fn located() -> Located {
     Located {
         source: Source::Dev,
         dir: PathBuf::from("/sela-test/ffmpeg/bin"),
@@ -33,7 +33,7 @@ fn located() -> Located {
 /// "Motion Hymn": Verse 1, Chorus, Verse 2 over the profile video `motion.mp4`
 /// as the song master, then a Bridge whose own background is a missing
 /// video; "Still Hymn": one slide on a color.
-fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, VideoRef) {
+pub(super) fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, VideoRef) {
     let videos = sela::videos::videos_dir(dir.path());
     std::fs::create_dir_all(&videos).unwrap();
     // The operator only pins and checks the bytes; nothing decodes them here.
@@ -96,17 +96,27 @@ fn open_with(
     library: PathBuf,
     locator: MediaLocator,
 ) -> (VisualTestContext, Entity<Operator>) {
+    open_with_renderer(cx, library, locator, "apply")
+}
+
+/// `open_with` and a fake renderer in `mode` (see `fake_audience_child`).
+pub(super) fn open_with_renderer(
+    cx: &mut TestAppContext,
+    library: PathBuf,
+    locator: MediaLocator,
+    mode: &'static str,
+) -> (VisualTestContext, Entity<Operator>) {
     let config = SettingsConfig {
         media_locator: Some(locator),
         ..Default::default()
     };
-    let (mut cx, operator, _) = with_settings(cx, Some(library), "apply", config);
+    let (mut cx, operator, _) = with_settings(cx, Some(library), mode, config);
     cx.simulate_resize(size(px(1280.), px(800.)));
     settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
     (cx, operator)
 }
 
-fn ready(o: &Operator) -> bool {
+pub(super) fn ready(o: &Operator) -> bool {
     matches!(o.media_backend.availability, Availability::Ready(_))
 }
 
@@ -117,7 +127,7 @@ fn live_version(o: &Operator) -> Option<sela::scene::ContentVersion> {
     }
 }
 
-fn media_state(o: &Operator) -> Option<PlayState> {
+pub(super) fn media_state(o: &Operator) -> Option<PlayState> {
     o.output
         .as_ref()
         .and_then(|output| output.media_status())
@@ -125,7 +135,11 @@ fn media_state(o: &Operator) -> Option<PlayState> {
 }
 
 /// Live output on, `title` previewed.
-fn preview(cx: &mut VisualTestContext, operator: &Entity<Operator>, title: &'static str) {
+pub(super) fn preview(
+    cx: &mut VisualTestContext,
+    operator: &Entity<Operator>,
+    title: &'static str,
+) {
     if operator.read_with(cx, |o, _| o.output.is_none()) {
         click(cx, "live-output");
         settle(cx, operator, "output connection", connected);
