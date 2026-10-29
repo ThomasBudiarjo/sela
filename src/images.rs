@@ -1120,6 +1120,76 @@ mod tests {
     use image::ImageEncoder;
     use std::time::{Duration, Instant};
 
+    /// Every image error the operator can see, with I/O kinds whose Rust
+    /// text is English.
+    fn every_error() -> Vec<Error> {
+        use io::ErrorKind as K;
+        let mut all = vec![
+            Error::Missing,
+            Error::SourceMissing,
+            Error::Unsupported,
+            Error::TooLarge,
+            Error::Dimensions,
+            Error::Animated,
+            Error::Corrupt,
+            Error::InvalidName,
+            Error::ReadDenied,
+            Error::ProfileDenied,
+            Error::DiskFull,
+            Error::Cancelled,
+            Error::Mismatch,
+            Error::NameTaken,
+            Error::Busy,
+            Error::Disconnected,
+        ];
+        all.extend(
+            [
+                K::NotFound,
+                K::PermissionDenied,
+                K::StorageFull,
+                K::ResourceBusy,
+                K::NetworkDown,
+                K::InvalidFilename,
+                K::UnexpectedEof,
+                K::InvalidData,
+                K::Other,
+            ]
+            .map(Error::Io),
+        );
+        all
+    }
+
+    #[test]
+    fn image_errors_are_shown_in_the_operators_language() {
+        use crate::i18n::{Language, set_language};
+        set_language(Language::English);
+        let english: Vec<String> = every_error().iter().map(Error::to_string).collect();
+        set_language(Language::Indonesian);
+        for (error, english) in every_error().iter().zip(&english) {
+            let shown = error.to_string();
+            assert_eq!(shown, error.message());
+            assert!(!shown.is_empty());
+            assert_ne!(&shown, english, "{error:?} is not translated");
+            if let Error::Io(kind) = error {
+                assert!(
+                    !shown.contains(&kind.to_string()),
+                    "{shown} shows the English {kind:?}"
+                );
+            }
+        }
+        assert_eq!(
+            Error::Io(io::ErrorKind::NetworkDown).to_string(),
+            "File gambar tidak dapat dibaca atau ditulis (sambungan ke drive atau folder \
+             jaringan terputus); periksa file dan folder profil, lalu coba lagi"
+        );
+        set_language(Language::English);
+        assert_eq!(
+            Error::Io(io::ErrorKind::NetworkDown).to_string(),
+            "Image file cannot be read or written (the connection to the drive or network \
+             share was lost); check the file and the profile folder, then try again"
+        );
+    }
+
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut encoded = Vec::new();
         let pixels = vec![200u8; (width * height * 4) as usize];
@@ -2104,7 +2174,11 @@ mod tests {
         assert_eq!(at(Kind::TimedOut, Side::Profile), Error::Io(Kind::TimedOut));
         assert!(Error::ProfileDenied.to_string().contains("not read-only"));
         assert!(Error::ReadDenied.to_string().contains("import the copy"));
-        assert!(Error::Io(Kind::TimedOut).to_string().contains("timed out"));
+        assert!(
+            Error::Io(Kind::TimedOut)
+                .to_string()
+                .contains("connection to the drive or network share was lost")
+        );
         assert!(Error::Mismatch.to_string().contains("nothing was changed"));
     }
 
