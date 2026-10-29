@@ -728,6 +728,15 @@ pub(crate) fn decode_session(bytes: &[u8]) -> Option<Session> {
     })
 }
 
+/// Why [`Store::publish`] failed.
+enum Unpublished {
+    /// The file is unchanged (or still absent).
+    Kept(Error),
+    /// The new file is in place, but the folder sync after the rename
+    /// failed, so a power loss may still undo the rename.
+    Unsynced(Error),
+}
+
 /// The recovery folder of one profile. Worker-only: every method blocks.
 pub struct Store {
     dir: PathBuf,
@@ -866,12 +875,21 @@ impl Store {
     fn write_session(&mut self) -> Result<(), Error> {
         let bytes = encode_session(&self.session);
         let path = self.dir.join(SESSION_FILE);
-        self.publish(&path, &bytes)
+        match self.publish(&path, &bytes) {
+            // The new session is what a crash of this process finds. Failing
+            // here would make the policy believe the old one, for example a
+            // withdrawn marker that still stands, so that the next unsaved
+            // edit is never marked. A power loss can still undo the rename;
+            // the next commit's own folder sync then reports the problem.
+            Ok(()) | Err(Unpublished::Unsynced(_)) => Ok(()),
+            Err(Unpublished::Kept(error)) => Err(error),
+        }
     }
 
     /// Temporary file, sync, rename, folder sync. The temporary file is
-    /// removed on failure; `path` is either the old or the new file.
-    fn publish(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    /// removed on failure; `path` is either the old or the new file, as the
+    /// error says.
+    fn publish(&self, path: &Path, bytes: &[u8]) -> Result<(), Unpublished> {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(TEMP_SUFFIX);
         let temp = path.with_file_name(name);
@@ -882,9 +900,11 @@ impl Store {
             .and_then(|()| self.fs.rename(&temp, path));
         if let Err(error) = result {
             let _ = self.fs.remove(&temp);
-            return Err(io_error(error));
+            return Err(Unpublished::Kept(io_error(error)));
         }
-        self.fs.sync_dir(&self.dir).map_err(io_error)
+        self.fs
+            .sync_dir(&self.dir)
+            .map_err(|error| Unpublished::Unsynced(io_error(error)))
     }
 
     pub fn newest(&self) -> u64 {
@@ -909,7 +929,12 @@ impl Store {
         if bytes.len() as u64 > self.budget.max_bytes.min(MAX_REVISION_BYTES) {
             return Err(Error::Budget);
         }
-        self.publish(&self.dir.join(revision_name(sequence)), &bytes)?;
+        let path = self.dir.join(revision_name(sequence));
+        match self.publish(&path, &bytes) {
+            Ok(()) => {}
+            Err(Unpublished::Kept(error)) => return Err(error),
+            Err(Unpublished::Unsynced(error)) => return Err(error),
+        }
         self.newest = sequence;
         self.last_fingerprint = Some(fingerprint);
         let mut warning = None;
@@ -1034,6 +1059,30 @@ impl Store {
         self.write_session()?;
         committed.transpose()
     }
+
+    /// Runs one [`Worker`] job and returns its reply.
+    pub fn execute(&mut self, job: Job) -> Reply {
+        match job {
+            Job::Commit(fingerprint, snapshot) => {
+                Reply::Committed(fingerprint, self.commit(fingerprint, &snapshot))
+            }
+            Job::Mark(fingerprint, items) => {
+                Reply::Marked(self.mark_uncommitted(fingerprint, items))
+            }
+            Job::Unmark => Reply::Unmarked(self.clear_uncommitted()),
+            Job::Resolve(restore) => Reply::Resolved(
+                restore.as_ref().map(|(f, _)| *f),
+                self.resolve(restore.as_ref().map(|(f, s)| (*f, &**s))),
+            ),
+            Job::Close(last) => Reply::Closed(
+                // An open offer commits nothing at close.
+                last.as_ref()
+                    .filter(|_| !self.offer_open())
+                    .map(|(f, _)| *f),
+                self.close(last.as_ref().map(|(f, s)| (*f, &**s))),
+            ),
+        }
+    }
 }
 
 pub enum Job {
@@ -1094,27 +1143,7 @@ impl Worker {
                     }
                 };
                 for job in job_rx {
-                    let reply = match job {
-                        Job::Commit(fingerprint, snapshot) => {
-                            Reply::Committed(fingerprint, store.commit(fingerprint, &snapshot))
-                        }
-                        Job::Mark(fingerprint, items) => {
-                            Reply::Marked(store.mark_uncommitted(fingerprint, items))
-                        }
-                        Job::Unmark => Reply::Unmarked(store.clear_uncommitted()),
-                        Job::Resolve(restore) => Reply::Resolved(
-                            restore.as_ref().map(|(f, _)| *f),
-                            store.resolve(restore.as_ref().map(|(f, s)| (*f, &**s))),
-                        ),
-                        Job::Close(last) => Reply::Closed(
-                            // An open offer commits nothing at close.
-                            last.as_ref()
-                                .filter(|_| !store.offer_open())
-                                .map(|(f, _)| *f),
-                            store.close(last.as_ref().map(|(f, s)| (*f, &**s))),
-                        ),
-                    };
-                    if reply_tx.send(reply).is_err() {
+                    if reply_tx.send(store.execute(job)).is_err() {
                         break;
                     }
                 }
@@ -1172,6 +1201,9 @@ pub struct Policy {
     flight_marked: bool,
     /// A marker write failed: no marker step before this instant.
     marker_retry_at: Option<Instant>,
+    /// A marker write failed and the disk may not hold the marker the
+    /// schedule needs, until the change is taken again or no longer needed.
+    marker_failing: bool,
 }
 
 impl Policy {
@@ -1189,6 +1221,7 @@ impl Policy {
             marked: false,
             flight_marked: false,
             marker_retry_at: None,
+            marker_failing: false,
         }
     }
 
@@ -1211,9 +1244,11 @@ impl Policy {
         self.in_flight.is_some()
     }
 
-    /// A failed commit waits for its retry.
+    /// A failed commit waits for its retry, or a failed marker change has
+    /// not been taken again. A reply that lands meanwhile (a withdrawal
+    /// queued behind the failed marker) does not end the failure.
     pub fn failing(&self) -> bool {
-        self.retry_at.is_some()
+        self.retry_at.is_some() || self.marker_failing
     }
 
     /// The newest observed fingerprint.
@@ -1241,18 +1276,27 @@ impl Policy {
             self.first_change = None;
             if self.marked && settled && marker_due {
                 self.marked = false;
+                self.marker_failing = false;
                 return Step::Unmark;
+            }
+            if !self.marked && marker_due {
+                self.marker_failing = false;
             }
             return Step::Idle;
         }
         if unsaved && !self.marked && marker_due {
             self.marked = true;
+            self.marker_failing = false;
             // Queued behind a running commit, it lands after that commit.
-            self.flight_marked = !settled;
+            // A marker for the very schedule being committed (a retry after
+            // a failed marker) is dropped by the store once that commit
+            // lands, so it cannot stand for the edits made after it.
+            self.flight_marked = self.in_flight.is_some_and(|f| f != self.seen);
             return Step::Mark(self.seen);
         }
         if !unsaved && self.marked && settled && marker_due {
             self.marked = false;
+            self.marker_failing = false;
             return Step::Unmark;
         }
         if unsaved
@@ -1264,7 +1308,11 @@ impl Policy {
             // the running commit lands; the worker records this marker after
             // that commit, so it reads `after` = the commit's sequence.
             self.flight_marked = true;
+            self.marker_failing = false;
             return Step::Mark(self.seen);
+        }
+        if marker_due && self.marked == unsaved {
+            self.marker_failing = false;
         }
         if self.in_flight.is_some() || self.retry_at.is_some_and(|at| now < at) {
             return Step::Idle;
@@ -1324,6 +1372,7 @@ impl Policy {
     pub fn marker_failed(&mut self, step: Step, now: Instant) {
         self.unqueued(step);
         self.marker_retry_at = Some(now + self.cadence.quiet);
+        self.marker_failing = true;
     }
 
     /// A restored schedule (`fingerprint`) is being committed by the
@@ -1345,6 +1394,7 @@ impl Policy {
         self.first_change = None;
         self.retry_at = None;
         self.marker_retry_at = None;
+        self.marker_failing = false;
     }
 }
 

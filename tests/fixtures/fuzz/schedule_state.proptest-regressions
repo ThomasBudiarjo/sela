@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e19762c97087b5e6033e7b59222b83c89d25238fbafaf09d752025dc0edcbd63 # shrinks to commands = [Insert(0, 0), MoveTo(Index(0), 0)]
+cc d91615ac566ba5f50d12bd68d9777de4b9758bc64c547ff85dc80f0dedb15164 # shrinks to commands = [Neighbor(Some(Index(0)), false)]
+cc 6923f5dcbd3d212e0409c9c729e62f80f855f1ee26a857757d178a1e14925a8e # shrinks to commands = [Restore(33, 0)]
+cc 4bafe0415fe4bc9666a1536dd4ec6506d1a317360c7593658374c02790f54c93 # shrinks to commands = [Insert(0, 0), Push(21), Push(21), Duplicate(1084899983922265755), MoveGroup(2246320220953920196, 4)]
