@@ -33,7 +33,7 @@ const LOGO: u8 = 6;
 /// (M3-02). Decodes to a stage cue, which only a stage renderer accepts.
 const STAGE: u8 = 7;
 /// Version 1 only: stamp, lane, budget, action (M2-03). Like MASK, never
-/// waits for preparation.
+/// waits for preparation; always on the Transport lane (byte 2).
 const MEDIA: u8 = 8;
 /// Version 1 only, renderer to operator: the applied scene's video state
 /// (M2-03). Best effort, latest wins; never a receipt.
@@ -127,7 +127,13 @@ impl Frame {
         writer.write_all(&self.bytes[HEADER..self.len])?;
         writer.flush()
     }
+    /// Refuses a command whose lane the receiving side would refuse.
     pub fn command(command: &Command, now: Instant) -> io::Result<Self> {
+        let frame = Self::command_frame(command, now)?;
+        frame.command_lane()?;
+        Ok(frame)
+    }
+    fn command_frame(command: &Command, now: Instant) -> io::Result<Self> {
         let cue = match command.payload() {
             Payload::Mask(layer) => return Self::mask(command, *layer, now),
             Payload::Media(action) => return Self::media(command, *action, now),
@@ -357,11 +363,7 @@ impl Frame {
         if !self.is_command_kind() {
             return Err(invalid());
         }
-        match self.bytes[HEADER + 24] {
-            0 => Ok(Lane::Cue),
-            1 => Ok(Lane::Safety),
-            _ => Err(invalid()),
-        }
+        lane_of(self.bytes[5], self.bytes[HEADER + 24])
     }
     /// Masks and media commands carry no resources and bypass the
     /// renderer's preparation worker.
@@ -380,11 +382,7 @@ impl Frame {
         if stamp.sequence == 0 {
             return Err(invalid());
         }
-        let lane = match b[24] {
-            0 => Lane::Cue,
-            1 => Lane::Safety,
-            _ => return Err(invalid()),
-        };
+        let lane = lane_of(self.bytes[5], b[24])?;
         let budget = u32::from_le_bytes(b[25..29].try_into().unwrap());
         if budget == 0 || budget > MAX_BUDGET_MS {
             return Err(invalid());
@@ -622,6 +620,18 @@ fn lane_byte(lane: Lane) -> u8 {
     match lane {
         Lane::Cue => 0,
         Lane::Safety => 1,
+        Lane::Transport => 2,
+    }
+}
+/// The lanes each command kind may use (`Lane::carries`). MEDIA moved from
+/// Safety (1) to Transport (2) in M2-03; both ends build from one revision,
+/// so a MEDIA frame with the old byte is refused like an unknown one.
+fn lane_of(kind: u8, byte: u8) -> io::Result<Lane> {
+    match (kind, byte) {
+        (COMMAND | LOGO | STAGE, 0) => Ok(Lane::Cue),
+        (COMMAND | MASK, 1) => Ok(Lane::Safety),
+        (MEDIA, 2) => Ok(Lane::Transport),
+        _ => Err(invalid()),
     }
 }
 fn put_version(bytes: &mut Vec<u8>, version: ContentVersion) {
@@ -2048,7 +2058,7 @@ mod tests {
                 .submit_media(action, now, now + Duration::from_secs(1))
                 .unwrap();
             let command = d.take_next().unwrap();
-            assert_eq!(command.lane(), Lane::Safety);
+            assert_eq!(command.lane(), Lane::Transport);
             let frame = Frame::command(&command, now).unwrap();
             let bytes = wire(&frame);
             let read = Frame::read(&bytes[..]).unwrap();
@@ -2068,6 +2078,71 @@ mod tests {
                 .into_command(now, caps)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn each_kind_travels_only_on_its_lanes_and_old_or_unknown_lane_bytes_fail() {
+        let now = Instant::now();
+        let caps = RendererCapabilities {
+            max_texture_dimension: 2048,
+        };
+        let deadline = now + Duration::from_secs(1);
+        let mut d = Delivery::new(Epoch(42));
+        d.submit_media(MediaAction::Pause, now, deadline).unwrap();
+        let media = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
+        d.submit_mask(Layer::Black, now, deadline).unwrap();
+        let mask = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
+        let cue = wire(&Frame::command(&command(), now).unwrap());
+        let logo = {
+            let cue = command().cue().unwrap().clone();
+            let mut d = Delivery::new(Epoch(42));
+            d.submit_logo(cue, now, deadline).unwrap();
+            wire(&Frame::command(&d.take_next().unwrap(), now).unwrap())
+        };
+        // Lane byte offsets: v1 frames after the 8-byte header, v2 frames
+        // after the header and the u32 body length.
+        let lane_at = |bytes: &[u8]| if bytes[4] == 2 { 8 + 4 + 24 } else { 8 + 24 };
+        let accepted = |bytes: &[u8], lane: u8| {
+            let mut bytes = bytes.to_vec();
+            let at = lane_at(&bytes);
+            bytes[at] = lane;
+            let frame = Frame::read(&bytes[..]).unwrap();
+            let lane = frame.command_lane().ok();
+            let decoded = frame.into_command(now, caps).ok().map(|c| c.lane());
+            assert_eq!(lane, decoded, "command_lane and into_command agree");
+            decoded
+        };
+        // MEDIA: Transport only; the Safety byte of the previous revision fails.
+        assert_eq!(accepted(&media, 2), Some(Lane::Transport));
+        assert_eq!(accepted(&media, 1), None, "old revision's Safety lane");
+        assert_eq!(accepted(&media, 0), None);
+        // MASK: Safety only.
+        assert_eq!(accepted(&mask, 1), Some(Lane::Safety));
+        assert_eq!(accepted(&mask, 2), None);
+        assert_eq!(accepted(&mask, 0), None);
+        // Slides: Cue or the Safety replacement lane, never Transport.
+        assert_eq!(accepted(&cue, 0), Some(Lane::Cue));
+        assert_eq!(accepted(&cue, 1), Some(Lane::Safety));
+        assert_eq!(accepted(&cue, 2), None);
+        // The logo: Cue only.
+        assert_eq!(accepted(&logo, 0), Some(Lane::Cue));
+        assert_eq!(accepted(&logo, 1), None);
+        assert_eq!(accepted(&logo, 2), None);
+        for bytes in [&media, &mask, &cue, &logo] {
+            for lane in [3, 0x7f, 0xff] {
+                assert_eq!(accepted(bytes, lane), None, "unknown lane {lane}");
+            }
+        }
+        // The sender refuses what the receiver would refuse.
+        for (lane, payload) in [
+            (Lane::Safety, Payload::Media(MediaAction::Play)),
+            (Lane::Transport, Payload::Mask(Layer::Clear)),
+            (Lane::Transport, Payload::Scene(command().cue().unwrap().clone())),
+            (Lane::Safety, Payload::Logo(command().cue().unwrap().clone())),
+        ] {
+            let command = Command::from_wire(command().stamp(), lane, payload, deadline);
+            assert!(Frame::command(&command, now).is_err(), "{lane:?}");
+        }
     }
 
     #[test]

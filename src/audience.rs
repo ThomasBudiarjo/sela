@@ -249,6 +249,8 @@ enum Forward {
 // already queued preparation. Retaining Frame also retains its original deadline.
 // A mask can overtake the worker only on the Safety lane, which a well-behaved
 // controller never shares with a scene in flight; a misbehaving one gets Stale.
+// Transport commands overtake it on their own lane, which never carries a
+// scene. A lane byte the frame's kind may not use is a protocol loss.
 fn forward_preparation(
     jobs: &SyncSender<Frame>,
     waiting: &mut Option<Frame>,
@@ -262,6 +264,7 @@ fn forward_preparation(
         },
     };
     frame.command_stamp()?;
+    frame.command_lane()?;
     if frame.is_mask() {
         return Ok(Forward::Mask(frame));
     }
@@ -848,14 +851,17 @@ impl ApplicationHandler for Audience {
                 self.redraw_wanted = reconfigure;
                 if !self.detached && self.session.pending().is_some() {
                     let stamp = self.session.pending().unwrap().stamp();
-                    let Some((prepared_stamp, ready, playback)) = self.ready.pop_front() else {
+                    // A mask can be presented ahead of transport commands
+                    // accepted before it, so take its entry by stamp.
+                    let Some((_, ready, playback)) = self
+                        .ready
+                        .iter()
+                        .position(|(s, _, _)| *s == stamp)
+                        .and_then(|at| self.ready.remove(at))
+                    else {
                         el.exit();
                         return;
                     };
-                    if stamp != prepared_stamp {
-                        el.exit();
-                        return;
-                    }
                     let is_logo =
                         matches!(self.session.pending().unwrap().payload(), Payload::Logo(_));
                     let compositor = self.compositor.as_ref().unwrap();
@@ -1261,7 +1267,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         caps: RendererCapabilities {
             max_texture_dimension: 0,
         },
-        ready: VecDeque::with_capacity(2),
+        ready: VecDeque::with_capacity(3),
         applied_ready: None,
         applied_video: None,
         video_dirty: Arc::default(),
@@ -1378,6 +1384,57 @@ mod tests {
             renderer.accept(cue, Instant::now()).outcome,
             Outcome::Accepted
         );
+    }
+
+    #[test]
+    fn transport_bypasses_preparation_on_its_own_lane_and_a_wrong_lane_is_a_loss() {
+        use sela::playback::MediaAction;
+        let now = Instant::now();
+        let mut delivery = Delivery::new(Epoch(83));
+        delivery
+            .submit_media(MediaAction::Pause, now, now + Duration::from_secs(3))
+            .unwrap();
+        let mut wire = Vec::new();
+        Frame::command(&delivery.take_next().unwrap(), now)
+            .unwrap()
+            .write(&mut wire)
+            .unwrap();
+        let mut source = VecDeque::from([
+            Frame::read(wire.as_slice()).unwrap(),
+            mask_frame(&mut delivery, Layer::Black),
+        ]);
+        let (jobs, worker) = mpsc::sync_channel(1);
+        let mut waiting = None;
+        let caps = RendererCapabilities {
+            max_texture_dimension: 4096,
+        };
+        let mut renderer = RendererSession::new(Epoch(83));
+        for _ in 0..2 {
+            let Forward::Mask(frame) =
+                forward_preparation(&jobs, &mut waiting, || Ok(source.pop_front())).unwrap()
+            else {
+                panic!("transport and masks never enter the preparation queue");
+            };
+            let ack = renderer.accept(frame.into_command(now, caps).unwrap(), now);
+            assert_eq!(ack.outcome, Outcome::Accepted, "one slot per lane");
+        }
+        // The Pause was accepted first; Black is presented ahead of it.
+        let first = renderer.present(now, |_| Ok(())).unwrap();
+        assert_eq!((first.stamp.sequence, first.outcome), (2, Outcome::Applied));
+        assert_eq!(renderer.layer(), Layer::Black);
+        // MEDIA with the previous revision's Safety byte, or an unknown
+        // byte, retires the controller pipe before anything is admitted.
+        for lane in [1, 3] {
+            let mut old = wire.clone();
+            old[8 + 24] = lane;
+            let mut frame = Some(Frame::read(old.as_slice()).unwrap());
+            assert!(
+                forward_preparation(&jobs, &mut waiting, || Ok(frame.take())).is_err(),
+                "lane byte {lane}"
+            );
+        }
+        assert!(waiting.is_none());
+        assert!(worker.try_recv().is_err());
     }
 
     #[test]

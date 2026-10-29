@@ -457,3 +457,253 @@ fn preparation_failure_cannot_replace_delivered_scene_and_recovery_works() {
     apply(&mut delivery, &mut renderer, now);
     assert_eq!(delivery.live(), LiveState::Confirmed(spec(31).version));
 }
+
+fn media(sequence: u64, action: MediaAction, now: Instant) -> Command {
+    Command {
+        payload: Payload::Media(action),
+        ..command(sequence, 0, Lane::Transport, now)
+    }
+}
+fn mask(sequence: u64, layer: Layer, now: Instant) -> Command {
+    Command {
+        payload: Payload::Mask(layer),
+        ..command(sequence, 0, Lane::Safety, now)
+    }
+}
+
+#[test]
+fn a_mask_is_sent_and_applied_while_a_transport_command_awaits_its_receipt() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(3);
+    let mut delivery = Delivery::new(EPOCH);
+    let mut renderer = RendererSession::new(EPOCH);
+    let pause = delivery
+        .submit_media(MediaAction::Pause, now, deadline)
+        .unwrap();
+    let command = delivery.take_next().unwrap();
+    assert_eq!(command.lane(), Lane::Transport);
+    let accepted = renderer.accept(command, now);
+    assert_eq!(accepted.outcome, Outcome::Accepted);
+    assert!(delivery.acknowledge(accepted, now));
+    // The Pause holds its slot until its terminal receipt, yet Black is
+    // admitted at once, by both ends.
+    assert_eq!(
+        delivery.submit_media(MediaAction::Play, now, deadline),
+        Err(DeliveryError::Busy)
+    );
+    let black = delivery.submit_mask(Layer::Black, now, deadline).unwrap();
+    let accepted = renderer.accept(delivery.take_next().unwrap(), now);
+    assert_eq!(accepted.outcome, Outcome::Accepted, "not Busy behind Pause");
+    assert!(delivery.acknowledge(accepted, now));
+    // The renderer presents the mask first; the Pause stays pending.
+    let applied = renderer
+        .present(now, |payload| {
+            assert!(matches!(payload, Payload::Mask(Layer::Black)));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!((applied.stamp, applied.outcome), (black, Outcome::Applied));
+    assert!(delivery.acknowledge(applied, now));
+    assert_eq!(delivery.mask(), Some(Layer::Black), "lit on its own receipt");
+    assert!(delivery.is_accepted(pause), "the Pause is still unacknowledged");
+    let applied = renderer
+        .present(now, |payload| {
+            assert!(matches!(payload, Payload::Media(MediaAction::Pause)));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!((applied.stamp, applied.outcome), (pause, Outcome::Applied));
+    assert!(delivery.acknowledge(applied, now));
+    assert!(renderer.pending().is_none());
+    assert_eq!(delivery.counters().applied, 2);
+    assert_eq!(delivery.mask(), Some(Layer::Black));
+}
+
+#[test]
+fn each_of_the_three_lanes_has_one_slot_that_a_flood_on_the_others_never_takes() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(3);
+    let mut delivery = Delivery::new(EPOCH);
+    submit(&mut delivery, 3, Lane::Cue, now);
+    delivery
+        .submit_media(MediaAction::Play, now, deadline)
+        .unwrap();
+    for _ in 0..1000 {
+        assert_eq!(
+            delivery.submit(cue(5), Lane::Cue, now, deadline),
+            Err(DeliveryError::Busy)
+        );
+        assert_eq!(
+            delivery.submit_media(MediaAction::Pause, now, deadline),
+            Err(DeliveryError::Busy)
+        );
+    }
+    let black = delivery.submit_mask(Layer::Black, now, deadline).unwrap();
+    assert_eq!(black.sequence, 3, "only admission consumes a sequence");
+    assert_eq!(
+        delivery.submit_mask(Layer::Clear, now, deadline),
+        Err(DeliveryError::Busy)
+    );
+    assert_eq!(delivery.counters().overloaded, 2001);
+    // FIFO across lanes on the controller side.
+    let lanes: Vec<_> = std::iter::from_fn(|| delivery.take_next())
+        .map(|c| c.lane())
+        .collect();
+    assert_eq!(lanes, [Lane::Cue, Lane::Transport, Lane::Safety]);
+
+    // The renderer also keeps one per lane: a second transport command is
+    // Busy while the first is pending, and the mask is still admitted.
+    let mut renderer = RendererSession::new(EPOCH);
+    let outcome = |r: &mut RendererSession, c| r.accept(c, now).outcome;
+    assert_eq!(outcome(&mut renderer, media(1, MediaAction::Play, now)), Outcome::Accepted);
+    assert_eq!(
+        outcome(&mut renderer, media(2, MediaAction::Pause, now)),
+        Outcome::Rejected(DeliveryError::Busy)
+    );
+    assert_eq!(outcome(&mut renderer, command(3, 7, Lane::Cue, now)), Outcome::Accepted);
+    assert_eq!(outcome(&mut renderer, mask(4, Layer::Black, now)), Outcome::Accepted);
+    assert_eq!(renderer.pending.len(), 3);
+}
+
+#[test]
+fn a_mask_goes_ahead_of_transport_but_transport_never_passes_a_slide() {
+    let now = Instant::now();
+    let order = |accepted: Vec<Command>| {
+        let mut renderer = RendererSession::new(EPOCH);
+        for command in accepted {
+            assert_eq!(renderer.accept(command, now).outcome, Outcome::Accepted);
+        }
+        std::iter::from_fn(|| renderer.present(now, |_| Ok(())))
+            .map(|ack| ack.stamp.sequence)
+            .collect::<Vec<_>>()
+    };
+    // Transport, then a mask: the mask first.
+    assert_eq!(
+        order(vec![
+            media(1, MediaAction::Pause, now),
+            mask(2, Layer::Black, now)
+        ]),
+        [2, 1]
+    );
+    // Transport, mask, slide: the mask first, then the rest in order.
+    assert_eq!(
+        order(vec![
+            media(1, MediaAction::Pause, now),
+            mask(2, Layer::Black, now),
+            command(3, 7, Lane::Cue, now)
+        ]),
+        [2, 1, 3]
+    );
+    // A slide accepted before the mask keeps both its places: the Pause
+    // must reach the video applied when it was sent, and a mask does not
+    // jump a slide (unchanged FIFO across Cue and Safety).
+    assert_eq!(
+        order(vec![
+            media(1, MediaAction::Pause, now),
+            command(2, 7, Lane::Cue, now),
+            mask(3, Layer::Black, now)
+        ]),
+        [1, 2, 3]
+    );
+    // A slide on the Safety (replacement) lane never passes transport.
+    assert_eq!(
+        order(vec![
+            media(1, MediaAction::Pause, now),
+            command(2, 7, Lane::Safety, now)
+        ]),
+        [1, 2]
+    );
+    // `pending` names the command `present` takes.
+    let mut renderer = RendererSession::new(EPOCH);
+    renderer.accept(media(1, MediaAction::Play, now), now);
+    renderer.accept(mask(2, Layer::Clear, now), now);
+    assert_eq!(renderer.pending().unwrap().stamp().sequence, 2);
+}
+
+#[test]
+fn the_transport_lane_is_ordered_on_its_own() {
+    let now = Instant::now();
+    let mut renderer = RendererSession::new(EPOCH);
+    assert_eq!(
+        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        Outcome::Accepted
+    );
+    // An older transport command is stale; an older mask or slide is not.
+    assert_eq!(
+        renderer.accept(media(4, MediaAction::Play, now), now).outcome,
+        Outcome::Rejected(DeliveryError::Stale)
+    );
+    assert_eq!(
+        renderer.accept(mask(3, Layer::Black, now), now).outcome,
+        Outcome::Accepted
+    );
+    assert_eq!(
+        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        Outcome::Accepted,
+        "a duplicate of a pending command is not queued twice"
+    );
+    while renderer.present(now, |_| Ok(())).is_some() {}
+    assert_eq!(
+        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        Outcome::Applied,
+        "a duplicate of the applied command is not presented again"
+    );
+    assert!(renderer.pending().is_none());
+    assert_eq!(
+        renderer.accept(command(2, 7, Lane::Cue, now), now).outcome,
+        Outcome::Accepted
+    );
+    // A fresh epoch for the renderer refuses the old session's transport.
+    let mut fresh = RendererSession::new(Epoch(9));
+    assert_eq!(
+        fresh.accept(media(6, MediaAction::Play, now), now).outcome,
+        Outcome::Rejected(DeliveryError::WrongEpoch)
+    );
+}
+
+#[test]
+fn a_lane_only_carries_its_own_payloads() {
+    let now = Instant::now();
+    let mut renderer = RendererSession::new(EPOCH);
+    let on = |lane, payload| Command {
+        payload,
+        ..command(1, 0, lane, now)
+    };
+    for (sequence, wrong) in [
+        on(Lane::Safety, Payload::Media(MediaAction::Pause)),
+        on(Lane::Cue, Payload::Media(MediaAction::Pause)),
+        on(Lane::Transport, Payload::Mask(Layer::Black)),
+        on(Lane::Cue, Payload::Mask(Layer::Black)),
+        on(Lane::Transport, Payload::Scene(cue(7))),
+        on(Lane::Safety, Payload::Logo(cue(7))),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lane = wrong.lane;
+        let wrong = Command {
+            stamp: Stamp {
+                epoch: EPOCH,
+                sequence: 10 + sequence as u64,
+            },
+            ..wrong
+        };
+        assert_eq!(
+            renderer.accept(wrong, now).outcome,
+            Outcome::Rejected(DeliveryError::RenderFailed),
+            "{lane:?}"
+        );
+    }
+    assert!(renderer.pending().is_none());
+    assert_eq!(renderer.layer(), Layer::None);
+    assert!(Lane::Transport.carries(&Payload::Media(MediaAction::Play)));
+    assert!(Lane::Safety.carries(&Payload::Mask(Layer::Black)));
+    assert!(Lane::Safety.carries(&Payload::Scene(cue(7))));
+}
+
+#[test]
+#[should_panic(expected = "Transport lane cannot carry this payload")]
+fn a_slide_cannot_be_submitted_on_the_transport_lane() {
+    let now = Instant::now();
+    let _ = Delivery::new(EPOCH).submit(cue(3), Lane::Transport, now, now + Duration::from_secs(3));
+}

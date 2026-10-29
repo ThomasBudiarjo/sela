@@ -124,6 +124,8 @@ allocates according to an untrusted length. Version 1 supports only these kinds:
 | 3 Ready | 20 | renderer epoch u128, max texture dimension u32 |
 
 Lane 0 is Cue; 1 is reserved Safety (replacement only, no mask semantics).
+Lane 2 (Transport) and the per-kind lane rule were added in M2-03; see
+[the transport lane](#m2-03--transport-lane-safety-lane-2026-10-29).
 Receipt codes: 0 Accepted, 1 Applied, 2 Busy, 3 Disconnected, 4 TimedOut,
 5 WrongEpoch, 6 Stale, 7 RenderFailed, 8 SequenceExhausted. Other codes fail.
 Sequence zero, invalid lane/budget, zero/over-capability/over-pixel-budget extent
@@ -525,7 +527,7 @@ unchanged; design in [media.md](media.md#video-backgrounds-and-playback-m2-02-m2
 | Addition | Version | Body | Meaning |
 | --- | --- | --- | --- |
 | Background tag 2 | 2 (COMMAND) | content version (u128, u64), aspect u8 (0 Maintain, 1 Stretch, 2 Zoom), flags u8 (bit 0 repeat), u32 length + UTF-8 absolute path (at most 4,096 bytes) | A video background. Both ends refuse a path `media::ffmpeg::input_args` refuses; the renderer decodes it in its own supervised FFmpeg child and accepts the cue only once its first frame is uploaded, so a video that fails to open is RenderFailed and the previous scene stays. |
-| Kind 8 MEDIA | 1 | 30 bytes: epoch, sequence, lane, budget, action u8 (0 Play, 1 Pause, 2 Restart) | `Payload::Media` on the Safety lane, like a mask: never prepared, applied to the applied scene's video; RenderFailed when no video is applied. The operator sends it after a wanted mask, never while a mask is in flight. |
+| Kind 8 MEDIA | 1 | 30 bytes: epoch, sequence, lane, budget, action u8 (0 Play, 1 Pause, 2 Restart) | `Payload::Media`: never prepared, applied to the applied scene's video; RenderFailed when no video is applied. Sent on the Safety lane in this revision; since M2-03 (safety-lane) it travels only on the Transport lane (byte 2), see below. |
 | Kind 9 STATUS | 1 | 50 bytes: renderer epoch u128, scene content version (u128, u64), state u8 (0 Primed, 1 Playing, 2 Paused, 3 Ended, 4 Failed), presented position ms u32, duration ms u32 (0 unknown), audio u8 (0 none, 1 playing to a device, 2 no device, 3 failed) | Renderer to operator only, never a receipt: offered on a change of state and every 250 ms while playing through `PipeWorkers::offer_status`, a one-slot latest-wins slot the writer drains between queued frames, so reports never take one of the four receipt slots. A wrong epoch is a protocol loss. |
 
 Masks bypass preparation for kind 8 as for kind 5 (`Frame::is_mask` covers
@@ -536,3 +538,80 @@ status_frames_round_trip_and_reject_unknown_states,
 a_status_offer_is_written_without_a_receipt_slot_and_latest_wins}`,
 `tests/output_process.rs::media_commands_need_a_scene_and_the_status_follows_the_live_scene`,
 and the fuzz seeds for the three additions.
+
+## M2-03 — Transport lane (safety-lane, 2026-10-29)
+
+State: **implemented-unqualified** (U/I/fuzz and GPUI fake-renderer tests;
+no native run). Before this change MEDIA (kind 8) shared the one-command
+Safety lane with MASK (kind 5): a Black/Clear/Logo pressed while a
+Play/Pause/Restart was unacknowledged waited one round trip for that receipt
+(video-playback review round 1, finding f).
+
+Design: a third lane, `delivery::Lane::Transport`, with its own reserved
+slot at both ends. Capacity is one outstanding command per lane (Cue,
+Safety, Transport), including sent-but-unacknowledged work; saturation of
+one lane returns `Busy` without touching the others, so transport can
+neither delay a mask nor take a slide's or a mask's slot. One sequence still
+covers all lanes and each lane is ordered on its own (`consumed` and the
+applied duplicate stamp are per lane): an older transport command is Stale,
+a duplicate of a pending or applied one returns its original receipt, a
+foreign epoch is WrongEpoch, exactly as on the other lanes. Receipts,
+deadlines and loss handling are unchanged; `Supervisor::mask()` and the
+Live pane still show only the renderer-acknowledged layer.
+
+- **Controller** (`output::Supervisor::pump`): a mask no longer waits for a
+  transport command in flight and transport no longer waits for a mask in
+  flight or wanted; when both are wanted in one pump the mask is sent first.
+  Each keeps its one wanted (latest wins) and one in-flight slot.
+- **Renderer** (`RendererSession::present`/`pending`): oldest accepted first,
+  except that a mask goes ahead of transport commands accepted before it
+  (they change only the applied video, never the layer). A transport command
+  never passes a slide or logo (a Pause sent for the applied video must not
+  reach the next one), and a mask still never passes a slide accepted before
+  it, as before. The audience takes the prepared entry for the command
+  `pending` names by stamp rather than from the front of its queue.
+  Transport frames bypass the preparation worker like masks (`Frame::is_mask`).
+- **Lane per kind**: `Lane::carries` and the wire's `lane_of` allow COMMAND
+  on Cue (0) or the Safety replacement lane (1), LOGO and STAGE on Cue only,
+  MASK on Safety only and MEDIA on Transport (2) only. `Delivery::submit*`
+  asserts it; `RendererSession::accept` rejects a mismatch RenderFailed,
+  consuming that lane's sequence without touching applied state.
+
+Wire change. The header version bytes are unchanged (MASK/MEDIA stay
+version 1, 30 bytes); this is a protocol revision of the lane byte, and both
+ends must build from the same Sela revision (the operator spawns its own
+`sela --audience`/`--stage` binary). The receiver refuses, before anything
+is admitted:
+
+| Kind | Allowed lane bytes | Refused |
+| --- | --- | --- |
+| 1 COMMAND | 0 Cue, 1 Safety | 2 and every unknown byte |
+| 5 MASK | 1 Safety | 0, 2, unknown |
+| 6 LOGO, 7 STAGE | 0 Cue | 1, 2, unknown |
+| 8 MEDIA | 2 Transport | **1 (the previous revision's Safety byte)**, 0, unknown |
+
+`Frame::command_lane`/`into_command` return `InvalidData` for a refused
+pair; the audience checks the lane in `forward_preparation`, so an old or
+invalid lane byte retires the controller pipe (protocol loss; the operator
+then sees missing receipts and reports output unknown) instead of being
+admitted on the wrong lane. `Frame::command` refuses to encode a pair the
+receiver would refuse. The stage renderer keeps refusing what it refused
+before: non-stage scenes and logos at preparation, transport with no video
+applied (RenderFailed).
+
+Memory: at most three commands are pending per renderer session (one per
+lane) instead of two; a transport and a mask entry carry no composition.
+
+Tests: `delivery::tests::{a_mask_is_sent_and_applied_while_a_transport_command_awaits_its_receipt,
+each_of_the_three_lanes_has_one_slot_that_a_flood_on_the_others_never_takes,
+a_mask_goes_ahead_of_transport_but_transport_never_passes_a_slide,
+the_transport_lane_is_ordered_on_its_own, a_lane_only_carries_its_own_payloads,
+a_slide_cannot_be_submitted_on_the_transport_lane}`,
+`transport::tests::each_kind_travels_only_on_its_lanes_and_old_or_unknown_lane_bytes_fail`,
+`audience::tests::transport_bypasses_preparation_on_its_own_lane_and_a_wrong_lane_is_a_loss`,
+`tests/output_process.rs::a_mask_is_applied_while_a_transport_command_awaits_its_receipt`
+(fake renderer mode `hold-media`), GPUI
+`tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt`
+(fake renderer mode `hold-media:<ms>`), and the fuzz check that every decoded
+command sits on a lane its payload may use. Native: `scripts/video-windows.py`
+gains a Black-during-Pause step (not run here).
