@@ -504,8 +504,15 @@ fn a_mask_is_sent_and_applied_while_a_transport_command_awaits_its_receipt() {
         .unwrap();
     assert_eq!((applied.stamp, applied.outcome), (black, Outcome::Applied));
     assert!(delivery.acknowledge(applied, now));
-    assert_eq!(delivery.mask(), Some(Layer::Black), "lit on its own receipt");
-    assert!(delivery.is_accepted(pause), "the Pause is still unacknowledged");
+    assert_eq!(
+        delivery.mask(),
+        Some(Layer::Black),
+        "lit on its own receipt"
+    );
+    assert!(
+        delivery.is_accepted(pause),
+        "the Pause is still unacknowledged"
+    );
     let applied = renderer
         .present(now, |payload| {
             assert!(matches!(payload, Payload::Media(MediaAction::Pause)));
@@ -555,13 +562,22 @@ fn each_of_the_three_lanes_has_one_slot_that_a_flood_on_the_others_never_takes()
     // Busy while the first is pending, and the mask is still admitted.
     let mut renderer = RendererSession::new(EPOCH);
     let outcome = |r: &mut RendererSession, c| r.accept(c, now).outcome;
-    assert_eq!(outcome(&mut renderer, media(1, MediaAction::Play, now)), Outcome::Accepted);
+    assert_eq!(
+        outcome(&mut renderer, media(1, MediaAction::Play, now)),
+        Outcome::Accepted
+    );
     assert_eq!(
         outcome(&mut renderer, media(2, MediaAction::Pause, now)),
         Outcome::Rejected(DeliveryError::Busy)
     );
-    assert_eq!(outcome(&mut renderer, command(3, 7, Lane::Cue, now)), Outcome::Accepted);
-    assert_eq!(outcome(&mut renderer, mask(4, Layer::Black, now)), Outcome::Accepted);
+    assert_eq!(
+        outcome(&mut renderer, command(3, 7, Lane::Cue, now)),
+        Outcome::Accepted
+    );
+    assert_eq!(
+        outcome(&mut renderer, mask(4, Layer::Black, now)),
+        Outcome::Accepted
+    );
     assert_eq!(renderer.pending.len(), 3);
 }
 
@@ -625,12 +641,16 @@ fn the_transport_lane_is_ordered_on_its_own() {
     let now = Instant::now();
     let mut renderer = RendererSession::new(EPOCH);
     assert_eq!(
-        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        renderer
+            .accept(media(5, MediaAction::Pause, now), now)
+            .outcome,
         Outcome::Accepted
     );
     // An older transport command is stale; an older mask or slide is not.
     assert_eq!(
-        renderer.accept(media(4, MediaAction::Play, now), now).outcome,
+        renderer
+            .accept(media(4, MediaAction::Play, now), now)
+            .outcome,
         Outcome::Rejected(DeliveryError::Stale)
     );
     assert_eq!(
@@ -638,13 +658,17 @@ fn the_transport_lane_is_ordered_on_its_own() {
         Outcome::Accepted
     );
     assert_eq!(
-        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        renderer
+            .accept(media(5, MediaAction::Pause, now), now)
+            .outcome,
         Outcome::Accepted,
         "a duplicate of a pending command is not queued twice"
     );
     while renderer.present(now, |_| Ok(())).is_some() {}
     assert_eq!(
-        renderer.accept(media(5, MediaAction::Pause, now), now).outcome,
+        renderer
+            .accept(media(5, MediaAction::Pause, now), now)
+            .outcome,
         Outcome::Applied,
         "a duplicate of the applied command is not presented again"
     );

@@ -4,7 +4,7 @@
 //! renderer holds the Pause (`hold-media:<ms>`) while it presents the mask;
 //! `scripts/video-windows.py` drives the real audience.
 use super::video_playback::{
-    MOTION, located, media_state, open_with_renderer, preview, ready, library_with_video_song,
+    MOTION, library_with_video_song, located, media_state, open_with_renderer, preview, ready,
 };
 use super::*;
 use sela::playback::{MediaAction, PlayState};

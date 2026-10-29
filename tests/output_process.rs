@@ -454,15 +454,23 @@ fn a_mask_is_applied_while_a_transport_command_awaits_its_receipt() {
     assert_eq!(output.mask(), Some(Layer::None), "sent is not acknowledged");
     // The renderer holds the Pause until a slide arrives, so Black can only
     // be lit by its own receipt.
-    until(&mut output, "Black applied", |o| o.mask() == Some(Layer::Black));
+    until(&mut output, "Black applied", |o| {
+        o.mask() == Some(Layer::Black)
+    });
     assert_eq!(output.media_pending(), Some(MediaAction::Pause));
-    assert_eq!(output.media_status(), None, "no report before the Pause applies");
+    assert_eq!(
+        output.media_status(),
+        None,
+        "no report before the Pause applies"
+    );
     assert!(matches!(output.status(), Status::Connected { .. }));
     // A second transport command waits for the first one's slot.
-    output
-        .set_media(MediaAction::Play, Instant::now())
-        .unwrap();
-    assert_eq!(output.counters().submitted, 3, "one transport command in flight");
+    output.set_media(MediaAction::Play, Instant::now()).unwrap();
+    assert_eq!(
+        output.counters().submitted,
+        3,
+        "one transport command in flight"
+    );
     assert_eq!(output.media_pending(), Some(MediaAction::Play));
     // A slide releases the held Pause: it applies to the video it was meant
     // for, before the new slide, then the queued Play goes out.

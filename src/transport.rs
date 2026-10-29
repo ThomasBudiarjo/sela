@@ -2137,8 +2137,14 @@ mod tests {
         for (lane, payload) in [
             (Lane::Safety, Payload::Media(MediaAction::Play)),
             (Lane::Transport, Payload::Mask(Layer::Clear)),
-            (Lane::Transport, Payload::Scene(command().cue().unwrap().clone())),
-            (Lane::Safety, Payload::Logo(command().cue().unwrap().clone())),
+            (
+                Lane::Transport,
+                Payload::Scene(command().cue().unwrap().clone()),
+            ),
+            (
+                Lane::Safety,
+                Payload::Logo(command().cue().unwrap().clone()),
+            ),
         ] {
             let command = Command::from_wire(command().stamp(), lane, payload, deadline);
             assert!(Frame::command(&command, now).is_err(), "{lane:?}");

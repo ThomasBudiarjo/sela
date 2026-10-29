@@ -95,13 +95,11 @@ fn fake_audience_child() {
     let mut held: Option<Instant> = None;
     loop {
         let frame = match held {
-            Some(due) => {
-                match frames.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                    Ok(frame) => Some(frame),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
+            Some(due) => match frames.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(frame) => Some(frame),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
             None => match frames.recv() {
                 Ok(frame) => Some(frame),
                 Err(_) => break,

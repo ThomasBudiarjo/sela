@@ -135,7 +135,11 @@ pub(super) fn media_state(o: &Operator) -> Option<PlayState> {
 }
 
 /// Live output on, `title` previewed.
-pub(super) fn preview(cx: &mut VisualTestContext, operator: &Entity<Operator>, title: &'static str) {
+pub(super) fn preview(
+    cx: &mut VisualTestContext,
+    operator: &Entity<Operator>,
+    title: &'static str,
+) {
     if operator.read_with(cx, |o, _| o.output.is_none()) {
         click(cx, "live-output");
         settle(cx, operator, "output connection", connected);
