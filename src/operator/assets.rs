@@ -1,25 +1,45 @@
 //! Schedule preflight, the Go Live check and the import progress notes
-//! (M1-11b). Files are checked on `preflight::Worker` and `images::Worker`;
-//! nothing here touches the disk on the UI thread. Policy: `docs/images.md`.
+//! (M1-11b; videos M2-02). Files are checked on `preflight::Worker` and
+//! `images::Worker`; nothing here touches the disk on the UI thread. Policy:
+//! `docs/images.md`, `docs/media.md`.
 use super::*;
 use sela::{
-    background::ImageRef,
+    background::{ImageRef, VideoRef},
     images::Substitute,
-    preflight::{self, ImageIssue, LogoIssue},
+    media::backend::Availability,
+    preflight::{self, LogoIssue},
     storage::Song,
+    videos,
 };
 
 pub(crate) const PREFLIGHT_DIALOG_W: f32 = 560.;
 /// First tab index of the Locate… buttons: after the dialog's own buttons.
 const LOCATE_TAB_INDEX: isize = DIALOG_TAB_INDEX + 10;
 
-/// A Go Live waiting for its item's images to be checked.
+/// A Go Live waiting for its slide's image or video to be checked.
 struct HeldGoLive {
     /// `None` while the check is not yet queued (the queue was full).
     generation: Option<u64>,
     refs: Vec<ImageRef>,
+    videos: Vec<VideoRef>,
     item: Item,
     index: usize,
+}
+
+/// A file a Locate… button restores.
+#[derive(Clone)]
+pub(crate) enum Pinned {
+    Image(ImageRef),
+    Video(VideoRef),
+}
+
+impl Pinned {
+    fn name(&self) -> &str {
+        match self {
+            Self::Image(image) => &image.name,
+            Self::Video(video) => &video.name,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -33,6 +53,7 @@ pub(crate) struct Assets {
     pub(crate) report: Option<preflight::Report>,
     held: Option<HeldGoLive>,
     pub(crate) held_problems: Vec<(ImageRef, Substitute)>,
+    pub(crate) held_video_problems: Vec<(VideoRef, videos::Substitute)>,
     locate_rows: Vec<FocusHandle>,
     /// Last Locate… outcome, shown in the report; true when it failed.
     pub(crate) note: Option<(String, bool)>,
@@ -57,6 +78,15 @@ fn problem_label(problem: Substitute) -> &'static str {
         Substitute::Changed => Msg::PreflightProblemChanged,
         Substitute::TooLarge => Msg::PreflightProblemTooLarge,
         Substitute::Invalid => Msg::PreflightProblemCorrupt,
+    })
+}
+
+fn video_problem_label(problem: videos::Substitute) -> &'static str {
+    t!(match problem {
+        videos::Substitute::Missing => Msg::PreflightProblemMissing,
+        videos::Substitute::Changed => Msg::PreflightProblemChanged,
+        videos::Substitute::Invalid => Msg::PreflightProblemUnreadable,
+        videos::Substitute::Unavailable => Msg::PreflightProblemUnavailable,
     })
 }
 
@@ -102,11 +132,25 @@ impl Assets {
     pub(crate) fn drop_held(&mut self) {
         self.held = None;
         self.held_problems.clear();
+        self.held_video_problems.clear();
     }
 
     #[cfg(test)]
     pub(crate) fn is_held(&self) -> bool {
         self.held.is_some()
+    }
+}
+
+/// Queues the Go Live check of one slide: its image, else its video.
+fn submit_go_live_check(
+    worker: &mut preflight::Worker,
+    refs: &[ImageRef],
+    videos: &[VideoRef],
+) -> Result<u64, images::Error> {
+    if refs.is_empty() {
+        worker.check_videos(videos.to_vec())
+    } else {
+        worker.check_images(refs.to_vec())
     }
 }
 
@@ -256,6 +300,61 @@ impl Operator {
                     }
                 }
                 Ok(preflight::Reply::Checked(..)) => {}
+                Ok(preflight::Reply::VideoRelinked(video, result)) => {
+                    self.assets.note = Some(match &result {
+                        Ok(_) => (t!(Msg::PreflightRelinked, name = video.name), false),
+                        Err(videos::Error::Cancelled) => {
+                            (t!(Msg::PreflightRelinkInterrupted, name = video.name), true)
+                        }
+                        Err(error) => (
+                            t!(
+                                Msg::PreflightRelinkFailed,
+                                name = video.name,
+                                error = error.message()
+                            ),
+                            true,
+                        ),
+                    });
+                    if result.is_ok() {
+                        // Checks and posters made while the file was gone
+                        // are stale; the Media list and the report refresh.
+                        self.video.forget_checks();
+                        self.video.rescan();
+                        self.recheck_schedule();
+                    }
+                }
+                Ok(preflight::Reply::VideosChecked(generation, mut problems)) => {
+                    if self.assets.held.as_ref().and_then(|h| h.generation) != Some(generation) {
+                        continue;
+                    }
+                    // The files are fine but nothing can play them: the
+                    // operator is asked before the audience sees black.
+                    if problems.is_empty()
+                        && matches!(
+                            self.media_backend.availability,
+                            Availability::Unavailable(_)
+                        )
+                        && let Some(held) = &self.assets.held
+                    {
+                        problems = held
+                            .videos
+                            .iter()
+                            .map(|video| (video.clone(), videos::Substitute::Unavailable))
+                            .collect();
+                    }
+                    if problems.is_empty() {
+                        if let Some(held) = self.assets.held.take() {
+                            self.go_live_item(held.item, held.index);
+                            self.assets.focus_live_pending = true;
+                        }
+                    } else {
+                        self.assets.held_video_problems = problems;
+                        self.live_message = None;
+                        if !self.show_dialog_later(Dialog::GoLiveMissing) {
+                            self.hold_go_live_back();
+                        }
+                    }
+                }
                 Ok(preflight::Reply::Relinked(image, result)) => {
                     self.assets.note = Some(match result {
                         Ok(_) => (t!(Msg::PreflightRelinked, name = image.name), false),
@@ -263,7 +362,7 @@ impl Operator {
                             t!(
                                 Msg::PreflightRelinkFailed,
                                 name = image.name,
-                                error = error.to_string()
+                                error = error.message()
                             ),
                             true,
                         ),
@@ -304,24 +403,28 @@ impl Operator {
         changed
     }
 
-    /// Go Live, after the image of the slide being sent was checked. Returns
-    /// true when the request was held for that check; the reply resumes it.
+    /// Go Live, after the image or video of the slide being sent was
+    /// checked. Returns true when the request was held for that check; the
+    /// reply resumes it.
     pub(crate) fn hold_go_live_for_check(&mut self, item: &Item, index: usize) -> bool {
         let mut refs: Vec<ImageRef> = Vec::new();
-        if let Some(slide) = item.slides.get(index)
-            && let Plan::Image(image, _) = background::plan(slide.background.as_ref())
-        {
-            refs.push(image.clone());
+        let mut videos: Vec<VideoRef> = Vec::new();
+        if let Some(slide) = item.slides.get(index) {
+            match background::plan(slide.background.as_ref()) {
+                Plan::Image(image, _) => refs.push(image.clone()),
+                Plan::Video(video, ..) => videos.push(video.clone()),
+                Plan::Color(_) => {}
+            }
         }
         let Some(worker) = &mut self.assets.worker else {
             return false;
         };
-        if refs.is_empty() {
+        if refs.is_empty() && videos.is_empty() {
             return false;
         }
         // A full queue holds the request unsubmitted; `poll_preflight`
-        // retries, so a missing image is never sent black without the prompt.
-        let generation = match worker.check_images(refs.clone()) {
+        // retries, so a missing file is never sent black without the prompt.
+        let generation = match submit_go_live_check(worker, &refs, &videos) {
             Ok(generation) => Some(generation),
             Err(images::Error::Busy) => None,
             Err(_) => return false,
@@ -329,10 +432,12 @@ impl Operator {
         self.assets.held = Some(HeldGoLive {
             generation,
             refs,
+            videos,
             item: item.clone(),
             index,
         });
         self.assets.held_problems.clear();
+        self.assets.held_video_problems.clear();
         self.live_message = Some(t!(Msg::PreflightChecking).into());
         true
     }
@@ -346,7 +451,7 @@ impl Operator {
         if held.generation.is_some() {
             return false;
         }
-        match worker.check_images(held.refs.clone()) {
+        match submit_go_live_check(worker, &held.refs, &held.videos) {
             Ok(generation) => {
                 held.generation = Some(generation);
                 true
@@ -359,6 +464,7 @@ impl Operator {
     /// substitute and warning.
     pub(crate) fn go_live_anyway(&mut self) {
         self.assets.held_problems.clear();
+        self.assets.held_video_problems.clear();
         if let Some(held) = self.assets.held.take() {
             self.go_live_item(held.item, held.index);
             self.assets.focus_live_pending = true;
@@ -371,6 +477,7 @@ impl Operator {
         self.assets.held = None;
         self.assets.focus_live_pending = false;
         self.assets.held_problems.clear();
+        self.assets.held_video_problems.clear();
         self.live_message = Some(t!(Msg::GoLiveHeld).into());
     }
 
@@ -386,13 +493,18 @@ impl Operator {
                 self.assets
                     .held_problems
                     .iter()
+                    .map(|(image, problem)| (image.name.as_str(), problem_label(*problem)))
+                    .chain(
+                        self.assets
+                            .held_video_problems
+                            .iter()
+                            .map(|(video, problem)| {
+                                (video.name.as_str(), video_problem_label(*problem))
+                            }),
+                    )
                     .take(4)
-                    .map(|(image, problem)| {
-                        div().child(t!(
-                            Msg::GoLiveMissingBody,
-                            name = image.name,
-                            problem = problem_label(*problem)
-                        ))
+                    .map(|(name, problem)| {
+                        div().child(t!(Msg::GoLiveMissingBody, name = name, problem = problem))
                     }),
             )
             .into_any_element()
@@ -406,8 +518,12 @@ impl Operator {
                 .child(t!(Msg::PreflightChecking))
                 .into_any_element();
         };
-        let images: usize = report.items.iter().map(|item| item.images.len()).sum();
-        while self.assets.locate_rows.len() < images {
+        let files: usize = report
+            .items
+            .iter()
+            .map(|item| item.images.len() + item.videos.len())
+            .sum();
+        while self.assets.locate_rows.len() < files {
             let n = self.assets.locate_rows.len() as isize;
             self.assets.locate_rows.push(
                 cx.focus_handle()
@@ -440,8 +556,23 @@ impl Operator {
                     .truncate()
                     .child(shown_title(&item.title)),
             );
-            for issue in &item.images {
-                let row = self.preflight_row(next, issue, &item.title, cx);
+            let rows = item
+                .images
+                .iter()
+                .map(|issue| {
+                    (
+                        Pinned::Image(issue.image.clone()),
+                        problem_label(issue.problem),
+                    )
+                })
+                .chain(item.videos.iter().map(|issue| {
+                    (
+                        Pinned::Video(issue.video.clone()),
+                        video_problem_label(issue.problem),
+                    )
+                }));
+            for (file, problem) in rows {
+                let row = self.preflight_row(next, file, problem, &item.title, cx);
                 next += 1;
                 group = group.child(row);
             }
@@ -484,10 +615,12 @@ impl Operator {
                 let error = match logo {
                     LogoIssue::Choice(error) | LogoIssue::Image { problem: error, .. } => error,
                 };
-                caption(t!(Msg::PreflightLogo, error = error.to_string()), ERROR)
+                caption(t!(Msg::PreflightLogo, error = error.message()), ERROR)
             }))
             .children(
-                (report.unchecked_images > 0 || report.unchecked_fonts > 0)
+                (report.unchecked_images > 0
+                    || report.unchecked_fonts > 0
+                    || report.unchecked_videos > 0)
                     .then(|| caption(t!(Msg::PreflightUnchecked).into(), MUTED)),
             )
             .children(self.assets.note.clone().map(|(text, failed)| {
@@ -500,38 +633,28 @@ impl Operator {
     fn preflight_row(
         &self,
         n: usize,
-        issue: &ImageIssue,
+        file: Pinned,
+        problem: &'static str,
         title: &str,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let image = issue.image.clone();
-        let problem = problem_label(issue.problem);
+        let name = file.name().to_owned();
         let label = t!(Msg::PreflightLocate);
-        let run = {
-            let image = image.clone();
-            move |this: &mut Self, cx: &mut Context<Self>| this.locate(image.clone(), cx)
-        };
+        let run = move |this: &mut Self, cx: &mut Context<Self>| this.locate(file.clone(), cx);
         let focus = self.assets.locate_rows[n].clone();
         div()
             .id(("preflight-row", n))
             .debug_selector(move || format!("preflight-row-{n}"))
             .role(Role::ListItem)
             .aria_label(format!(
-                "{} · {problem} · {}",
-                image.name,
+                "{name} · {problem} · {}",
                 t!(Msg::PreflightUsedBy, title = title)
             ))
             .accessibility_id(format!("preflight-row-{n}"))
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(image.name.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
             .child(
                 div()
                     .debug_selector(move || format!("preflight-problem-{n}"))
@@ -583,7 +706,7 @@ impl Operator {
     }
 
     /// Asks for the original file and relinks it if its bytes match.
-    pub(crate) fn locate(&mut self, image: ImageRef, cx: &mut Context<Self>) {
+    pub(crate) fn locate(&mut self, file: Pinned, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -598,26 +721,28 @@ impl Operator {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.relink(image, path);
+                this.relink(file, path);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    pub(crate) fn relink(&mut self, image: ImageRef, source: PathBuf) {
-        let name = image.name.clone();
-        let result = match &mut self.assets.worker {
-            Some(worker) => worker.relink(image, source),
-            None => Err(images::Error::Disconnected),
+    pub(crate) fn relink(&mut self, file: Pinned, source: PathBuf) {
+        let name = file.name().to_owned();
+        let worker = self.assets.worker.as_mut();
+        let result = match (file, worker) {
+            (Pinned::Image(image), Some(worker)) => {
+                worker.relink(image, source).map_err(|e| e.message())
+            }
+            (Pinned::Video(video), Some(worker)) => {
+                worker.relink_video(video, source).map_err(|e| e.message())
+            }
+            (_, None) => Err(images::Error::Disconnected.message()),
         };
         if let Err(error) = result {
             self.assets.note = Some((
-                t!(
-                    Msg::PreflightRelinkFailed,
-                    name = name,
-                    error = error.to_string()
-                ),
+                t!(Msg::PreflightRelinkFailed, name = name, error = error),
                 true,
             ));
         }

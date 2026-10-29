@@ -966,6 +966,30 @@ pub enum Msg {
     VideoSoundOn,
     VideoSoundNoDevice,
     VideoSoundFailed,
+    ImageErrIo,
+    ImageErrMissing,
+    ImageErrSourceMissing,
+    ImageErrUnsupported,
+    ImageErrTooLarge,
+    ImageErrDimensions,
+    ImageErrAnimated,
+    ImageErrCorrupt,
+    ImageErrInvalidName,
+    ImageErrReadDenied,
+    ImageErrProfileDenied,
+    ImageErrDiskFull,
+    ImageErrCancelled,
+    ImageErrMismatch,
+    ImageErrNameTaken,
+    ImageErrBusy,
+    ImageErrDisconnected,
+    IoReasonDiskFull,
+    IoReasonDenied,
+    VideoErrMismatch,
+    VideoErrNameTaken,
+    PreflightProblemUnreadable,
+    PreflightProblemUnavailable,
+    PreflightRelinkInterrupted,
 }
 
 impl Msg {
@@ -1851,6 +1875,30 @@ impl Msg {
         Msg::VideoSoundOn,
         Msg::VideoSoundNoDevice,
         Msg::VideoSoundFailed,
+        Msg::ImageErrIo,
+        Msg::ImageErrMissing,
+        Msg::ImageErrSourceMissing,
+        Msg::ImageErrUnsupported,
+        Msg::ImageErrTooLarge,
+        Msg::ImageErrDimensions,
+        Msg::ImageErrAnimated,
+        Msg::ImageErrCorrupt,
+        Msg::ImageErrInvalidName,
+        Msg::ImageErrReadDenied,
+        Msg::ImageErrProfileDenied,
+        Msg::ImageErrDiskFull,
+        Msg::ImageErrCancelled,
+        Msg::ImageErrMismatch,
+        Msg::ImageErrNameTaken,
+        Msg::ImageErrBusy,
+        Msg::ImageErrDisconnected,
+        Msg::IoReasonDiskFull,
+        Msg::IoReasonDenied,
+        Msg::VideoErrMismatch,
+        Msg::VideoErrNameTaken,
+        Msg::PreflightProblemUnreadable,
+        Msg::PreflightProblemUnavailable,
+        Msg::PreflightRelinkInterrupted,
     ];
 
     pub fn english(self) -> &'static str {
@@ -2884,7 +2932,7 @@ impl Msg {
                 "The chosen foldback monitor ({name}) is not connected; the stage uses a free monitor instead, or stays off when none is free."
             }
             Self::VideoErrIo => {
-                "Video file cannot be read or written ({kind}); check the file and the profile folder, then try again"
+                "Video file cannot be read or written ({reason}); check the file and the profile folder, then try again"
             }
             Self::VideoErrMissing => "Video file is missing from the profile",
             Self::VideoErrSourceMissing => {
@@ -2957,6 +3005,56 @@ impl Msg {
             Self::VideoSoundOn => "Sound on",
             Self::VideoSoundNoDevice => "No sound output",
             Self::VideoSoundFailed => "Sound failed; the video plays on silently",
+            Self::ImageErrIo => {
+                "Image file cannot be read or written ({reason}); check the file and the profile folder, then try again"
+            }
+            Self::ImageErrMissing => "Image file is missing from the profile",
+            Self::ImageErrSourceMissing => {
+                "The chosen file no longer exists; it may have been moved or renamed. Choose it again"
+            }
+            Self::ImageErrUnsupported => "Only PNG and JPEG images can be imported",
+            Self::ImageErrTooLarge => {
+                "Image file is larger than 8 MiB; save a smaller copy and import it"
+            }
+            Self::ImageErrDimensions => {
+                "Image is too large: at most 16384 pixels on a side and 16.7 million pixels (for example 4096 × 4096). Save a smaller copy and import it"
+            }
+            Self::ImageErrAnimated => {
+                "Animated images are not supported; export a still PNG or JPEG and import it"
+            }
+            Self::ImageErrCorrupt => {
+                "Image file is damaged or incomplete and cannot be decoded; export it again and retry"
+            }
+            Self::ImageErrInvalidName => "Image file name is not usable",
+            Self::ImageErrReadDenied => {
+                "Sela is not allowed to read this file. Check its permissions, or copy it to a folder you own and import the copy"
+            }
+            Self::ImageErrProfileDenied => {
+                "Sela is not allowed to change the profile's Resources/Images folder. Make sure it is not read-only and that your account may change it, then try again"
+            }
+            Self::ImageErrDiskFull => "The disk is full; free some space, then try again",
+            Self::ImageErrCancelled => "Import cancelled; nothing was added",
+            Self::ImageErrMismatch => {
+                "The chosen file is a different image (its contents do not match); nothing was changed. Choose the original file"
+            }
+            Self::ImageErrNameTaken => {
+                "A different image already uses that name in Resources/Images; nothing was replaced. Rename or remove that image first, then relink"
+            }
+            Self::ImageErrBusy => "Image work is still running; try again",
+            Self::ImageErrDisconnected => "Image worker stopped; restart Sela",
+            Self::IoReasonDiskFull => "the disk is full",
+            Self::IoReasonDenied => "access was denied",
+            Self::VideoErrMismatch => {
+                "The chosen file is a different video (its length or contents do not match); nothing was changed. Choose the original file"
+            }
+            Self::VideoErrNameTaken => {
+                "A different video already uses that name in Resources/Videos; nothing was replaced. Rename or remove that video first, then relink"
+            }
+            Self::PreflightProblemUnreadable => "Unreadable",
+            Self::PreflightProblemUnavailable => "Video unavailable",
+            Self::PreflightRelinkInterrupted => {
+                "Restoring {name} stopped for Go Live; nothing was added. Choose Locate… again"
+            }
         }
     }
 
@@ -4037,7 +4135,7 @@ impl Msg {
                 "Monitor foldback yang dipilih ({name}) tidak terhubung; panggung memakai monitor bebas, atau tetap mati bila tidak ada yang bebas."
             }
             Self::VideoErrIo => {
-                "File video tidak dapat dibaca atau ditulis ({kind}); periksa file dan folder profil, lalu coba lagi"
+                "File video tidak dapat dibaca atau ditulis ({reason}); periksa file dan folder profil, lalu coba lagi"
             }
             Self::VideoErrMissing => "File video tidak ada di profil",
             Self::VideoErrSourceMissing => {
@@ -4112,6 +4210,56 @@ impl Msg {
             Self::VideoSoundOn => "Suara aktif",
             Self::VideoSoundNoDevice => "Tidak ada keluaran suara",
             Self::VideoSoundFailed => "Suara gagal; video tetap diputar tanpa suara",
+            Self::ImageErrIo => {
+                "File gambar tidak dapat dibaca atau ditulis ({reason}); periksa file dan folder profil, lalu coba lagi"
+            }
+            Self::ImageErrMissing => "File gambar tidak ada di profil",
+            Self::ImageErrSourceMissing => {
+                "File yang dipilih sudah tidak ada; mungkin sudah dipindah atau diganti namanya. Pilih lagi"
+            }
+            Self::ImageErrUnsupported => "Hanya gambar PNG dan JPEG yang dapat diimpor",
+            Self::ImageErrTooLarge => {
+                "File gambar lebih besar dari 8 MiB; simpan salinan yang lebih kecil lalu impor"
+            }
+            Self::ImageErrDimensions => {
+                "Gambar terlalu besar: paling banyak 16384 piksel per sisi dan 16,7 juta piksel (misalnya 4096 × 4096). Simpan salinan yang lebih kecil lalu impor"
+            }
+            Self::ImageErrAnimated => {
+                "Gambar animasi tidak didukung; ekspor PNG atau JPEG diam lalu impor"
+            }
+            Self::ImageErrCorrupt => {
+                "File gambar rusak atau tidak lengkap sehingga tidak dapat dibaca; ekspor ulang lalu coba lagi"
+            }
+            Self::ImageErrInvalidName => "Nama file gambar tidak dapat dipakai",
+            Self::ImageErrReadDenied => {
+                "Sela tidak diizinkan membaca file ini. Periksa izinnya, atau salin ke folder milik Anda lalu impor salinannya"
+            }
+            Self::ImageErrProfileDenied => {
+                "Sela tidak diizinkan mengubah folder Resources/Images profil. Pastikan folder itu tidak hanya-baca dan akun Anda boleh mengubahnya, lalu coba lagi"
+            }
+            Self::ImageErrDiskFull => "Disk penuh; kosongkan sebagian ruang, lalu coba lagi",
+            Self::ImageErrCancelled => "Impor dibatalkan; tidak ada yang ditambahkan",
+            Self::ImageErrMismatch => {
+                "File yang dipilih adalah gambar lain (isinya tidak cocok); tidak ada yang diubah. Pilih file aslinya"
+            }
+            Self::ImageErrNameTaken => {
+                "Gambar lain sudah memakai nama itu di Resources/Images; tidak ada yang diganti. Ganti nama atau hapus gambar itu dulu, lalu pulihkan lagi"
+            }
+            Self::ImageErrBusy => "Pekerjaan gambar masih berjalan; coba lagi",
+            Self::ImageErrDisconnected => "Pekerja gambar berhenti; mulai ulang Sela",
+            Self::IoReasonDiskFull => "disk penuh",
+            Self::IoReasonDenied => "akses ditolak",
+            Self::VideoErrMismatch => {
+                "File yang dipilih adalah video lain (panjang atau isinya tidak cocok); tidak ada yang diubah. Pilih file aslinya"
+            }
+            Self::VideoErrNameTaken => {
+                "Video lain sudah memakai nama itu di Resources/Videos; tidak ada yang diganti. Ganti nama atau hapus video itu dulu, lalu pulihkan lagi"
+            }
+            Self::PreflightProblemUnreadable => "Tidak terbaca",
+            Self::PreflightProblemUnavailable => "Video tidak tersedia",
+            Self::PreflightRelinkInterrupted => {
+                "Pemulihan {name} dihentikan karena Tayang; tidak ada yang ditambahkan. Pilih Cari… lagi"
+            }
         }
     }
 }
@@ -4139,6 +4287,32 @@ pub fn format(msg: Msg, args: &[(&str, String)]) -> String {
         out = out.replace(&std::format!("{{{name}}}"), value);
     }
     out
+}
+
+/// Why a file could not be read or written, in the active language: never
+/// the Rust `io::ErrorKind` text, which is English.
+pub fn io_reason(kind: std::io::ErrorKind) -> Msg {
+    use std::io::ErrorKind as K;
+    match kind {
+        K::StorageFull | K::QuotaExceeded => Msg::IoReasonDiskFull,
+        K::PermissionDenied | K::ReadOnlyFilesystem => Msg::IoReasonDenied,
+        K::NotFound | K::NotADirectory => Msg::BundleIoNotFound,
+        K::AlreadyExists | K::IsADirectory | K::DirectoryNotEmpty => Msg::BundleIoExists,
+        K::ResourceBusy | K::ExecutableFileBusy | K::WouldBlock => Msg::BundleIoInUse,
+        K::StaleNetworkFileHandle
+        | K::NetworkDown
+        | K::NetworkUnreachable
+        | K::HostUnreachable
+        | K::ConnectionRefused
+        | K::ConnectionReset
+        | K::ConnectionAborted
+        | K::NotConnected
+        | K::BrokenPipe
+        | K::TimedOut => Msg::BundleIoConnection,
+        K::InvalidFilename => Msg::BundleIoName,
+        K::FileTooLarge => Msg::BundleIoTooBig,
+        _ => Msg::BundleIoOther,
+    }
 }
 
 /// The `{name}` placeholders of a message, in order of appearance.
@@ -4181,7 +4355,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 881);
+        assert_eq!(Msg::ALL.len(), 905);
     }
 
     #[test]

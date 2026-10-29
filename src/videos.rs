@@ -79,6 +79,10 @@ pub enum Error {
     Cancelled,
     /// No usable FFmpeg (missing, GPL or nonfree build).
     Unavailable,
+    /// Relink: the chosen file's length or fingerprint differs from the pin.
+    Mismatch,
+    /// Relink: a different file already has the pinned name.
+    NameTaken,
     Busy,
     Disconnected,
 }
@@ -87,7 +91,10 @@ impl Error {
     /// The operator-facing message in the active language.
     pub fn message(&self) -> String {
         match self {
-            Self::Io(kind) => i18n::format(Msg::VideoErrIo, &[("kind", kind.to_string())]),
+            Self::Io(kind) => i18n::format(
+                Msg::VideoErrIo,
+                &[("reason", i18n::text(i18n::io_reason(*kind)).to_owned())],
+            ),
             Self::NotVideo(why) => i18n::format(Msg::VideoErrNotVideo, &[("reason", reason(why))]),
             other => i18n::text(match other {
                 Self::Missing => Msg::VideoErrMissing,
@@ -101,6 +108,8 @@ impl Error {
                 Self::Cancelled => Msg::VideoErrCancelled,
                 Self::Unavailable => Msg::VideoErrUnavailable,
                 Self::Busy => Msg::VideoErrBusy,
+                Self::Mismatch => Msg::VideoErrMismatch,
+                Self::NameTaken => Msg::VideoErrNameTaken,
                 _ => Msg::VideoErrDisconnected,
             })
             .to_owned(),
@@ -546,6 +555,59 @@ pub fn import(
         }
     }
     Err(Error::InvalidName)
+}
+
+/// Repairs a missing pinned video from a file the operator located: only a
+/// file whose length and fingerprint equal the pin is copied in, under the
+/// pinned name, in [`COPY_CHUNK`] pieces (never whole in memory). A different
+/// file at that name is never replaced. `cancel` is polled between chunks;
+/// a cancelled relink leaves no file. Blocking: workers only.
+pub fn relink(
+    profile: &Path,
+    video: &VideoRef,
+    source: &Path,
+    cancel: &mut dyn FnMut() -> bool,
+) -> Result<crate::images::Relinked, Error> {
+    use crate::images::Relinked;
+    if !valid_name(&video.name) {
+        return Err(Error::InvalidName);
+    }
+    let pinned = (video.bytes, video.fingerprint);
+    let mut file = File::open(source).map_err(|e| io_at(e, Side::Source))?;
+    let metadata = file.metadata().map_err(|e| io_at(e, Side::Source))?;
+    if !metadata.is_file() {
+        return Err(Error::Io(io::ErrorKind::InvalidInput));
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(Error::TooLarge);
+    }
+    if fingerprint_file(&mut file).map_err(|e| io_at(e, Side::Source))? != pinned {
+        return Err(Error::Mismatch);
+    }
+    let dir = videos_dir(profile);
+    let target = dir.join(&video.name);
+    let occupied = |target: &Path| {
+        if self::fingerprint(target).is_ok_and(|found| found == pinned) {
+            Ok(Relinked::AlreadyPresent)
+        } else {
+            Err(Error::NameTaken)
+        }
+    };
+    match fs::symlink_metadata(&target) {
+        Ok(_) => return occupied(&target),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_at(error, Side::Profile)),
+    }
+    fs::create_dir_all(&dir).map_err(|e| io_at(e, Side::Profile))?;
+    let temporary = copy_temporary(&dir, &mut file, cancel)?;
+    if self::fingerprint(&temporary.0).ok() != Some(pinned) {
+        return Err(Error::SourceMissing);
+    }
+    match crate::images::link_new(&temporary.0, &target) {
+        Ok(()) => Ok(Relinked::Restored),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => occupied(&target),
+        Err(error) => Err(io_at(error, Side::Profile)),
+    }
 }
 
 /// Least recently used values with a byte budget and an entry cap; the

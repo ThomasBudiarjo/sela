@@ -5,6 +5,7 @@
 //! or another background thread. Limits and policies: `docs/images.md`.
 use crate::{
     background::{self, Aspect, ImageRef},
+    i18n::{self, Msg},
     scene::{
         self, BackgroundSpec, ContentVersion, Extent, MAX_SCENE_BYTES, MAX_SOURCE_BYTES,
         PrepareError, RendererCapabilities, ResourceRef, SceneSpec,
@@ -91,56 +92,42 @@ pub enum Error {
     Disconnected,
 }
 
+impl Error {
+    /// The operator-facing message in the active language.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Io(kind) => i18n::format(
+                Msg::ImageErrIo,
+                &[("reason", i18n::text(i18n::io_reason(*kind)).to_owned())],
+            ),
+            other => i18n::text(match other {
+                Self::Missing => Msg::ImageErrMissing,
+                Self::SourceMissing => Msg::ImageErrSourceMissing,
+                Self::Unsupported => Msg::ImageErrUnsupported,
+                Self::TooLarge => Msg::ImageErrTooLarge,
+                Self::Dimensions => Msg::ImageErrDimensions,
+                Self::Animated => Msg::ImageErrAnimated,
+                Self::Corrupt => Msg::ImageErrCorrupt,
+                Self::InvalidName => Msg::ImageErrInvalidName,
+                Self::ReadDenied => Msg::ImageErrReadDenied,
+                Self::ProfileDenied => Msg::ImageErrProfileDenied,
+                Self::DiskFull => Msg::ImageErrDiskFull,
+                Self::Cancelled => Msg::ImageErrCancelled,
+                Self::Mismatch => Msg::ImageErrMismatch,
+                Self::NameTaken => Msg::ImageErrNameTaken,
+                Self::Busy => Msg::ImageErrBusy,
+                Self::Io(_) | Self::Disconnected => Msg::ImageErrDisconnected,
+            })
+            .to_owned(),
+        }
+    }
+}
+
+/// The message in the active language, so `to_string` never puts English
+/// in front of an Indonesian operator.
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Io(kind) => {
-                return write!(
-                    f,
-                    "Image file cannot be read or written ({kind}); check the file and \
-                     the profile folder, then try again"
-                );
-            }
-            Self::Missing => "Image file is missing from the profile",
-            Self::SourceMissing => {
-                "The chosen file no longer exists; it may have been moved or renamed. \
-                 Choose it again"
-            }
-            Self::Unsupported => "Only PNG and JPEG images can be imported",
-            Self::TooLarge => "Image file is larger than 8 MiB; save a smaller copy and import it",
-            Self::Dimensions => {
-                "Image is too large: at most 16384 pixels on a side and 16.7 million \
-                 pixels (for example 4096 × 4096). Save a smaller copy and import it"
-            }
-            Self::Animated => {
-                "Animated images are not supported; export a still PNG or JPEG and import it"
-            }
-            Self::Corrupt => {
-                "Image file is damaged or incomplete and cannot be decoded; export it again \
-                 and retry"
-            }
-            Self::InvalidName => "Image file name is not usable",
-            Self::ReadDenied => {
-                "Sela is not allowed to read this file. Check its permissions, or copy it \
-                 to a folder you own and import the copy"
-            }
-            Self::ProfileDenied => {
-                "Sela is not allowed to change the profile's Resources/Images folder. Make \
-                 sure it is not read-only and that your account may change it, then try again"
-            }
-            Self::DiskFull => "The disk is full; free some space, then try again",
-            Self::Cancelled => "Import cancelled; nothing was added",
-            Self::Mismatch => {
-                "The chosen file is a different image (its contents do not match); nothing \
-                 was changed. Choose the original file"
-            }
-            Self::NameTaken => {
-                "A different image already uses that name in Resources/Images; nothing was \
-                 replaced. Rename or remove that image first, then relink"
-            }
-            Self::Busy => "Image work is still running; try again",
-            Self::Disconnected => "Image worker stopped; restart Sela",
-        })
+        f.write_str(&self.message())
     }
 }
 impl std::error::Error for Error {}

@@ -130,11 +130,7 @@ fn error_line(error: &bundle::Error, name: &str) -> String {
         E::DestinationExists => t!(Msg::BundleErrExists, name = name),
         E::Library(error) => library_line(*error),
         E::Image(image, error) => {
-            t!(
-                Msg::BundleErrImage,
-                image = image,
-                detail = error.to_string()
-            )
+            t!(Msg::BundleErrImage, image = image, detail = error.message())
         }
         E::Empty => t!(Msg::BundleErrEmpty).into(),
         E::DiskFull => t!(Msg::BundleErrDiskFull).into(),
@@ -148,28 +144,11 @@ fn error_line(error: &bundle::Error, name: &str) -> String {
 /// A file system failure in the operator's language (never the Rust
 /// `io::ErrorKind` text, which is English).
 fn io_line(kind: std::io::ErrorKind) -> String {
-    use std::io::ErrorKind as K;
-    let reason = match kind {
-        K::StorageFull | K::QuotaExceeded => return t!(Msg::BundleErrDiskFull).into(),
-        K::PermissionDenied | K::ReadOnlyFilesystem => return t!(Msg::BundleErrDenied).into(),
-        K::NotFound | K::NotADirectory => Msg::BundleIoNotFound,
-        K::AlreadyExists | K::IsADirectory | K::DirectoryNotEmpty => Msg::BundleIoExists,
-        K::ResourceBusy | K::ExecutableFileBusy | K::WouldBlock => Msg::BundleIoInUse,
-        K::StaleNetworkFileHandle
-        | K::NetworkDown
-        | K::NetworkUnreachable
-        | K::HostUnreachable
-        | K::ConnectionRefused
-        | K::ConnectionReset
-        | K::ConnectionAborted
-        | K::NotConnected
-        | K::BrokenPipe
-        | K::TimedOut => Msg::BundleIoConnection,
-        K::InvalidFilename => Msg::BundleIoName,
-        K::FileTooLarge => Msg::BundleIoTooBig,
-        _ => Msg::BundleIoOther,
-    };
-    t!(Msg::BundleErrIo, detail = t!(reason))
+    match sela::i18n::io_reason(kind) {
+        Msg::IoReasonDiskFull => t!(Msg::BundleErrDiskFull).into(),
+        Msg::IoReasonDenied => t!(Msg::BundleErrDenied).into(),
+        reason => t!(Msg::BundleErrIo, detail = t!(reason)),
+    }
 }
 
 /// A library failure in the operator's language (never a Rust name).
