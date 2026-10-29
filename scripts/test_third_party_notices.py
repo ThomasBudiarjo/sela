@@ -6,6 +6,7 @@ Run: python3 scripts/test_third_party_notices.py
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -65,6 +66,25 @@ class SpdxExpressions(unittest.TestCase):
     def test_no_known_text_at_all_is_an_error(self) -> None:
         with self.assertRaises(SystemExit):
             notices.standard_texts(package("LicenseRef-Unknown"))
+
+
+class LicenseFiles(unittest.TestCase):
+    def test_a_git_symlink_placeholder_is_followed_to_its_target(self) -> None:
+        # Windows checkouts write Zed's crates/*/LICENSE-APACHE symlinks as
+        # files holding "../../LICENSE-APACHE"; the notices must not differ.
+        with tempfile.TemporaryDirectory() as root:
+            crate = Path(root) / "crates" / "gpui"
+            crate.mkdir(parents=True)
+            (Path(root) / "LICENSE-APACHE").write_bytes(b"Apache License\n")
+            (crate / "LICENSE-APACHE").write_bytes(b"../../LICENSE-APACHE")
+            self.assertEqual(notices.read_license(crate / "LICENSE-APACHE"), "Apache License\n")
+
+    def test_text_that_only_looks_like_a_path_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            license_file = Path(root) / "LICENSE"
+            for text in ["MIT", "see ../COPYING for the terms", "../missing/LICENSE"]:
+                license_file.write_bytes(text.encode("utf-8"))
+                self.assertEqual(notices.read_license(license_file), text)
 
 
 if __name__ == "__main__":

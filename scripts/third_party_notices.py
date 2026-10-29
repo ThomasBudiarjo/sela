@@ -47,15 +47,24 @@ EMBEDDED = [
     ),
 ]
 BUNDLED_PROGRAMS = """\
-FFmpeg 8.1 (ffmpeg.exe, ffprobe.exe and their DLLs, when the installer
-bundles them; see docs/media.md)
-  License: LGPL-2.1-or-later. Sela only runs these programs as separate
-  processes and does not link them. The installer ships FFmpeg's own LICENSE
-  and README files in its ffmpeg folder, unmodified.
-  Build: BtbN/FFmpeg-Builds, win64-lgpl-shared, release branch 8.1
+FFmpeg 8.1 (ffmpeg.exe, ffprobe.exe and their DLLs, in the ffmpeg folder of
+the Windows installer; see docs/media.md and docs/install.md)
+  License: LGPL-3.0-or-later (an LGPL build configured with
+  --enable-version3, without --enable-gpl or --enable-nonfree). Sela only
+  runs these programs as separate processes and does not link them. The
+  installer ships them unmodified, with the build's own LICENSE.txt, the GNU
+  GPL version 3 text it incorporates (GPL-3.0.txt) and README-FFmpeg.txt
+  (version, build configuration, archive SHA-256 and source).
+  Build: BtbN/FFmpeg-Builds, win64-lgpl-shared, release branch 8.1, tag
+  autobuild-2026-09-30-13-08
   (asset ffmpeg-n8.1.3-9-g29e619e767-win64-lgpl-shared-8.1.zip).
-  Corresponding source: https://github.com/FFmpeg/FFmpeg/tree/n8.1.3 and the
-  build scripts at https://github.com/BtbN/FFmpeg-Builds.
+  Corresponding source: FFmpeg commit 29e619e767 on release/8.1
+  (https://github.com/FFmpeg/FFmpeg/commit/29e619e767) and the build scripts
+  at https://github.com/BtbN/FFmpeg-Builds.
+  The DLLs also contain libraries built in by BtbN/FFmpeg-Builds (dav1d,
+  libvpx, libaom, opus, openh264, harfbuzz, freetype, fontconfig, libxml2,
+  zlib and others) under their own BSD, MIT, ISC and LGPL terms; their
+  notices are not reproduced here yet (open item, M5-07).
 """
 
 
@@ -105,6 +114,26 @@ def normalized(text: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def read_license(path: Path) -> str:
+    """A license file's text, following git symlink placeholders.
+
+    A git checkout without symlink support (the Windows default) writes a
+    symlink as a small file that holds the target path; Zed's crates link
+    their LICENSE-APACHE to the repository root that way. Without this the
+    notices would differ between Linux and Windows checkouts.
+    """
+    for _ in range(8):
+        text = path.read_bytes().decode("utf-8", errors="replace")
+        target = text.strip()
+        if "/" not in target or not re.fullmatch(r"[\w.\-/]{1,255}", target):
+            return text
+        linked = path.parent / target
+        if not linked.is_file():
+            return text
+        path = linked
+    return text
+
+
 def license_files(package: dict) -> list[tuple[str, str]]:
     directory = Path(package["manifest_path"]).parent
     names = set()
@@ -118,7 +147,7 @@ def license_files(package: dict) -> list[tuple[str, str]]:
         path = directory / name
         if not path.is_file():
             continue
-        text = path.read_bytes().decode("utf-8", errors="replace")
+        text = read_license(path)
         if text.strip():
             found.append((name, normalized(text)))
     return found
