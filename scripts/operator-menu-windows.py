@@ -26,6 +26,7 @@ import importlib.util
 import json
 import pathlib
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,24 @@ def song_ids(library: pathlib.Path) -> list[bytes]:
     """Library rows in operator catalog order (stable song ID order)."""
     with sqlite3.connect(library.as_uri() + "?mode=ro", uri=True) as db:
         return [row[0] for row in db.execute("SELECT id FROM songs ORDER BY id")]
+
+
+def song_id_by_title(library: pathlib.Path, title: str) -> bytes:
+    """The id of the live song whose head revision's first field is `title`.
+
+    The Songs list sorts by title, so the focused row is not necessarily the
+    first id; the editor's window title names the song actually in play.
+    """
+    with sqlite3.connect(library.as_uri() + "?mode=ro", uri=True) as db:
+        rows = db.execute(
+            "SELECT s.id, r.payload FROM songs s JOIN song_revisions r "
+            "ON r.id=s.id AND r.revision=s.head WHERE s.deleted=0"
+        ).fetchall()
+    for song, data in rows:
+        (length,) = struct.unpack("<I", data[:4])
+        if data[4 : 4 + length].decode("utf-8") == title:
+            return song
+    raise nw.Failure(f"no library song titled {title!r}")
 
 
 def deleted(library: pathlib.Path, song: bytes) -> bool:
@@ -155,7 +174,7 @@ def main() -> int:
     data = pathlib.Path(tempfile.mkdtemp(prefix="sela-menu-"))
     library = data / "library.sqlite"
     subprocess.run([str(args.seed), str(library), "--second-song"], check=True)
-    first, _ = song_ids(library)
+    first = None  # resolved from the editor's title once the row's song is known
     app = nw.App(args.binary, ["--operator-library", str(library)])
 
     def save(hwnd: int, name: str) -> bytes:
@@ -196,6 +215,7 @@ def main() -> int:
         if song not in SONGS:
             raise nw.Failure(f"editor opened an unexpected song {song!r}")
         summary["first_row"] = song
+        first = song_id_by_title(library, song)
         time.sleep(0.8)
         save(editor, "03-editor-keyboard")
         close_editor(editor)

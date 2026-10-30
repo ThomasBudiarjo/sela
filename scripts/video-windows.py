@@ -262,12 +262,38 @@ def main() -> int:
         press_control("video-play-pause")
         position("Playing", "Playing again")
         time.sleep(1.5)
+        # The restart check needs the box right of the "started over" range
+        # first, or a natural loop wrap could fake a pass.
+        deadline = time.monotonic() + 6
+        before_restart = box_x(*nw.capture_client(screen))
+        while before_restart is not None and before_restart <= 150:
+            if time.monotonic() > deadline:
+                raise nw.Failure(
+                    f"the box never left the restart range (x {before_restart})"
+                )
+            time.sleep(0.2)
+            before_restart = box_x(*nw.capture_client(screen))
+        summary["box_before_restart"] = before_restart
         press_control("video-restart")
         position("0:00", "the restart report")
-        restarted = shot(screen, "04-restarted")
-        summary["box_after_restart"] = box_x(*restarted)
-        if box_x(*restarted) is None or box_x(*restarted) > 90:
-            raise nw.Failure("Restart did not start over")
+        # Each UIA poll above costs about a second while the clip moves the
+        # box 180 screen px/s (60 px/s in the 640-wide video at 3x), so one
+        # capture here can already read ~200 px. Poll the pixels instead: the
+        # restarted clip's box starts at 0 and must pass x <= 90 within 3 s.
+        deadline = time.monotonic() + 3
+        lowest = None
+        while True:
+            width, height, pixels = nw.capture_client(screen)
+            x = box_x(width, height, pixels)
+            if x is not None:
+                lowest = x if lowest is None else min(lowest, x)
+                if x <= 90:
+                    break
+            if time.monotonic() > deadline:
+                raise nw.Failure(f"Restart did not start over (box x {lowest})")
+            time.sleep(0.1)
+        nw.write_png(args.out / "04-restarted.png", width, height, pixels)
+        summary["box_after_restart"] = x
 
         # 5. Black over the video, running underneath.
         before_black = box_x(*nw.capture_client(screen))

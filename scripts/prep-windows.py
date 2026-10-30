@@ -91,16 +91,31 @@ def main() -> int:
         if not found:
             raise nw.Failure("no audience window")
         _, screen = found
-        resolved = nw.window_monitor(screen)
         summary["requested_monitor"] = args.monitor
-        summary["audience_monitor"] = resolved
-        if args.monitor.startswith("name:"):
+        summary["audience_first_seen"] = nw.window_monitor(screen)
+        # winit creates the window at a default position/size and the audience
+        # then moves and resizes it onto the target monitor (src/audience.rs
+        # `resumed`); a check in the first moment sees that transient, so wait
+        # for the placement to settle instead of sampling it once.
+        deadline = time.monotonic() + 8
+        while True:
+            resolved = nw.window_monitor(screen)
+            if not args.monitor.startswith("name:"):
+                break
             wanted = args.monitor[len("name:") :]
-            if resolved["device"] != wanted or not resolved["covers_monitor"]:
+            if resolved["device"] == wanted and resolved["covers_monitor"]:
+                break
+            if time.monotonic() > deadline:
+                summary["audience_monitor"] = resolved
                 raise nw.Failure(
                     f"audience is on {resolved['device']} {resolved['window']}, "
                     f"requested {wanted}"
                 )
+            time.sleep(0.2)
+        summary["audience_placement_ms"] = round(
+            (8 - (deadline - time.monotonic())) * 1000
+        )
+        summary["audience_monitor"] = resolved
         time.sleep(1.5)
         # Live output -> Go Live, Previous, Next, Logo, Black, Clear, Normalize.
         run.keys(*["tab"] * 7, "enter")

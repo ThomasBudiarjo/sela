@@ -115,12 +115,17 @@ def text_cue(
         + struct.pack("<QII", seq, *extent)
         + b"\x00"
         + bytes([0, 0, 0, 255])
-        + b"\x01"
+        # Styled text, tag 2 (src/transport.rs put_text): face index 0, white,
+        # centered both ways, no flags, outline or shadow; then no footer.
+        + b"\x02"
         + version
-        + struct.pack("<HI", size, len(content))
+        + struct.pack("<IH", 0, size)
+        + bytes([255, 255, 255, 1, 1, 0, 0, 0])
+        + struct.pack("<I", len(content))
         + content
         + struct.pack("<I", len(font))
         + font
+        + b"\x00"
     )
     return struct.pack("<4sBBHI", b"SCUE", 2, 1, 0, len(body)) + body
 

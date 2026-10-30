@@ -174,6 +174,9 @@ def main() -> int:
         check.expect(len(selected) == 3, f"three verse rows selected ({len(selected)})")
         save("02-john-3-16-18")
 
+        # Alt menu mnemonics never fire from a text field (`!SelaTextInput`),
+        # so move focus off the reference box first.
+        click("Scriptures")
         a11y.show_live_output(hwnd)
         seen = lo.audience(app.process.pid, 15)
         if not seen:

@@ -98,20 +98,26 @@ def titles(library: pathlib.Path) -> list[str]:
 
 
 def drive_folder_dialog(pid: int, owner: int, folder: pathlib.Path) -> None:
-    """Types the folder into the common folder dialog's Folder box. The
-    first Enter may only enter the folder, so Enter repeats (bounded) until
-    the dialog closes."""
+    """Sets the folder in the common folder dialog's Folder box and clicks
+    Select Folder (Enter tends to navigate into the folder instead of
+    choosing it, especially when the dialog reopens on the last location;
+    keystrokes also lose characters to autocompletion, so WM_SETTEXT)."""
     dialog = nw.file_dialog(pid, owner)
     time.sleep(0.6)
     nw.activate(dialog)
-    nw.type_text(dialog, str(folder))
+    edit = nw.dialog_filename_edit(dialog)
+    if edit is not None:
+        nw.set_dialog_text(edit, str(folder))
+    else:
+        nw.type_text(dialog, str(folder))
     time.sleep(0.3)
     deadline = time.monotonic() + 12
     while nw.user32.IsWindow(dialog) and nw.user32.IsWindowVisible(dialog):
         if time.monotonic() > deadline:
             raise nw.Failure("the folder dialog did not close")
         nw.activate(dialog)
-        nw.press(dialog, "enter")
+        if not nw.click_dialog_button(dialog, "Select Folder"):
+            nw.press(dialog, "enter")
         time.sleep(1.5)
     time.sleep(0.4)
     nw.activate(owner)

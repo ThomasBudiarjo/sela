@@ -336,9 +336,9 @@ def run(args, data: pathlib.Path, summary: dict, check, apps: list) -> None:
     b.menu("alt+p", "bar-profiles-restore")
     b.dialog(backup)
     time.sleep(0.6)
+    # The Save dialog's own "Confirm Save As" (Yes) is answered by
+    # drive_file_dialog; Sela then refuses because the folder exists.
     b.dialog(destination)
-    time.sleep(0.8)
-    nw.press(b.hwnd, "alt+y")
     lines = b.lines("bundle-result", "already exists")
     check.expect(
         has(lines, "Nothing was changed."), f"existing folder refused: {lines}"

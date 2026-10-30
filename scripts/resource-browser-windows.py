@@ -159,10 +159,20 @@ class Session:
     def quit(self) -> None:
         self.press("ctrl+q")
         time.sleep(0.6)
-        if self.app.process.poll() is None:
-            node = self.node("dialog-confirm")
+        deadline = time.monotonic() + 4.0
+        while self.app.process.poll() is None and time.monotonic() < deadline:
+            try:
+                node = self.node("dialog-confirm")
+            except nw.Failure:
+                # A UIA query of a window that is closing fails; only a
+                # still-open window can hold a confirmation.
+                if self.app.process.poll() is not None or not nw.user32.IsWindow(self.hwnd):
+                    break
+                node = None
             if node:
                 self.click(node)
+                break
+            time.sleep(0.3)
         self.app.wait_exit()
 
 

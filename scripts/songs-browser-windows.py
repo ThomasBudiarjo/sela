@@ -292,6 +292,8 @@ def main() -> int:
     )
     parser.add_argument("--monitor", default="secondary")
     args = parser.parse_args()
+    # resource-browser's Session reads `library` to pick its start-up wait.
+    args.library = None
     args.out.mkdir(parents=True, exist_ok=True)
     for path in (args.binary, args.seed):
         if not path.is_file():

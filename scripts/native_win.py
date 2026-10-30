@@ -64,10 +64,60 @@ gdi32.DeleteDC.argtypes = [w.HDC]
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user32.EnumWindows.argtypes = [WNDENUMPROC, w.LPARAM]
+user32.EnumChildWindows.argtypes = [w.HWND, WNDENUMPROC, w.LPARAM]
+user32.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPCWSTR]
+user32.SendMessageW.restype = ctypes.c_ssize_t
 
-VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 0x09, "enter": 0x0D, "space": 0x20, "f4": 0x73, "f10": 0x79,
-      "pagedown": 0x22, "up": 0x26, "down": 0x28, "delete": 0x2E, "backspace": 0x08, "home": 0x24,
-      "end": 0x23, "left": 0x25, "right": 0x27, "escape": 0x1B}
+WM_SETTEXT = 0x000C
+BM_CLICK = 0x00F5
+
+
+def child_windows(hwnd: int, cls: str) -> list[int]:
+    """Descendant windows of `hwnd` with the given Win32 class."""
+    found: list[int] = []
+
+    def visit(child, _):
+        buffer = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(child, buffer, 64)
+        if buffer.value == cls:
+            found.append(int(child))
+        return True
+
+    user32.EnumChildWindows(hwnd, WNDENUMPROC(visit), 0)
+    return found
+
+
+def dialog_filename_edit(dialog: int) -> int | None:
+    """The File name/Folder edit box of a common file dialog (#32770)."""
+    for host in child_windows(dialog, "ComboBoxEx32"):
+        for combo in child_windows(host, "ComboBox"):
+            for edit in child_windows(combo, "Edit"):
+                return edit
+    edits = child_windows(dialog, "Edit")
+    return edits[0] if edits else None
+
+
+def set_dialog_text(edit: int, text: str) -> None:
+    """WM_SETTEXT: reliable where injected keystrokes can be partly eaten by
+    the file box's autocompletion."""
+    if not user32.SendMessageW(edit, WM_SETTEXT, 0, text):
+        raise Failure(f"WM_SETTEXT failed: {ctypes.get_last_error()}")
+
+
+def click_dialog_button(dialog: int, *names: str) -> bool:
+    """BM_CLICK the first dialog button whose label matches (sans '&')."""
+    wanted = {name.lower() for name in names}
+    for button in child_windows(dialog, "Button"):
+        if title(button).replace("&", "").strip().lower() in wanted:
+            user32.SendMessageW(button, BM_CLICK, 0, None)
+            return True
+    return False
+
+VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "tab": 0x09, "enter": 0x0D, "space": 0x20,
+      "pageup": 0x21, "pagedown": 0x22, "up": 0x26, "down": 0x28, "delete": 0x2E, "insert": 0x2D,
+      "backspace": 0x08, "home": 0x24, "end": 0x23, "left": 0x25, "right": 0x27, "escape": 0x1B,
+      "apps": 0x5D, "comma": 0xBC, "period": 0xBE, "minus": 0xBD, "equals": 0xBB,
+      **{f"f{n}": 0x6F + n for n in range(1, 13)}}
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0002, 0x0004, 0x0010
@@ -497,24 +547,30 @@ class App:
         self._log.close()
 
 
+def top_dialogs(pid: int) -> list[int]:
+    """Every visible top-level dialog (#32770) of the process, oldest first."""
+    found: list[int] = []
+
+    def visit(hwnd, _):
+        who = w.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(who))
+        if who.value != pid or not user32.IsWindowVisible(hwnd):
+            return True
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value == "#32770":
+            found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(visit), 0)
+    return found
+
+
 def file_dialog(pid: int, owner: int, timeout: float = 10.0) -> int:
     """The native Save/Open common dialog owned by `owner` (class #32770)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        found: list[int] = []
-
-        def visit(hwnd, _, found=found):
-            who = w.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(who))
-            if who.value != pid or not user32.IsWindowVisible(hwnd):
-                return True
-            cls = ctypes.create_unicode_buffer(64)
-            user32.GetClassNameW(hwnd, cls, 64)
-            if cls.value == "#32770":
-                found.append(int(hwnd))
-            return True
-
-        user32.EnumWindows(WNDENUMPROC(visit), 0)
+        found = top_dialogs(pid)
         if found:
             return found[0]
         time.sleep(0.1)
@@ -522,27 +578,63 @@ def file_dialog(pid: int, owner: int, timeout: float = 10.0) -> int:
 
 
 def drive_file_dialog(pid: int, owner: int, path: str, cancel: bool = False) -> None:
-    """Type `path` into the dialog's file-name box (focused on open) and confirm."""
+    """Set `path` in the dialog's file-name box and confirm.
+
+    Injected Unicode keystrokes are intermittently eaten by the file box's
+    autocompletion (observed as a saved "C.selapackage": only the first
+    character survived), so the path goes in with WM_SETTEXT and the dialog's
+    own Save/Open button gets BM_CLICK; typing + Enter is the fallback.
+    """
     dialog = file_dialog(pid, owner)
     time.sleep(0.6)
     activate(dialog)
     if cancel:
         press(dialog, "escape")
     else:
-        type_text(dialog, path)
-        time.sleep(0.2)
-        press(dialog, "enter")
-    start = time.monotonic()
-    retried = False
-    while user32.IsWindow(dialog) and user32.IsWindowVisible(dialog):
-        elapsed = time.monotonic() - start
-        if elapsed > 12:
-            raise Failure("the native file dialog did not close")
-        if elapsed > 4 and not retried and not cancel:
-            # A confirmation can be lost while the dialog is still settling.
-            retried = True
-            activate(dialog)
+        edit = dialog_filename_edit(dialog)
+        if edit is not None:
+            set_dialog_text(edit, path)
+            time.sleep(0.2)
+            if not click_dialog_button(dialog, "Save", "Open"):
+                press(dialog, "enter")
+        else:
+            type_text(dialog, path)
+            time.sleep(0.2)
             press(dialog, "enter")
+    start = time.monotonic()
+    next_retry = start + 4
+    while user32.IsWindow(dialog) and user32.IsWindowVisible(dialog):
+        if time.monotonic() - start > 16:
+            edit = dialog_filename_edit(dialog)
+            box = ctypes.create_unicode_buffer(512)
+            if edit is not None:
+                user32.GetWindowTextW(edit, box, 512)
+            raise Failure(
+                "the native file dialog did not close "
+                f"(title={title(dialog)!r}, edit={'None' if edit is None else hex(edit)}, "
+                f"filename={box.value!r}, dialogs={[hex(h) for h in top_dialogs(pid)]})"
+            )
+        # "Confirm Save As" is a second #32770 of the same process; Yes is
+        # part of confirming the save (the file dialog stays open beneath).
+        prompt = next((h for h in top_dialogs(pid) if h != dialog), None)
+        if prompt is not None:
+            if not click_dialog_button(prompt, "Yes"):
+                press(prompt, "enter")
+            time.sleep(0.3)
+        elif not cancel and time.monotonic() >= next_retry:
+            # A confirmation can be lost while the dialog is still settling:
+            # re-apply the whole deterministic path every few seconds.
+            next_retry = time.monotonic() + 4
+            edit = dialog_filename_edit(dialog)
+            if edit is not None:
+                set_dialog_text(edit, path)
+                time.sleep(0.2)
+                if not click_dialog_button(dialog, "Save", "Open"):
+                    activate(dialog)
+                    press(dialog, "enter")
+            else:
+                activate(dialog)
+                press(dialog, "enter")
         time.sleep(0.1)
     time.sleep(0.4)
     activate(owner)
