@@ -107,6 +107,16 @@ impl VideoState {
         state
     }
 
+    /// A video came back (relinked): pin checks and failed slide posters
+    /// made while it was gone are dropped, so they are made again.
+    pub(crate) fn forget_checks(&mut self) {
+        self.checked.retain(|_| false);
+        self.wanted_checks.clear();
+        self.thumb_cache
+            .retain_entries(|key, poster| !matches!(key, ThumbKey::Pinned(..)) || poster.is_some());
+        self.wanted_thumbs.clear();
+    }
+
     pub(crate) fn rescan(&mut self) {
         if let Some(worker) = &self.worker
             && worker.submit(videos::Job::Scan).is_ok()

@@ -345,11 +345,11 @@ impl Operator {
         arrangements: Vec<Option<VariantId>>,
     ) -> Option<Vec<storage::Song>> {
         let name = schedule_file::display_name(&path);
-        let mut themes = match self.themes.opening.take() {
+        let item_themes = match self.themes.opening.take() {
             Some((opened, themes)) if opened == path && themes.len() == items.len() => themes,
             _ => vec![None; items.len()],
-        }
-        .into_iter();
+        };
+        let mut themes = item_themes.clone().into_iter();
         let mut songs = items
             .iter()
             .zip(arrangements)
@@ -400,7 +400,18 @@ impl Operator {
                 self.clear_entry_selection();
                 self.remember_recent(path);
                 self.schedule_message = Some(t!(Msg::OpenedSchedule, title = name));
-                Some(items.into_iter().map(|(_, song)| song).collect())
+                // Preflight checks what will be shown: a theme snapshot's
+                // background stands behind songs without their own.
+                Some(
+                    items
+                        .into_iter()
+                        .zip(item_themes)
+                        .map(|((_, song), theme)| match theme {
+                            Some(theme) => sela::theme::apply(&song, &theme.theme),
+                            None => song,
+                        })
+                        .collect(),
+                )
             }
             Err(_) => {
                 self.report_file_error(t!(Msg::ScheduleReadCorrupt, name = name));

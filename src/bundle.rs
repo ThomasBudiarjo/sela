@@ -25,16 +25,19 @@ pub mod archive;
 pub mod manifest;
 
 use crate::{
-    background::{Background, Fill, ImageRef},
+    background::{Background, Fill, ImageRef, VideoRef},
     fonts::Fonts,
     format::SlideFormat,
     images::{self, Substitute},
     schedule_file::{self, ReadError, ScheduleFile},
     settings,
     storage::{self, Repository},
+    videos::{self},
 };
 use archive::{Archive, ArchiveError, Limits, Writer};
-use manifest::{FileRecord, FontRecord, ImageRecord, Kind, Manifest, ManifestError, Omitted, Role};
+use manifest::{
+    FileRecord, FontRecord, ImageRecord, Kind, Manifest, ManifestError, Omitted, Role, VideoRecord,
+};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
@@ -53,6 +56,17 @@ pub const SCHEDULE_EXTENSION: &str = "selapackage";
 pub const BACKUP_EXTENSION: &str = "selabackup";
 /// Images one standalone schedule may carry.
 pub const MAX_PACKAGE_IMAGES: usize = 512;
+/// Videos one standalone schedule may carry.
+pub const MAX_PACKAGE_VIDEOS: usize = 64;
+/// Largest single video in a bundle (package or backup); videos are
+/// streamed, never held whole in memory.
+pub const MAX_BUNDLE_VIDEO_BYTES: u64 = 1 << 30;
+/// Videos of one standalone schedule together: bounds what a Go Live waits
+/// on when a large package is being copied onto a slow stick.
+pub const MAX_PACKAGE_VIDEO_BYTES: u64 = 2 << 30;
+/// All videos of one backup together; keeps a backup within the profile
+/// read limits beside the library and images.
+pub const MAX_BACKUP_VIDEO_BYTES: u64 = 2 << 30;
 /// Largest library copy in a backup (the storage backup bound).
 pub const MAX_LIBRARY_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest imported translation file in a backup.
@@ -66,14 +80,14 @@ const MAX_SCHEDULE_DEPTH: usize = 4;
 pub const MAX_LISTED: usize = 50;
 
 pub const SCHEDULE_LIMITS: Limits = Limits {
-    entries: 2 + MAX_PACKAGE_IMAGES,
-    entry_bytes: images::MAX_FILE_BYTES as u64,
-    total_bytes: 1024 * 1024 * 1024,
+    entries: 2 + MAX_PACKAGE_IMAGES + MAX_PACKAGE_VIDEOS,
+    entry_bytes: MAX_BUNDLE_VIDEO_BYTES,
+    total_bytes: 3 * 1024 * 1024 * 1024,
 };
 
 pub const PROFILE_LIMITS: Limits = Limits {
     entries: 16_384,
-    entry_bytes: MAX_LIBRARY_BYTES,
+    entry_bytes: MAX_BUNDLE_VIDEO_BYTES,
     total_bytes: 3 * 1024 * 1024 * 1024,
 };
 
@@ -86,6 +100,7 @@ fn role_limit(role: Role) -> u64 {
         Role::Settings => settings::MAX_FILE_BYTES,
         Role::Logo => MAX_LOGO_BYTES,
         Role::Scripture => MAX_SCRIPTURE_BYTES,
+        Role::Video => MAX_BUNDLE_VIDEO_BYTES,
     }
 }
 
@@ -122,6 +137,9 @@ pub enum Error {
     /// An embedded image is unusable (checked before anything is stored), or
     /// could not be stored; images stored before it stay.
     Image(String, images::Error),
+    /// An embedded video could not be copied or is not what its pin says;
+    /// videos stored before it stay.
+    Video(String, videos::Error),
     /// The schedule has no items to export.
     Empty,
     DiskFull,
@@ -506,11 +524,18 @@ pub struct ExportOptions {
     /// them the bundle lists the images, and the receiving profile needs its
     /// own copies (preflight reports them, Locate… repairs).
     pub embed_images: bool,
+    /// Carry the profile videos the schedule uses (the default). Without
+    /// them the bundle lists the videos, and the receiving profile needs
+    /// its own copies (preflight reports them, Locate… repairs).
+    pub embed_videos: bool,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { embed_images: true }
+        Self {
+            embed_images: true,
+            embed_videos: true,
+        }
     }
 }
 
@@ -524,11 +549,46 @@ pub struct ExportSummary {
     pub not_embedded: Vec<(String, Substitute)>,
     /// Images left out because `embed_images` was off.
     pub listed_only: Vec<String>,
+    /// Videos copied into the bundle under their own name.
+    pub videos_embedded: Vec<String>,
+    /// Videos the schedule uses that were not included, and why.
+    pub videos_not_embedded: Vec<(String, VideoNotEmbedded)>,
+    /// Videos left out because `embed_videos` was off.
+    pub videos_listed_only: Vec<String>,
     /// Named fonts the receiving machine needs installed.
     pub fonts: Vec<FontRecord>,
     pub omitted: Vec<Omitted>,
     /// Size of the written file.
     pub bytes: u64,
+}
+
+/// Why a video the schedule uses is not in the bundle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoNotEmbedded {
+    /// Not in this profile (any more).
+    Missing,
+    /// Its bytes changed since it was pinned, or two pins share the name.
+    Changed,
+    /// There, but this Sela cannot read it.
+    Unreadable,
+    /// Larger than one video in a bundle may be.
+    TooLarge,
+    /// The bundle's video budget was already spent on earlier videos.
+    OverBudget,
+}
+
+/// Whether a video of `len` bytes still fits the bundle's video budget
+/// (each video at most `per_file`, all videos together at most `total`);
+/// `spent` is what earlier videos used. Pure, so the budget is testable
+/// without gigabyte files.
+fn package_video_fit(len: u64, spent: u64, per_file: u64, total: u64) -> Option<VideoNotEmbedded> {
+    if len > per_file {
+        Some(VideoNotEmbedded::TooLarge)
+    } else if spent.saturating_add(len) > total {
+        Some(VideoNotEmbedded::OverBudget)
+    } else {
+        None
+    }
 }
 
 /// Every background of the file's songs and theme snapshots.
@@ -581,6 +641,16 @@ pub fn image_refs(file: &ScheduleFile) -> Vec<ImageRef> {
         .collect()
 }
 
+/// Distinct videos the file pins, in first-use order, like [`image_refs`].
+pub fn video_refs(file: &ScheduleFile) -> Vec<VideoRef> {
+    let mut seen = HashSet::new();
+    backgrounds(file)
+        .into_iter()
+        .filter_map(Background::video_ref)
+        .filter(|video| seen.insert((video.name.clone(), video.bytes, video.fingerprint)))
+        .cloned()
+        .collect()
+}
 /// Distinct named font families (ignoring case) in first-use order.
 pub fn font_families(file: &ScheduleFile) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -730,12 +800,95 @@ pub fn export_schedule(
             embedded,
         });
     }
+    let video_records = {
+        let mut records = Vec::new();
+        let mut embedded_names = HashSet::new();
+        let mut spent = 0u64;
+        for pin in video_refs(&file) {
+            if stop(cancel) {
+                return Err(Error::Cancelled);
+            }
+            let mut embedded = false;
+            if !options.embed_videos {
+                summary.videos_listed_only.push(pin.name.clone());
+            } else if embedded_names.contains(&pin.name.to_lowercase()) {
+                // Same name, other bytes than the copy already embedded.
+                summary
+                    .videos_not_embedded
+                    .push((pin.name.clone(), VideoNotEmbedded::Changed));
+            } else {
+                match videos::verify(profile, &pin) {
+                    Ok(path) => {
+                        match package_video_fit(
+                            pin.bytes,
+                            spent,
+                            MAX_BUNDLE_VIDEO_BYTES,
+                            MAX_PACKAGE_VIDEO_BYTES,
+                        ) {
+                            Some(why) => {
+                                summary.videos_not_embedded.push((pin.name.clone(), why));
+                            }
+                            None => {
+                                let mut source = open_regular(&path, MAX_BUNDLE_VIDEO_BYTES)
+                                    .map_err(|_| {
+                                        Error::Video(pin.name.clone(), videos::Error::Missing)
+                                    })?;
+                                let mut measured = videos::FingerprintReader::new(&mut source);
+                                let digest = writer.add(
+                                    &manifest::video_path(&pin.name),
+                                    false,
+                                    &mut measured,
+                                    MAX_BUNDLE_VIDEO_BYTES,
+                                    &cancelled(cancel),
+                                )?;
+                                // The file changed between the check and the
+                                // copy, or is not what the pin says.
+                                if measured.finish() != (pin.bytes, pin.fingerprint) {
+                                    return Err(Error::Video(
+                                        pin.name.clone(),
+                                        videos::Error::Mismatch,
+                                    ));
+                                }
+                                files.push(FileRecord {
+                                    path: manifest::video_path(&pin.name),
+                                    size: digest.size,
+                                    sha256: digest.sha256,
+                                    role: Role::Video,
+                                });
+                                embedded_names.insert(pin.name.to_lowercase());
+                                spent += digest.size;
+                                summary.videos_embedded.push(pin.name.clone());
+                                embedded = true;
+                            }
+                        }
+                    }
+                    Err(videos::Substitute::Missing) => summary
+                        .videos_not_embedded
+                        .push((pin.name.clone(), VideoNotEmbedded::Missing)),
+                    Err(videos::Substitute::Changed) => summary
+                        .videos_not_embedded
+                        .push((pin.name.clone(), VideoNotEmbedded::Changed)),
+                    Err(_) => summary
+                        .videos_not_embedded
+                        .push((pin.name.clone(), VideoNotEmbedded::Unreadable)),
+                }
+            }
+            records.push(VideoRecord {
+                name: pin.name,
+                bytes: pin.bytes,
+                fingerprint: pin.fingerprint,
+                embedded,
+            });
+        }
+        records
+    };
     let manifest = Manifest {
         kind: Kind::Schedule,
         generator: generator(),
         title: file.title.clone(),
         files,
         images: records,
+        videos: video_records,
         fonts: font_records,
         omitted,
         library_schema: None,
@@ -762,6 +915,15 @@ pub struct ImportSummary {
     pub renamed: Vec<(String, String)>,
     /// Images the schedule uses that the bundle does not carry.
     pub not_included: Vec<String>,
+    /// Videos copied into the profile under their own name.
+    pub videos_added: Vec<String>,
+    /// Videos the profile already had, byte for byte.
+    pub videos_reused: Vec<String>,
+    /// (bundle name, stored name): a different video already used the name;
+    /// the schedule's pins point at the stored name.
+    pub videos_renamed: Vec<(String, String)>,
+    /// Videos the schedule uses that the bundle does not carry.
+    pub videos_not_included: Vec<String>,
     pub fonts: Vec<FontRecord>,
     pub omitted: Vec<Omitted>,
 }
@@ -828,8 +990,10 @@ fn write_new_schedule(dir: &Path, stem: &str, bytes: &[u8]) -> Result<PathBuf, E
 }
 
 /// Opens a standalone schedule into `profile`: validates the whole bundle
-/// first, then stores its images (never replacing another image) and
-/// writes its schedule as a new file in `<profile>/Schedules/`. Blocking.
+/// first, then stores its images and videos (never replacing another file
+/// under the same name; a conflict is stored under a numbered name and the
+/// schedule's pins point at it) and writes its schedule as a new file in
+/// `<profile>/Schedules/`. Blocking.
 pub fn import_schedule(
     profile: &Path,
     package: &Path,
@@ -890,11 +1054,67 @@ pub fn import_schedule(
             renames.insert((name, opened.manifest.files[record].sha256), adopted.name);
         }
     }
+    // Videos are stored one at a time, streamed straight into the profile's
+    // Videos folder through a temporary there; the entry checksum and the
+    // pin's fingerprint are verified before the temporary is linked, and a
+    // failed or cancelled import leaves nothing half-written (videos stored
+    // before it stay, as with images).
+    let video_records: Vec<usize> = (0..opened.manifest.files.len())
+        .filter(|&i| opened.manifest.files[i].role == Role::Video)
+        .collect();
+    let mut video_renames: HashMap<(String, u64, [u8; 32]), String> = HashMap::new();
+    for &record in &video_records {
+        if stop(cancel) {
+            return Err(Error::Cancelled);
+        }
+        let listed = &opened.manifest.files[record];
+        let name = listed
+            .path
+            .strip_prefix("videos/")
+            .unwrap_or(&listed.path)
+            .to_owned();
+        let pinned = {
+            let record = opened
+                .manifest
+                .videos
+                .iter()
+                .find(|v| v.embedded && v.name == name)
+                .expect("the manifest decoder requires a record for an embedded video");
+            (record.bytes, record.fingerprint)
+        };
+        let mut adoption =
+            videos::Adoption::begin(profile, &name, pinned).map_err(|error| match error {
+                videos::Error::Cancelled => Error::Cancelled,
+                error => Error::Video(name.to_owned(), error),
+            })?;
+        opened.extract_to(record, &mut adoption, cancel)?;
+        let adopted = adoption.finish().map_err(|error| match error {
+            videos::Error::Cancelled => Error::Cancelled,
+            error => Error::Video(name.to_owned(), error),
+        })?;
+        match (adopted.reused, adopted.name == name) {
+            (true, _) => summary.videos_reused.push(name.to_owned()),
+            (false, true) => summary.videos_added.push(name.to_owned()),
+            (false, false) => {}
+        }
+        if adopted.name != name {
+            summary
+                .videos_renamed
+                .push((name.to_owned(), adopted.name.clone()));
+            video_renames.insert((name.to_owned(), pinned.0, pinned.1), adopted.name);
+        }
+    }
     for background in backgrounds_mut(&mut file) {
         if let Fill::Media(Some(image)) = &mut background.fill
             && let Some(stored) = renames.get(&(image.name.clone(), image.sha256))
         {
             image.name = stored.clone();
+        }
+        if let Fill::Video { video, .. } = &mut background.fill
+            && let Some(stored) =
+                video_renames.get(&(video.name.clone(), video.bytes, video.fingerprint))
+        {
+            video.name = stored.clone();
         }
     }
     let carried: HashSet<(String, [u8; 32])> = opened
@@ -911,6 +1131,21 @@ pub fn import_schedule(
                 && !renames.values().any(|stored| *stored == image.name)
         })
         .map(|image| image.name)
+        .collect();
+    let carried_videos: HashSet<(String, u64, [u8; 32])> = opened
+        .manifest
+        .videos
+        .iter()
+        .filter(|v| v.embedded)
+        .map(|v| (v.name.clone(), v.bytes, v.fingerprint))
+        .collect();
+    summary.videos_not_included = video_refs(&file)
+        .into_iter()
+        .filter(|pin| {
+            !carried_videos.contains(&(pin.name.clone(), pin.bytes, pin.fingerprint))
+                && !video_renames.values().any(|stored| *stored == pin.name)
+        })
+        .map(|pin| pin.name)
         .collect();
     let bytes = schedule_file::encode(&file)
         .map_err(|_| Error::Damaged("the schedule inside is damaged".into()))?;
@@ -1082,6 +1317,44 @@ fn profile_files(profile: &Path, summary: &mut BackupSummary) -> Vec<(String, Pa
         }
         files.push((rel, path, Role::Image));
     }
+    let mut video_total = 0u64;
+    for (name, path) in listed(&videos::videos_dir(profile)) {
+        let rel = format!("{}/{name}", videos::VIDEOS);
+        if name.starts_with('.') {
+            continue;
+        }
+        if !manifest::allowed(Kind::Profile, Role::Video, &rel) {
+            summary.skip(rel, Skip::Unusable);
+            continue;
+        }
+        // Sized here so the videos budget can be kept; the copy loop opens
+        // the file again and re-checks everything.
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            summary.skip(rel, Skip::Unreadable);
+            continue;
+        };
+        if metadata.file_type().is_symlink() {
+            summary.skip(rel, Skip::Link);
+            continue;
+        }
+        if !metadata.is_file() {
+            summary.skip(rel, Skip::Unusable);
+            continue;
+        }
+        if package_video_fit(
+            metadata.len(),
+            video_total,
+            MAX_BUNDLE_VIDEO_BYTES,
+            MAX_BACKUP_VIDEO_BYTES,
+        )
+        .is_some()
+        {
+            summary.skip(rel, Skip::TooLarge);
+            continue;
+        }
+        video_total += metadata.len();
+        files.push((rel, path, Role::Video));
+    }
     for (rel, path) in walk_schedules(profile, summary) {
         files.push((rel, path, Role::Schedule));
     }
@@ -1169,8 +1442,8 @@ pub fn backup_profile(
         }
         match open_regular(&path, role_limit(role)) {
             Ok(mut source) => {
-                // PNG and JPEG are already compressed.
-                let deflate = role != Role::Image;
+                // PNG, JPEG and video codecs are already compressed.
+                let deflate = !matches!(role, Role::Image | Role::Video);
                 match add(&mut writer, &rel, role, deflate, &mut source) {
                     Ok(()) => {}
                     // Grown past its bound since the check.
@@ -1195,6 +1468,7 @@ pub fn backup_profile(
             .collect(),
         files: records,
         images: Vec::new(),
+        videos: Vec::new(),
         fonts: Vec::new(),
         omitted: Vec::new(),
         library_schema: Some(summary.library_schema),

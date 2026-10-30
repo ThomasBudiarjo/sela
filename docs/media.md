@@ -421,8 +421,19 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
    (at most 2 MiB read, on the checker thread) plus one 16 ms poll per
    video cue. A missing, changed or unreadable file, or no usable FFmpeg,
    substitutes black behind the text with the warning "Background video
-   ‘NAME’ is missing; showing black" (the M1-05h image rule; no Go Live
-   dialog for videos and no preflight rows yet, see Open). A file removed
+   ‘NAME’ is missing; showing black" — but never without asking: a Go Live
+   whose slide (or its song master) pins a missing, changed or unreadable
+   video first opens the Go Live missing-file dialog, which lists the image
+   and video problems together (at most four names, then "and N more") and
+   only goes live on "Go Live anyway"; Cancel keeps the current scene
+   (`src/operator/assets.rs` `hold_go_live_for_check`, the M2-02 close-out).
+   With no usable FFmpeg a file-fine video is listed as unavailable. The
+   schedule preflight report lists video rows beside the image rows of each
+   item (masters, slides and theme snapshots), and its Locate… repairs a
+   missing video with `videos::relink` (name and pin checked, streamed
+   copy, existing name never replaced). A Go Live never waits behind a
+   queued relink of a large video: submitting the Go Live check cancels it
+   (`preflight::Worker`'s `go_live` counter). A file removed
    between that check and the renderer's open is still refused by the
    first-frame gate (RenderFailed; the live scene stays).
 2. Wire: background tag 2 in the version-2 command body: content version,
@@ -621,6 +632,11 @@ or hardware claim (M2-08).
   restarts, a silent clip opens no output).
 - GPUI: `tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt`
   (M2-03 transport lane, fake renderer holding each transport receipt);
+  `tests::video_assets` (5: preflight lists missing videos of masters
+  and theme snapshots and Locate… restores them; locate refusals reach an
+  Indonesian operator in Indonesian; Go Live on a missing video asks and
+  Cancel keeps the scene; without FFmpeg Go Live asks before showing black;
+  a full check queue holds a video Go Live until the check answers),
   `tests::video_playback` (10, the transport row's sound note; review
   round 1 added `a_video_replaced_or_deleted_after_it_played_is_caught_on_the_next_go_live`
   and `videos_list_posters_follow_the_rows_scrolled_into_view`, and the
@@ -638,9 +654,8 @@ or hardware claim (M2-08).
   (EW8-OBS-032 Volume), mute, fades, device routing, audio-only items.
 - Seek and a position slider; a start position; videos as logo (SRC-10 "Set
   as Logo Background"); videos as schedule items of their own; the Videos
-  list context menu (delete, rename, relink) and Locate… for videos; videos
-  in the schedule preflight report and the Go Live missing-file dialog
-  (backlog M2-02 open box).
+  list context menu (delete, rename, relink; the preflight report's Locate…
+  already repairs videos).
 - A virtualized Videos list (`uniform_list`) with a keyboard model.
 - Resizing the audience restarts a background video (the new extent is a new
   playback).

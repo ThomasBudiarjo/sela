@@ -717,8 +717,8 @@ impl Operator {
         if !self.ready_for_cue() {
             return;
         }
-        // A slide with an image waits for their check; a missing or damaged
-        // file asks before anything goes live, so the audience never gets a
+        // A slide with an image or a video waits for its check; a missing
+        // or damaged file asks before anything goes live, so the audience never gets a
         // black slide the operator did not choose.
         if self.hold_go_live_for_check(&item, index) {
             return;

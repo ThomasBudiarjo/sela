@@ -40,6 +40,28 @@ and unsaved state.
   for now: the menu always embeds, and an operator choice (an export
   options dialog, shaped after PP-BUN-01) is the open M1-13 item "Operator
   export options".
+- **Videos**: a `Fill::Video` background pin (name, length, fingerprint of
+  its first and last MiB, M2-02) is embedded only when the profile copy
+  still matches it; the copy is streamed in 256 KiB chunks (a video is
+  never held whole in memory) and re-checked against the pin as it streams.
+  A missing, changed or unreadable video, one over the 1 GiB per-video
+  bundle bound, or one past the 2 GiB all-videos budget of a package is
+  listed in the manifest as not embedded and named in the result ("Videos
+  not included (missing, changed in this profile, or over the bundle's
+  size budget) …"); at most 64 videos ride in one package. `ExportOptions
+  { embed_videos: false }` lists every video without carrying any — like
+  images, library API only for now (the open "Operator export options"
+  item). On opening, each embedded video is streamed into
+  `<profile>/Resources/Videos/` through a temporary file, verified against
+  the entry checksum and the pin's fingerprint, and linked without ever
+  replacing a different video: identical bytes under the name are reused,
+  a different video keeps its name and the copy gets the next free
+  "name (n).mp4", and the schedule's pins follow the new name. Videos the
+  package does not carry are named in the result ("Videos the package does
+  not carry (use Locate… if you have them) …") and in the preflight
+  report, which repairs them with Locate… (`videos::relink`). Whether EW
+  packages videos at all, and with what limits, is UNOBSERVED
+  (EW8-OBS-BUN-1/5, PP-BUN-09): the defaults above are Sela's choice.
 - **Fonts are never embedded.** Sela cannot tell from a font file whether
   its license allows passing it on (OS/2 embedding bits govern document
   embedding, not redistribution), and the only fonts Sela knows to be
@@ -73,6 +95,7 @@ and unsaved state.
 Holds a verified copy of `library.sqlite` (SQLite backup API through
 `Repository::restore_new`, which refuses foreign schemas and checks every
 revision), `settings.txt`, `logo.txt`, `Resources/Images/*`,
+`Resources/Videos/*` (each at most 1 GiB, all together at most 2 GiB),
 `Schedules/**/*.selaschedule` (four folder levels) and imported translations
 `Scripture/*.selabible`. It leaves out `sela.lock`, `Recovery/` (autosave
 copies of the moment), the bundled KJV and WEB translations (Sela rebuilds
@@ -128,16 +151,16 @@ the declared size must match at the end.
 
 | Bound | Standalone schedule | Profile backup |
 | --- | --- | --- |
-| Entries | 514 (schedule, manifest, 512 images) | 16,384 |
-| Largest entry | 8 MiB (schedule file and image caps) | 256 MiB (library; 128 MiB translation, 8 MiB image or schedule, 1 MiB settings, 4 KiB logo) |
-| All entries | 1 GiB | 3 GiB |
+| Entries | 578 (schedule, manifest, 512 images, 64 videos) | 16,384 |
+| Largest entry | 1 GiB (video; 8 MiB schedule file and image caps) | 1 GiB (video; 256 MiB library, 128 MiB translation, 8 MiB image or schedule, 1 MiB settings, 4 KiB logo) |
+| All entries | 3 GiB (videos of one package at most 2 GiB) | 3 GiB (videos of one backup at most 2 GiB) |
 | Manifest | 4 MiB | 4 MiB |
 
 There is no compression-ratio limit: an empty-page SQLite library or a long
 run of repeated lyrics legitimately compresses past 100:1, and the declared
 size bound already stops a bomb at its declared size.
 
-## Manifest (`manifest.json`, version 1)
+## Manifest (`manifest.json`, versions 1 and 2)
 
 ```json
 {
@@ -148,11 +171,16 @@ size bound already stops a bomb at its declared size.
   "title": "Sunday",
   "files": [
     {"path": "schedule.selaschedule", "size": 2871, "sha256": "…", "role": "schedule"},
-    {"path": "images/harbor.png", "size": 1044, "sha256": "…", "role": "image"}
+    {"path": "images/harbor.png", "size": 1044, "sha256": "…", "role": "image"},
+    {"path": "videos/motion.mp4", "size": 30485760, "sha256": "…", "role": "video"}
   ],
   "images": [
     {"name": "harbor.png", "sha256": "…", "embedded": true},
     {"name": "lantern.png", "sha256": "…", "embedded": false}
+  ],
+  "videos": [
+    {"name": "motion.mp4", "bytes": 30485760, "fingerprint": "…", "embedded": true},
+    {"name": "gone.mp4", "bytes": 1024, "fingerprint": "…", "embedded": false}
   ],
   "fonts": [{"family": "Sela Missing Serif", "embedded": false, "installed": false}],
   "omitted": [{"kind": "scripture", "title": "John 3:16 (NIV)", "translation": "NIV", "reason": "restricted"}],
@@ -165,20 +193,31 @@ size bound already stops a bomb at its declared size.
   Profile…").
 - `files` lists **every** other entry exactly once with its size and
   SHA-256; an unlisted entry, a missing one, a size or hash mismatch is
-  "damaged". Each role has a fixed place: `schedule.selaschedule` and
-  `images/<name>` in a standalone schedule; `library.sqlite`,
-  `settings.txt`, `logo.txt`, `Resources/Images/<name>`,
-  `Schedules/…/*.selaschedule` and `Scripture/<id>.selabible` in a backup.
-  Image names must be valid profile image names (PNG/JPEG).
+  "damaged". Each role has a fixed place: `schedule.selaschedule`,
+  `images/<name>` and `videos/<name>` in a standalone schedule;
+  `library.sqlite`, `settings.txt`, `logo.txt`, `Resources/Images/<name>`,
+  `Resources/Videos/<name>`, `Schedules/…/*.selaschedule` and
+  `Scripture/<id>.selabible` in a backup. Image names must be valid
+  profile image names (PNG/JPEG), video names valid profile video names
+  (the M2-02 extension list).
 - `images` names every pinned image the schedule uses; an embedded one must
   be the listed `images/<name>` file with the same SHA-256, and every image
   file must be described by one.
-- `fonts[].embedded` must be `false` in version 1; `installed` is `null`
-  when the exporting machine had not scanned its fonts yet.
+- `videos` (absent in a bundle written before videos) names every video the
+  schedule pins; an embedded one must be the listed `videos/<name>` file
+  with the same length, and every video file must be described by one.
+- `fonts[].embedded` must be `false`; `installed` is `null` when the
+  exporting machine had not scanned its fonts yet.
 - `library_schema` (backups) is the library's `PRAGMA user_version`.
 - Readers ignore unknown fields and refuse a `version` they do not know
-  ("made by a newer Sela … update Sela"). A later version that adds a
-  feature older readers cannot honor must bump `version`.
+  ("made by a newer Sela … update Sela"). Version 2 adds the `video` role
+  and the `videos` records. A writer stamps **2 only when the bundle
+  carries a video entry**: a video-less bundle — even one that only lists
+  videos it does not carry — stays version 1, so this and every previous
+  Sela keeps reading it, and a bundle with videos is refused by an older
+  Sela as "written by a newer Sela" instead of silently dropping its
+  videos. Reading works both ways: this Sela reads version 1 bundles (no
+  videos inside by definition) and version 2 ones.
 
 ## Validation before mutation
 
@@ -188,8 +227,13 @@ manifest, every entry's CRC-32 and SHA-256, the schedule document
 embedded image's header (`images::check_embedded`: PNG/JPEG, still, size
 and dimension bounds) before the profile changes. Only then are images
 adopted and the schedule file written, each atomically (temporary file,
-then a no-replace link). A failure in that phase (disk full) can leave
-already stored images behind, which are new files only and harmless.
+then a no-replace link). Videos are never read whole, so they cannot be
+pre-checked the same way: each is streamed into its own temporary file in
+`Resources/Videos`, its entry checksum and the pin's fingerprint verified
+as it streams, and only then linked under its (or a numbered) name — a
+mismatch, Cancel or crash leaves no file behind. A failure in that phase
+(disk full) can leave already stored images and videos behind, which are
+new files only and harmless.
 
 The chosen package or backup is opened without waiting (`O_NONBLOCK` on
 Unix) and refused as "not a Sela bundle" unless it is a regular file, so a
@@ -304,8 +348,8 @@ dropped from it.
 
 | Label | Where | What |
 | --- | --- | --- |
-| U | `src/bundle/tests.rs` | safe names; round trip of stored and deflated entries; writer refusals; hostile names, links, folders, CP437 names; duplicate and case/folder conflicts; encryption, data descriptors, other methods, ZIP64 extra; gaps, truncation, local/central mismatch, two sizes; overlapping entries; declared-size bounds; a 64 MiB deflate bomb stops at its declared size; CRC, short and damaged streams; manifest round trip, unknown fields, newer version, traversal and misplaced paths, duplicates, bad hashes, unlisted images, embedded fonts; layout rules |
-| I | `src/bundle/tests.rs` | export/import across machines (different depths, restricted scripture left out with order kept, fonts listed, preflight explains), name collision ignoring case never replaces and references follow, export without images then relink repair, tampered packages (flipped image, extra/missing entry, size, junk/newer manifest, no manifest, changed schedule, fake image) change nothing, hostile archives write nothing outside, cancelled export keeps the old file, backup/restore round trip with relative recent schedules, links never followed, restore never writes into an existing place, damaged/newer backups restore nothing, an aborted restore (child process, `SIGABRT` after 1 and 4 files) leaves existing data intact, worker one job at a time; review round 1: a named pipe named `.selapackage`/`.selabackup` is refused at once (`a_named_pipe_given_a_bundle_name_is_refused_without_waiting`), a panicking job replies `Internal` and the worker takes the next (`a_panicking_job_replies_failed_and_the_worker_takes_the_next`), a polled reply never leaves a stale busy (`a_polled_reply_is_never_followed_by_a_stale_busy`, 2000 rounds); review round 2: a job panicking mid-write leaves no temporary file or staging folder (`a_job_panicking_mid_write_leaves_no_temp_file_or_staging_folder`, export, backup, restore), package `0666 & !umask` and backup `0600` (Linux) |
+| U | `src/bundle/tests.rs` | safe names; round trip of stored and deflated entries; writer refusals; hostile names, links, folders, CP437 names; duplicate and case/folder conflicts; encryption, data descriptors, other methods, ZIP64 extra; gaps, truncation, local/central mismatch, two sizes; overlapping entries; declared-size bounds; a 64 MiB deflate bomb stops at its declared size; CRC, short and damaged streams; manifest round trip, unknown fields, newer version, traversal and misplaced paths, duplicates, bad hashes, unlisted images, embedded fonts; layout rules; video records validated against the files and version 2 only when a video is inside (`manifests_with_videos_need_version_2_and_validate_against_the_files`); the package video budget as a pure decision (`the_package_video_budget_is_a_pure_decision`) |
+| I | `src/bundle/tests.rs` | export/import across machines (different depths, restricted scripture left out with order kept, fonts listed, preflight explains), name collision ignoring case never replaces and references follow, export without images then relink repair, tampered packages (flipped image, extra/missing entry, size, junk/newer manifest, no manifest, changed schedule, fake image) change nothing, hostile archives write nothing outside, cancelled export keeps the old file, backup/restore round trip with relative recent schedules, links never followed, restore never writes into an existing place, damaged/newer backups restore nothing, an aborted restore (child process, `SIGABRT` after 1 and 4 files) leaves existing data intact, worker one job at a time; review round 1: a named pipe named `.selapackage`/`.selabackup` is refused at once (`a_named_pipe_given_a_bundle_name_is_refused_without_waiting`), a panicking job replies `Internal` and the worker takes the next (`a_panicking_job_replies_failed_and_the_worker_takes_the_next`), a polled reply never leaves a stale busy (`a_polled_reply_is_never_followed_by_a_stale_busy`, 2000 rounds); review round 2: a job panicking mid-write leaves no temporary file or staging folder (`a_job_panicking_mid_write_leaves_no_temp_file_or_staging_folder`, export, backup, restore), package `0666 & !umask` and backup `0600` (Linux); videos: a package carries its pinned videos (master and theme snapshot, streamed across writer chunks) and the import restores and re-pins them (`a_standalone_schedule_carries_its_videos_and_import_restores_them`), an import never replaces a different video and reuses an identical one (`an_import_never_replaces_a_different_video_and_reuses_an_identical_one`), missing/left-out videos are listed for the receiver (`videos_missing_or_left_out_at_export_are_listed_for_the_receiver`), a video over the 1 GiB bundle bound is listed not embedded (`a_video_over_the_bundle_limit_is_listed_not_embedded`), a damaged video entry stores nothing and leaves no temporary (`a_damaged_video_entry_stores_nothing_and_leaves_no_temporary`), backups carry videos and restore them byte for byte (`backups_carry_videos_and_restore_streams_them_back`) and skip a video over the budget (`a_backup_skips_a_video_over_the_budget_and_keeps_going`) |
 | I (S04) | `tests/bundle_s04.rs` | export on profile A (DejaVu Sans installed), open on a clean profile B at another path with no fonts: preflight reports the font and the image the bundle could not carry, an impostor file is refused, Locate… repairs, the font falls back with a warning, installing it makes the report clean; the backup restores beside B without touching B |
 | Fuzz | `src/fuzz/portable.rs` | mutated packages and backups: the reader never panics or writes past a declared size; imports either succeed with only images and one schedule inside the profile or leave it empty with nothing beside it; restores either produce an openable library or leave nothing; mutated manifests decode and round trip or are refused |
 | GPUI | `src/tests/bundle_transfer.rs` | `export_standalone_schedule_writes_a_package_without_saving_the_schedule`, `opening_a_standalone_schedule_unpacks_it_and_preflight_explains_what_is_missing` (incl. Locate… and the keyboard after the report closes), `damaged_or_misplaced_bundles_change_nothing_and_say_why`, `backup_and_restore_from_the_profiles_menu_never_touch_the_open_profile`, `a_running_job_can_be_cancelled_and_holds_back_quit`, `an_import_that_finishes_after_cancel_never_replaces_the_schedule`, `a_job_that_panics_reports_failure_and_frees_the_worker`; `operator::bundles::tests::library_failures_are_explained_in_the_operator_language` and `file_system_failures_never_show_the_english_error_kind` (EN and ID); the panicking-job test panics mid-backup (review round 2) |

@@ -10,8 +10,11 @@ use serde_json::{Map, Value, json};
 
 pub const NAME: &str = "manifest.json";
 pub const FORMAT: &str = "sela-bundle";
-/// Newest manifest version this Sela reads and writes.
-pub const VERSION: u64 = 1;
+/// Newest manifest version this Sela reads. A writer stamps 2 only when the
+/// bundle carries video entries (role "video", added in version 2); a
+/// bundle without videos stays version 1, so an older Sela keeps reading
+/// it, and one with videos is refused there as "written by a newer Sela".
+pub const VERSION: u64 = 2;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 /// Bounds on the free-text fields.
 pub const MAX_TEXT: usize = 1024;
@@ -48,6 +51,9 @@ pub enum Role {
     Logo,
     /// An imported scripture translation (`Scripture/*.selabible`).
     Scripture,
+    /// A profile video (`Resources/Videos`), pinned by name, length and
+    /// fingerprint. Added in manifest version 2.
+    Video,
 }
 
 impl Role {
@@ -59,6 +65,7 @@ impl Role {
             Self::Settings => "settings",
             Self::Logo => "logo",
             Self::Scripture => "scripture",
+            Self::Video => "video",
         }
     }
 
@@ -70,6 +77,7 @@ impl Role {
             "settings" => Self::Settings,
             "logo" => Self::Logo,
             "scripture" => Self::Scripture,
+            "video" => Self::Video,
             _ => return None,
         })
     }
@@ -89,6 +97,17 @@ pub struct FileRecord {
 pub struct ImageRecord {
     pub name: String,
     pub sha256: [u8; 32],
+    pub embedded: bool,
+}
+
+/// A video the schedule refers to, pinned as slides pin it: name, byte
+/// length and the `videos::fingerprint` of its first and last MiB. Embedded
+/// videos are the entry `videos/<name>` with exactly this length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoRecord {
+    pub name: String,
+    pub bytes: u64,
+    pub fingerprint: [u8; 32],
     pub embedded: bool,
 }
 
@@ -119,6 +138,7 @@ pub struct Manifest {
     pub title: String,
     pub files: Vec<FileRecord>,
     pub images: Vec<ImageRecord>,
+    pub videos: Vec<VideoRecord>,
     pub fonts: Vec<FontRecord>,
     pub omitted: Vec<Omitted>,
     /// Profile backups: `PRAGMA user_version` of the library copy.
@@ -162,6 +182,11 @@ pub fn image_path(name: &str) -> String {
     format!("images/{name}")
 }
 
+/// Where an embedded video of a standalone schedule lives.
+pub fn video_path(name: &str) -> String {
+    format!("videos/{name}")
+}
+
 pub const SCHEDULE_PATH: &str = "schedule.selaschedule";
 pub const LIBRARY_PATH: &str = "library.sqlite";
 pub const SETTINGS_PATH: &str = "settings.txt";
@@ -176,13 +201,19 @@ pub fn allowed(kind: Kind, role: Role, path: &str) -> bool {
         path.strip_prefix(prefix)
             .is_some_and(|name| !name.contains('/') && images::valid_name(name))
     };
+    let video = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|name| !name.contains('/') && crate::videos::valid_name(name))
+    };
     match (kind, role) {
         (Kind::Schedule, Role::Schedule) => path == SCHEDULE_PATH,
         (Kind::Schedule, Role::Image) => image("images/"),
+        (Kind::Schedule, Role::Video) => video("videos/"),
         (Kind::Profile, Role::Library) => path == LIBRARY_PATH,
         (Kind::Profile, Role::Settings) => path == SETTINGS_PATH,
         (Kind::Profile, Role::Logo) => path == LOGO_PATH,
         (Kind::Profile, Role::Image) => image("Resources/Images/"),
+        (Kind::Profile, Role::Video) => video("Resources/Videos/"),
         (Kind::Profile, Role::Schedule) => {
             path.starts_with("Schedules/")
                 && path
@@ -217,6 +248,13 @@ pub fn encode(manifest: &Manifest) -> Vec<u8> {
         .iter()
         .map(|i| json!({"name": i.name, "sha256": hex(&i.sha256), "embedded": i.embedded}))
         .collect();
+    let videos: Vec<Value> = manifest
+        .videos
+        .iter()
+        .map(|v| {
+            json!({"name": v.name, "bytes": v.bytes, "fingerprint": hex(&v.fingerprint), "embedded": v.embedded})
+        })
+        .collect();
     let fonts: Vec<Value> = manifest
         .fonts
         .iter()
@@ -229,12 +267,21 @@ pub fn encode(manifest: &Manifest) -> Vec<u8> {
         .collect();
     let mut out = Map::new();
     out.insert("format".into(), FORMAT.into());
-    out.insert("version".into(), VERSION.into());
+    // The lowest version a reader must know for what is inside: video
+    // entries need version 2, everything else stays 1 so an older Sela
+    // keeps reading video-less bundles.
+    let version = if manifest.files.iter().any(|f| f.role == Role::Video) {
+        2
+    } else {
+        1
+    };
+    out.insert("version".into(), version.into());
     out.insert("kind".into(), manifest.kind.code().into());
     out.insert("generator".into(), manifest.generator.clone().into());
     out.insert("title".into(), manifest.title.clone().into());
     out.insert("files".into(), files.into());
     out.insert("images".into(), images.into());
+    out.insert("videos".into(), videos.into());
     out.insert("fonts".into(), fonts.into());
     out.insert("omitted".into(), omitted.into());
     if let Some(schema) = manifest.library_schema {
@@ -385,6 +432,61 @@ pub fn decode(bytes: &[u8]) -> Result<Manifest, ManifestError> {
             embedded,
         });
     }
+    let mut videos = Vec::new();
+    let mut seen_videos = std::collections::HashSet::new();
+    for video in array(object, "videos")? {
+        let name = string(video, "name", MAX_TEXT)?;
+        if !crate::videos::valid_name(&name) {
+            return Err(ManifestError::Path(name));
+        }
+        let bytes = video
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .filter(|bytes| *bytes > 0)
+            .ok_or(ManifestError::Malformed("a video has no byte length"))?;
+        let fingerprint = video
+            .get("fingerprint")
+            .and_then(Value::as_str)
+            .and_then(unhex32)
+            .ok_or(ManifestError::Malformed(
+                "a video's fingerprint is missing or not 64 hex digits",
+            ))?;
+        if !seen_videos.insert((name.clone(), bytes, fingerprint)) {
+            return Err(ManifestError::Duplicate(name));
+        }
+        let embedded = video
+            .get("embedded")
+            .and_then(Value::as_bool)
+            .ok_or(ManifestError::Malformed("a video has no embedded flag"))?;
+        // An embedded video is exactly one listed file of that length.
+        if embedded {
+            let path = video_path(&name);
+            let file = files.iter().find(|f| f.path == path);
+            if kind != Kind::Schedule
+                || !file.is_some_and(|f| f.role == Role::Video && f.size == bytes)
+            {
+                return Err(ManifestError::Path(path));
+            }
+        }
+        videos.push(VideoRecord {
+            name,
+            bytes,
+            fingerprint,
+            embedded,
+        });
+    }
+    // Every embedded video file is described by a video record.
+    for file in files
+        .iter()
+        .filter(|f| kind == Kind::Schedule && f.role == Role::Video)
+    {
+        let listed = videos
+            .iter()
+            .any(|v| v.embedded && video_path(&v.name) == file.path && v.bytes == file.size);
+        if !listed {
+            return Err(ManifestError::Path(file.path.clone()));
+        }
+    }
     // Every embedded image file is described by an image record.
     for file in files
         .iter()
@@ -434,6 +536,7 @@ pub fn decode(bytes: &[u8]) -> Result<Manifest, ManifestError> {
         title,
         files,
         images,
+        videos,
         fonts,
         omitted,
         library_schema,

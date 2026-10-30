@@ -749,6 +749,19 @@ by it.
   `HARBOR.png` already in profile B makes the copy `harbor (2).png`).
   Re-run: `python scripts/bundle-windows.py`.
 
+- [ ] **PP-BUN-09 Whether EW packages videos, and with what limits**
+  (EW8-OBS-BUN-1/5). Steps: in a disposable profile put a small and a
+  several-hundred-MB video on slides and a song master; Export Standalone
+  Schedule and inspect the file (does it carry the videos? size limits?
+  options?); back up the profile and inspect that too. Sela's best guess
+  since video-assets (2026-10-30): packages embed each pinned video still
+  matching its pin, at most 1 GiB per video and 2 GiB of videos per package
+  (64 videos), listing the rest as not included; backups carry
+  `Resources/Videos/*` under the same per-video bound and a 2 GiB total,
+  skipping larger ones with a listed reason; a bundle with video entries is
+  manifest version 2, a video-less one stays version 1. Re-check those
+  budgets against the observation. Re-run: `bundle-windows.py`.
+
 ## Stream: songs-browser
 
 Sela state after the stream (2026-10-22): Sort by Title/Author/Copyright/
