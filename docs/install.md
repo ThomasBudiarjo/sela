@@ -186,11 +186,11 @@ and failure recovery are not qualified yet (S08, M5-07).
   release-only `windows_subsystem = "windows"` would hide it but also changes
   `--version`/`--media-check` output in an interactive console and where the
   stderr log goes; not decided here.
-- **FFmpeg provenance:** the manifest was recorded from the local
-  `.amp\in\ffmpeg\n8.1.3-lgpl` copy, which has no `SELA-PIN.txt` (it predates
-  the fetch script). Before a release, unpack a fresh
-  `scripts\fetch-ffmpeg.ps1 -Dest <temp>` (size and archive SHA-256 verified)
-  and confirm the per-file hashes match; that needs an 80.7 MB download.
+- **FFmpeg provenance:** resolved 2026-10-30 — the build folder was
+  re-fetched with `scripts\fetch-ffmpeg.ps1` (archive size and SHA-256
+  verified against the pins) and now carries `SELA-PIN.txt`; its per-file
+  hashes still match `installer/ffmpeg-win64-lgpl.sha256`, so the manifest
+  describes the pinned archive.
 - **FFmpeg source offer:** the installed `README-FFmpeg.txt` and
   `THIRD-PARTY-NOTICES` give the exact source pointer (FFmpeg commit
   `29e619e767`, BtbN build scripts at the release tag). Shipping the source or

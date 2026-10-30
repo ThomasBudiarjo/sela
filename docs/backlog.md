@@ -1159,8 +1159,10 @@ instructions and the work log for precise evidence and limits.
   and `scripts/installer-smoke.ps1` (silent install, `sela --media-check`
   from the install folder, silent uninstall keeping the profile) pass on the
   developer machine. Data locations and uninstall rules: docs/install.md.
-  Open: signing (M5-07), console window on Start-menu launch, FFmpeg per-file
-  hashes not yet compared with a fresh pinned fetch.
+  Open: signing (M5-07), console window on Start-menu launch. (FFmpeg
+  provenance confirmed 2026-10-30: the build folder was re-fetched with the
+  pinned fetch script and its SELA-PIN.txt and per-file hashes match the
+  manifest.)
 - [ ] Add observed core settings and output selection, persistence, validation and
   cancel/reset behavior without exposing unsupported features as functional.
   Lifecycle fix (2026-10-08): quit waits (bounded 5 s) for accepted settings
