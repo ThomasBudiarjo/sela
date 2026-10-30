@@ -683,3 +683,37 @@ fn a_real_thumbnail_is_the_first_frame_at_the_thumbnail_size() {
     // Read after it was asked for, so it may go out with that cue.
     assert!(checked.1.fresh_for(asked));
 }
+#[test]
+fn streaming_fingerprints_match_the_buffered_ones() {
+    let dir = temp();
+    let span = FINGERPRINT_SPAN as usize;
+    for len in [0usize, 1, 100, span, span + 7, 3 * span + 123] {
+        let bytes: Vec<u8> = (0..len)
+            .map(|i| (i as u32).wrapping_mul(31).wrapping_add(i as u32 / 7) as u8)
+            .collect();
+        let path = dir.path().join(format!("f{len}.mp4"));
+        fs::write(&path, &bytes).unwrap();
+        let buffered = fingerprint(&path).unwrap();
+        // Fed whole.
+        let mut whole = Fingerprinting::new();
+        whole.update(&bytes);
+        assert_eq!(whole.finish(), buffered, "whole {len}");
+        // Fed a byte at a time.
+        let mut drip = Fingerprinting::new();
+        for b in bytes.chunks(1) {
+            drip.update(b);
+        }
+        assert_eq!(drip.finish(), buffered, "drip {len}");
+        // Fed in odd-sized chunks.
+        let mut odd = Fingerprinting::new();
+        for chunk in bytes.chunks(65_537) {
+            odd.update(chunk);
+        }
+        assert_eq!(odd.finish(), buffered, "odd {len}");
+        // Through the reader.
+        let mut source = fs::File::open(&path).unwrap();
+        let mut reader = FingerprintReader::new(&mut source);
+        io::copy(&mut reader, &mut io::sink()).unwrap();
+        assert_eq!(reader.finish(), buffered, "reader {len}");
+    }
+}

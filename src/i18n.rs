@@ -853,6 +853,7 @@ pub enum Msg {
     BundleNoProfile,
     BundleExported,
     BundleEmbedded,
+    BundleEmbeddedVideos,
     BundleNotEmbedded,
     BundleFontsNeeded,
     BundleFontsMissingHere,
@@ -862,6 +863,11 @@ pub enum Msg {
     BundleReused,
     BundleRenamed,
     BundleNotIncluded,
+    BundleVideosAdded,
+    BundleVideosReused,
+    BundleVideosRenamed,
+    BundleVideosNotEmbedded,
+    BundleVideosNotIncluded,
     BundleOmittedBySender,
     BundleBackedUp,
     BundleBackupExcluded,
@@ -896,6 +902,7 @@ pub enum Msg {
     BundleErrInternal,
     BundleOpenedTooLate,
     BundleErrImage,
+    BundleErrVideo,
     BundleErrEmpty,
     BundleErrDiskFull,
     BundleErrDenied,
@@ -1762,6 +1769,7 @@ impl Msg {
         Msg::BundleNoProfile,
         Msg::BundleExported,
         Msg::BundleEmbedded,
+        Msg::BundleEmbeddedVideos,
         Msg::BundleNotEmbedded,
         Msg::BundleFontsNeeded,
         Msg::BundleFontsMissingHere,
@@ -1771,6 +1779,11 @@ impl Msg {
         Msg::BundleReused,
         Msg::BundleRenamed,
         Msg::BundleNotIncluded,
+        Msg::BundleVideosAdded,
+        Msg::BundleVideosReused,
+        Msg::BundleVideosRenamed,
+        Msg::BundleVideosNotEmbedded,
+        Msg::BundleVideosNotIncluded,
         Msg::BundleOmittedBySender,
         Msg::BundleBackedUp,
         Msg::BundleBackupExcluded,
@@ -1805,6 +1818,7 @@ impl Msg {
         Msg::BundleErrInternal,
         Msg::BundleOpenedTooLate,
         Msg::BundleErrImage,
+        Msg::BundleErrVideo,
         Msg::BundleErrEmpty,
         Msg::BundleErrDiskFull,
         Msg::BundleErrDenied,
@@ -2823,6 +2837,7 @@ impl Msg {
             Self::BundleNoProfile => "No profile folder is open",
             Self::BundleExported => "Saved “{name}”: {items} item(s), {size}",
             Self::BundleEmbedded => "Images included: {names}",
+            Self::BundleEmbeddedVideos => "Videos included: {names}",
             Self::BundleNotEmbedded => {
                 "Not included because they are missing or changed in this profile: {names}. The other computer needs its own copies."
             }
@@ -2841,6 +2856,17 @@ impl Msg {
             }
             Self::BundleNotIncluded => {
                 "Images the package does not carry (use Locate… if you have them): {names}"
+            }
+            Self::BundleVideosAdded => "Videos added to this profile: {names}",
+            Self::BundleVideosReused => "Videos this profile already had: {names}",
+            Self::BundleVideosRenamed => {
+                "Saved under another name because a different video already uses the name: {names}"
+            }
+            Self::BundleVideosNotEmbedded => {
+                "Videos not included (missing, changed in this profile, or over the bundle's size budget): {names}. The other computer needs its own copies."
+            }
+            Self::BundleVideosNotIncluded => {
+                "Videos the package does not carry (use Locate… if you have them): {names}"
             }
             Self::BundleOmittedBySender => {
                 "Left out by the sender because their translation may not be shared: {names}"
@@ -2912,6 +2938,7 @@ impl Msg {
                 "Cancel came too late: “{name}” was already saved as “{file}” in Schedules. It was not opened; open it with File › Open Schedule."
             }
             Self::BundleErrImage => "The image “{image}” cannot be used: {detail}",
+            Self::BundleErrVideo => "The video “{video}” cannot be used: {detail}",
             Self::BundleErrEmpty => "The schedule has nothing that can be exported",
             Self::BundleErrDiskFull => "The disk is full; free some space, then try again",
             Self::BundleErrDenied => "Sela is not allowed to write there; choose another folder",
@@ -4020,6 +4047,7 @@ impl Msg {
             Self::BundleNoProfile => "Tidak ada folder profil yang terbuka",
             Self::BundleExported => "“{name}” disimpan: {items} item, {size}",
             Self::BundleEmbedded => "Gambar yang disertakan: {names}",
+            Self::BundleEmbeddedVideos => "Video yang disertakan: {names}",
             Self::BundleNotEmbedded => {
                 "Tidak disertakan karena hilang atau berubah di profil ini: {names}. Komputer lain memerlukan salinannya sendiri."
             }
@@ -4040,6 +4068,17 @@ impl Msg {
             }
             Self::BundleNotIncluded => {
                 "Gambar yang tidak dibawa paket (pakai Cari… jika Anda memilikinya): {names}"
+            }
+            Self::BundleVideosAdded => "Video yang ditambahkan ke profil ini: {names}",
+            Self::BundleVideosReused => "Video yang sudah ada di profil ini: {names}",
+            Self::BundleVideosRenamed => {
+                "Disimpan dengan nama lain karena video lain sudah memakai nama itu: {names}"
+            }
+            Self::BundleVideosNotEmbedded => {
+                "Video tidak disertakan (hilang, berubah di profil ini, atau melebihi batas ukuran bundel): {names}. Komputer lain memerlukan salinannya sendiri."
+            }
+            Self::BundleVideosNotIncluded => {
+                "Video yang tidak dibawa paket (pakai Cari… jika Anda memilikinya): {names}"
             }
             Self::BundleOmittedBySender => {
                 "Tidak disertakan oleh pengirim karena terjemahannya tidak boleh dibagikan: {names}"
@@ -4115,6 +4154,7 @@ impl Msg {
                 "Pembatalan terlambat: “{name}” sudah disimpan sebagai “{file}” di Schedules. Jadwal itu tidak dibuka; buka melalui Berkas › Buka Jadwal."
             }
             Self::BundleErrImage => "Gambar “{image}” tidak dapat dipakai: {detail}",
+            Self::BundleErrVideo => "Video “{video}” tidak dapat dipakai: {detail}",
             Self::BundleErrEmpty => "Jadwal tidak berisi apa pun yang dapat diekspor",
             Self::BundleErrDiskFull => "Disk penuh; kosongkan sebagian ruang, lalu coba lagi",
             Self::BundleErrDenied => "Sela tidak diizinkan menulis di sana; pilih folder lain",
@@ -4355,7 +4395,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 905);
+        assert_eq!(Msg::ALL.len(), 912);
     }
 
     #[test]

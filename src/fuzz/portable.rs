@@ -29,6 +29,8 @@ const TOKENS: &[&str] = &[
     "\\",
     "C:",
     "\"version\":2",
+    "\"video\"",
+    "\"fingerprint\"",
     "\"embedded\":true",
     "\u{ff}\u{ff}\u{ff}\u{ff}",
     "\0\0\0\0",

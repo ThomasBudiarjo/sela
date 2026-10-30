@@ -137,7 +137,9 @@ fn report_shown(o: &Operator) -> bool {
 }
 
 /// (title, image names, video names and problems) per reported item.
-fn reported(o: &Operator) -> Vec<(String, Vec<String>, Vec<(String, Substitute)>)> {
+type Reported = Vec<(String, Vec<String>, Vec<(String, Substitute)>)>;
+
+fn reported(o: &Operator) -> Reported {
     o.assets
         .report
         .iter()

@@ -225,9 +225,85 @@ pub fn list(profile: &Path) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
+/// Builds a (length, fingerprint) pair from a byte stream in order: the
+/// streaming counterpart of [`fingerprint`], holding at most 2 MiB.
+#[derive(Default)]
+pub struct Fingerprinting {
+    len: u64,
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Fingerprinting {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, mut bytes: &[u8]) {
+        let span = FINGERPRINT_SPAN as usize;
+        self.len += bytes.len() as u64;
+        if self.head.len() < span {
+            let take = (span - self.head.len()).min(bytes.len());
+            self.head.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+        }
+        if bytes.is_empty() {
+            return;
+        }
+        if bytes.len() >= span {
+            self.tail.clear();
+        }
+        self.tail.extend_from_slice(bytes);
+        if self.tail.len() > span {
+            self.tail.drain(..self.tail.len() - span);
+        }
+    }
+
+    pub fn finish(self) -> (u64, [u8; 32]) {
+        let mut hasher = Sha256::new();
+        hasher.update(b"sela-video-fingerprint-1");
+        hasher.update(self.len.to_le_bytes());
+        hasher.update(&self.head);
+        if self.len > FINGERPRINT_SPAN {
+            hasher.update(&self.tail);
+        }
+        (self.len, hasher.finalize().into())
+    }
+}
+
+/// A reader that fingerprints what it yields, so a streamed copy is checked
+/// against a pin without reading the copy back.
+pub struct FingerprintReader<'a> {
+    source: &'a mut dyn Read,
+    fingerprinting: Fingerprinting,
+}
+
+impl<'a> FingerprintReader<'a> {
+    pub fn new(source: &'a mut dyn Read) -> Self {
+        Self {
+            source,
+            fingerprinting: Fingerprinting::new(),
+        }
+    }
+
+    /// The (length, fingerprint) of everything read so far.
+    pub fn finish(self) -> (u64, [u8; 32]) {
+        self.fingerprinting.finish()
+    }
+}
+
+impl Read for FingerprintReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.source.read(buffer)?;
+        self.fingerprinting.update(&buffer[..read]);
+        Ok(read)
+    }
+}
+
 /// (length, fingerprint) of an open file: SHA-256 over a version tag, the
 /// length and up to [`FINGERPRINT_SPAN`] bytes from each end. Reads at most
-/// 2 MiB whatever the size.
+/// 2 MiB whatever the size. Streams hash the same bytes: [`Fingerprinting`]
+/// yields the identical pair for the file's contents in order.
 fn fingerprint_file(file: &mut File) -> io::Result<(u64, [u8; 32])> {
     let len = file.metadata()?.len();
     let mut hasher = Sha256::new();
@@ -407,27 +483,28 @@ impl Drop for Temporary {
     }
 }
 
+fn new_temporary(dir: &Path) -> Result<(Temporary, File), Error> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let profile = |e| io_at(e, Side::Profile);
+    for _ in 0..16 {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(".sela-video-{}-{n}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((Temporary(path), file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(profile(error)),
+        }
+    }
+    Err(Error::Io(io::ErrorKind::AlreadyExists))
+}
+
 fn copy_temporary(
     dir: &Path,
     source: &mut File,
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<Temporary, Error> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let profile = |e| io_at(e, Side::Profile);
-    let mut opened = None;
-    for _ in 0..16 {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(".sela-video-{}-{n}.tmp", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => {
-                opened = Some((Temporary(path), file));
-                break;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(profile(error)),
-        }
-    }
-    let (temporary, mut file) = opened.ok_or(Error::Io(io::ErrorKind::AlreadyExists))?;
+    let (temporary, mut file) = new_temporary(dir)?;
     source
         .seek(SeekFrom::Start(0))
         .map_err(|e| io_at(e, Side::Source))?;
@@ -607,6 +684,119 @@ pub fn relink(
         Ok(()) => Ok(Relinked::Restored),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => occupied(&target),
         Err(error) => Err(io_at(error, Side::Profile)),
+    }
+}
+
+/// What [`Adoption::finish`] stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adopted {
+    /// The name the video was stored under (`name`, or a numbered variant).
+    pub name: String,
+    /// An identical file was already in the profile; nothing was copied anew.
+    pub reused: bool,
+}
+
+/// A bundle's video being stored into the profile's Videos folder: a `Write`
+/// sink over a dot-prefixed temporary there (never the whole video in
+/// memory). [`Adoption::finish`] links the temporary under the wanted name —
+/// or the next free numbered name when a different video has it — only when
+/// the streamed bytes are exactly `expected` (length and fingerprint); an
+/// identical file already there is reused instead. Dropping without
+/// `finish` removes the temporary, so an interrupted or refused import
+/// leaves nothing behind. Workers only.
+pub struct Adoption {
+    dir: PathBuf,
+    name: String,
+    expected: (u64, [u8; 32]),
+    temporary: Option<(Temporary, File)>,
+    fingerprinting: Fingerprinting,
+}
+
+impl Adoption {
+    pub fn begin(profile: &Path, name: &str, expected: (u64, [u8; 32])) -> Result<Self, Error> {
+        if !valid_name(name) {
+            return Err(Error::InvalidName);
+        }
+        let dir = videos_dir(profile);
+        fs::create_dir_all(&dir).map_err(|e| io_at(e, Side::Profile))?;
+        let (temporary, file) = new_temporary(&dir)?;
+        Ok(Self {
+            dir,
+            name: name.to_owned(),
+            expected,
+            temporary: Some((temporary, file)),
+            fingerprinting: Fingerprinting::new(),
+        })
+    }
+
+    /// Checks the streamed bytes against the pin, then stores them under the
+    /// wanted or a numbered name.
+    pub fn finish(mut self) -> Result<Adopted, Error> {
+        let Some((temporary, file)) = self.temporary.take() else {
+            return Err(Error::Io(io::ErrorKind::BrokenPipe));
+        };
+        file.sync_all().map_err(|e| io_at(e, Side::Profile))?;
+        drop(file);
+        if self.fingerprinting.finish() != self.expected {
+            // Not the pinned bytes: dropping the temporary removes it.
+            return Err(Error::Mismatch);
+        }
+        let (stem, ext) = self.name.rsplit_once('.').ok_or(Error::InvalidName)?;
+        let identical = |candidate: &Path| {
+            self::fingerprint(candidate).is_ok_and(|found| found == self.expected)
+        };
+        for attempt in 1..=MAX_NAME_ATTEMPTS {
+            let candidate = numbered(stem, attempt, ext);
+            if !valid_name(&candidate) {
+                return Err(Error::InvalidName);
+            }
+            let at = self.dir.join(&candidate);
+            match fs::symlink_metadata(&at) {
+                Ok(_) if identical(&at) => {
+                    return Ok(Adopted {
+                        name: candidate,
+                        reused: true,
+                    });
+                }
+                // A different video has the name: the next numbered one.
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match crate::images::link_new(&temporary.0, &at) {
+                        Ok(()) => {
+                            return Ok(Adopted {
+                                name: candidate,
+                                reused: false,
+                            });
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(error) => return Err(io_at(error, Side::Profile)),
+                    }
+                }
+                Err(error) => return Err(io_at(error, Side::Profile)),
+            }
+        }
+        Err(Error::InvalidName)
+    }
+}
+
+impl Write for Adoption {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let Some((_, file)) = &mut self.temporary else {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "adoption finished",
+            ));
+        };
+        let written = file.write(buffer)?;
+        self.fingerprinting.update(&buffer[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.temporary {
+            Some((_, file)) => file.flush(),
+            None => Ok(()),
+        }
     }
 }
 

@@ -621,6 +621,7 @@ fn sample_manifest() -> Manifest {
                 embedded: false,
             },
         ],
+        videos: Vec::new(),
         fonts: vec![FontRecord {
             family: "Synthetic Serif".into(),
             installed: Some(false),
@@ -659,8 +660,11 @@ fn malformed_or_newer_manifests_are_refused() {
     let original = sample_manifest();
     let decode = |value: serde_json::Value| manifest::decode(&serde_json::to_vec(&value).unwrap());
     let mut newer = manifest_value(&original);
-    newer["version"] = 2.into();
-    assert_eq!(decode(newer), Err(ManifestError::Newer(2)));
+    newer["version"] = (manifest::VERSION + 1).into();
+    assert_eq!(
+        decode(newer),
+        Err(ManifestError::Newer(manifest::VERSION + 1))
+    );
     let mut format = manifest_value(&original);
     format["format"] = "zip".into();
     assert!(matches!(decode(format), Err(ManifestError::Malformed(_))));
@@ -810,6 +814,42 @@ fn export(source: &Machine, file: &ScheduleFile, package: &Path) -> ExportSummar
     .unwrap()
 }
 
+/// Deterministic video bytes; bundles never probe the codec, so any bytes do.
+fn clip(seed: u8, len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| seed.wrapping_add((i as u32).wrapping_mul(31) as u8))
+        .collect()
+}
+
+fn put_video(profile: &Path, name: &str, bytes: &[u8]) -> VideoRef {
+    let dir = videos::videos_dir(profile);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(name), bytes).unwrap();
+    videos::video_ref(profile, name).unwrap()
+}
+
+/// A schedule pinning a video on a song master and one on a theme snapshot.
+/// The motion clip spans two writer chunks, so its copy really streams.
+fn video_service(source: &Machine) -> (ScheduleFile, VideoRef, VideoRef) {
+    let motion = put_video(&source.profile, "Motion.mp4", &clip(0x5a, 300_000));
+    let backdrop = put_video(&source.profile, "Backdrop.mp4", &clip(0xa5, 120_000));
+    let mut hymn = song("Motion Hymn", None, None);
+    hymn.master = Some(Background::video(motion.clone()));
+    let mut themed = item(2, song("Harbor Light", None, None));
+    let mut theme = crate::theme::Theme::new("Evening");
+    theme.background = Some(Background::video(backdrop.clone()));
+    themed.theme = Some(crate::schedule::ItemTheme {
+        theme,
+        explicit: true,
+    });
+    let file = ScheduleFile {
+        title: "Video Service".into(),
+        items: vec![item(1, hymn), themed],
+        scripture: Vec::new(),
+    };
+    (file, motion, backdrop)
+}
+
 #[test]
 fn a_standalone_schedule_round_trips_into_a_profile_on_another_machine() {
     let source = machine(&["home", "ana", "sela"]);
@@ -950,6 +990,7 @@ fn exporting_without_images_lists_them_and_a_relink_repairs_after_import() {
         &Fonts::new(),
         ExportOptions {
             embed_images: false,
+            embed_videos: false,
         },
         &no(),
     )
@@ -1886,4 +1927,382 @@ fn a_standalone_schedule_is_readable_as_the_umask_allows_and_a_backup_is_private
     let backup = out.join("Private.selabackup");
     backup_profile(&source.profile, &backup, &no()).unwrap();
     assert_eq!(mode(&backup), 0o600);
+}
+// ---------------------------------------------------------------------------
+// Videos in bundles.
+
+#[test]
+fn manifests_with_videos_need_version_2_and_validate_against_the_files() {
+    let mut original = sample_manifest();
+    original.files.push(manifest::FileRecord {
+        path: "videos/Clip.mp4".into(),
+        size: 100,
+        sha256: [5; 32],
+        role: Role::Video,
+    });
+    original.videos.push(manifest::VideoRecord {
+        name: "Clip.mp4".into(),
+        bytes: 100,
+        fingerprint: [6; 32],
+        embedded: true,
+    });
+    let encoded = manifest::encode(&original);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encoded).unwrap()["version"],
+        2,
+        "a bundle with videos needs a reader that knows them"
+    );
+    assert_eq!(manifest::decode(&encoded).unwrap(), original);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&manifest::encode(&sample_manifest())).unwrap()
+            ["version"],
+        1,
+        "a video-less bundle stays readable by an older Sela"
+    );
+
+    let decode = |value: serde_json::Value| manifest::decode(&serde_json::to_vec(&value).unwrap());
+    // An embedded video record no file carries.
+    let mut unlisted = manifest_value(&original);
+    unlisted["videos"][0]["embedded"] = false.into();
+    assert!(matches!(decode(unlisted), Err(ManifestError::Path(_))));
+    // A video file no record describes.
+    let mut orphan = manifest_value(&original);
+    orphan["videos"] = serde_json::json!([]);
+    assert!(matches!(decode(orphan), Err(ManifestError::Path(_))));
+    // The record's length is the file's length.
+    let mut size = manifest_value(&original);
+    size["videos"][0]["bytes"] = 99.into();
+    assert!(matches!(decode(size), Err(ManifestError::Path(_))));
+    // A video entry of a schedule bundle belongs under videos/.
+    let mut place = manifest_value(&original);
+    place["files"][2]["path"] = "Resources/Videos/Clip.mp4".into();
+    assert!(matches!(decode(place), Err(ManifestError::Path(_))));
+    // A bad fingerprint is malformed.
+    let mut print = manifest_value(&original);
+    print["videos"][0]["fingerprint"] = "abc".into();
+    assert!(matches!(decode(print), Err(ManifestError::Malformed(_))));
+    // No duplicate video records.
+    let mut duplicate = manifest_value(&original);
+    let one = duplicate["videos"][0].clone();
+    duplicate["videos"] = serde_json::json!([one.clone(), one]);
+    assert!(matches!(
+        decode(duplicate),
+        Err(ManifestError::Duplicate(_))
+    ));
+
+    // Where videos are allowed, per bundle kind.
+    assert!(manifest::allowed(
+        Kind::Schedule,
+        Role::Video,
+        "videos/Clip.mp4"
+    ));
+    assert!(!manifest::allowed(
+        Kind::Schedule,
+        Role::Video,
+        "Resources/Videos/Clip.mp4"
+    ));
+    assert!(!manifest::allowed(
+        Kind::Schedule,
+        Role::Video,
+        "videos/Clip.txt"
+    ));
+    assert!(manifest::allowed(
+        Kind::Profile,
+        Role::Video,
+        "Resources/Videos/Clip.mp4"
+    ));
+    assert!(!manifest::allowed(
+        Kind::Profile,
+        Role::Video,
+        "videos/Clip.mp4"
+    ));
+}
+
+#[test]
+fn a_standalone_schedule_carries_its_videos_and_import_restores_them() {
+    let source = machine(&["a"]);
+    let target = machine(&["b"]);
+    let (file, motion, backdrop) = video_service(&source);
+    let package = source.profile.join("v.selapackage");
+    let summary = export(&source, &file, &package);
+    assert_eq!(summary.videos_embedded, ["Motion.mp4", "Backdrop.mp4"]);
+    assert!(summary.videos_not_embedded.is_empty());
+    assert!(summary.videos_listed_only.is_empty());
+    let inspected = inspect(&package).unwrap();
+    let roles: Vec<(&str, Role)> = inspected
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.role))
+        .collect();
+    assert!(roles.contains(&("videos/Motion.mp4", Role::Video)));
+    assert!(roles.contains(&("videos/Backdrop.mp4", Role::Video)));
+    assert!(inspected.videos.iter().all(|v| v.embedded));
+    assert_eq!(inspected.videos.len(), 2);
+
+    let imported = import_schedule(&target.profile, &package, &no()).unwrap();
+    assert_eq!(imported.videos_added, ["Motion.mp4", "Backdrop.mp4"]);
+    assert!(imported.videos_reused.is_empty() && imported.videos_renamed.is_empty());
+    assert!(imported.videos_not_included.is_empty());
+    // The stored videos verify against the original pins.
+    assert!(videos::verify(&target.profile, &motion).is_ok());
+    assert!(videos::verify(&target.profile, &backdrop).is_ok());
+    // The imported schedule still pins both videos, by their own name.
+    let written = schedule_file::decode(&fs::read(&imported.schedule).unwrap()).unwrap();
+    let pins = video_refs(&written);
+    assert_eq!(pins, [motion, backdrop]);
+    // No temporary file is left in the Videos folder.
+    assert!(
+        tree(&videos::videos_dir(&target.profile))
+            .iter()
+            .all(|p| !p.starts_with('.'))
+    );
+}
+
+#[test]
+fn an_import_never_replaces_a_different_video_and_reuses_an_identical_one() {
+    let source = machine(&["a"]);
+    let target = machine(&["b"]);
+    let (file, motion, _) = video_service(&source);
+    let package = source.profile.join("v.selapackage");
+    export(&source, &file, &package);
+    // The receiver has a different "Motion.mp4" and the same "Backdrop.mp4".
+    put_video(&target.profile, "Motion.mp4", &clip(0x11, 60_000));
+    fs::write(
+        videos::videos_dir(&target.profile).join("Backdrop.mp4"),
+        clip(0xa5, 120_000),
+    )
+    .unwrap();
+
+    let imported = import_schedule(&target.profile, &package, &no()).unwrap();
+    assert!(
+        imported.videos_added.is_empty(),
+        "a renamed copy is reported under videos_renamed, not added"
+    );
+    assert_eq!(imported.videos_reused, ["Backdrop.mp4"]);
+    assert_eq!(
+        imported.videos_renamed,
+        [("Motion.mp4".to_owned(), "Motion (2).mp4".to_owned())]
+    );
+    assert!(imported.videos_not_included.is_empty());
+    // The different video keeps its name and bytes; the bundle's copy sits
+    // beside it, and the imported schedule pins the renamed copy.
+    let dir = videos::videos_dir(&target.profile);
+    assert_eq!(
+        fs::read(dir.join("Motion.mp4")).unwrap(),
+        clip(0x11, 60_000)
+    );
+    assert_eq!(
+        fs::read(dir.join("Motion (2).mp4")).unwrap(),
+        clip(0x5a, 300_000)
+    );
+    let written = schedule_file::decode(&fs::read(&imported.schedule).unwrap()).unwrap();
+    let pins = video_refs(&written);
+    let renamed = pins.iter().find(|p| p.name == "Motion (2).mp4").unwrap();
+    assert_eq!(renamed.bytes, motion.bytes);
+    assert_eq!(renamed.fingerprint, motion.fingerprint);
+    assert!(videos::verify(&target.profile, renamed).is_ok());
+    assert!(!pins.iter().any(|p| p.name == "Motion.mp4"));
+    assert!(
+        tree(&dir).iter().all(|p| !p.starts_with('.')),
+        "no temporary file is left"
+    );
+}
+
+#[test]
+fn videos_missing_or_left_out_at_export_are_listed_for_the_receiver() {
+    let source = machine(&["a"]);
+    let target = machine(&["b"]);
+    let (mut file, _, _) = video_service(&source);
+    // A third pin that nothing on disk matches.
+    let gone = VideoRef {
+        name: "Gone.mp4".into(),
+        bytes: 42,
+        fingerprint: [7; 32],
+    };
+    file.items[0].song.sections[0].background = Some(Background::video(gone));
+
+    let missing_pkg = source.profile.join("m.selapackage");
+    let summary = export(&source, &file, &missing_pkg);
+    assert_eq!(summary.videos_embedded, ["Motion.mp4", "Backdrop.mp4"]);
+    assert_eq!(
+        summary.videos_not_embedded,
+        [("Gone.mp4".to_owned(), VideoNotEmbedded::Missing)]
+    );
+    let imported = import_schedule(&target.profile, &missing_pkg, &no()).unwrap();
+    assert_eq!(imported.videos_not_included, ["Gone.mp4"]);
+
+    // With embedding off nothing is checked and every video is only listed.
+    let listed_pkg = source.profile.join("l.selapackage");
+    let summary = export_schedule(
+        &source.profile,
+        &file,
+        &listed_pkg,
+        &Fonts::new(),
+        ExportOptions {
+            embed_images: true,
+            embed_videos: false,
+        },
+        &no(),
+    )
+    .unwrap();
+    assert_eq!(
+        summary.videos_listed_only,
+        ["Motion.mp4", "Gone.mp4", "Backdrop.mp4"],
+        "first-use order: master, slide, theme snapshot"
+    );
+    assert!(summary.videos_embedded.is_empty() && summary.videos_not_embedded.is_empty());
+    // A bundle that only lists videos carries no video entries, so it stays
+    // version 1 and an older Sela keeps reading it.
+    let inspected = inspect(&listed_pkg).unwrap();
+    assert_eq!(manifest_value(&inspected)["version"], serde_json::json!(1));
+    assert!(inspected.videos.iter().all(|v| !v.embedded));
+    let target2 = machine(&["c"]);
+    let imported = import_schedule(&target2.profile, &listed_pkg, &no()).unwrap();
+    assert_eq!(
+        imported.videos_not_included,
+        ["Motion.mp4", "Gone.mp4", "Backdrop.mp4"]
+    );
+    assert!(!videos::videos_dir(&target2.profile).exists());
+}
+
+#[test]
+fn the_package_video_budget_is_a_pure_decision() {
+    assert_eq!(package_video_fit(100, 0, 1000, 2000), None);
+    assert_eq!(
+        package_video_fit(1001, 0, 1000, 2000),
+        Some(VideoNotEmbedded::TooLarge)
+    );
+    assert_eq!(
+        package_video_fit(999, 1002, 1000, 2000),
+        Some(VideoNotEmbedded::OverBudget)
+    );
+    assert_eq!(package_video_fit(1000, 1000, 1000, 2000), None);
+    assert_eq!(
+        package_video_fit(1, u64::MAX - 1, 1000, 2000),
+        Some(VideoNotEmbedded::OverBudget),
+        "the running total saturates instead of wrapping"
+    );
+}
+
+#[test]
+fn a_video_over_the_bundle_limit_is_listed_not_embedded() {
+    let source = machine(&["a"]);
+    let target = machine(&["b"]);
+    let dir = videos::videos_dir(&source.profile);
+    fs::create_dir_all(&dir).unwrap();
+    fs::File::create(dir.join("Big.mp4"))
+        .unwrap()
+        .set_len(MAX_BUNDLE_VIDEO_BYTES + 1)
+        .unwrap();
+    let pin = videos::video_ref(&source.profile, "Big.mp4").unwrap();
+    let mut hymn = song("Big Hymn", None, None);
+    hymn.master = Some(Background::video(pin));
+    let file = ScheduleFile {
+        title: "Big".into(),
+        items: vec![item(1, hymn)],
+        scripture: Vec::new(),
+    };
+    let package = source.profile.join("big.selapackage");
+    let summary = export(&source, &file, &package);
+    assert_eq!(
+        summary.videos_not_embedded,
+        [("Big.mp4".to_owned(), VideoNotEmbedded::TooLarge)]
+    );
+    assert!(summary.videos_embedded.is_empty());
+    assert!(
+        summary.bytes < 1024 * 1024,
+        "the video itself is not in the bundle"
+    );
+    // The pin is listed, so the receiver's preflight can ask for the file.
+    let imported = import_schedule(&target.profile, &package, &no()).unwrap();
+    assert_eq!(imported.videos_not_included, ["Big.mp4"]);
+}
+
+#[test]
+fn a_damaged_video_entry_stores_nothing_and_leaves_no_temporary() {
+    let source = machine(&["a"]);
+    let target = machine(&["b"]);
+    let (file, _, _) = video_service(&source);
+    let package = source.profile.join("v.selapackage");
+    export(&source, &file, &package);
+    // Videos are stored, not deflated: flip one stored byte.
+    let mut bytes = fs::read(&package).unwrap();
+    let needle = clip(0x5a, 300_000);
+    let at = bytes
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .expect("the stored video bytes");
+    bytes[at + 1000] ^= 0xFF;
+    fs::write(&package, &bytes).unwrap();
+    let error = import_schedule(&target.profile, &package, &no()).unwrap_err();
+    assert!(matches!(error, Error::Damaged(_)), "{error:?}");
+    let dir = videos::videos_dir(&target.profile);
+    assert!(
+        tree(&dir).is_empty(),
+        "no half-stored video or temporary is left"
+    );
+}
+
+#[test]
+fn backups_carry_videos_and_restore_streams_them_back() {
+    let source = machine(&["p"]);
+    full_profile(&source);
+    let bytes = clip(0x5a, 300_000);
+    let pin = put_video(&source.profile, "Clip.mp4", &bytes);
+    let backup = source.profile.parent().unwrap().join("b.selabackup");
+    backup_profile(&source.profile, &backup, &no()).unwrap();
+    let inspected = inspect(&backup).unwrap();
+    assert!(
+        inspected
+            .files
+            .iter()
+            .any(|f| f.path == "Resources/Videos/Clip.mp4" && f.role == Role::Video)
+    );
+    assert_eq!(
+        manifest_value(&inspected)["version"],
+        serde_json::json!(2),
+        "a backup with videos is version 2"
+    );
+
+    let target = machine(&["r"]);
+    let destination = target.profile.join("restored");
+    restore_profile(&backup, &destination, &no()).unwrap();
+    assert_eq!(
+        fs::read(destination.join("Resources/Videos/Clip.mp4")).unwrap(),
+        bytes
+    );
+    assert!(videos::verify(&destination, &pin).is_ok());
+}
+
+#[test]
+fn a_backup_skips_a_video_over_the_budget_and_keeps_going() {
+    let source = machine(&["p"]);
+    full_profile(&source);
+    let dir = videos::videos_dir(&source.profile);
+    fs::create_dir_all(&dir).unwrap();
+    fs::File::create(dir.join("Huge.mp4"))
+        .unwrap()
+        .set_len(MAX_BUNDLE_VIDEO_BYTES + 1)
+        .unwrap();
+    put_video(&source.profile, "Small.mp4", &clip(3, 1000));
+    let backup = source.profile.parent().unwrap().join("b.selabackup");
+    let summary = backup_profile(&source.profile, &backup, &no()).unwrap();
+    assert!(
+        summary
+            .skipped
+            .contains(&("Resources/Videos/Huge.mp4".to_owned(), Skip::TooLarge))
+    );
+    let inspected = inspect(&backup).unwrap();
+    assert!(
+        inspected
+            .files
+            .iter()
+            .any(|f| f.path == "Resources/Videos/Small.mp4")
+    );
+    assert!(!inspected.files.iter().any(|f| f.path.contains("Huge")));
+    assert_eq!(
+        manifest_value(&inspected)["version"],
+        serde_json::json!(2),
+        "Small.mp4 is inside, so the backup needs a reader that knows videos"
+    );
 }

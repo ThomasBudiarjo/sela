@@ -132,6 +132,9 @@ fn error_line(error: &bundle::Error, name: &str) -> String {
         E::Image(image, error) => {
             t!(Msg::BundleErrImage, image = image, detail = error.message())
         }
+        E::Video(video, error) => {
+            t!(Msg::BundleErrVideo, video = video, detail = error.message())
+        }
         E::Empty => t!(Msg::BundleErrEmpty).into(),
         E::DiskFull => t!(Msg::BundleErrDiskFull).into(),
         E::PermissionDenied => t!(Msg::BundleErrDenied).into(),
@@ -186,6 +189,15 @@ fn export_lines(path: &Path, summary: &ExportSummary) -> Vec<(String, bool)> {
             false,
         ));
     }
+    if !summary.videos_embedded.is_empty() {
+        lines.push((
+            t!(
+                Msg::BundleEmbeddedVideos,
+                names = names(&summary.videos_embedded)
+            ),
+            false,
+        ));
+    }
     let missing: Vec<String> = summary
         .not_embedded
         .iter()
@@ -194,6 +206,18 @@ fn export_lines(path: &Path, summary: &ExportSummary) -> Vec<(String, bool)> {
         .collect();
     if !missing.is_empty() {
         lines.push((t!(Msg::BundleNotEmbedded, names = names(&missing)), true));
+    }
+    let missing_videos: Vec<String> = summary
+        .videos_not_embedded
+        .iter()
+        .map(|(name, _)| name.clone())
+        .chain(summary.videos_listed_only.iter().cloned())
+        .collect();
+    if !missing_videos.is_empty() {
+        lines.push((
+            t!(Msg::BundleVideosNotEmbedded, names = names(&missing_videos)),
+            true,
+        ));
     }
     let fonts: Vec<String> = summary.fonts.iter().map(|f| f.family.clone()).collect();
     if !fonts.is_empty() {
@@ -246,6 +270,26 @@ fn open_lines(package: &Path, summary: &ImportSummary) -> Vec<(String, bool)> {
         false,
     );
     push(summary.not_included.clone(), Msg::BundleNotIncluded, true);
+    push(summary.videos_added.clone(), Msg::BundleVideosAdded, false);
+    push(
+        summary.videos_reused.clone(),
+        Msg::BundleVideosReused,
+        false,
+    );
+    push(
+        summary
+            .videos_renamed
+            .iter()
+            .map(|(from, to)| format!("{from} → {to}"))
+            .collect(),
+        Msg::BundleVideosRenamed,
+        false,
+    );
+    push(
+        summary.videos_not_included.clone(),
+        Msg::BundleVideosNotIncluded,
+        true,
+    );
     push(
         summary.fonts.iter().map(|f| f.family.clone()).collect(),
         Msg::BundleFontsNeeded,
@@ -862,5 +906,97 @@ mod tests {
             error_line(&bundle::Error::Io(K::NotFound), "x"),
             "The file could not be read or written (the file or folder was not found)"
         );
+    }
+    #[test]
+    fn video_lines_are_shown_in_the_operators_language() {
+        use sela::bundle::{ExportSummary, ImportSummary, VideoNotEmbedded};
+        let summary = ExportSummary {
+            videos_embedded: vec!["Motion.mp4".into()],
+            videos_not_embedded: vec![("Big.mp4".into(), VideoNotEmbedded::TooLarge)],
+            videos_listed_only: vec!["Off.mp4".into()],
+            ..Default::default()
+        };
+        set_language(Language::English);
+        let lines = export_lines(Path::new("p.selapackage"), &summary);
+        assert!(
+            lines
+                .iter()
+                .any(|(line, error)| !error && line == "Videos included: Motion.mp4"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|(line, error)| *error
+                && line.starts_with("Videos not included (")
+                && line.contains("Big.mp4, Off.mp4")),
+            "{lines:?}"
+        );
+        set_language(Language::Indonesian);
+        let lines = export_lines(Path::new("p.selapackage"), &summary);
+        assert!(
+            lines
+                .iter()
+                .any(|(line, error)| !error && line == "Video yang disertakan: Motion.mp4"),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|(line, error)| *error
+                && line.contains("Video tidak disertakan")
+                && line.contains("Big.mp4, Off.mp4")),
+            "{lines:?}"
+        );
+
+        let opened = ImportSummary {
+            videos_added: vec!["New.mp4".into()],
+            videos_reused: vec!["Old.mp4".into()],
+            videos_renamed: vec![("Clip.mp4".into(), "Clip (2).mp4".into())],
+            videos_not_included: vec!["Gone.mp4".into()],
+            ..Default::default()
+        };
+        let lines = open_lines(Path::new("p.selapackage"), &opened);
+        assert!(
+            lines
+                .iter()
+                .any(|(l, e)| !e && l == "Video yang ditambahkan ke profil ini: New.mp4"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(l, e)| !e && l == "Video yang sudah ada di profil ini: Old.mp4"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(l, e)| !e && l.contains("Clip.mp4 → Clip (2).mp4")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(l, e)| *e && l.contains("Gone.mp4") && l.contains("tidak dibawa paket")),
+            "{lines:?}"
+        );
+
+        // A video failure is explained, never the Rust error's English text.
+        for language in Language::ALL {
+            set_language(language);
+            let line = error_line(
+                &bundle::Error::Video("clip.mp4".into(), sela::videos::Error::Mismatch),
+                "x",
+            );
+            assert!(line.contains("clip.mp4"), "{language:?}: {line}");
+        }
+        set_language(Language::Indonesian);
+        assert_eq!(
+            error_line(
+                &bundle::Error::Video("clip.mp4".into(), sela::videos::Error::NameTaken),
+                "x"
+            ),
+            "Video “clip.mp4” tidak dapat dipakai: Video lain sudah memakai nama itu di \
+             Resources/Videos; tidak ada yang diganti. Ganti nama atau hapus video itu dulu, \
+             lalu pulihkan lagi"
+        );
+        set_language(Language::English);
     }
 }
