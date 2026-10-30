@@ -1304,9 +1304,12 @@ Linux evidence only.
   (EW8-OBS-039 Videos category), with the M1-05h resolution and the
   missing/changed-file black substitution with a warning, the pin checked
   again for every cue (review round 1). (Linux.)
-- [ ] Videos in the Go Live missing-file dialog and the schedule preflight
-  report (M1-05h gate; images only today: a missing video goes live black
-  with the warning, without asking first).
+- [x] Videos in the Go Live missing-file dialog and the schedule preflight
+  report. (video-assets, 2026-10-30: the Go Live dialog lists image and
+  video problems together and asks before a black substitution; preflight
+  lists video rows for masters, slides and theme snapshots with Locate…
+  repairing via `videos::relink`; a submitted Go Live check cancels a queued
+  video relink. GPUI `tests::video_assets` (5).)
 - [ ] EW8-OBS-032 Volume and Media Usage for a video fill (not built).
 - [ ] FFmpeg children end when Sela itself crashes or is killed, on every
   platform (media-core review rounds 1-2). Linux: `PR_SET_PDEATHSIG(SIGKILL)`
