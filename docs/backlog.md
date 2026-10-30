@@ -1061,23 +1061,25 @@ folder; switching to it from the menu waits for M1-12b.
   restore never writes into an existing place.)
 - [ ] Operator export options: let the operator leave images out of a
   standalone schedule (list them only). The library supports it
-  (`ExportOptions::embed_images`, tested); File › Export Standalone
+  (`ExportOptions::embed_images`/`embed_videos`, tested); File › Export Standalone
   Schedule… always embeds. Shape the dialog (or its absence) after
   PP-BUN-01's record of EW's export options; found by review round 1.
-- [ ] Localize image errors: `images::Error`'s `Display` is English only,
-  so "The image “…” cannot be used: …" (`BundleErrImage`) and the Media
-  tab's image messages show English detail in Indonesian. Give
-  `images::Error` EN/ID `Msg` reasons as done for library and file system
-  failures (`src/operator/bundles.rs` `library_line`/`io_line`); found by
-  review round 2.
-- [ ] Videos in bundles and backups: M1-13 predates M2-02 video
-  backgrounds. A standalone schedule whose slides use a `Fill::Video`
-  background carries no video and its preflight does not list it, and a
-  profile backup leaves out `Resources/Videos` without listing it as
-  skipped (`src/bundle.rs` `profile_files`, `backgrounds`). Decide per
-  EW8-OBS-BUN-1/5 whether videos are packaged (size limits) or listed as
-  not included, then cover both in tests; found at the video-playback
-  integration (2026-10-23).
+- [x] Localize image errors: `images::Error`'s `Display` was English only.
+  (video-assets, 2026-10-30: `images::Error::message()` with EN/ID `Msg`s
+  for every variant, io kinds through `i18n::io_reason`; bundle, preflight,
+  Locate…, logo and Media-tab paths all use it;
+  `image_errors_are_shown_in_the_operators_language` covers every variant in
+  both languages.)
+- [x] Videos in bundles and backups. (video-assets, 2026-10-30: manifest
+  version 2 with a `video` role and `videos` records — a video-less bundle
+  stays version 1; packages stream each pinned video in (1 GiB per video,
+  2 GiB of videos, 64 videos per package) and list missing/changed/left-out
+  ones; import adopts them streamed, never replacing a different video (a
+  conflict gets "name (n)" and the pins follow); backups carry
+  `Resources/Videos/*` under the same per-video bound and a 2 GiB total with
+  skipped reasons. Packaging vs listing and the budgets are Sela's choice
+  until EW8-OBS-BUN-1/5 are observed — PP-BUN-09. Tests in
+  `src/bundle/tests.rs`, lines in `operator/bundles.rs` EN/ID.)
 
 Acceptance: S04 passes; portability does not imply permission to redistribute assets.
 
@@ -1148,8 +1150,21 @@ installed native song editor are checked in the orb; Windows packaging, upgrade,
 settings, accessibility and service rehearsal remain open. See README install
 instructions and the work log for precise evidence and limits.
 
-- [ ] Produce repeatable local Windows installer/package with required runtime
+- [x] Produce repeatable local Windows installer/package with required runtime
   dependencies and profile/data locations; no publishing/signing secret required.
+  Slice **M1-16-installer** (2026-10-29, implemented-unqualified):
+  `scripts/build-installer.ps1` + `installer/sela.iss` build an unsigned
+  per-user Inno Setup installer (version from Cargo.toml, `+crt-static` so no
+  VC++ runtime, pinned LGPL FFmpeg checked per file by SHA-256, LICENSE,
+  LICENSE-GPUI-APACHE, THIRD-PARTY-NOTICES, SOURCE.txt and the FFmpeg
+  LICENSE/GPL-3.0/README); `scripts/check_installer_files.py` (unit-checked)
+  and `scripts/installer-smoke.ps1` (silent install, `sela --media-check`
+  from the install folder, silent uninstall keeping the profile) pass on the
+  developer machine. Data locations and uninstall rules: docs/install.md.
+  Open: signing (M5-07), console window on Start-menu launch. (FFmpeg
+  provenance confirmed 2026-10-30: the build folder was re-fetched with the
+  pinned fetch script and its SELA-PIN.txt and per-file hashes match the
+  manifest.)
 - [ ] Add observed core settings and output selection, persistence, validation and
   cancel/reset behavior without exposing unsupported features as functional.
   Lifecycle fix (2026-10-08): quit waits (bounded 5 s) for accepted settings
@@ -1172,6 +1187,12 @@ instructions and the work log for precise evidence and limits.
   Reassign action on the output warning; reset-to-defaults.
 - [ ] Verify clean install, offline launch, standard-user permissions and safe
   uninstall that preserves user data unless explicitly requested otherwise.
+  2026-10-29: headless part done on the developer's own (non-admin install
+  mode) account by `scripts/installer-smoke.ps1`: per-user install without
+  elevation, files and hashes, shortcuts, HKCU entry, uninstall removes the
+  install folder and keeps a sample profile and `%LOCALAPPDATA%\sela`.
+  Open: a clean machine/VM, a separate standard-user account, an offline
+  launch of the installed operator window (native run), upgrade (S08).
 - [ ] Label controls, expose focus/state where GPUI/platform supports it, and test
   keyboard-only operation and readable high-DPI sizing.
   Slice **M1-16-a11y** (implemented-unqualified, 2026-10-08): stable element
@@ -1304,9 +1325,12 @@ Linux evidence only.
   (EW8-OBS-039 Videos category), with the M1-05h resolution and the
   missing/changed-file black substitution with a warning, the pin checked
   again for every cue (review round 1). (Linux.)
-- [ ] Videos in the Go Live missing-file dialog and the schedule preflight
-  report (M1-05h gate; images only today: a missing video goes live black
-  with the warning, without asking first).
+- [x] Videos in the Go Live missing-file dialog and the schedule preflight
+  report. (video-assets, 2026-10-30: the Go Live dialog lists image and
+  video problems together and asks before a black substitution; preflight
+  lists video rows for masters, slides and theme snapshots with Locate…
+  repairing via `videos::relink`; a submitted Go Live check cancels a queued
+  video relink. GPUI `tests::video_assets` (5).)
 - [ ] EW8-OBS-032 Volume and Media Usage for a video fill (not built).
 - [ ] FFmpeg children end when Sela itself crashes or is killed, on every
   platform (media-core review rounds 1-2). Linux: `PR_SET_PDEATHSIG(SIGKILL)`
@@ -1322,10 +1346,10 @@ Acceptance: ready video is cue-addressable and failure leaves live stable.
 Depends on: M2-02, M1-10, M0-02. Tests: U, I, N, H.
 
 Progress (video-playback, 2026-10-23; implemented-unqualified): Play, Pause
-and Restart from a Live pane transport row (wire kind 8 MEDIA on the Safety
-lane), the renderer's reports (wire kind 9 STATUS: state, presented frame
-time, length) shown in that row, looping (Repeating, SRC-10) and play-once
-holding the last frame, masks never pausing a video (best guess). Rules are
+and Restart from a Live pane transport row (wire kind 8 MEDIA, on its own
+Transport lane since safety-lane 2026-10-29), the renderer's reports (wire
+kind 9 STATUS: state, presented frame time, length) shown in that row,
+looping (Repeating, SRC-10) and play-once holding the last frame, masks never pausing a video (best guess). Rules are
 UNOBSERVED best guesses (EW8-OBS-VP-4..10); seek, a start position and stop
 are not built. Evidence: `playback::tests`, `tests/output_process.rs`,
 GPUI `tests::video_playback`, `scripts/video-x11.py`.
@@ -1338,10 +1362,11 @@ GPUI `tests::video_playback`, `scripts/video-x11.py`.
   Black/Clear/Logo continuation/restore; actual audio qualification belongs to M2-04.
 - [ ] Test seek while loading, repeated toggles, loop boundary, end-of-stream under
   mask, rapid cue change and failed seek while previous scene is active.
-- [ ] Masks never wait behind a transport command: today both share the
-  one-command Safety lane, so Black/Clear/Logo pressed while Pause/Play/
-  Restart is in flight waits one round trip (review round 1); a lane of
-  its own needs a wire and renderer acceptance change.
+- [x] Masks never wait behind a transport command. (safety-lane, 2026-10-29:
+  a third `Lane::Transport`, lane byte 2, with its own slot at both ends;
+  the renderer applies a mask ahead of earlier transport and refuses a
+  kind on the wrong lane. U/I/GPUI fake-renderer tests; the Windows step
+  in `scripts/video-windows.py` is not run; docs/delivery.md.)
 - [ ] Keyboard routes for Play/Pause and Restart once EW's media shortcuts
   are observed (PP-VP-07; buttons only today).
 - [x] Inspect transport feedback against actual presented position, not only requests.
@@ -1911,8 +1936,12 @@ Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
   review round 1, 2026-10-23: extended to the merged integration code:
   OSIS/USFX/Zefania modules, bundles and translation files (`bibles`),
   autosave revisions (`recovery`), themes, v5 schedules, ffprobe reports and
-  showinfo lines, stage frames and settings; state-machine sequences
-  (delivery, schedule editing) and the future EW library importer remain.)
+  showinfo lines, stage frames and settings; review round 3 (fuzz-state,
+  2026-10-27, Windows): state-machine sequence suites `autosave_state`
+  (policy+store over a faulting in-memory fs with process kills),
+  `delivery_state` (adversarial command/ack wire) and `schedule_state`
+  (Vec model), each 100k-case campaigns green; found and fixed SEC-15/16.
+  Remains: a fuzz target for the future EW library importer.)
 - [ ] Audit dependency advisories/licenses, unsafe boundaries, secret storage and
   export permissions; remove unused capabilities and unresolved high-risk paths.
   (fuzz-audit, 2026-10-22: deny.toml + scripts/audit.sh pass with six
@@ -1921,11 +1950,21 @@ Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
   round 1); SQLite hardened on every connection incl. scripture translation
   files. Export permissions and secret storage wait for M5-05 and the
   providers.)
-- [ ] Test interruption/disk-full/corruption across each durable write boundary,
+- [x] Test interruption/disk-full/corruption across each durable write boundary,
   including imports, migrations, backup restore and cache publication.
+  (fuzz-state, 2026-10-27: docs/security.md "Durable writes" audits every
+  durable write path (settings, schedule files, autosave revisions/session,
+  library SQLite and migration backups, image/logo/video import, scripture
+  install, bundle export/backup/restore, EW import staging, profile lock,
+  frame log) with per-step interruption and ENOSPC behavior, previous-copy
+  survival and the covering test per path; SEC-14 fixed (folder-sync failure
+  after the autosave rename). Open items recorded there: no mid-write fault
+  seam on `settings.txt`, crash-left `.sela-backup-*` staging folders are
+  never cleaned, inert `.tmp` leftovers from a crash mid-import.)
 - [x] Document findings, fixes and explicitly accepted residual risks.
   (fuzz-audit, 2026-10-22: docs/security.md SEC-01..08 and residual risks;
-  review round 1, 2026-10-23: SEC-09..13.)
+  review round 1, 2026-10-23: SEC-09..13; fuzz-state, 2026-10-27: SEC-14..16
+  and the durable-writes table.)
 
 Acceptance: meaningful malformed/adversarial inputs exercise behavior beyond
 input rejection; no high-risk unresolved issue hidden by green happy-path tests.
@@ -2011,7 +2050,11 @@ Depends on: M1-16, M5-02, M5-04. Tests: I, N, H, L; S08.
   (fuzz-audit, 2026-10-22: reproducible THIRD-PARTY-NOTICES generated by
   scripts/third_party_notices.py and checked by scripts/audit.sh, which also
   runs scripts/test_third_party_notices.py; packages, checksums and the FFmpeg
-  source offer remain.)
+  source offer remain.) (M1-16 installer, 2026-10-29: local unsigned Windows
+  installer with its SHA-256 and staged file list, FFmpeg LGPL-3.0-or-later
+  entry corrected, notices identical on Windows checkouts; the FFmpeg source
+  offer, the notices of libraries inside the FFmpeg DLLs and other platforms
+  remain.)
 - [ ] Test clean standard-user install, offline launch, upgrade from supported
   versions, rollback/failure recovery, reinstall and safe uninstall via S08.
 - [ ] Establish signing/notarization and secure credentials for applicable platforms;

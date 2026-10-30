@@ -11,7 +11,9 @@ the lyrics (two captures 0.8 s apart differ above the text, two ffmpeg.exe
 children of the audience run, picture and sound, the transport row reports
 "Playing" and "Sound on" when a default output device exists, M2-04); Next keeps
 the video running and its reported position wraps after 8 s; Pause holds the
-picture, Play continues, Restart starts over; Black blacks out while the
+picture, Play continues, Restart starts over; Black pressed right after
+Pause is lit without waiting for the Pause receipt and both apply (M2-03
+transport lane); Black blacks out while the
 video runs on underneath; Clear shows the video without text; the Bridge
 substitutes black with the missing-video warning and no transport; Live
 output off ends the audience and its ffmpeg.exe children (Job Object).
@@ -294,6 +296,22 @@ def main() -> int:
             time.sleep(0.1)
         nw.write_png(args.out / "04-restarted.png", width, height, pixels)
         summary["box_after_restart"] = x
+
+        # 4b. Black pressed right after Pause is not held behind the Pause
+        # receipt (M2-03 transport lane): both apply, Black first or not.
+        press_control("video-play-pause")
+        pressed = time.monotonic()
+        nw.press(operator, "ctrl+b")
+        a11y.wait_live_status(operator, "Mask: Black", 10, "Black during Pause")
+        summary["black_during_pause_s"] = round(time.monotonic() - pressed, 3)
+        time.sleep(0.3)
+        if lo.brightest(nw.capture_client(screen)[2]) > 16:
+            raise nw.Failure("Black pressed during Pause does not black out")
+        position("Paused", "the Paused report under Black")
+        nw.press(operator, "ctrl+b")
+        press_control("video-play-pause")
+        position("Playing", "Playing after Black during Pause")
+        time.sleep(0.5)
 
         # 5. Black over the video, running underneath.
         before_black = box_x(*nw.capture_client(screen))

@@ -6,6 +6,102 @@ fn temp() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
 
+#[test]
+fn video_file_errors_never_show_the_english_error_kind() {
+    use crate::i18n::{Language, set_language};
+    use io::ErrorKind as K;
+    let kinds = [
+        K::NotFound,
+        K::PermissionDenied,
+        K::StorageFull,
+        K::ResourceBusy,
+        K::NetworkDown,
+        K::UnexpectedEof,
+        K::Other,
+    ];
+    for language in Language::ALL {
+        set_language(language);
+        for kind in kinds {
+            let shown = Error::Io(kind).message();
+            assert!(
+                !shown.contains(&kind.to_string()),
+                "{language:?}: {shown} shows the English {kind:?}"
+            );
+        }
+    }
+    for error in [Error::Mismatch, Error::NameTaken] {
+        set_language(Language::English);
+        let english = error.message();
+        set_language(Language::Indonesian);
+        assert_ne!(error.message(), english, "{error:?} is not translated");
+    }
+    assert_eq!(
+        Error::Io(K::TimedOut).message(),
+        "File video tidak dapat dibaca atau ditulis (sambungan ke drive atau folder jaringan \
+         terputus); periksa file dan folder profil, lalu coba lagi"
+    );
+    set_language(Language::English);
+}
+
+/// A located clip comes back under its pinned name only when it is the
+/// same file; a cancelled copy leaves nothing behind.
+#[test]
+fn relink_copies_only_the_pinned_clip_and_cancelling_leaves_no_file() {
+    use crate::images::Relinked;
+    let dir = temp();
+    let profile = dir.path().join("profile");
+    fs::create_dir_all(videos_dir(&profile)).unwrap();
+    // Larger than two copy chunks, so the copy loop runs more than once.
+    let bytes: Vec<u8> = (0..(2 * COPY_CHUNK + 4096))
+        .map(|n| (n % 251) as u8)
+        .collect();
+    let original = dir.path().join("original.mp4");
+    fs::write(&original, &bytes).unwrap();
+    let (len, print) = fingerprint(&original).unwrap();
+    let pin = VideoRef {
+        name: "Clip.mp4".into(),
+        bytes: len,
+        fingerprint: print,
+    };
+    let mut calls = 0;
+    let cancelled = relink(&profile, &pin, &original, &mut || {
+        calls += 1;
+        calls > 1
+    });
+    assert_eq!(cancelled, Err(Error::Cancelled));
+    let names: Vec<_> = fs::read_dir(videos_dir(&profile)).unwrap().collect();
+    assert!(names.is_empty(), "nothing is left after a cancelled relink");
+    // Same length, first byte different: another file.
+    let mut other = bytes.clone();
+    other[0] ^= 1;
+    let changed = dir.path().join("changed.mp4");
+    fs::write(&changed, &other).unwrap();
+    assert_eq!(
+        relink(&profile, &pin, &changed, &mut || false),
+        Err(Error::Mismatch)
+    );
+    assert_eq!(
+        relink(&profile, &pin, &dir.path().join("absent.mp4"), &mut || {
+            false
+        }),
+        Err(Error::SourceMissing)
+    );
+    assert_eq!(
+        relink(&profile, &pin, &original, &mut || false),
+        Ok(Relinked::Restored)
+    );
+    assert_eq!(fs::read(path(&profile, "Clip.mp4")).unwrap(), bytes);
+    assert_eq!(verify(&profile, &pin), Ok(path(&profile, "Clip.mp4")));
+    let bad = VideoRef {
+        name: "../Clip.mp4".into(),
+        ..pin.clone()
+    };
+    assert_eq!(
+        relink(&profile, &bad, &original, &mut || false),
+        Err(Error::InvalidName)
+    );
+}
+
 /// The located FFmpeg, or `None` (a SKIPPED line) when it is missing and
 /// `SELA_REQUIRE_FFMPEG` is not `1`.
 pub(crate) fn tools(test: &str) -> Option<Tools> {
@@ -586,4 +682,38 @@ fn a_real_thumbnail_is_the_first_frame_at_the_thumbnail_size() {
     assert_eq!(checked.1.result, Ok(path(profile.path(), "a.mp4")));
     // Read after it was asked for, so it may go out with that cue.
     assert!(checked.1.fresh_for(asked));
+}
+#[test]
+fn streaming_fingerprints_match_the_buffered_ones() {
+    let dir = temp();
+    let span = FINGERPRINT_SPAN as usize;
+    for len in [0usize, 1, 100, span, span + 7, 3 * span + 123] {
+        let bytes: Vec<u8> = (0..len)
+            .map(|i| (i as u32).wrapping_mul(31).wrapping_add(i as u32 / 7) as u8)
+            .collect();
+        let path = dir.path().join(format!("f{len}.mp4"));
+        fs::write(&path, &bytes).unwrap();
+        let buffered = fingerprint(&path).unwrap();
+        // Fed whole.
+        let mut whole = Fingerprinting::new();
+        whole.update(&bytes);
+        assert_eq!(whole.finish(), buffered, "whole {len}");
+        // Fed a byte at a time.
+        let mut drip = Fingerprinting::new();
+        for b in bytes.chunks(1) {
+            drip.update(b);
+        }
+        assert_eq!(drip.finish(), buffered, "drip {len}");
+        // Fed in odd-sized chunks.
+        let mut odd = Fingerprinting::new();
+        for chunk in bytes.chunks(65_537) {
+            odd.update(chunk);
+        }
+        assert_eq!(odd.finish(), buffered, "odd {len}");
+        // Through the reader.
+        let mut source = fs::File::open(&path).unwrap();
+        let mut reader = FingerprintReader::new(&mut source);
+        io::copy(&mut reader, &mut io::sink()).unwrap();
+        assert_eq!(reader.finish(), buffered, "reader {len}");
+    }
 }

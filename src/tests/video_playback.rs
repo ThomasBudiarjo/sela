@@ -14,12 +14,12 @@ use sela::playback::{MediaAction, PlayState};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-const MOTION: &str = "Motion Hymn";
-const STILL: &str = "Still Hymn";
+pub(super) const MOTION: &str = "Motion Hymn";
+pub(super) const STILL: &str = "Still Hymn";
 
 /// A located FFmpeg whose executables are never run by these tests (the
 /// fake renderer does not decode).
-fn located() -> Located {
+pub(super) fn located() -> Located {
     Located {
         source: Source::Dev,
         dir: PathBuf::from("/sela-test/ffmpeg/bin"),
@@ -33,7 +33,7 @@ fn located() -> Located {
 /// "Motion Hymn": Verse 1, Chorus, Verse 2 over the profile video `motion.mp4`
 /// as the song master, then a Bridge whose own background is a missing
 /// video; "Still Hymn": one slide on a color.
-fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, VideoRef) {
+pub(super) fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, VideoRef) {
     let videos = sela::videos::videos_dir(dir.path());
     std::fs::create_dir_all(&videos).unwrap();
     // The operator only pins and checks the bytes; nothing decodes them here.
@@ -91,33 +91,43 @@ fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, VideoRef) {
     (path, video)
 }
 
-fn open_with(
+pub(super) fn open_with(
     cx: &mut TestAppContext,
     library: PathBuf,
     locator: MediaLocator,
+) -> (VisualTestContext, Entity<Operator>) {
+    open_with_renderer(cx, library, locator, "apply")
+}
+
+/// `open_with` and a fake renderer in `mode` (see `fake_audience_child`).
+pub(super) fn open_with_renderer(
+    cx: &mut TestAppContext,
+    library: PathBuf,
+    locator: MediaLocator,
+    mode: &'static str,
 ) -> (VisualTestContext, Entity<Operator>) {
     let config = SettingsConfig {
         media_locator: Some(locator),
         ..Default::default()
     };
-    let (mut cx, operator, _) = with_settings(cx, Some(library), "apply", config);
+    let (mut cx, operator, _) = with_settings(cx, Some(library), mode, config);
     cx.simulate_resize(size(px(1280.), px(800.)));
     settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
     (cx, operator)
 }
 
-fn ready(o: &Operator) -> bool {
+pub(super) fn ready(o: &Operator) -> bool {
     matches!(o.media_backend.availability, Availability::Ready(_))
 }
 
-fn live_version(o: &Operator) -> Option<sela::scene::ContentVersion> {
+pub(super) fn live_version(o: &Operator) -> Option<sela::scene::ContentVersion> {
     match o.output.as_ref()?.live() {
         LiveState::Confirmed(version) => Some(version),
         LiveState::Unknown => None,
     }
 }
 
-fn media_state(o: &Operator) -> Option<PlayState> {
+pub(super) fn media_state(o: &Operator) -> Option<PlayState> {
     o.output
         .as_ref()
         .and_then(|output| output.media_status())
@@ -125,7 +135,11 @@ fn media_state(o: &Operator) -> Option<PlayState> {
 }
 
 /// Live output on, `title` previewed.
-fn preview(cx: &mut VisualTestContext, operator: &Entity<Operator>, title: &'static str) {
+pub(super) fn preview(
+    cx: &mut VisualTestContext,
+    operator: &Entity<Operator>,
+    title: &'static str,
+) {
     if operator.read_with(cx, |o, _| o.output.is_none()) {
         click(cx, "live-output");
         settle(cx, operator, "output connection", connected);
@@ -211,6 +225,11 @@ fn a_missing_video_substitutes_black_with_a_warning_and_no_transport(cx: &mut Te
     preview(&mut cx, &operator, MOTION);
     click(&mut cx, "preview-slide-3");
     click(&mut cx, "go-live");
+    // The Go Live check asks first (tests/video_assets.rs covers Cancel).
+    settle(&mut cx, &operator, "go live warning", |o| {
+        o.dialog == Some(crate::operator::Dialog::GoLiveMissing)
+    });
+    click(&mut cx, "dialog-confirm");
     settle(&mut cx, &operator, "bridge live", |o| {
         o.live_slide == Some(3) && live_version(o).is_some()
     });
@@ -249,6 +268,10 @@ fn without_ffmpeg_a_video_slide_goes_live_black_with_the_unavailable_warning(
     });
     preview(&mut cx, &operator, MOTION);
     click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "go live warning", |o| {
+        o.dialog == Some(crate::operator::Dialog::GoLiveMissing)
+    });
+    click(&mut cx, "dialog-confirm");
     settle(&mut cx, &operator, "slide live", |o| {
         o.live_slide == Some(0) && live_version(o).is_some()
     });
@@ -291,7 +314,11 @@ fn a_video_cue_waits_for_the_ffmpeg_lookup_and_never_replaces_the_scene_meanwhil
     let still = operator.read_with(&cx, |o, _| live_version(o));
     preview(&mut cx, &operator, MOTION);
     click(&mut cx, "go-live");
-    // FFmpeg is still being located: the cue waits, the scene stays.
+    // The file check passes; FFmpeg is still being located: the cue waits,
+    // the scene stays.
+    settle(&mut cx, &operator, "cue deferred", |o| {
+        !o.assets.is_held() && o.deferred_send.is_some()
+    });
     for _ in 0..20 {
         operator.update(&mut cx, |o, cx| o.poll(cx));
         cx.run_until_parked();
@@ -330,7 +357,10 @@ fn a_video_the_renderer_cannot_open_keeps_the_previous_scene(cx: &mut TestAppCon
     });
     // ...and again for the Go Live cue; the file goes away after that
     // check but before the renderer opens it, so the renderer cannot open
-    // it and refuses the cue (the fake mirrors the first-frame gate).
+    // it and refuses the cue (the fake mirrors the first-frame gate). The
+    // Go Live file check is not under test here and would race the
+    // deletion, so it is switched off.
+    operator.update(&mut cx, |o, _| o.assets.worker = None);
     operator.update(&mut cx, |o, _| o.go_live());
     assert!(operator.read_with(&cx, |o, _| o.deferred_send.is_some()));
     let end = Instant::now() + Duration::from_secs(10);
@@ -401,9 +431,22 @@ fn a_video_replaced_or_deleted_after_it_played_is_caught_on_the_next_go_live(
         o.video.thumb_cache.insert(poster.clone(), Some(image), 0);
     });
     assert!(operator.read_with(&cx, |o, _| has_poster(o)));
-    // Same name, other bytes: the earlier check must not stand.
+    // Same name, other bytes: the earlier check must not stand. The Go
+    // Live check asks first; going live anyway shows black.
     std::fs::write(&file, b"another clip under the same name").unwrap();
-    go_live(&mut cx, MOTION);
+    preview(&mut cx, &operator, MOTION);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "go live warning", |o| {
+        o.dialog == Some(crate::operator::Dialog::GoLiveMissing)
+            && o.assets.held_video_problems == [(video.clone(), sela::videos::Substitute::Changed)]
+    });
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "slide live", |o| {
+        o.on_air.as_ref().is_some_and(|item| item.title == MOTION)
+            && o.deferred_send.is_none()
+            && o.pending_cues.is_empty()
+            && live_version(o).is_some()
+    });
     // The tile no longer shows a picture of the pinned clip either.
     assert!(!operator.read_with(&cx, |o, _| has_poster(o)));
     operator.read_with(&cx, |o, _| {

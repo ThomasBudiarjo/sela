@@ -393,6 +393,32 @@ fn has_scheme(path: &[u8]) -> bool {
     len >= 2 && path.get(len) == Some(&b':')
 }
 
+/// The `sela --media-check` report: the FFmpeg the program would use, then
+/// each candidate passed over and why. One fact per line, so installer
+/// checks can read it without a GUI.
+pub fn report(result: &Result<Located, NotFound>) -> String {
+    let (mut out, tried) = match result {
+        Ok(located) => (
+            format!(
+                "ffmpeg: found in the {} {} (version {})\n",
+                located.source,
+                located.dir.display(),
+                located.version
+            ),
+            &located.refused,
+        ),
+        Err(not_found) => ("ffmpeg: not found\n".to_owned(), &not_found.tried),
+    };
+    for Tried { candidate, refusal } in tried {
+        out.push_str(&format!(
+            "refused: {} {}: {refusal}\n",
+            candidate.source,
+            candidate.dir.display()
+        ));
+    }
+    out
+}
+
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -916,8 +942,16 @@ libavformat    62. 12.103 / 62. 12.103
     #[test]
     fn a_file_that_cannot_run_fails_the_probe() {
         let dir = tempfile::tempdir().unwrap();
-        pair(dir.path());
-        let error = probe_build(&dir.path().join(Tool::Ffmpeg.file_name())).unwrap_err();
+        let ffmpeg = dir.path().join(Tool::Ffmpeg.file_name());
+        // 64-bit Windows hands a non-PE file to the 16-bit loader, which pops
+        // a system "incompatible with 64-bit Windows" dialog on every run; a
+        // folder fails to start without one.
+        if cfg!(windows) {
+            fs::create_dir(&ffmpeg).unwrap();
+        } else {
+            pair(dir.path());
+        }
+        let error = probe_build(&ffmpeg).unwrap_err();
         assert!(matches!(error, ProbeError::Failed(_)), "{error:?}");
     }
 
@@ -1007,6 +1041,32 @@ libavformat    62. 12.103 / 62. 12.103
         let not_found = locate().expect_err("only the empty env dir and install dir remain");
         let sources: Vec<Source> = not_found.tried.iter().map(|t| t.candidate.source).collect();
         assert_eq!(sources, [Source::Env, Source::Install]);
+    }
+
+    #[test]
+    fn the_media_check_report_names_the_build_used_and_every_refusal() {
+        let l = layout();
+        pair(&l.install);
+        let found = report(&locate_with(l.candidates(true), lgpl));
+        assert_eq!(
+            found,
+            format!(
+                "ffmpeg: found in the install folder {} (version n8.1.3-9-g29e619e767)\n\
+                 refused: {ENV_DIR} {}: {} is missing\n",
+                l.install.display(),
+                l.env.display(),
+                Tool::Ffmpeg.file_name()
+            )
+        );
+        let nothing = report(&locate_with(l.candidates(true)[..1].to_vec(), lgpl));
+        assert_eq!(
+            nothing,
+            format!(
+                "ffmpeg: not found\nrefused: {ENV_DIR} {}: {} is missing\n",
+                l.env.display(),
+                Tool::Ffmpeg.file_name()
+            )
+        );
     }
 
     fn tried_entry(source: Source, dir: &Path) -> Tried {

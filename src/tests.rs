@@ -19,6 +19,7 @@ use std::{
 };
 
 mod arrangement_rendering;
+mod autosave_health;
 mod autosave_recovery;
 mod bundle_transfer;
 mod ew_library_import;
@@ -27,12 +28,14 @@ mod layout_startup;
 mod media_backend;
 mod navigation;
 mod resource_browser;
+mod safety_lane;
 mod scripture;
 mod scrutiny_r2;
 mod song_import;
 mod songs_browser;
 mod stage_display;
 mod themes;
+mod video_assets;
 mod video_playback;
 
 const FAKE_EXTENT: Extent = Extent {
@@ -44,7 +47,9 @@ const FAKE_EXTENT: Extent = Extent {
 /// Applied (or a renderer failure in `reject` mode) for every cue. No GPU.
 /// Extra modes: `reject-scene:<n>` fails only the nth scene payload (1-based),
 /// `slow-scene:<ms>` delays every scene's terminal receipt by ms,
-/// `slow-scene-at:<n>:<ms>` only the nth scene's.
+/// `slow-scene-at:<n>:<ms>` only the nth scene's, `hold-media:<ms>` holds
+/// each transport command (Accepted, no terminal receipt) for ms while later
+/// commands, such as a mask, are presented.
 #[test]
 #[ignore = "subprocess fixture for operator live-output tests"]
 fn fake_audience_child() {
@@ -64,6 +69,9 @@ fn fake_audience_child() {
             Duration::from_millis(ms.parse().unwrap()),
         )
     });
+    let hold_media = mode
+        .strip_prefix("hold-media:")
+        .map(|ms| Duration::from_millis(ms.parse().unwrap()));
     let caps = RendererCapabilities {
         max_texture_dimension: 2048,
     };
@@ -77,16 +85,61 @@ fn fake_audience_child() {
     let mut scenes = 0u64;
     // The applied scene's video, as the renderer would report it.
     let mut video: Option<(sela::scene::ContentVersion, sela::playback::PlayState)> = None;
-    while let Ok(frame) = Frame::read(std::io::stdin()) {
-        let now = Instant::now();
-        let stamp = frame.command_stamp().unwrap();
-        let lane = frame.command_lane().unwrap();
-        let ack = match frame.into_command(now, caps) {
-            Ok(command) => session.accept(command, now),
-            Err(_) => session.reject_preparation(stamp, lane),
+    // A reader thread, so a held transport command can be released on time.
+    let (frames_tx, frames) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(frame) = Frame::read(std::io::stdin()) {
+            if frames_tx.send(frame).is_err() {
+                break;
+            }
+        }
+    });
+    let mut held: Option<Instant> = None;
+    loop {
+        let frame = match held {
+            Some(due) => match frames.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(frame) => Some(frame),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match frames.recv() {
+                Ok(frame) => Some(frame),
+                Err(_) => break,
+            },
         };
-        Frame::acknowledgment(ack).write(out()).unwrap();
-        if ack.outcome == Outcome::Accepted {
+        let accepted = if let Some(frame) = frame {
+            let now = Instant::now();
+            let stamp = frame.command_stamp().unwrap();
+            let lane = frame.command_lane().unwrap();
+            let ack = match frame.into_command(now, caps) {
+                Ok(command) => session.accept(command, now),
+                Err(_) => session.reject_preparation(stamp, lane),
+            };
+            Frame::acknowledgment(ack).write(out()).unwrap();
+            if let Some(hold) = hold_media
+                && held.is_none()
+                && ack.outcome == Outcome::Accepted
+                && matches!(
+                    session.pending().map(|c| c.payload()),
+                    Some(Payload::Media(_))
+                )
+            {
+                held = Some(Instant::now() + hold);
+                continue;
+            }
+            ack.outcome == Outcome::Accepted
+        } else {
+            // The hold is over: present the transport command now.
+            held = None;
+            session.pending().is_some()
+        };
+        if accepted {
+            if matches!(
+                session.pending().map(|c| c.payload()),
+                Some(Payload::Media(_))
+            ) {
+                held = None;
+            }
             let has_logo = session.logo().is_some();
             let mut report = None;
             let ack = session

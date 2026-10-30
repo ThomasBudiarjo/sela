@@ -312,8 +312,11 @@ Common Windows prerequisites are listed once in
   `song-metadata-windows.py`.
 - [ ] **PP-WIN-04 Power-loss and installer** (M1-01, M1-16). Steps: pull power
   during a save and a migration on a disposable profile; install with the
-  Windows installer when it exists. Sela now: process-abort tests only; no
-  installer. Re-run: none (manual).
+  Windows installer when it exists. Sela now: process-abort tests only; the
+  installer exists (M1-16, docs/install.md) and passes the headless silent
+  install/uninstall check on the developer machine; power loss and a clean
+  machine are not run. Re-run: `scripts/installer-smoke.ps1` (headless),
+  the rest manual.
 
 ## Stream: scrutiny-r2
 
@@ -745,6 +748,19 @@ by it.
   and mouse; also checks NTFS case-insensitive names (a different
   `HARBOR.png` already in profile B makes the copy `harbor (2).png`).
   Re-run: `python scripts/bundle-windows.py`.
+
+- [ ] **PP-BUN-09 Whether EW packages videos, and with what limits**
+  (EW8-OBS-BUN-1/5). Steps: in a disposable profile put a small and a
+  several-hundred-MB video on slides and a song master; Export Standalone
+  Schedule and inspect the file (does it carry the videos? size limits?
+  options?); back up the profile and inspect that too. Sela's best guess
+  since video-assets (2026-10-30): packages embed each pinned video still
+  matching its pin, at most 1 GiB per video and 2 GiB of videos per package
+  (64 videos), listing the rest as not included; backups carry
+  `Resources/Videos/*` under the same per-video bound and a 2 GiB total,
+  skipping larger ones with a listed reason; a bundle with video entries is
+  manifest version 2, a video-less one stays version 1. Re-check those
+  budgets against the observation. Re-run: `bundle-windows.py`.
 
 ## Stream: songs-browser
 
@@ -1285,8 +1301,13 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   `THIRD-PARTY-NOTICES` and FFmpeg's own license files are in the install
   folder and readable; decide the FFmpeg source offer (docs/security.md,
   "Third-party notices"). Sela now: `THIRD-PARTY-NOTICES` is generated and
-  checked (`scripts/third_party_notices.py --check`); no installer. Re-run:
-  `scripts/audit.sh`.
+  checked (`scripts/third_party_notices.py --check`); the installer (M1-16)
+  installs `LICENSE`, `LICENSE-GPUI-APACHE`, `THIRD-PARTY-NOTICES`,
+  `SOURCE.txt` and `ffmpeg\{LICENSE.txt,GPL-3.0.txt,README-FFmpeg.txt}`,
+  checked byte for byte in the installed folder by
+  `scripts/installer-smoke.ps1`. Open: a reader opening them on a clean
+  machine, the source offer decision. Re-run: `scripts/audit.sh`,
+  `scripts/installer-smoke.ps1`.
 
 ## Windows script run order
 

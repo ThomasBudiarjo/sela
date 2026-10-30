@@ -283,16 +283,16 @@ remain `planned`. Update the current state above when switching work.
 | M1-08 | implemented-unqualified | themes stream (2026-10-22): theme model and inheritance, schema 8 (developed as 7, renumbered at integration 2026-10-23) with verified backup, `.selaschedule` v4 item snapshots, margins as cue insets, Themes tab (thumbnails, warnings, default, apply to song/item), Song Editor theme mode (reuse of Format pane, undo, Reset Look, Cancel), missing font/theme notes in Preview; lib/bin/integration tests, GPUI `tests::themes` (16 after review round 2) and `themes-x11.py` PASS. Open: `themes-windows.py` run (no Windows host), EW Themes tab/editor observation (PP-TH-01..06, -08..-10; TH-BG-01..12), R-level render checkbox, M1-08a (Layouts theme selector / EW8-OBS-057 Master scope), M1-08b (Copy to Theme ▸ Song Theme), Text › Layout placement of margins (M1-05k), free copyright placement, screen reader. |
 | M1-09 | active | Schedule files implemented-unqualified (`.selaschedule` Save/Save As/Open/Open Recent/Close, atomic worker I/O, hidden revisions; see work-log record "schedule-files"). M1-09a implemented-unqualified: framework-free `schedule` (session-local entry IDs pinning song revisions, 32-item cap, move/remove/neighbor, dirty tracking), Schedule pane with drag/drop, save/open dialogs and unsaved guard, Live identity by entry, renderer-acknowledged Live marker; Windows native check passed. schedule-remainder (implemented-unqualified): duplicate, Shift/Ctrl multi-select, group move, drag reorder with autoscroll/Esc cancel, reviewable Update items. Open: EW observation of multi-select/drag, schedule item types beyond songs, persisted item IDs, native drag run, qualification. scrutiny-r2 (2026-10-22): localized idle/untitled window title (SC2-I18N-01) that reaches the accessibility tree at once (SC2-A11Y-02), unsaved prompt announced as a dialog (SC2-A11Y-01); S01 save/close/reopen native PASS on Linux. |
 | M1-10 | active | M1-10a: production `sela --audience` renderer mode (moved compositor/text, centered text, settled surface-extent frame, non-activating monitor-covering window, scene retained after controller loss), Windows DX12 smoke on two monitors. M1-10b: operator output supervisor, Songs list, section slides in Preview, Go Live/double-click, Previous/Next, Live shows renderer-acknowledged slide, Windows keyboard-driven native check. M1-10c (with M0-08a): operator Logo/Black/Clear toggles with acknowledged indicators, picture logo from the profile image folder, show-control key context, Windows native checks passed. M1-09a schedule items now exist. Navigation remainder (page/arrow/label keys, indicators, tile thumbnails) implemented-unqualified, see preview-live-navigation record. Open: preparation off the UI thread, reference-observed behavior (EW8-OBS-020), hotplug, latency, physical qualification. scrutiny-r2 (2026-10-22): a failed Go Live of another item no longer borrows the old slide index (SC2-LIVE-01), Go Live on a duplicate entry drops the original's pending cues (SC2-LIVE-02), a library pick cancels a waiting Live Page Down (SC2-LIVE-03), Normalize applies to a Go Live still in preparation (SC2-LIVE-04) by rebuilding it in place, keeping a double-click unmask (SC2-LIVE-05, review round 2); S02 masked Go Live native PASS on Linux. |
-| M1-11 | active | M1-11a implemented-unqualified: hardened PNG/JPEG import (8 MiB, 16384 px, 64 MiB decoded, header bomb guard, Exif orientation applied in the shared decoder, ICC ignored, APNG refused, identical re-import reused, same name different bytes numbered, cancellable temporary-and-link copy, side-specific errors), `preflight::check`/`Worker` (missing/changed images, missing fonts, logo) and hash-checked `images::relink`. M1-11b implemented-unqualified: preflight report on schedule open, Locate…/relink, Go Live missing-file warning, import Cancel and notes, photos over the decode budget downscaled at import (source untouched). Open: thumbnails pipeline, EW media observation, native Locate… chooser, Linux/macOS. |
+| M1-11 | active | M1-11a implemented-unqualified: hardened PNG/JPEG import (8 MiB, 16384 px, 64 MiB decoded, header bomb guard, Exif orientation applied in the shared decoder, ICC ignored, APNG refused, identical re-import reused, same name different bytes numbered, cancellable temporary-and-link copy, side-specific errors), `preflight::check`/`Worker` (missing/changed images, missing fonts, logo) and hash-checked `images::relink`. M1-11b implemented-unqualified: preflight report on schedule open, Locate…/relink, Go Live missing-file warning, import Cancel and notes, photos over the decode budget downscaled at import (source untouched). video-assets (2026-10-30): every `images::Error` localized EN/ID (`message()`, io kinds via `i18n::io_reason`); preflight also checks pinned videos on masters, slides and theme snapshots (bounded, 64 per run) and Locate… repairs them via `videos::relink`; theme snapshots are applied before the preflight scan. Open: thumbnails pipeline, EW media observation, native Locate… chooser, Linux/macOS. |
 | M1-12 | implemented-unqualified | Autosave revisions in `<profile>/Recovery/` (checksummed, atomic publish, worker thread, injected clock/fs faults), uncommitted marker (unsaved work only, withdrawn when untrue), close flush (`offered` when the recovery offer is unresolved), recovery prompt with loss disclosure (read-only when the session cannot be written), 20/4 MiB rotation, OS profile lock and second-instance notice; S03 SIGKILL tests, 18 GPUI tests and `autosave-x11.py` PASS (autosave-recovery, 2026-10-23, review round 2). Open: `autosave-windows.py`, EW observation (EW8-OBS-071..078), real disk/ACL faults, power loss, older-hardware hitch (P/H). |
 | M1-12b | planned | Local profile management (Profiles > Default / Profiles Manager…: create, switch, rename); split from M1-12 in its review; EW8-OBS-077, PP-AUTO-10. |
-| M1-13 | implemented-unqualified | bundle-backup-restore (2026-10-23): strict ZIP subset + manifest v1 (`src/bundle`), standalone schedule export/open with preflight notes, profile backup and restore into a new folder, `sela-bundle` worker with Cancel and quit hold; U/I/fuzz/GPUI/S04 tests and `bundle-x11.py` PASS. Open: `bundle-windows.py` (NOT RUN, no Windows host; real second machine and NTFS case-insensitive volume), EW observations PP-BUN-01..08, menu-driven switch to a restored profile (M1-12b), real disk-full/read-only volumes, theme-snapshot images in preflight, operator export options (embed images on/off). Review round 1 (2026-10-23): pipe-safe open, panic-safe worker, too-late Cancel never replaces the schedule, shareable export permissions, localized library errors. Review round 2: mid-write panic cleanup tested, localized file system and per-failure library reasons; open item "Localize image errors". |
+| M1-13 | implemented-unqualified | bundle-backup-restore (2026-10-23): strict ZIP subset + manifest v1 (`src/bundle`), standalone schedule export/open with preflight notes, profile backup and restore into a new folder, `sela-bundle` worker with Cancel and quit hold; U/I/fuzz/GPUI/S04 tests and `bundle-x11.py` PASS. Open: `bundle-windows.py` (NOT RUN, no Windows host; real second machine and NTFS case-insensitive volume), EW observations PP-BUN-01..08, menu-driven switch to a restored profile (M1-12b), real disk-full/read-only volumes, theme-snapshot images in preflight, operator export options (embed images on/off). Review round 1 (2026-10-23): pipe-safe open, panic-safe worker, too-late Cancel never replaces the schedule, shareable export permissions, localized library errors. Review round 2: mid-write panic cleanup tested, localized file system and per-failure library reasons. video-assets (2026-10-30): "Localize image errors" and "Videos in bundles and backups" closed — manifest version 2 (only when a video entry is inside; video-less bundles stay version 1), packages stream pinned videos in (1 GiB per video, 2 GiB and 64 videos per package, unembedded ones listed), import adopts videos streamed and never replaces a different one (numbered name, pins follow), backups carry `Resources/Videos/*` under the same per-video bound and a 2 GiB total with listed skips, operator lines EN/ID; `ExportOptions::embed_videos` (library only). Packaging choice and budgets are best guesses until observed (EW8-OBS-BUN-1/5, PP-BUN-09). |
 | M1-14 | implemented-unqualified | OpenLyrics parser core plus the import framework (import-framework, 2026-10-22): File › Import ▸ Songs… / Song Folder… (UNOBSERVED placement), bounded `sela-import` worker, staged preview with warnings (new `Warning::IgnoredAttribute`) and per-file errors, duplicate policy Skip / Import as copy / Replace (best guess), one-transaction commit through the save path, cancel in every phase; GPUI tests and `song-import-x11.py` PASS. Open: Windows `song-import-windows.py` (not run), EW observations PP-IMPF-01..09. Review round 1 fixes landed (quit guard, folder-budget note, non-regular files, byte-limit message, Replace warning, Cancelling-path tests); round 2: resumed quits guarded, separate quit note, `O_NONBLOCK` open, end-to-end truncation and walk tests, native quit checks. |
 | M1-15 | active | scrutiny-r2 (2026-10-22): S01 and S02 automated as `scripts/scenario-s0{1,2}-x11.py` (PASS on Xvfb with the real audience process) and `scripts/scenario-s0{1,2}-windows.py` (NOT RUN, no Windows host). Themes (S01 uses a slide Color Fill), S03/S04, the 90-minute rehearsal and hardware remain open. bundle-backup-restore (2026-10-23): S04 automated (`tests/bundle_s04.rs`, `bundle-x11.py` PASS; `bundle-windows.py` NOT RUN). |
-| M1-16 | implemented-unqualified | Developer-local Linux install prerequisite; settings slice (versioned store + Options dialog with Output monitor) implemented-unqualified; language slice (i18n tables, all operator/editor strings migrated, Options language radio, runtime switch + persistence, native check) implemented-unqualified; a11y slice (AccessKit ids/roles/localized names, toggle/selected/expanded/disabled states, documented Tab order, Songs-row arrows, UIA dump + VAL-A11Y native scripts pass) implemented-unqualified; Windows installer, Narrator qualification and dependency gates remain open. scrutiny-r2 (2026-10-22): dialogs announced (SC2-A11Y-01), title reaches AT-SPI/UIA at once (SC2-A11Y-02), localized title (SC2-I18N-01), `.agents/setup` works with rustup 1.28 and installs mingw-w64, the Windows target, the E2E harness packages and ruff; Narrator and Windows runs open. |
+| M1-16 | implemented-unqualified | Developer-local Linux install prerequisite; settings slice (versioned store + Options dialog with Output monitor) implemented-unqualified; language slice (i18n tables, all operator/editor strings migrated, Options language radio, runtime switch + persistence, native check) implemented-unqualified; a11y slice (AccessKit ids/roles/localized names, toggle/selected/expanded/disabled states, documented Tab order, Songs-row arrows, UIA dump + VAL-A11Y native scripts pass) implemented-unqualified; Windows installer, Narrator qualification and dependency gates remain open. scrutiny-r2 (2026-10-22): dialogs announced (SC2-A11Y-01), title reaches AT-SPI/UIA at once (SC2-A11Y-02), localized title (SC2-I18N-01), `.agents/setup` works with rustup 1.28 and installs mingw-w64, the Windows target, the E2E harness packages and ruff; Narrator and Windows runs open. Installer slice (2026-10-29, implemented-unqualified): unsigned per-user Inno Setup installer (`scripts/build-installer.ps1`, `installer/sela.iss`, `+crt-static`, pinned LGPL FFmpeg by per-file SHA-256, all notices), `sela --media-check`, layout check `scripts/check_installer_files.py` with unit checks, silent install/uninstall check `scripts/installer-smoke.ps1` PASS on the developer machine (docs/install.md). Open: signing (M5-07), console window on Start-menu launch, clean machine/standard-user/offline operator launch, upgrade (S08). FFmpeg provenance confirmed 2026-10-30 (re-fetched with the pinned fetch script; SELA-PIN.txt and per-file hashes match the manifest). |
 | M2-01 | implemented-unqualified | media-core (2026-10-22): pinned LGPL 8.1 linux64/win64 builds with verified fetch scripts, locator + license check, startup locate on its own thread with log line and non-blocking "Video and audio unavailable" status (GPL/nonfree/missing), subprocess isolation (process group / Job Object; Linux children also die with a crashed Sela via `PR_SET_PDEATHSIG`) and CPU frames bounded by count and bytes (enforced). Open: Windows runs (PP-MC-03), macOS children outliving a crashed Sela, hardware decode, GPU/audio budgets, format matrix qualification, installer notices. |
-| M2-02 | implemented-unqualified | media-core (2026-10-22): framework-free supervised decoder (ffprobe metadata, raw RGBA frames with showinfo timestamps, bounded queue/backpressure, cancel, EOS, stall watchdog, crash/corrupt/unsupported/no-video, timestamp repair, `VideoFrame::background()`, `first_frame`), VAL-MEDIA-038 runtime check; 25 integration tests in `tests/media_decode.rs` (review round 2). video-playback (2026-10-23): video slide/master backgrounds presented by the renderer (first-frame gate, timestamps, loop, shared playback, text over video, failure keeps the scene), pin checks with black substitution (re-checked for every cue since review round 1), Media › Videos import and list; U/I/R/GPUI tests and `video-x11.py` PASS. Open: videos in the Go Live missing-file dialog and preflight, Windows runs (PP-MC-03, PP-VP-12), preload, seek, hardware decode, EW observations PP-VP-01..11. |
-| M2-03 | implemented-unqualified | video-playback (2026-10-23): Live transport row Play/Pause/Restart (wire kind 8 MEDIA, Safety lane after masks), renderer reports (wire kind 9 STATUS, presented frame time) shown in the row, Repeating loop / play-once, masks never pause a video (best guess). Open: observed rules (EW8-OBS-VP-4..10), seek/stop/start position, masks waiting behind an in-flight transport command (shared Safety lane), keyboard routes once observed, audio transport (M2-04), Windows run (PP-VP-12). |
+| M2-02 | implemented-unqualified | media-core (2026-10-22): framework-free supervised decoder (ffprobe metadata, raw RGBA frames with showinfo timestamps, bounded queue/backpressure, cancel, EOS, stall watchdog, crash/corrupt/unsupported/no-video, timestamp repair, `VideoFrame::background()`, `first_frame`), VAL-MEDIA-038 runtime check; 25 integration tests in `tests/media_decode.rs` (review round 2). video-playback (2026-10-23): video slide/master backgrounds presented by the renderer (first-frame gate, timestamps, loop, shared playback, text over video, failure keeps the scene), pin checks with black substitution (re-checked for every cue since review round 1), Media › Videos import and list; U/I/R/GPUI tests and `video-x11.py` PASS. video-assets (2026-10-30): videos in the Go Live missing-file dialog (asks before a black substitution; Cancel keeps the scene; file-fine but unusable without FFmpeg listed as unavailable) and the preflight report (video rows with Locate…/`videos::relink`; a submitted Go Live check cancels a queued relink), GPUI `tests::video_assets` (5). Open: Windows runs (PP-MC-03, PP-VP-12), preload, seek, hardware decode, EW observations PP-VP-01..11. |
+| M2-03 | implemented-unqualified | video-playback (2026-10-23): Live transport row Play/Pause/Restart (wire kind 8 MEDIA; own Transport lane, lane byte 2, since safety-lane 2026-10-29, so masks never wait behind it), renderer reports (wire kind 9 STATUS, presented frame time) shown in the row, Repeating loop / play-once, masks never pause a video (best guess). Open: observed rules (EW8-OBS-VP-4..10), seek/stop/start position, keyboard routes once observed, audio transport (M2-04), Windows run (PP-VP-12, now including the Black-during-Pause step). |
 | M2-04 | implemented-unqualified (feasible part) | video-playback (2026-10-23): audio of background videos — second supervised FFmpeg decode (`media::audio`, f32le) into a 500 ms lock-free SPSC ring; output callback with atomics only keeps within 40 ms of the video master clock (skip ahead / silence), follows Pause/Play/Restart/loop/end, masks never mute (best guess EW8-OBS-VP-13); Windows default device via `cpal` 0.18.2, null output elsewhere; STATUS carries the audio state, shown in the transport row. Open: real speakers and A/V measurement, Windows run (PP-VP-12/13), volume/mute/fades/routing, device loss and rate change, audio-only items and background audio. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
 | M3-01 | implemented-unqualified | stage-display (2026-10-22): audience + stage outputs as separate processes/supervisors, routing by cue kind (STAGE kind 7; each renderer refuses the other), Options › Foldback monitor never defaulting onto the audience (no free monitor = no stage), failure isolation both ways (GPUI + X11 kill, triple-monitor Xorg placement). Open: alternate/stream/house outputs (M3-03), per-output themes, mixed DPI/refresh, hotplug/topology, Windows/physical routes. |
@@ -301,8 +301,8 @@ remain `planned`. Update the current state above when switching work.
 | M4-03 | implemented-unqualified | Scripture providers (scripture stream 2026-10-22, review rounds 1-2 2026-10-23): bundled PD KJV/WEB with provenance, per-translation SQLite with integrity checks and index rebuild, versification inventory, OSIS/USFX/Zefania import (restricted, labelled in words); Windows run open. |
 | M4-04 | implemented-unqualified | Parser plus Scriptures tab (scripture stream 2026-10-22, review rounds 1-2 2026-10-23): reference/keyword search, completion, selection, pagination, Go Live, schedule snapshots (native save/reopen on Linux); EW observation (PP-BIB), scripture theme, Options › Scripture and the Windows run open. |
 | M4-07 | active | Parser cores implemented-unqualified: OpenSong, ChordPro, EasyWorship RTF words. OpenSong and ChordPro hooked into the M1-14 import framework with staged preview and commit, Linux native PASS (import-framework, 2026-10-22); Windows runs and EW comparison open. EasyWorship 6-8 library importer implemented-unqualified (ew-library-import, 2026-10-23): File › Import ▸ EasyWorship Library…, private `query_only` copies with `UTF8_U_CI`, metadata mapping, missing `word` rows, `song_uid` duplicates, re-import as duplicates, sources hashed before/after; GPUI tests and `ew-import-x11.py` PASS. Libraries over 500 songs import in turns (songs not yet in Sela's library first, review round 2). Open: every schema detail UNOBSERVED (PP-EWL-01..08 against a copy of the owner's EW 8.0.49 library), `ew-import-windows.py` NOT RUN, a run on a real library over 500 songs, description/tags fields. |
-| M5-02 | active | fuzz-audit slice (2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: threat model and unsafe inventory U-01..U-04 (docs/security.md), seeded fuzz suites with a retained corpus for every untrusted-input parser of the integration branch (incl. Bible modules, bundles, translation files, autosave revisions, themes, v5 schedules, FFmpeg reports, stage frames), SEC-01..13 fixed with regression tests, deny.toml + scripts/audit.sh passing with six documented unmaintained notices. Open: state-machine sequence fuzzing, durable-write interruption/disk-full audit, export permissions and secrets (M5-05, providers), a fuzz target for the future EW-library importer, Windows run (PP-FUZZ-01). |
-| M5-07 | active | Notices slice (fuzz-audit, 2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: reproducible THIRD-PARTY-NOTICES from Cargo.lock (scripts/third_party_notices.py, unit checks in scripts/test_third_party_notices.py, both run by scripts/audit.sh). Packages, checksums, FFmpeg source offer, installer and S08 open (PP-FUZZ-02). |
+| M5-02 | active | fuzz-audit slice (2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: threat model and unsafe inventory U-01..U-04 (docs/security.md), seeded fuzz suites with a retained corpus for every untrusted-input parser of the integration branch (incl. Bible modules, bundles, translation files, autosave revisions, themes, v5 schedules, FFmpeg reports, stage frames), SEC-01..13 fixed with regression tests, deny.toml + scripts/audit.sh passing with six documented unmaintained notices. fuzz-state slice (2026-10-27, Windows 11): state-machine sequence suites (`autosave_state`, `delivery_state`, `schedule_state`, 100k-case campaigns each) and the durable-write interruption/disk-full audit (docs/security.md "Durable writes"); SEC-14..16 fixed with regression tests (each verified failing with its fix reverted). Open: export permissions and secrets (M5-05, providers), a fuzz target for the future EW-library importer, audit open items (settings mid-write seam, backup-staging cleanup), Windows run (PP-FUZZ-01). |
+| M5-07 | active | Notices slice (fuzz-audit, 2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: reproducible THIRD-PARTY-NOTICES from Cargo.lock (scripts/third_party_notices.py, unit checks in scripts/test_third_party_notices.py, both run by scripts/audit.sh). M1-16 installer slice (2026-10-29): the generator follows git symlink placeholders, so Windows checkouts produce the same file; the FFmpeg entry now says LGPL-3.0-or-later and names commit 29e619e767; the installer ships the notices and FFmpeg's LICENSE.txt, GPL-3.0.txt and README-FFmpeg.txt (checked in the installed folder). Signing, FFmpeg source offer, notices of libraries inside the FFmpeg DLLs, other platforms' packages and S08 open (PP-FUZZ-02). |
 
 ## Session records
 
@@ -4408,3 +4408,206 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   - The suspicions listed in the scrutiny-r2 record.
 - Next: the owner runs the Windows run order on the three-monitor Windows host, then the parity-pending PP items in EW 8.0.49. After that, tickets can move toward `done` one at a time.
 - Follow-up (2026-10-23, ci-windows): Windows CI on `4e1b6ff` (run 39920759223) failed `transport::tests::video_backgrounds_round_trip_their_path_aspect_and_repeat`. The test built the sent path with `local()` (`C:\profile\...` on Windows) but compared the decoded path with the Unix literal `/profile/...`. Test-only fix: compare with the path it sent. `cargo test --lib transport` 23 passed, clippy -D warnings and the windows-gnu check exit 0; the Windows run on the pushed head is the evidence.
+
+### M2-03 — Masks never wait behind a transport command (safety-lane) — 2026-10-29 +07:00
+
+- State: M2-03 stays **implemented-unqualified**; its box "Masks never wait behind a transport command" is checked. Worktree `D:\Projects\sela-wt\w3-safety-lane`, branch `wave3/safety-lane` from `main` `1cd16bd`. M0-06/M0-08 rows unchanged (masks stay on the Safety lane).
+- Scope / checklist items addressed: video-playback review round 1 finding (f): a Black/Clear/Logo pressed while Play/Pause/Restart was unacknowledged waited one Safety-lane round trip, because MASK (kind 5) and MEDIA (kind 8) shared the one-command Safety lane.
+- Dependency and reference observation IDs: M2-02, M1-10, M0-06, M0-08; behaviour under masks stays the UNOBSERVED best guess EW8-OBS-VP-* (PP-VP-12 Windows run).
+- Decisions:
+  - A third lane `delivery::Lane::Transport` (wire lane byte 2, `LANES = 3`) with its own reserved slot at both ends; saturation of one lane is `Busy` for that lane only. One sequence for all lanes; Stale/duplicate/WrongEpoch per lane as before.
+  - `Lane::carries` fixes the lanes per payload: scene on Cue or Safety, logo on Cue, mask on Safety, transport on Transport. `Delivery::submit*` asserts it; `RendererSession::accept` answers RenderFailed for a mismatch (consuming that lane's sequence, applied state untouched).
+  - Controller (`output::Supervisor::pump`): a mask no longer waits for `media_in_flight`, transport no longer waits for a mask; the mask is sent first in the same pump.
+  - Renderer (`RendererSession::next`): oldest first, except a mask goes ahead of transport accepted before it; transport never passes a slide or logo (a Pause for the applied video must not reach the next one). The audience takes the prepared entry by stamp (`ready` capacity 3).
+  - Wire: header versions unchanged; the lane byte is a protocol revision. `transport::lane_of` refuses MEDIA on byte 1 (the previous revision), any kind on a lane it may not use and unknown bytes (`InvalidData`, the audience retires the pipe). Operator and renderer always come from the same binary. Table in docs/delivery.md.
+- Files: `src/delivery.rs`, `src/delivery/tests.rs`, `src/transport.rs`, `src/output.rs`, `src/audience.rs`, `src/fuzz/transport.rs`, `src/tests.rs` (fake renderer: stdin reader thread, `hold-media:<ms>`), `src/tests/safety_lane.rs` (new), `src/tests/video_playback.rs` (shared helpers, `open_with_renderer`), `tests/output_process.rs` (fake loop `hold-media`), `scripts/video-windows.py` (step 4b Black during Pause), `docs/delivery.md` (section "M2-03 — Transport lane"), `docs/media.md`, `docs/backlog.md`, `docs/work-log.md`.
+- New tests: `delivery::tests::{a_mask_is_sent_and_applied_while_a_transport_command_awaits_its_receipt, each_of_the_three_lanes_has_one_slot_that_a_flood_on_the_others_never_takes, a_mask_goes_ahead_of_transport_but_transport_never_passes_a_slide, the_transport_lane_is_ordered_on_its_own, a_lane_only_carries_its_own_payloads, a_slide_cannot_be_submitted_on_the_transport_lane}`, `transport::tests::each_kind_travels_only_on_its_lanes_and_old_or_unknown_lane_bytes_fail`, `audience::tests::transport_bypasses_preparation_on_its_own_lane_and_a_wrong_lane_is_a_loss`, `tests/output_process.rs::a_mask_is_applied_while_a_transport_command_awaits_its_receipt`, GPUI `tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt` (the fake renderer holds each Pause/Play 1.5 s; Black is lit on its own receipt in under 1 s, then the Pause applies). Changed: `media_commands_need_a_scene_and_the_status_follows_the_live_scene` (the mask and the Pause are now both sent: 4 submitted), `transport::tests::media_commands_bypass_preparation_and_round_trip` (expects `Lane::Transport`), fuzz transport check (every decoded command sits on a lane its payload may use).
+- Guard proof (Windows 11, debug, `CARGO_TARGET_DIR=C:\sela-target\w3-safety-lane`), fix temporarily reverted then restored with `git checkout -- src/output.rs src/delivery.rs` (tree clean afterwards):
+  - Revert A+B: the pump's mask again waits for `media_in_flight` and transport for the mask; `RendererSession::next` always front. `cargo test --lib -- delivery::`: 2 FAILED (`a_mask_is_sent_and_applied_while_a_transport_command_awaits_its_receipt`: `matches!(payload, Payload::Mask(Layer::Black))`; `a_mask_goes_ahead_of_transport_but_transport_never_passes_a_slide`: left `[1, 2]` right `[2, 1]`). `--test output_process`: 2 FAILED (`a_mask_is_applied_while_a_transport_command_awaits_its_receipt`: "Black is sent without waiting for the Pause receipt" 2 vs 3; `media_commands_need_a_scene...`: 3 vs 4). `--bin sela -- safety_lane heavy_cue video_playback`: 1 FAILED (`black_during_a_held_pause_is_lit_on_its_own_receipt`: "Black is sent without waiting" 2 vs 3); `black_applies_within_the_bound_while_a_heavy_cue_prepares` stayed green.
+  - Revert C: `submit_media` back on `Lane::Safety` (with `carries` allowing it). `cargo test --lib -- delivery::`: 3 FAILED (`a_mask_is_sent_and_applied...`: lane Safety vs Transport; `a_lane_only_carries_its_own_payloads`: Accepted vs `Rejected(RenderFailed)`; `each_of_the_three_lanes_has_one_slot...`: `Err(Busy)`).
+- Verification (final tree, same environment, `-j 5`):
+  - `cargo fmt --all -- --check`: exit 0 (after `cargo fmt --all` reflowed new test code).
+  - `cargo clippy --locked --all-targets -j 5 -- -D warnings`: exit 0.
+  - `cargo test --locked --all-targets -j 5 -- --test-threads=8`: exit 0. Lib 743 passed + 6 ignored, bin 403 + 4, bundle_s04 1, media_decode 23, output_process 11 + 1, transport_process 4 + 1, examples 14, 0, 9, 42 + 1, 1, 0, 0, 0, 0, 15. The pre-existing `accessible` dead-code warning in the `input_check` example test target is unchanged.
+  - `cargo build --locked --examples -j 5`: exit 0.
+  - Alone: `cargo test --locked -j 5 --bin sela -- tests::black_applies_within_the_bound_while_a_heavy_cue_prepares tests::safety_lane --test-threads=1`: 2 passed. No timing-sensitive test failed in the suite.
+  - `python -m ruff check scripts/video-windows.py` and `ruff format --check`: pass.
+  - `git diff --check`: exit 0. The PLAN-001 docs check passes except two anchor misses in files this record did not touch (`docs/output-spike.md` → `native-testing.md#reproduce`, `docs/search.md` → `backlog.md#m1-07-search-label-matching`); the new delivery.md anchor resolves.
+- UI evidence: GPUI fake-renderer test only (Live pane mask indicator and transport line); no screenshot.
+- Not run: `scripts/video-windows.py` including the new step 4b (owner runs native scripts; EasyWorship not opened), `scripts/video-x11.py` (no X11 host here), physical display/GPU timing of Black during Pause, EW8 observation of transport under masks.
+- Remaining: observed transport rules (EW8-OBS-VP-4..10), seek/stop/start position, keyboard routes, audio transport (M2-04), PP-VP-12 Windows run.
+- Next: the owner runs `scripts/video-windows.py` on Windows (step 4b reports `black_during_pause_s`); then M2-03 qualification items above.
+- Delivery: local commits `wip(safety-lane): checkpoint transport lane for media commands` and `feat(M2-03): give video transport its own delivery lane` on `wave3/safety-lane`; not pushed.
+
+### fuzz-state — M5-02 state-machine sequence fuzzing and durable-write audit (2026-10-27)
+- State: M5-02 stays **active**; two of its boxes are now checked (state-machine sequence fuzzing in the fuzz box's note, durable-write interruption/disk-full audit) and this slice is implemented-unqualified (export permissions and secrets stay with M5-05/providers; the EW library importer fuzz target remains). Windows 11 host, PowerShell 7, branch `wave3/fuzz-state` from `1cd16bd`, worktree `D:\Projects\sela-wt\w3-fuzz-state`, `CARGO_TARGET_DIR=C:\sela-target\w3-fuzz-state`. No `scripts/*-windows.py` or EasyWorship run (per the stream brief); no schema or format change.
+- New: `src/fuzz/autosave_state.rs`, `src/fuzz/delivery_state.rs`, `src/fuzz/schedule_state.rs` (seeded proptest command sequences against the framework-free state machines with model-based invariants; 256 cases by default, `PROPTEST_CASES`/`PROPTEST_RNG_SEED` for campaigns, regressions in `tests/fixtures/fuzz/<name>.proptest-regressions`); GPUI test file `src/tests/autosave_health.rs`; `autosave::Store::execute` made public and `Unpublished::{Kept, Unsynced}` returned so a caller learns where a failure left the file; `Policy::marker_failing`; `docs/security.md` gained the three suite rows, a "Durable writes" audit table (13 write paths: settings, schedule files, autosave, library SQLite + migration backups, image/logo/video import, scripture install, bundle export/backup/restore, EW import staging, profile lock, frame log) and SEC-14..16.
+- Findings fixed, each with a failing-first guard (docs/security.md SEC-14..16): SEC-14 a commit whose folder sync fails after the rename left its revision behind (rollback on `Unsynced`; a session file already in place counts as written) — found by the audit, the fuzz suite does not reach it (health reports `Failed` throughout the window); the commit-side half was missing from the wip checkpoint and the full-suite run caught it (`a_folder_sync_failure_rolls_the_revision_back` failed), restored in the final commit. SEC-15 a failed marker write stopped being reported when any other reply landed (`Policy::failing` also holds while a failed marker change is unretaken) — found by `autosave_state`, minimized seed retained, fuzz fails at once with the fix reverted. SEC-16 a marker retried during its own commit was dropped by the store but counted as covering later edits (`flight_marked` only when the in-flight commit is another schedule) — found by `autosave_state`, seed retained, fuzz fails at once with the fix reverted. Delivery-fuzz findings were all model/harness bugs; forged valid `Applied` acks are documented as unguardable by design (a Byzantine renderer) and excluded from the threat model.
+- Results: `cargo fmt --all -- --check` exit 0. `cargo clippy --locked --all-targets -j 5 -- -D warnings` exit 0 (one redundant closure in `schedule_state.rs` fixed). `cargo test --locked --all-targets -j 5 -- --test-threads=8`: lib 741 passed, 2 failed — `media::ffmpeg::tests::{a_program_that_is_not_ffmpeg_fails_the_probe, a_probe_child_that_hangs_is_killed_at_the_timeout}` (real ffmpeg child processes over the 10 s bound under load; both pass in isolation, 28/28 in `media::ffmpeg::`); rerun with `--test-threads=4` fully green: lib 743, bin 402, output_process 10, transport_process 4, integration 1+23, examples 14+9+41+1+15 (1,263 passed, exit 0). `cargo build --locked --examples -j 5` exit 0. Fuzz campaigns: `autosave_state` 100,000 cases seed 9001 pass (2 min 27 s) and 20,000 seed 777 pass; `delivery_state` 100,000 seed 31337 pass (31 s); `schedule_state` 100,000 seed 5150 pass (2 min 23 s). No scripts touched, so no ruff run.
+- Unexecuted / open: the EW library importer fuzz target (M5-02 remainder); audit open items recorded in docs/security.md (no mid-write fault seam on `settings.txt`, crash-left `.sela-backup-*` staging folders never cleaned, inert `.tmp` leftovers from a crash mid-import); `audience.rs:1107` invalid-lane rejection consumes a Safety sequence number (low risk, recorded, not acted on); `playback::Timeline` Duration overflow judged theoretical and not fuzzed; the two ffmpeg tests above stay load-sensitive; PP-FUZZ-01/02 Windows items that need the scripts remain with the owner.
+- Next: merge this branch; fuzz target for the EW library importer when that code is extended; PP-FUZZ-01/02 on the owner's host.
+
+### wave3 integration — merged-tree fixes (2026-10-30)
+- State: integration branch `wave3/integration` (worktree `D:\Projects\sela-wt\w3-integration`) holds `wave3/safety-lane` (M2-03) and `wave3/fuzz-state` (M5-02). The full gate on merge `d294a38` found one cross-branch break, fixed here. No ticket state changes.
+- Fix 1 (M5-02 × M2-03): `fuzz::delivery_state::delivery_never_claims_unconfirmed_output` failed ("a second outstanding Safety was accepted") because its model still put media commands on the Safety lane; M2-03 moved them to `Lane::Transport`. The model now expects Transport for media. `PROPTEST_CASES=20000 PROPTEST_RNG_SEED=31337 cargo test --lib -- fuzz::delivery_state`: pass (4.8 s).
+- Fix 2 (M2-01 test): `media::ffmpeg::tests::a_file_that_cannot_run_fails_the_probe` wrote a text file named `ffmpeg.exe` and spawned it. 64-bit Windows hands a non-PE file to the 16-bit loader, which raises a system "Unsupported 16-Bit Application ... incompatibility with 64-bit versions of Windows" dialog on every test run (the owner kept seeing it; the test still passed). On Windows the test now uses a folder named `ffmpeg.exe`, which fails to start without a dialog. Open: a corrupt non-PE `ffmpeg.exe` in a locator candidate folder would raise the same dialog in the app during the probe; suppressing it needs `SetThreadErrorMode` around the probe spawn (an unsafe FFI site to inventory in docs/security.md); not done.
+- Pre-existing, not changed: `ruff format --check scripts` reports 18 files on ruff 0.16.10 on the pre-merge tree as well (CI does not run ruff format); `ruff check scripts` passes.
+- Verification: see the merge gate record for the next merge.
+
+### M1-16 — Per-user Windows installer slice — 2026-10-29/30 (Asia/Jakarta)
+
+- State: **implemented-unqualified** (the "Produce repeatable local Windows
+  installer/package" checklist box is ticked; clean machine, standard-user,
+  offline operator launch and upgrade stay with S08/M5-07, and signing is
+  open, so the ticket is not done).
+- Scope / checklist items addressed: M1-16 installer box; the headless part
+  of "verify clean install … safe uninstall" (silent install into a temp
+  folder, hash check, silent uninstall keeping profiles, on the developer's
+  own account). M5-07 notices side effects: FFmpeg entry corrected to
+  LGPL-3.0-or-later with the source commit, generator follows git symlink
+  placeholders so Windows checkouts produce the identical THIRD-PARTY-NOTICES.
+- Decisions: per-user Inno Setup 6 (`PrivilegesRequired=lowest`,
+  `{userpf}\Sela`, HKCU uninstall entry, no `[UninstallDelete]` so user data
+  can never be deleted by the uninstaller; enforced by
+  `scripts/check_installer_files.py`). AppId GUID 8041F498-AE53-44B6-848D-
+  5E27E9DD365A, never to change. `sela.exe` built with
+  `-C target-feature=+crt-static` on an explicit `--target
+  x86_64-pc-windows-msvc` (Zed's own Windows flag at a846890), so a clean
+  Windows needs no Visual C++ Redistributable; the PE import table is checked
+  (no VCRUNTIME/MSVCP imports). Version from Cargo.toml; numeric file version
+  MAJOR.MINOR.PATCH.0. FFmpeg shipped as `ffmpeg\bin` next to `sela.exe` (the
+  locator's install candidate, no code change), pinned per file by
+  `installer/ffmpeg-win64-lgpl.sha256`, with the build's LICENSE.txt, the
+  FSF GPLv3 text (copied verbatim from Git for Windows' libassuan COPYING,
+  word-compared with the SPDX text) and a generated README-FFmpeg.txt with
+  version, -buildconf output, archive SHA-256 and source pointer; ffplay,
+  doc, include, lib and presets are not shipped. New `sela --media-check`
+  (non-GUI) reports the FFmpeg the program would use and every refusal.
+  No `windows_subsystem` change: the console window on Start-menu launch and
+  the release-mode stderr log are recorded as an open item instead.
+  FFmpeg provenance: the manifest was recorded from the local copy before it
+  had SELA-PIN.txt; on 2026-10-30 the folder was re-fetched with the pinned
+  fetch script, SELA-PIN.txt matches the pinned archive and every per-file
+  hash still matches the manifest.
+- Files: `installer/sela.iss`, `installer/ffmpeg-win64-lgpl.sha256`,
+  `installer/GPL-3.0.txt`, `scripts/build-installer.ps1`,
+  `scripts/check_installer_files.py` + `scripts/test_check_installer_files.py`
+  (14 unit checks), `scripts/installer-smoke.ps1`, `docs/install.md`,
+  `src/main.rs` (--media-check), `src/media/ffmpeg.rs` (`report` + test),
+  `scripts/third_party_notices.py` (symlink placeholders, LGPL-3.0-or-later
+  entry) + its tests, regenerated `THIRD-PARTY-NOTICES`, README pointer,
+  backlog/security/media/parity-pending updates.
+- Verification (Windows 11, this machine, four other streams building
+  concurrently): `cargo fmt --all -- --check` exit 0; `cargo clippy --locked
+  --all-targets -j 5 -- -D warnings` exit 0; `cargo build --locked
+  --examples` exit 0; `python -m ruff check scripts` exit 0;
+  `scripts/test_check_installer_files.py` 14 passed,
+  `scripts/test_third_party_notices.py` 8 passed,
+  `scripts/third_party_notices.py --check` up to date (797,841 bytes);
+  `pwsh scripts/build-installer.ps1 -FFmpegDir
+  D:\Projects\sela\.amp\in\ffmpeg\n8.1.3-lgpl -Jobs 5` exit 0 (release build
+  7m04s, stage check PASS, staged `sela.exe --media-check` found FFmpeg in
+  the stage, ISCC 6.7.3 built `dist\installer\Sela-0.1.0-win64-setup.exe`,
+  ~63.3 MB, SHA-256 in `Sela-0.1.0-win64-setup.exe.sha256`);
+  `pwsh scripts/installer-smoke.ps1` PASS on both the first and the
+  static-CRT installer (silent install with desktop task into a path with a
+  space, 19 files / ~210 MB matching the stage hash for hash, Start menu +
+  desktop shortcuts, HKCU uninstall entry, installed `--version` and
+  `--media-check` (FFmpeg found in the install folder), silent uninstall
+  removed folder/shortcuts/entry, sample profile and the real
+  `%LOCALAPPDATA%\sela` byte-identical, Inno logs show per-user non-
+  administrative install). `cargo test --locked --all-targets -j 5 --
+  --test-threads=8` twice failed only
+  `media::ffmpeg::tests::a_probe_child_that_hangs_is_killed_at_the_timeout`
+  and `a_program_that_is_not_ffmpeg_fails_the_probe` (child-process spawn
+  timed out under the shared machine's load; both pass with the whole
+  `media::ffmpeg::tests` module serially in 0.78 s);
+  `cargo test --locked --all-targets --no-fail-fast -j 5 --
+  --test-threads=4` exit 0: 737 lib + 401 bin + 118 integration/example
+  tests passed, 0 failed.
+- Not run: the installed operator window and every `scripts/*-windows.py`
+  native run (another stream owns runs that take over keyboard/mouse); a
+  clean machine or VM without development tools; a separate standard-user
+  account; an offline first launch; upgrade/reinstall (S08); SmartScreen;
+  older/integrated-GPU hardware; `scripts/audit.sh` (bash; PP-FUZZ-01).
+- Remaining checklist / blockers / smallest unblock action: signing, the
+  FFmpeg source offer, notices of libraries inside the FFmpeg DLLs, the Sela
+  source archive question, MSI revisit (all M5-07); console window on
+  Start-menu launch; clean-machine and S08 runs need a spare machine/VM.
+- Next action: build from a clean clone and compare
+  `Sela-0.1.0-files.sha256`; run S08 when a disposable Windows machine exists.
+- Delivery: local commits `29d0e74` and `bbf5863` (wip checkpoints) and the
+  closing `feat(M1-16)` commit on `wave3/installer`; no push, nothing signed
+  or published.
+- Follow-up (2026-10-30): the final installer was rebuilt at the closing
+  commit with a clean tree and the smoke check re-run twice: one run left the
+  desktop shortcut behind (Inno/Explorer timing; inert leftover, removed by
+  hand, check failed the run as designed), the rerun passed all checks.
+  Recorded in docs/install.md.
+
+### M2-02/M1-13 — video-assets: videos in preflight, the Go Live dialog and bundles; localized media errors — 2026-10-30
+
+- State: implemented-unqualified (Windows/GPU native checks and EW
+  observations open).
+- Scope / checklist items addressed: M2-02 "Videos in the Go Live
+  missing-file dialog and the schedule preflight report"; M1-13 "Videos in
+  bundles and backups" and "Localize image errors".
+- Dependency and reference observation IDs: M1-05h (background resolution
+  and substitution), M1-11b (preflight/Locate…), EW8-OBS-BUN-1/5 stay
+  UNOBSERVED; new PP-BUN-09 covers the packaging question.
+- Decisions: manifest version 2 only when a bundle carries a video entry —
+  a video-less bundle (even one only listing videos) stays version 1, so
+  this and previous Selas keep reading it, while a video bundle is refused
+  by an older Sela as "newer" instead of silently losing its videos; reads
+  work both ways. Videos are streamed (256 KiB chunks), never held whole in
+  RAM, embedded only while the profile copy matches its pin; budgets 1 GiB
+  per video, 2 GiB of videos per package (at most 64) and per backup are
+  Sela's choice until PP-BUN-09. An import never replaces a different
+  video: identical bytes are reused, a name conflict gets "name (n)" and
+  the schedule's pins follow. A submitted Go Live check cancels a queued
+  video relink (the preflight worker's `go_live` counter), so a Go Live
+  never waits behind a gigabyte copy. Errors stay data and are formatted on
+  the UI thread in the operator's language (`images::Error::message()`,
+  `videos::Error::message()`, `i18n::io_reason`).
+- Files / durable evidence paths: `src/preflight.rs`, `src/videos.rs`,
+  `src/images.rs`, `src/i18n.rs` (912 Msgs), `src/operator/assets.rs`,
+  `src/operator/video.rs`, `src/operator/schedule_files.rs`,
+  `src/operator/bundles.rs`, `src/operator/preview_live.rs`,
+  `src/bundle.rs`, `src/bundle/manifest.rs`, tests in
+  `src/bundle/tests.rs`, `src/videos/tests.rs`, `src/tests/video_assets.rs`
+  (new, 5 GPUI tests), `src/tests/video_playback.rs`,
+  `src/fuzz/portable.rs`; docs `bundle.md`, `media.md`, `backlog.md`,
+  `parity-pending.md`, `reference-observations.md`.
+- Verification (worktree `D:\Projects\sela-wt\w3-video-assets`,
+  `CARGO_TARGET_DIR=C:\sela-target\w3-video-assets`): `cargo fmt --all --
+  --check` exit 0; `cargo clippy --locked --all-targets -j 5 -- -D
+  warnings` exit 0; `cargo test --locked --all-targets -j 5 --
+  --test-threads=8` — the full run was red twice only on
+  `media::ffmpeg::tests::a_program_that_is_not_ffmpeg_fails_the_probe` and
+  `a_probe_child_that_hangs_is_killed_at_the_timeout` (their <10 s
+  child-spawn assertions under parallel load; `src/media/ffmpeg.rs` is
+  untouched by this stream), both green alone (`cargo test --lib
+  media::ffmpeg::tests`: 28 passed, 0 failed), and the full suite with
+  those two skipped passed: lib 751, bin 407, every integration target ok,
+  exit 0; `cargo build --locked --examples -j 5` exit 0. Scripts
+  untouched, so no ruff run.
+- UI evidence: GPUI `tests::video_assets` (5: preflight lists the missing
+  videos of masters and theme snapshots and Locate… restores them; locate
+  refusals reach an Indonesian operator in Indonesian; Go Live on a missing
+  video asks and Cancel keeps the scene; without FFmpeg a Go Live asks
+  before showing black; a full check queue holds a video Go Live until the
+  check answers) plus the 10 updated `tests::video_playback` tests;
+  headless, no screenshots.
+- Not run: native scripts (`bundle-windows.py`, `video-windows.py` —
+  worker scope, and no audience run), a real second machine, physical
+  display/GPU/audio.
+- Remaining checklist / blockers / smallest unblock action: PP-BUN-09
+  (observe whether and how EW packages videos, then re-check the budgets);
+  PP-BUN-01..08 and the `bundle-windows.py` run stay open; the M1-13
+  "Operator export options" item stays open (`embed_images`/`embed_videos`
+  are library-only).
+- Next action: the owner runs `scripts/bundle-windows.py` and
+  `scripts/video-windows.py` on the Windows host and works the PP items in
+  EW 8.0.49.
+- Delivery: local commits on `wave3/video-assets` — wip checkpoints
+  `819fd4f`, `de43b62`, `738320b` and the closing feat commits; not pushed.

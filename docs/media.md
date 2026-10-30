@@ -62,9 +62,10 @@ so the unpacked folder runs in place.
 
 The default destination is the development folder the locator reads in
 debug builds. It is under `.amp/in/`, which git ignores: binaries are never
-committed. For the Windows installer, fetch `win64` into a staging folder
-and install its `bin` as `<install dir>\ffmpeg\bin` (with the notices
-below, M1-16/M5).
+committed. The Windows installer (M1-16, [install.md](install.md)) ships
+the build's `ffmpeg.exe`, `ffprobe.exe` and DLLs as
+`<install dir>\ffmpeg\bin`, checked against
+`installer/ffmpeg-win64-lgpl.sha256`, with the notices below.
 
 Checked on Linux: a fresh fetch (6 s), the idempotent re-run, a 1,000-byte
 download (size mismatch, exit 1, nothing unpacked), a right-sized zero file
@@ -166,10 +167,14 @@ letter and is accepted. Detecting it needs `GetDriveTypeW`, which is open.
 ## Redistribution obligations
 
 From the research note, for LGPLv3 and FFmpeg's legal checklist. They belong
-to the installer (M1-16) and the third-party notices and are not done yet;
-the fetch scripts only keep the build's own `LICENSE.txt` unmodified and
-write `SELA-PIN.txt` (source URL, tag, SHA-256, version, FFmpeg commit), from
-which item 2's README can be generated.
+to the installer (M1-16) and the third-party notices. Since the installer
+slice (2026-10-29, [install.md](install.md)) items 1, 2 (files) and 5 are
+met: the installer ships the binaries unmodified, `LICENSE.txt`,
+`GPL-3.0.txt` and a generated `README-FFmpeg.txt` with the version,
+`-buildconf` output, BtbN tag URL, archive SHA-256, per-file hashes and the
+source pointer. Open: the About/notices screen of item 2, the source or
+written offer of item 3 (owner decision) and the bundled library notices of
+item 4 (M5-07).
 
 1. Ship FFmpeg unmodified as separate executables and DLLs, so the user can
    replace them.
@@ -416,8 +421,19 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
    (at most 2 MiB read, on the checker thread) plus one 16 ms poll per
    video cue. A missing, changed or unreadable file, or no usable FFmpeg,
    substitutes black behind the text with the warning "Background video
-   ‘NAME’ is missing; showing black" (the M1-05h image rule; no Go Live
-   dialog for videos and no preflight rows yet, see Open). A file removed
+   ‘NAME’ is missing; showing black" — but never without asking: a Go Live
+   whose slide (or its song master) pins a missing, changed or unreadable
+   video first opens the Go Live missing-file dialog, which lists the image
+   and video problems together (at most four names, then "and N more") and
+   only goes live on "Go Live anyway"; Cancel keeps the current scene
+   (`src/operator/assets.rs` `hold_go_live_for_check`, the M2-02 close-out).
+   With no usable FFmpeg a file-fine video is listed as unavailable. The
+   schedule preflight report lists video rows beside the image rows of each
+   item (masters, slides and theme snapshots), and its Locate… repairs a
+   missing video with `videos::relink` (name and pin checked, streamed
+   copy, existing name never replaced). A Go Live never waits behind a
+   queued relink of a large video: submitting the Go Live check cancels it
+   (`preflight::Worker`'s `go_live` counter). A file removed
    between that check and the renderer's open is still refused by the
    first-frame gate (RenderFailed; the live scene stays).
 2. Wire: background tag 2 in the version-2 command body: content version,
@@ -449,10 +465,14 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 ### Transport, masks and reports
 
 - `playback::MediaAction` Play, Pause, Restart travel as wire kind 8 MEDIA on
-  the Safety lane (after masks: a mask wanted at the same time goes first),
-  never waiting for a slide in preparation. The renderer applies them to the
-  applied scene's video and acknowledges Applied; with no video applied it
-  answers RenderFailed. Restart reopens the decoder on the playback thread
+  the Transport lane (lane byte 2, M2-03), never waiting for a slide in
+  preparation. A mask never waits for a transport command and the reverse:
+  each lane has its own slot, a mask wanted in the same pump is sent first,
+  and the renderer applies a mask ahead of transport accepted before it
+  (a transport command never passes a slide); see
+  [delivery.md](delivery.md#m2-03--transport-lane-safety-lane-2026-10-29).
+  The renderer applies them to the applied scene's video and acknowledges
+  Applied; with no video applied it answers RenderFailed. Restart reopens the decoder on the playback thread
   (bounded 5 s) and plays from the first frame; Play after the end replays.
 - `playback::Timeline` is the media clock (fake-clock unit tests). Masks
   never touch it: under Black and Logo the video runs on, Clear shows it
@@ -603,13 +623,21 @@ or hardware claim (M2-08).
   new frames.
 - I: `tests/media_decode.rs` (`cover_and_stretch_fill_the_cue_extent_without_bars`,
   `looping_continues_past_the_end_with_increasing_timestamps`),
-  `tests/output_process.rs` (`media_commands_need_a_scene_and_the_status_follows_the_live_scene`).
+  `tests/output_process.rs` (`media_commands_need_a_scene_and_the_status_follows_the_live_scene`,
+  `a_mask_is_applied_while_a_transport_command_awaits_its_receipt`).
 - R (real GPU adapter, lavapipe here; skipped without one unless
   `SELA_REQUIRE_GPU=1`): `audience::video::tests` (primed first frame, start,
   pause, play, restart, loop; shared playback; play once and end; failures
   before the first frame; a tone's audio follows the clock, pauses and
   restarts, a silent clip opens no output).
-- GPUI: `tests::video_playback` (10, the transport row's sound note; review
+- GPUI: `tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt`
+  (M2-03 transport lane, fake renderer holding each transport receipt);
+  `tests::video_assets` (5: preflight lists missing videos of masters
+  and theme snapshots and Locate… restores them; locate refusals reach an
+  Indonesian operator in Indonesian; Go Live on a missing video asks and
+  Cancel keeps the scene; without FFmpeg Go Live asks before showing black;
+  a full check queue holds a video Go Live until the check answers),
+  `tests::video_playback` (10, the transport row's sound note; review
   round 1 added `a_video_replaced_or_deleted_after_it_played_is_caught_on_the_next_go_live`
   and `videos_list_posters_follow_the_rows_scrolled_into_view`, and the
   Media-tab rescan in `the_media_tab_lists_videos_by_name_and_imports_off_the_ui_thread`),
@@ -626,14 +654,8 @@ or hardware claim (M2-08).
   (EW8-OBS-032 Volume), mute, fades, device routing, audio-only items.
 - Seek and a position slider; a start position; videos as logo (SRC-10 "Set
   as Logo Background"); videos as schedule items of their own; the Videos
-  list context menu (delete, rename, relink) and Locate… for videos; videos
-  in the schedule preflight report and the Go Live missing-file dialog
-  (backlog M2-02 open box).
-- A transport command in flight holds the next Black/Clear/Logo for one
-  Safety-lane round trip (masks and transport share the one-command Safety
-  lane; a mask still goes before a queued transport command). A lane of its
-  own changes the wire protocol and the renderer's per-lane acceptance
-  (backlog M2-03 open box).
+  list context menu (delete, rename, relink; the preflight report's Locate…
+  already repairs videos).
 - A virtualized Videos list (`uniform_list`) with a keyboard model.
 - Resizing the audience restarts a background video (the new extent is a new
   playback).

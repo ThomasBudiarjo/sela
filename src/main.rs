@@ -340,6 +340,13 @@ fn main() {
         println!("Sela {} (technical preview)", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // Which FFmpeg this executable would use, without opening a window
+    // (installer checks, support).
+    if args.len() == 1 && args[0] == "--media-check" {
+        let located = sela::media::ffmpeg::locate();
+        print!("{}", sela::media::ffmpeg::report(&located));
+        std::process::exit(if located.is_ok() { 0 } else { 1 });
+    }
     if args.first().is_some_and(|a| a == "--audience") {
         audience_main(&args[1..], false);
     }
@@ -368,7 +375,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: sela [--version | --library DATABASE_PATH | --operator-library DATABASE_PATH]"
+                "usage: sela [--version | --media-check | --library DATABASE_PATH | --operator-library DATABASE_PATH]"
             );
             std::process::exit(2);
         }

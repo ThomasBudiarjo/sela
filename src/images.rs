@@ -5,6 +5,7 @@
 //! or another background thread. Limits and policies: `docs/images.md`.
 use crate::{
     background::{self, Aspect, ImageRef},
+    i18n::{self, Msg},
     scene::{
         self, BackgroundSpec, ContentVersion, Extent, MAX_SCENE_BYTES, MAX_SOURCE_BYTES,
         PrepareError, RendererCapabilities, ResourceRef, SceneSpec,
@@ -91,56 +92,42 @@ pub enum Error {
     Disconnected,
 }
 
+impl Error {
+    /// The operator-facing message in the active language.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Io(kind) => i18n::format(
+                Msg::ImageErrIo,
+                &[("reason", i18n::text(i18n::io_reason(*kind)).to_owned())],
+            ),
+            other => i18n::text(match other {
+                Self::Missing => Msg::ImageErrMissing,
+                Self::SourceMissing => Msg::ImageErrSourceMissing,
+                Self::Unsupported => Msg::ImageErrUnsupported,
+                Self::TooLarge => Msg::ImageErrTooLarge,
+                Self::Dimensions => Msg::ImageErrDimensions,
+                Self::Animated => Msg::ImageErrAnimated,
+                Self::Corrupt => Msg::ImageErrCorrupt,
+                Self::InvalidName => Msg::ImageErrInvalidName,
+                Self::ReadDenied => Msg::ImageErrReadDenied,
+                Self::ProfileDenied => Msg::ImageErrProfileDenied,
+                Self::DiskFull => Msg::ImageErrDiskFull,
+                Self::Cancelled => Msg::ImageErrCancelled,
+                Self::Mismatch => Msg::ImageErrMismatch,
+                Self::NameTaken => Msg::ImageErrNameTaken,
+                Self::Busy => Msg::ImageErrBusy,
+                Self::Io(_) | Self::Disconnected => Msg::ImageErrDisconnected,
+            })
+            .to_owned(),
+        }
+    }
+}
+
+/// The message in the active language, so `to_string` never puts English
+/// in front of an Indonesian operator.
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Io(kind) => {
-                return write!(
-                    f,
-                    "Image file cannot be read or written ({kind}); check the file and \
-                     the profile folder, then try again"
-                );
-            }
-            Self::Missing => "Image file is missing from the profile",
-            Self::SourceMissing => {
-                "The chosen file no longer exists; it may have been moved or renamed. \
-                 Choose it again"
-            }
-            Self::Unsupported => "Only PNG and JPEG images can be imported",
-            Self::TooLarge => "Image file is larger than 8 MiB; save a smaller copy and import it",
-            Self::Dimensions => {
-                "Image is too large: at most 16384 pixels on a side and 16.7 million \
-                 pixels (for example 4096 × 4096). Save a smaller copy and import it"
-            }
-            Self::Animated => {
-                "Animated images are not supported; export a still PNG or JPEG and import it"
-            }
-            Self::Corrupt => {
-                "Image file is damaged or incomplete and cannot be decoded; export it again \
-                 and retry"
-            }
-            Self::InvalidName => "Image file name is not usable",
-            Self::ReadDenied => {
-                "Sela is not allowed to read this file. Check its permissions, or copy it \
-                 to a folder you own and import the copy"
-            }
-            Self::ProfileDenied => {
-                "Sela is not allowed to change the profile's Resources/Images folder. Make \
-                 sure it is not read-only and that your account may change it, then try again"
-            }
-            Self::DiskFull => "The disk is full; free some space, then try again",
-            Self::Cancelled => "Import cancelled; nothing was added",
-            Self::Mismatch => {
-                "The chosen file is a different image (its contents do not match); nothing \
-                 was changed. Choose the original file"
-            }
-            Self::NameTaken => {
-                "A different image already uses that name in Resources/Images; nothing was \
-                 replaced. Rename or remove that image first, then relink"
-            }
-            Self::Busy => "Image work is still running; try again",
-            Self::Disconnected => "Image worker stopped; restart Sela",
-        })
+        f.write_str(&self.message())
     }
 }
 impl std::error::Error for Error {}
@@ -1133,6 +1120,76 @@ mod tests {
     use image::ImageEncoder;
     use std::time::{Duration, Instant};
 
+    /// Every image error the operator can see, with I/O kinds whose Rust
+    /// text is English.
+    fn every_error() -> Vec<Error> {
+        use io::ErrorKind as K;
+        let mut all = vec![
+            Error::Missing,
+            Error::SourceMissing,
+            Error::Unsupported,
+            Error::TooLarge,
+            Error::Dimensions,
+            Error::Animated,
+            Error::Corrupt,
+            Error::InvalidName,
+            Error::ReadDenied,
+            Error::ProfileDenied,
+            Error::DiskFull,
+            Error::Cancelled,
+            Error::Mismatch,
+            Error::NameTaken,
+            Error::Busy,
+            Error::Disconnected,
+        ];
+        all.extend(
+            [
+                K::NotFound,
+                K::PermissionDenied,
+                K::StorageFull,
+                K::ResourceBusy,
+                K::NetworkDown,
+                K::InvalidFilename,
+                K::UnexpectedEof,
+                K::InvalidData,
+                K::Other,
+            ]
+            .map(Error::Io),
+        );
+        all
+    }
+
+    #[test]
+    fn image_errors_are_shown_in_the_operators_language() {
+        use crate::i18n::{Language, set_language};
+        set_language(Language::English);
+        let english: Vec<String> = every_error().iter().map(Error::to_string).collect();
+        set_language(Language::Indonesian);
+        for (error, english) in every_error().iter().zip(&english) {
+            let shown = error.to_string();
+            assert_eq!(shown, error.message());
+            assert!(!shown.is_empty());
+            assert_ne!(&shown, english, "{error:?} is not translated");
+            if let Error::Io(kind) = error {
+                assert!(
+                    !shown.contains(&kind.to_string()),
+                    "{shown} shows the English {kind:?}"
+                );
+            }
+        }
+        assert_eq!(
+            Error::Io(io::ErrorKind::NetworkDown).to_string(),
+            "File gambar tidak dapat dibaca atau ditulis (sambungan ke drive atau folder \
+             jaringan terputus); periksa file dan folder profil, lalu coba lagi"
+        );
+        set_language(Language::English);
+        assert_eq!(
+            Error::Io(io::ErrorKind::NetworkDown).to_string(),
+            "Image file cannot be read or written (the connection to the drive or network \
+             share was lost); check the file and the profile folder, then try again"
+        );
+    }
+
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut encoded = Vec::new();
         let pixels = vec![200u8; (width * height * 4) as usize];
@@ -2117,7 +2174,11 @@ mod tests {
         assert_eq!(at(Kind::TimedOut, Side::Profile), Error::Io(Kind::TimedOut));
         assert!(Error::ProfileDenied.to_string().contains("not read-only"));
         assert!(Error::ReadDenied.to_string().contains("import the copy"));
-        assert!(Error::Io(Kind::TimedOut).to_string().contains("timed out"));
+        assert!(
+            Error::Io(Kind::TimedOut)
+                .to_string()
+                .contains("connection to the drive or network share was lost")
+        );
         assert!(Error::Mismatch.to_string().contains("nothing was changed"));
     }
 

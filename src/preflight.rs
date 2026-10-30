@@ -1,13 +1,15 @@
-//! Schedule preflight (M1-11): images that are missing or changed since they
-//! were chosen, and named fonts that resolve to the bundled fallback. No GPUI
-//! types. `check` hashes files and may load fonts, so it runs on `Worker`,
-//! never on the UI thread. Policy and limits: `docs/images.md`.
+//! Schedule preflight (M1-11, M2-02): images and videos that are missing or
+//! changed since they were chosen, and named fonts that resolve to the
+//! bundled fallback. No GPUI types. `check` hashes files and may load fonts,
+//! so it runs on `Worker`, never on the UI thread. Policy and limits:
+//! `docs/images.md`, `docs/media.md`.
 use crate::{
-    background::ImageRef,
+    background::{ImageRef, VideoRef},
     fonts::{self, Fonts},
     format::SlideFormat,
     images::{self, Relinked, Substitute},
     storage::Song,
+    videos,
 };
 use std::{
     collections::HashMap,
@@ -24,6 +26,9 @@ use std::{
 pub const MAX_IMAGE_CHECKS: usize = 256;
 /// Distinct font families resolved by one check.
 pub const MAX_FONT_CHECKS: usize = 64;
+/// Distinct pinned videos fingerprinted by one check (each read is at most
+/// 2 MiB, `videos::fingerprint`).
+pub const MAX_VIDEO_CHECKS: usize = 64;
 
 /// Where a song uses an image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +45,17 @@ pub struct ImageIssue {
     pub image: ImageRef,
     /// `Missing`, `Changed` (hash mismatch), `TooLarge` or `Invalid`.
     pub problem: Substitute,
+    pub uses: Vec<Use>,
+}
+
+/// One pinned video that would play black, with every place it is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoIssue {
+    pub video: VideoRef,
+    /// `Missing`, `Changed` (length or fingerprint differ) or `Invalid`
+    /// (unreadable). FFmpeg availability is not a file problem and is not
+    /// reported here.
+    pub problem: videos::Substitute,
     pub uses: Vec<Use>,
 }
 
@@ -60,6 +76,7 @@ pub struct ItemReport {
     pub index: usize,
     pub title: String,
     pub images: Vec<ImageIssue>,
+    pub videos: Vec<VideoIssue>,
     pub fonts: Vec<FontIssue>,
 }
 
@@ -88,6 +105,8 @@ pub struct Report {
     pub unchecked_images: usize,
     /// Font uses skipped once `MAX_FONT_CHECKS` families were resolved.
     pub unchecked_fonts: usize,
+    /// Video uses skipped once `MAX_VIDEO_CHECKS` pins were fingerprinted.
+    pub unchecked_videos: usize,
 }
 
 impl Report {
@@ -98,6 +117,7 @@ impl Report {
             && self.fonts_checked
             && self.unchecked_images == 0
             && self.unchecked_fonts == 0
+            && self.unchecked_videos == 0
     }
 }
 
@@ -141,6 +161,51 @@ impl Verdicts {
     }
 }
 
+/// Per-pin results of one check, so a video is fingerprinted at most once.
+#[derive(Default)]
+struct VideoVerdicts(HashMap<VideoRef, Result<(), videos::Substitute>>);
+
+impl VideoVerdicts {
+    /// `None` past `MAX_VIDEO_CHECKS` distinct pins.
+    fn judge(
+        &mut self,
+        profile: &Path,
+        video: &VideoRef,
+    ) -> Option<Result<(), videos::Substitute>> {
+        if !self.0.contains_key(video) {
+            if self.0.len() >= MAX_VIDEO_CHECKS {
+                return None;
+            }
+            let verdict = videos::verify(profile, video).map(|_| ());
+            self.0.insert(video.clone(), verdict);
+        }
+        self.0.get(video).copied()
+    }
+}
+
+/// Checks only the given pinned videos, as Go Live does for one item.
+/// Returns the problems in input order; `None` when `cancelled` turned true.
+pub fn check_videos(
+    profile: &Path,
+    refs: &[VideoRef],
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Vec<(VideoRef, videos::Substitute)>> {
+    let mut verdicts = VideoVerdicts::default();
+    let mut problems = Vec::new();
+    for video in refs {
+        if cancelled() {
+            return None;
+        }
+        match verdicts.judge(profile, video) {
+            Some(Ok(())) => {}
+            Some(Err(problem)) => problems.push((video.clone(), problem)),
+            // Reported as unreadable rather than assumed fine.
+            None => problems.push((video.clone(), videos::Substitute::Invalid)),
+        }
+    }
+    Some(problems)
+}
+
 /// Checks only the given pinned images, as Go Live does for one item.
 /// Returns the problems in input order; `None` when `cancelled` turned true.
 pub fn check_images(
@@ -166,8 +231,9 @@ pub fn check_images(
 }
 
 /// Checks a schedule's resolved songs (in item order, as `storage::Reply::
-/// Schedule` returns them) against the profile and the font store. Images
-/// are hashed, not decoded. `None` when `cancelled` turned true. Blocking.
+/// Schedule` returns them, with each item's theme applied) against the
+/// profile and the font store. Images are hashed, not decoded; videos are
+/// fingerprinted, not probed. `None` when `cancelled` turned true. Blocking.
 pub fn check(
     profile: &Path,
     songs: &[Song],
@@ -179,6 +245,7 @@ pub fn check(
         ..Report::default()
     };
     let mut verdicts = Verdicts::default();
+    let mut video_verdicts = VideoVerdicts::default();
     let mut families: HashMap<String, bool> = HashMap::new();
     for (index, song) in songs.iter().enumerate() {
         if cancelled() {
@@ -188,6 +255,7 @@ pub fn check(
             index,
             title: song.title.clone(),
             images: Vec::new(),
+            videos: Vec::new(),
             fonts: Vec::new(),
         };
         let uses = song
@@ -213,6 +281,37 @@ pub fn check(
                 Some(issue) => issue.uses.push(at),
                 None => item.images.push(ImageIssue {
                     image: image.clone(),
+                    problem,
+                    uses: vec![at],
+                }),
+            }
+        }
+        let video_uses = song
+            .master
+            .as_ref()
+            .and_then(|b| b.video_ref())
+            .map(|video| (Use::Master, video))
+            .into_iter()
+            .chain(song.sections.iter().enumerate().filter_map(|(i, s)| {
+                let video = s.background.as_ref()?.video_ref()?;
+                Some((Use::Slide(i), video))
+            }));
+        for (at, video) in video_uses {
+            if cancelled() {
+                return None;
+            }
+            let problem = match video_verdicts.judge(profile, video) {
+                Some(Ok(())) => continue,
+                None => {
+                    report.unchecked_videos += 1;
+                    continue;
+                }
+                Some(Err(problem)) => problem,
+            };
+            match item.videos.iter_mut().find(|i| i.video == *video) {
+                Some(issue) => issue.uses.push(at),
+                None => item.videos.push(VideoIssue {
+                    video: video.clone(),
                     problem,
                     uses: vec![at],
                 }),
@@ -258,7 +357,7 @@ pub fn check(
                 }
             }
         }
-        if !item.images.is_empty() || !item.fonts.is_empty() {
+        if !item.images.is_empty() || !item.videos.is_empty() || !item.fonts.is_empty() {
             report.items.push(item);
         }
     }
@@ -282,6 +381,16 @@ pub enum Request {
     Relink(ImageRef, PathBuf),
     /// Check just these pinned images (Go Live on one item).
     Images(Vec<ImageRef>),
+    /// Check just these pinned videos (Go Live on one item).
+    Videos(Vec<VideoRef>),
+    /// Copy a located file in as `video` if, and only if, its length and
+    /// fingerprint match. A Go Live check accepted after the first `go_lives`
+    /// cancels the copy.
+    RelinkVideo {
+        video: VideoRef,
+        source: PathBuf,
+        go_lives: u64,
+    },
 }
 
 pub enum Reply {
@@ -292,15 +401,22 @@ pub enum Reply {
     /// The generation `check_images` returned and the images that cannot be
     /// shown as pinned (empty: all fine).
     ImagesChecked(u64, Vec<(ImageRef, Substitute)>),
+    /// `ImagesChecked` for `check_videos`.
+    VideosChecked(u64, Vec<(VideoRef, videos::Substitute)>),
+    VideoRelinked(VideoRef, Result<Relinked, videos::Error>),
 }
 
 /// One thread, two queued requests and two buffered replies; never blocks
-/// the caller. A newer check cancels an older one still running.
+/// the caller. A newer check cancels an older one still running, and a Go
+/// Live check cancels a video relink still copying (a multi-gigabyte copy
+/// must not hold the service's next Go Live).
 pub struct Worker {
     requests: SyncSender<(u64, Request)>,
     replies: Receiver<Reply>,
     /// Generation of the newest accepted check.
     latest: Arc<AtomicU64>,
+    /// Go Live checks accepted so far.
+    go_live: Arc<AtomicU64>,
     next: u64,
 }
 
@@ -326,6 +442,8 @@ impl Worker {
         let (outgoing, replies) = mpsc::sync_channel(2);
         let latest = Arc::new(AtomicU64::new(0));
         let newest = latest.clone();
+        let go_live = Arc::new(AtomicU64::new(0));
+        let go_lives = go_live.clone();
         std::thread::Builder::new()
             .name("sela-preflight".into())
             .spawn(move || {
@@ -348,6 +466,20 @@ impl Worker {
                             Some(problems) => Reply::ImagesChecked(generation, problems),
                             None => continue,
                         },
+                        Request::Videos(refs) => match check_videos(&profile, &refs, &|| false) {
+                            Some(problems) => Reply::VideosChecked(generation, problems),
+                            None => continue,
+                        },
+                        Request::RelinkVideo {
+                            video,
+                            source,
+                            go_lives: before,
+                        } => {
+                            let result = videos::relink(&profile, &video, &source, &mut || {
+                                go_lives.load(Ordering::Acquire) != before
+                            });
+                            Reply::VideoRelinked(video, result)
+                        }
                         Request::Relink(image, source) => {
                             let result =
                                 images::relink(&profile, &image, &source, &AtomicBool::new(false));
@@ -363,6 +495,7 @@ impl Worker {
             requests,
             replies,
             latest,
+            go_live,
             next: 0,
         })
     }
@@ -389,7 +522,31 @@ impl Worker {
     /// Queues a check of just these images; the reply carries the returned
     /// generation. Never supersedes a schedule check.
     pub fn check_images(&mut self, refs: Vec<ImageRef>) -> Result<u64, images::Error> {
-        self.submit(Request::Images(refs))
+        let generation = self.submit(Request::Images(refs))?;
+        self.go_live.fetch_add(1, Ordering::AcqRel);
+        Ok(generation)
+    }
+
+    /// `check_images` for videos.
+    pub fn check_videos(&mut self, refs: Vec<VideoRef>) -> Result<u64, images::Error> {
+        let generation = self.submit(Request::Videos(refs))?;
+        self.go_live.fetch_add(1, Ordering::AcqRel);
+        Ok(generation)
+    }
+
+    /// Queues a video relink; `Busy` or `Disconnected` when it cannot.
+    pub fn relink_video(&mut self, video: VideoRef, source: PathBuf) -> Result<(), videos::Error> {
+        let go_lives = self.go_live.load(Ordering::Acquire);
+        self.submit(Request::RelinkVideo {
+            video,
+            source,
+            go_lives,
+        })
+        .map(|_| ())
+        .map_err(|error| match error {
+            images::Error::Busy => videos::Error::Busy,
+            _ => videos::Error::Disconnected,
+        })
     }
 
     pub fn relink(&mut self, image: ImageRef, source: PathBuf) -> Result<(), images::Error> {
@@ -551,6 +708,7 @@ mod tests {
                             uses: vec![Use::Slide(0)],
                         },
                     ],
+                    videos: vec![],
                     fonts: vec![FontIssue {
                         family: "Imaginary Sans".into(),
                         slides: vec![2, 3],
@@ -564,6 +722,7 @@ mod tests {
                         problem: Substitute::Changed,
                         uses: vec![Use::Slide(0)],
                     }],
+                    videos: vec![],
                     fonts: vec![],
                 },
             ],
@@ -571,6 +730,7 @@ mod tests {
             fonts_checked: true,
             unchecked_images: 0,
             unchecked_fonts: 0,
+            unchecked_videos: 0,
         }
     }
 
@@ -741,6 +901,219 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(check_images(&f.profile, &all, &|| true), None);
+    }
+
+    /// A profile with `Kept.mp4` intact, `Edited.mp4` rewritten after it
+    /// was pinned, and `Gone.mp4` pinned but never copied in. Video bytes
+    /// need not decode: preflight fingerprints, it does not probe.
+    struct Clips {
+        _dir: tempfile::TempDir,
+        profile: PathBuf,
+        kept: VideoRef,
+        edited: VideoRef,
+        gone: VideoRef,
+        /// The gone clip's original bytes, outside the profile.
+        gone_at: PathBuf,
+    }
+
+    fn clips() -> Clips {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile");
+        let folder = videos::videos_dir(&profile);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Kept.mp4"), b"kept clip").unwrap();
+        fs::write(folder.join("Edited.mp4"), b"first cut").unwrap();
+        let kept = videos::video_ref(&profile, "Kept.mp4").unwrap();
+        let edited = videos::video_ref(&profile, "Edited.mp4").unwrap();
+        fs::write(folder.join("Edited.mp4"), b"second cut").unwrap();
+        let gone_at = dir.path().join("Gone.mp4");
+        fs::write(&gone_at, b"gone clip").unwrap();
+        let (bytes, fingerprint) = videos::fingerprint(&gone_at).unwrap();
+        let gone = VideoRef {
+            name: "Gone.mp4".into(),
+            bytes,
+            fingerprint,
+        };
+        Clips {
+            _dir: dir,
+            profile,
+            kept,
+            edited,
+            gone,
+            gone_at,
+        }
+    }
+
+    fn video_slide(video: &VideoRef) -> Section {
+        Section {
+            background: Some(Background::video(video.clone())),
+            ..slide(None, None)
+        }
+    }
+
+    #[test]
+    fn preflight_reports_missing_and_changed_videos_on_masters_and_slides() {
+        let c = clips();
+        let songs = [
+            song(
+                "Motion",
+                Some(Background::video(c.gone.clone())),
+                vec![
+                    slide(None, None),
+                    video_slide(&c.edited),
+                    video_slide(&c.gone),
+                ],
+            ),
+            song("Kept", Some(Background::video(c.kept.clone())), vec![]),
+        ];
+        let report = check(&c.profile, &songs, &Fonts::new(), &|| false).unwrap();
+        assert_eq!(report.items.len(), 1, "{report:?}");
+        assert_eq!(report.items[0].index, 0);
+        assert_eq!(
+            report.items[0].videos,
+            [
+                VideoIssue {
+                    video: c.gone.clone(),
+                    problem: videos::Substitute::Missing,
+                    uses: vec![Use::Master, Use::Slide(2)],
+                },
+                VideoIssue {
+                    video: c.edited.clone(),
+                    problem: videos::Substitute::Changed,
+                    uses: vec![Use::Slide(1)],
+                },
+            ]
+        );
+        assert!(report.items[0].images.is_empty());
+        let fine = check(&c.profile, &songs[1..], &Fonts::new(), &|| false).unwrap();
+        assert!(fine.items.is_empty() && fine.unchecked_videos == 0);
+    }
+
+    #[test]
+    fn video_checks_are_bounded_and_go_live_checks_only_the_given_pins() {
+        let c = clips();
+        let pins: Vec<VideoRef> = (0..=MAX_VIDEO_CHECKS)
+            .map(|n| VideoRef {
+                name: format!("gone {n}.mp4"),
+                bytes: n as u64,
+                fingerprint: [n as u8; 32],
+            })
+            .collect();
+        let sections = pins.iter().map(video_slide).collect();
+        let report = check(
+            &c.profile,
+            &[song("Long", None, sections)],
+            &Fonts::new(),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(report.items[0].videos.len(), MAX_VIDEO_CHECKS);
+        assert_eq!(report.unchecked_videos, 1);
+        assert!(!report.is_clean());
+        let all = [c.kept.clone(), c.gone.clone(), c.edited.clone()];
+        assert_eq!(
+            check_videos(&c.profile, &all, &|| false).unwrap(),
+            [
+                (c.gone.clone(), videos::Substitute::Missing),
+                (c.edited.clone(), videos::Substitute::Changed),
+            ]
+        );
+        assert_eq!(check_videos(&c.profile, &all, &|| true), None);
+        // Past the bound a pin is reported unreadable, never assumed fine.
+        let mut many = pins.clone();
+        many.push(c.kept.clone());
+        let found = check_videos(&c.profile, &many, &|| false).unwrap();
+        assert_eq!(
+            found.last(),
+            Some(&(c.kept.clone(), videos::Substitute::Invalid))
+        );
+    }
+
+    fn wait_reply(worker: &Worker) -> Reply {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(reply) = worker.poll() {
+                return reply.unwrap();
+            }
+            assert!(Instant::now() < end, "bounded wait");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn worker_relinks_only_a_video_whose_fingerprint_matches() {
+        let c = clips();
+        let mut worker = Worker::start(c.profile.clone()).unwrap();
+        let generation = worker.check_videos(vec![c.gone.clone()]).unwrap();
+        assert!(matches!(wait_reply(&worker),
+            Reply::VideosChecked(g, problems)
+                if g == generation && problems == [(c.gone.clone(), videos::Substitute::Missing)]));
+        // Another clip is refused and nothing is written.
+        let other = c.profile.join("other.mp4");
+        fs::write(&other, b"other clip").unwrap();
+        worker.relink_video(c.gone.clone(), other).unwrap();
+        assert!(matches!(wait_reply(&worker),
+            Reply::VideoRelinked(video, Err(videos::Error::Mismatch)) if video == c.gone));
+        assert!(!videos::videos_dir(&c.profile).join("Gone.mp4").exists());
+        // The changed clip's name holds other bytes: never replaced.
+        let (bytes, fingerprint) = videos::fingerprint(&c.gone_at).unwrap();
+        let taken = VideoRef {
+            name: "Edited.mp4".into(),
+            bytes,
+            fingerprint,
+        };
+        worker
+            .relink_video(taken.clone(), c.gone_at.clone())
+            .unwrap();
+        assert!(matches!(
+            wait_reply(&worker),
+            Reply::VideoRelinked(_, Err(videos::Error::NameTaken))
+        ));
+        assert_eq!(
+            fs::read(videos::videos_dir(&c.profile).join("Edited.mp4")).unwrap(),
+            b"second cut"
+        );
+        worker
+            .relink_video(c.gone.clone(), c.gone_at.clone())
+            .unwrap();
+        assert!(matches!(wait_reply(&worker),
+            Reply::VideoRelinked(video, Ok(Relinked::Restored)) if video == c.gone));
+        assert_eq!(
+            videos::verify(&c.profile, &c.gone).ok(),
+            Some(videos::path(&c.profile, "Gone.mp4"))
+        );
+        worker
+            .relink_video(c.gone.clone(), c.gone_at.clone())
+            .unwrap();
+        assert!(matches!(
+            wait_reply(&worker),
+            Reply::VideoRelinked(_, Ok(Relinked::AlreadyPresent))
+        ));
+        // No temporary is left behind by any of them.
+        let left: Vec<String> = fs::read_dir(videos::videos_dir(&c.profile))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_go_live_check_cancels_a_video_relink_still_queued_or_copying() {
+        let c = clips();
+        let hold = Arc::new(AtomicBool::new(true));
+        let fonts: &'static Fonts = Box::leak(Box::new(Fonts::new()));
+        let mut worker = Worker::start_gated(c.profile.clone(), fonts, Some(hold.clone())).unwrap();
+        worker
+            .relink_video(c.gone.clone(), c.gone_at.clone())
+            .unwrap();
+        let generation = worker.check_videos(vec![c.gone.clone()]).unwrap();
+        hold.store(false, Ordering::Release);
+        assert!(matches!(wait_reply(&worker),
+            Reply::VideoRelinked(video, Err(videos::Error::Cancelled)) if video == c.gone));
+        assert!(matches!(wait_reply(&worker),
+            Reply::VideosChecked(g, problems) if g == generation && problems.len() == 1));
+        assert!(!videos::videos_dir(&c.profile).join("Gone.mp4").exists());
     }
 
     #[test]
