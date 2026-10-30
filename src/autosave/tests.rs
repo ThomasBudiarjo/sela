@@ -62,6 +62,7 @@ enum Op {
     Write,
     Rename,
     Remove,
+    SyncDir,
 }
 
 /// Real filesystem with injected failures by operation and file-name
@@ -131,6 +132,7 @@ impl Fs for FaultFs {
         RealFs.remove(path)
     }
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        self.check(Op::SyncDir, dir)?;
         RealFs.sync_dir(dir)
     }
     fn modified(&self, path: &Path) -> io::Result<u64> {
@@ -695,6 +697,101 @@ fn a_rotation_failure_is_a_warning_on_a_committed_revision() {
     let (committed, warning) = store.commit(2, &untitled()).unwrap();
     assert_eq!((committed.sequence, warning), (2, Some(Error::ReadOnly)));
     assert_eq!(revisions(dir.path()).len(), 2);
+}
+
+/// The rename is what a crash finds. A commit reported as failed must not
+/// leave its revision behind: the marker recorded before it then reads as
+/// covered by that revision, and the edits after it would be lost without
+/// a word at the next start.
+#[test]
+fn a_folder_sync_failure_rolls_the_revision_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FaultFs::default());
+    let cfg = config_with(fs.clone(), clock().0);
+    let (mut store, _) = Store::open(dir.path(), &cfg).unwrap();
+    store.commit(1, &saved()).unwrap();
+    store.mark_uncommitted(2, 2).unwrap();
+    fs.fail(Op::SyncDir, RECOVERY_DIR, io::ErrorKind::Other);
+    assert_eq!(store.commit(2, &untitled()), Err(Error::Io("Other".into())));
+    assert_eq!(revisions(dir.path()), [revision_name(1)], "rolled back");
+    assert_eq!(store.newest(), 1);
+    fs.heal();
+    drop(store);
+    let offer = Store::open(dir.path(), &cfg).unwrap().1.offer.unwrap();
+    assert_eq!(offer.revision.map(|r| r.sequence), Some(1));
+    assert_eq!(
+        offer.lost.map(|l| l.after),
+        Some(1),
+        "the edit is disclosed"
+    );
+}
+
+/// A session file renamed into place is what a crash finds, so a folder
+/// sync failure after the rename does not fail the marker change: the
+/// policy would otherwise believe the withdrawn marker still stands and
+/// never record one for the next unsaved edit.
+#[test]
+fn a_folder_sync_failure_after_a_session_rename_keeps_the_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FaultFs::default());
+    let cfg = config_with(fs.clone(), clock().0);
+    let (mut store, _) = Store::open(dir.path(), &cfg).unwrap();
+    store.commit(1, &untitled()).unwrap();
+    store.mark_uncommitted(2, 3).unwrap();
+    fs.fail(Op::SyncDir, RECOVERY_DIR, io::ErrorKind::Other);
+    assert_eq!(store.clear_uncommitted(), Ok(()));
+    store.mark_uncommitted(3, 4).unwrap();
+    fs.heal();
+    drop(store);
+    let offer = Store::open(dir.path(), &cfg).unwrap().1.offer.unwrap();
+    assert_eq!(
+        offer.lost.map(|l| l.items),
+        Some(4),
+        "the newest edit is disclosed"
+    );
+}
+
+/// A marker write failed, and a withdrawal queued behind it then landed:
+/// the unsaved work has no marker until the retry, so autosave keeps
+/// reporting the failure instead of turning healthy again.
+#[test]
+fn a_late_marker_reply_does_not_hide_a_failed_marker() {
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut policy = Policy::new(cadence(), 0);
+    assert_eq!(policy.step(1, true, at(0)), Step::Mark(1));
+    assert_eq!(policy.step(2, false, at(10)), Step::Unmark);
+    policy.marker_failed(Step::Mark(2), at(20));
+    assert!(policy.failing(), "no marker is on disk");
+    assert_eq!(policy.step(3, true, at(30)), Step::Idle, "not hammered");
+    assert!(policy.failing(), "still none for the unsaved edit");
+    assert_eq!(policy.step(3, true, at(2_100)), Step::Mark(3));
+    assert!(!policy.failing(), "the retry's own reply decides");
+    // Once nothing needs a marker, the failure is over.
+    policy.marker_failed(Step::Mark(3), at(2_200));
+    assert_eq!(policy.step(4, false, at(4_300)), Step::Idle);
+    assert!(!policy.failing());
+}
+
+/// A marker retried while the commit of that same schedule runs is
+/// dropped by the store once the commit lands (it is a late marker for the
+/// committed schedule), so it cannot stand for the edits made after it.
+#[test]
+fn a_marker_retried_during_its_own_commit_does_not_cover_later_edits() {
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut policy = Policy::new(cadence(), 0);
+    assert_eq!(policy.step(1, true, at(0)), Step::Mark(1));
+    policy.marker_failed(Step::Mark(1), at(100));
+    assert_eq!(policy.step(1, true, at(2_000)), Step::Commit(1));
+    assert_eq!(policy.step(1, true, at(2_100)), Step::Mark(1), "retried");
+    assert_eq!(
+        policy.step(2, true, at(2_200)),
+        Step::Mark(2),
+        "the newer edit needs its own marker"
+    );
+    policy.finished(1, true, at(2_300));
+    assert_eq!(policy.step(2, true, at(2_400)), Step::Idle);
 }
 
 #[test]

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3a1841952aa4668d94d7346a1e8816860a4bec0ca151a54e545848b3d24b9e40 # shrinks to commands = [Push(1), Poll, Crash { settle: false, kill: Some(3) }, Fault(Fault { op: Write, skip: 0, times: 2, kind: Full, torn: false }), Answer(false), Push(1), Work(1), Swap(Index(0), Index(0)), Push(1), Poll, Save, Poll, Work(1), Push(1), Advance(0)]
+cc 2fa1425e4dd3656273b8994999487eaee8c639d1ea18264e2b0b452216e0277b # shrinks to commands = [Push(1), Push(1), Push(1), Poll, Fault(Fault { op: Write, skip: 0, times: 1, kind: Full, torn: false }), Work(1), Advance(2000), Poll, Advance(2000), Poll, Push(1), Advance(0)]

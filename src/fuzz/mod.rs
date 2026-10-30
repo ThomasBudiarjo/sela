@@ -17,14 +17,17 @@ use proptest::test_runner::{FileFailurePersistence, RngSeed};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod autosave_state;
 mod bibles;
 mod codecs;
+mod delivery_state;
 mod fonts;
 mod images;
 mod media;
 mod portable;
 mod recovery;
 mod schedule;
+mod schedule_state;
 mod scripture;
 mod settings;
 mod songs;

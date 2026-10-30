@@ -119,6 +119,14 @@ decoder of untrusted input listed above:
 | `portable` | bundle archives, manifests, standalone schedule import, profile restore | the reader never panics and never writes past an entry's declared size; a mutated package imports with only images and one schedule file inside the profile, or fails leaving the profile empty and nothing beside it; a mutated backup restores to an openable library or leaves nothing; an accepted manifest re-encodes and decodes to the same value |
 | `transport` | audience and stage pipe frames | every byte stream gives frames or typed errors; accepted commands stay within renderer capabilities and accepted stage panels within their bounds; a body size past the limit is refused by the bound itself (`InvalidData`), before allocation |
 
+State-machine sequences (M5-02, review round 3):
+
+| Suite | Targets | Invariants |
+| --- | --- | --- |
+| `autosave_state` | `autosave::Policy` driven as the operator drives it, jobs executed on a real `autosave::Store` over an in-memory filesystem that fails or tears any operation (disk full, read-only, locked, half-written files) and kills the process mid-operation | at every start after a crash or close: an offered revision is exactly a schedule once sent to a commit (never partial, never invented); zero loss is never claimed (settled unsaved work is offered exactly or disclosed as lost); an unanswered recovery prompt is re-offered unchanged; a successful clean close offers nothing |
+| `delivery_state` | `delivery::Delivery` and `delivery::RendererSession` over a wire that duplicates, reorders, drops and forges commands and acknowledgments, expires deadlines and fails frame submission | never claim unconfirmed output (a live scene, logo or mask was actually applied; a forged valid `Applied` is a Byzantine renderer, out of model); disconnected means unknown, no claims and `Disconnected` on submit; one outstanding command per lane; the renderer applies each command once and never an older sequence; drained wires mean the delivery state matches the renderer exactly |
+| `schedule_state` | `schedule::Schedule` editing against a `Vec` model | order and pins match the model after every command; entry IDs unique and never reused across open/clear/restore; the 32-entry cap refuses growth without changing anything; `is_dirty` is exactly pins-not-baseline; `document` bumps only on open/clear/restore; `neighbor` never wraps |
+
 How they run:
 
 - Each suite has a fixed RNG seed (so a run is reproducible) and 128-512
@@ -140,10 +148,46 @@ and 20,000 cases each with seeds 11, 22 and 33 all pass after the fixes below
 (2026-10-23, 70 suite tests after the merge): the same four runs pass
 (8,192 cases 30.7 s; 20,000 cases 62.7 s, 63.5 s and 63.6 s).
 
+Review round 3 (2026-10-27, `fuzz-state`, Windows 11): the three
+state-machine suites above run 256 cases by default; long campaigns pass:
+`autosave_state` 100,000 cases (seed 9001, 2 min 27 s), `delivery_state`
+100,000 cases (seed 31337, 31 s), `schedule_state` 100,000 cases (seed
+5150, 2 min 23 s). `autosave_state` found SEC-15 and SEC-16; SEC-14 comes
+from the durable-write audit below (the suite does not reach it: the
+failure note shows `Failed` throughout the window, so no false "protected"
+claim is ever made). Each finding is a retained, minimized regression in
+`tests/fixtures/fuzz/autosave_state.proptest-regressions` or a unit test,
+and every one fails with its fix reverted.
+
 **cargo-fuzz** (libFuzzer, coverage guided) needs a nightly toolchain, which
 this project does not use. It is a later option: the suite functions take
 `&[u8]`, so each can become a `fuzz_target!` without changes, seeded from
 `tests/fixtures/fuzz/`. Until then the suites above are the fuzzing.
+
+## Durable writes
+
+Every write that must survive a crash or a full disk (M5-02). "Temp + sync +
+rename" means: write a temporary file beside the target, `sync_all` it, then
+rename over the target; a failure before the rename keeps the previous file
+and removes the temporary. Per-file renames are not followed by a folder
+sync except where noted (a power loss can then still undo the rename; the
+readers below treat a missing or damaged new file as "the old state", never
+as corruption of live data).
+
+| Write path | Mechanism | Interruption mid-write / at rename | Disk full (ENOSPC) | Previous good copy survives | Covered by |
+| --- | --- | --- | --- | --- | --- |
+| `settings.txt` (`settings::save_with`) | temp `settings.tmp`, sync, rename; temp removed on any error; a damaged file on load is renamed aside to `.badN` | old file intact; a leftover temp is overwritten by the next save | write fails, old file intact | yes | `settings::tests::save_interrupted_before_rename_keeps_the_previous_file`, `save_replaces_an_existing_file`, worker failure tests. Open: no mid-write fault seam (the write is a bare `write_all`), so disk-full is covered only at the operator level |
+| `.selaschedule` (`schedule_file::write_atomic_with`) | read-only target refused untouched; temp `<name>.tmp`, sync, rename; temp removed on error | old file intact | injected: a half-written temp is removed, old file intact | yes | `schedule_file::tests::{partial_write_keeps_previous_file, failed_rename_keeps_previous_file, read_only_target_is_refused_untouched, missing_folder_fails_without_creating_anything, worker_reports_write_failure}` |
+| Autosave revisions and `session.json` (`autosave::Store::publish`) | `create_new` temp, sync, rename, folder sync (Unix); the next open removes a leftover temp and discloses the interruption; a commit whose folder sync fails after the rename removes the renamed revision (SEC-14) | a partial revision is never read (SHA-256 line); an interrupted commit is removed and disclosed | no partial file; the next commit reuses the sequence number | yes (older revisions stay until rotation) | `autosave::tests::{a_full_disk_leaves_no_partial_file_and_the_next_commit_reuses_the_number, a_read_only_or_locked_profile_reports_why, an_interrupted_commit_is_removed_and_disclosed, a_folder_sync_failure_rolls_the_revision_back, a_folder_sync_failure_after_a_session_rename_keeps_the_change, kill_at::*}` (process aborts before/during/after a commit); fuzz `autosave_state` (crashes at any filesystem operation) |
+| Library `library.sqlite` (`storage`) | rollback journal (DELETE), `synchronous=FULL`, `BEGIN IMMEDIATE`; a migration runs only after a verified `.schemaN-backup` (`copy_new`: staging dir, Backup API pages, integrity check, sync, hard-link no-replace) | an interrupted transaction rolls back on the next open; an interrupted backup leaves only staging | `Error::Full`, transaction rolled back, library unchanged | yes; the pre-migration backup is verified before use | `storage::tests` (disk-full via `max_page_count`, `SELA_ABORT_MIGRATION_*` and `SELA_ABORT_BACKUP_STEP` process aborts, backup retention). Open: crash-left `.sela-backup-<nonce>` staging folders are inert but never cleaned |
+| Image import (`images::write_temporary` + `link_new`) | temp `.sela-import-<pid>-<n>.tmp` (create-new), chunked bounded write, sync; publish is an atomic no-replace hard link, on volumes without hard links a reserved empty name then a rename over it (the placeholder is removed if the rename fails) | cancel or crash mid-copy: the temp is removed on cancel; a crash leaves a hidden `.tmp` (inert, a fresh nonce next time) | mapped to `Error::DiskFull`; the image store is untouched | yes (content-addressed name is reserved no-replace) | `images::tests` (`cancelled_import_leaves_no_file_even_mid_copy`, permission/disk-full mapping without partial files) |
+| Logo (`images::write_logo`) | temp `.logo.txt.tmp`, sync, rename | old logo intact | write fails, old logo intact | yes | `images::tests::worker_imports_persists_and_reloads_the_logo` (interruption shares the schedule-file pattern; no dedicated fault test) |
+| Video import (`videos::copy_temporary` + `images::link_new`) | as image import, temp `.sela-video-<pid>-<n>.tmp` | as image import | mapped to `Error::DiskFull` | yes | `videos::tests` (cancel and error mapping; same publish helper as images) |
+| Scripture install (`scripture::store::write`) | `<profile>/Scripture/*.selabible.partial` SQLite (journal DELETE, `synchronous=FULL`, one transaction), closed, synced, renamed; any error removes the partial; the rename does not replace an existing file on Windows | partial removed; an installed translation is verified on open (application id, `quick_check`, per-verse SHA-256) | transaction fails, partial removed | yes | `scripture::store::tests`, fuzz `bibles` (byte-damaged translation files open exactly as written or not at all) |
+| Bundle export/backup (`bundle::TempFile`, `Staging`) | `<prefix><nonce>.partial` beside the destination, synced (archive end syncs, the manifest syncs, the staging folder syncs), then one rename; an unpublished temp is removed on drop; restore stages into a private `.sela-restore-*` folder and swaps it into place last | at most a `.partial` file or the private staging folder remains; the destination is touched last, by one rename | write fails, destination untouched | yes | `bundle::tests::an_interrupted_restore_never_damages_existing_data` (`SELA_ABORT_RESTORE_DIR`/`SELA_ABORT_RESTORE_AFTER` process aborts), fuzz `portable` (mutated backups restore or leave nothing) |
+| EasyWorship library import staging (`import::ew_library`) | copies the source databases into a fresh temporary folder only; the import itself is library transactions | the temporary folder is discarded | reported before the library changes | yes (nothing else is written) | `import::ew_library` tests |
+| Profile lock (`profile::ProfileLock`) | OS file lock on `sela.lock`; no content is written and the lock dies with the process (crash, SIGKILL, power loss) | not applicable | not applicable | not applicable | `profile::tests` (a stale lock never blocks) |
+| Frame log (`operator::frame_log`) | best-effort diagnostics (`let _ =`), never read back | loss is acceptable by design | ignored | not applicable | none needed |
 
 ## Findings and fixes
 
@@ -165,6 +209,9 @@ the fix, 2026-10-22).
 | SEC-11 | (Merged scripture code.) A Bible verse cut at 4 KiB right after a space kept the trailing space, so the stored text was not trimmed as documented. | The verse and metadata cut drops trailing whitespace | `scripture::import::tests::a_verse_cut_at_the_limit_ends_without_a_space`; fuzz `bibles` worst case "long verse" (its 4-byte "and " unit makes the cut end right after a space; review round 2) |
 | SEC-12 | (Merged scripture code.) Installed translation files were opened without the library's SQLite hardening, and a file with a trigger or view was accepted. | Every scripture connection is hardened (`storage::harden`); triggers and views make the file `Corrupt` | `scripture::store::tests::foreign_schema_objects_are_refused_and_connections_hardened` |
 | SEC-13 | (Merged profile lock.) The "Sela is already running" notice read `settings.txt` whole for its language, bypassing SEC-06's 1 MiB bound. | It reads through `settings::peek`, which has the bound | `instance::tests::the_notice_reads_the_language_within_the_settings_bound`, `settings::tests::an_oversized_file_is_unreadable_and_kept_aside` |
+| SEC-14 | (Durable-write audit.) An autosave commit whose folder sync failed after the rename was reported as failed but left the renamed revision on disk: the store's newest sequence and the disk disagreed, the next commit's rename onto the leftover revision fails again on Windows until a restart, and a marker recorded before that commit could be read at the next start as covered by it. | `Store::publish` reports where a failure left the file; a commit reported as failed removes its renamed revision, while a session file already in place counts as written (rolling back the session would make the policy believe a withdrawn marker still stands) | `autosave::tests::a_folder_sync_failure_rolls_the_revision_back`, `a_folder_sync_failure_after_a_session_rename_keeps_the_change` (both fail without the fix) |
+| SEC-15 | (Fuzz `autosave_state`.) A failed marker write waiting for its retry stopped being reported the moment any other reply landed — a commit covering only the earlier schedule, or a marker withdrawal queued behind the failed write — so the footer showed autosave as healthy while the newest unsaved edit had neither a commit nor a marker, and a crash then disclosed no loss. | `Policy::failing` also holds while a failed marker change has not been taken again; a landing commit or resolve no longer clears the failure state while it holds | `autosave::tests::a_late_marker_reply_does_not_hide_a_failed_marker`; GPUI `tests::autosave_health::a_commit_landing_while_a_marker_retry_waits_keeps_reporting_the_failure`; fuzz regression seed (fails with the fix reverted) |
+| SEC-16 | (Fuzz `autosave_state`.) A marker retried while the commit of that same schedule was running was queued behind it; the store drops a marker for the just-committed schedule as late, so once the commit landed the retried marker vanished — but the policy counted the schedule as marked, edits made after the commit were never marked, and a crash disclosed no loss. | A marker queued behind the commit of its own schedule is treated as not covering later edits (`flight_marked` only when the in-flight commit is another schedule), so the next edit is marked again | `autosave::tests::a_marker_retried_during_its_own_commit_does_not_cover_later_edits`; fuzz regression seed (fails with the fix reverted) |
 
 Review round 1 also hardened the two connections SEC-07 had missed (the
 private copy a backup or restore writes the source's pages into, and the

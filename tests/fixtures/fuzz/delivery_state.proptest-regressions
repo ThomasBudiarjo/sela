@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f01e8e66f2a3a680bd8a14fc2b06d3e4af077cc95ebc8f4dc6c2e4e5919b9d64 # shrinks to acts = [Submit(Scene(1), 1), Forge(true, 1, 40, 0), Advance(1), Expire]
+cc a45471a0a443ec27bc8360f19b69c71dc48a2bee0ee5536d9b57e2d503d425fb # shrinks to acts = [Submit(Scene(1), 1), Submit(Scene(1), 0), Submit(Scene(1), 0), Advance(1), Submit(Scene(1), 0)]
+cc c28e24cbff8c2295d9db1681a08c88f2ecb4c01aa7340761d82e63d84a22ca0d # shrinks to acts = [Submit(Scene(1), 1), Take, Forge(true, 1, 139, 0)]

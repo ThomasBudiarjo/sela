@@ -19,6 +19,7 @@ use std::{
 };
 
 mod arrangement_rendering;
+mod autosave_health;
 mod autosave_recovery;
 mod bundle_transfer;
 mod ew_library_import;

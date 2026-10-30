@@ -218,7 +218,11 @@ impl Operator {
                 state.policy.finished(fingerprint, true, now);
                 state.last = Some(committed);
                 state.cleanup = warning;
-                state.health = Health::Ready;
+                // A failed marker waiting for its retry still leaves the
+                // next unsaved edit unprotected: the failure stays shown.
+                if !state.policy.failing() {
+                    state.health = Health::Ready;
+                }
             }
             Reply::Committed(fingerprint, Err(error)) => {
                 state.policy.finished(fingerprint, false, now);
@@ -247,7 +251,9 @@ impl Operator {
                 match result {
                     Ok(committed) => {
                         state.last = committed.or(state.last);
-                        state.health = Health::Ready;
+                        if !state.policy.failing() {
+                            state.health = Health::Ready;
+                        }
                     }
                     Err(error) => state.health = Health::Failed(error),
                 }
