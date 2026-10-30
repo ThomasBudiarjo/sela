@@ -19,6 +19,8 @@ sys.modules["check_installer_files"] = layout
 SPEC.loader.exec_module(layout)
 
 LGPL_README = b"""FFmpeg source commit 29e619e767
+Sela refuses builds configured with --enable-gpl or --enable-nonfree.
+Build configuration (ffmpeg -hide_banner -buildconf):
   configuration:
     --enable-version3
     --enable-shared
@@ -31,7 +33,7 @@ FFMPEG_FILES = {
 }
 REPO_FILES = {
     "LICENSE": b"GNU AFFERO GENERAL PUBLIC LICENSE\n",
-    "LICENSE-GPUI-APACHE": b"Apache License\n",
+    "LICENSE-GPUI-APACHE": b"Copyright Zed\n  Licensed under the Apache License, Version 2.0\n",
     "THIRD-PARTY-NOTICES": b"THIRD-PARTY\nFFmpeg 8.1\n  License: LGPL-3.0-or-later\n",
     "installer/GPL-3.0.txt": b"\n\t\tGNU GENERAL PUBLIC LICENSE\n",
 }
@@ -139,6 +141,25 @@ class Layout(unittest.TestCase):
             layout.compare(other, self.f.stage),
             [f"not in {other}: SOURCE.txt", f"sela.exe: differs from {self.f.stage}"],
         )
+
+
+class Program(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "needs a Windows python.exe")
+    def test_a_program_linked_to_the_vc_runtime_is_refused(self) -> None:
+        # python.exe is built with the dynamic Visual C++ runtime.
+        imports = [name.lower() for name in layout.pe_imports(Path(sys.executable))]
+        self.assertIn("kernel32.dll", imports)
+        problems = layout.check_program(Path(sys.executable))
+        self.assertTrue(problems and all("vcruntime" in p.lower() for p in problems), problems)
+
+    def test_a_file_that_is_not_a_program_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sela.exe"
+            for data in (b"", b"MZ", b"MZ" + b"\0" * 62):
+                path.write_bytes(data)
+                problems = layout.check_program(path)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("not a readable PE file", problems[0])
 
 
 class InstallerScript(unittest.TestCase):

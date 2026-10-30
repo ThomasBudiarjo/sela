@@ -6,7 +6,8 @@ sela.exe, the Sela and GPUI licenses, THIRD-PARTY-NOTICES, SOURCE.txt and the
 unmodified LGPL FFmpeg build in ffmpeg/ with its notices. Every FFmpeg file
 must match installer/ffmpeg-win64-lgpl.sha256, the build configuration in
 ffmpeg/README-FFmpeg.txt must not be GPL or nonfree, and the license and
-notice files must be byte-for-byte the ones in this repository. The script
+notice files must be byte-for-byte the ones in this repository, and sela.exe
+must not need the Visual C++ runtime DLLs. The script
 also checks that installer/sela.iss is per-user and deletes nothing at
 uninstall beyond what it installed.
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -41,10 +43,14 @@ UNINSTALLER = re.compile(r"^unins\d{3}\.(exe|dat|msg)$")
 # Programs and libraries that only GPL or nonfree FFmpeg builds carry, and
 # ffplay, which Sela does not use.
 FORBIDDEN = re.compile(r"ffplay|postproc|x264|x265|xvid|fdk", re.IGNORECASE)
+# The Visual C++ runtime is not part of Windows; the UCRT (api-ms-win-crt-*)
+# is, from Windows 10 on.
+VC_RUNTIME = re.compile(r"^(vcruntime|msvcp|concrt|vccorlib)\d+.*\.dll$|^ucrtbased\.dll$", re.IGNORECASE)
 SOURCE_COMMIT = "29e619e767"
-HEADINGS = {
+# Text each license file must contain; the first three are their titles.
+LICENSE_TEXTS = {
     "LICENSE": "GNU AFFERO GENERAL PUBLIC LICENSE",
-    "LICENSE-GPUI-APACHE": "Apache License",
+    "LICENSE-GPUI-APACHE": "Licensed under the Apache License, Version 2.0",
     "ffmpeg/LICENSE.txt": "GNU LESSER GENERAL PUBLIC LICENSE",
     "ffmpeg/GPL-3.0.txt": "GNU GENERAL PUBLIC LICENSE",
 }
@@ -82,13 +88,6 @@ def files(folder: Path) -> dict[str, Path]:
     }
 
 
-def first_line(path: Path) -> str:
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
-
-
 def check(
     folder: Path,
     *,
@@ -116,9 +115,9 @@ def check(
     for name, source in REPO_COPIES.items():
         if name in found and found[name].read_bytes() != (root / source).read_bytes():
             problems.append(f"{name}: differs from the repository's {source}")
-    for name, heading in HEADINGS.items():
-        if name in found and heading not in first_line(found[name]):
-            problems.append(f"{name}: does not start with {heading!r}")
+    for name, wording in LICENSE_TEXTS.items():
+        if name in found and wording not in found[name].read_text(encoding="utf-8", errors="replace"):
+            problems.append(f"{name}: does not contain {wording!r}")
     if "THIRD-PARTY-NOTICES" in found:
         notices = found["THIRD-PARTY-NOTICES"].read_text(encoding="utf-8", errors="replace")
         if "FFmpeg 8.1" not in notices or "LGPL-3.0-or-later" not in notices:
@@ -126,8 +125,9 @@ def check(
     readme = found.get("ffmpeg/README-FFmpeg.txt")
     if readme:
         text = readme.read_text(encoding="utf-8", errors="replace")
-        flags = text.split()
-        if "configuration:" not in flags or "--enable-version3" not in flags:
+        # Only the -buildconf output counts; the prose above it may name flags.
+        flags = text.partition("configuration:")[2].split()
+        if "configuration:" not in text.split() or "--enable-version3" not in flags:
             problems.append("ffmpeg/README-FFmpeg.txt: no LGPLv3 build configuration")
         for flag in ("--enable-gpl", "--enable-nonfree"):
             if flag in flags:
@@ -140,6 +140,58 @@ def check(
     ):
         problems.append("SOURCE.txt: no 'Commit: <40 hex digits>' line")
     return problems
+
+
+def pe_imports(path: Path) -> list[str]:
+    """DLL names in a PE file's import table; ValueError if it is not one."""
+    data = path.read_bytes()
+    try:
+        if data[:2] != b"MZ":
+            raise ValueError("no MZ header")
+        header = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[header : header + 4] != b"PE\0\0":
+            raise ValueError("no PE header")
+        sections, optional_size = struct.unpack_from("<H12xH", data, header + 6)
+        optional = header + 24
+        pe32_plus = struct.unpack_from("<H", data, optional)[0] == 0x20B
+        import_rva = struct.unpack_from("<I", data, optional + (120 if pe32_plus else 104))[0]
+        table = []
+        for index in range(sections):
+            entry = optional + optional_size + index * 40
+            size, address, _, raw = struct.unpack_from("<IIII", data, entry + 8)
+            table.append((address, size, raw))
+
+        def offset(rva: int) -> int:
+            for address, size, raw in table:
+                if address <= rva < address + size:
+                    return rva - address + raw
+            raise ValueError(f"RVA {rva:#x} is outside every section")
+
+        names = []
+        descriptor = offset(import_rva) if import_rva else None
+        while descriptor is not None:
+            name_rva = struct.unpack_from("<I", data, descriptor + 12)[0]
+            if name_rva == 0:
+                break
+            start = offset(name_rva)
+            names.append(data[start : data.index(b"\0", start)].decode("ascii"))
+            descriptor += 20
+        return names
+    except struct.error as error:
+        raise ValueError(f"truncated PE file: {error}") from error
+
+
+def check_program(path: Path) -> list[str]:
+    """sela.exe must run on a clean Windows: no Visual C++ runtime DLLs."""
+    try:
+        imports = pe_imports(path)
+    except ValueError as error:
+        return [f"{path.name}: not a readable PE file ({error})"]
+    return [
+        f"{path.name}: imports {name}, which a clean Windows may lack (build with +crt-static)"
+        for name in imports
+        if VC_RUNTIME.match(name)
+    ]
 
 
 def compare(folder: Path, reference: Path) -> list[str]:
@@ -189,6 +241,8 @@ def main() -> int:
         sys.stdout.write(listing(args.folder))
         return 0
     problems = check(args.folder, installed=args.installed) + check_iss()
+    if (args.folder / PROGRAM).is_file():
+        problems += check_program(args.folder / PROGRAM)
     if args.compare:
         problems += compare(args.folder, args.compare)
     for problem in problems:

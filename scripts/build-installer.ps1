@@ -4,7 +4,11 @@ Builds the unsigned per-user Sela installer for Windows (M1-16).
 
 .DESCRIPTION
 1. Reads the version from Cargo.toml and builds `cargo build --locked
-   --release` (skipped with -SkipBuild).
+   --release --target x86_64-pc-windows-msvc` with the static C runtime
+   (`-C target-feature=+crt-static`, as Zed's Windows builds do), so
+   sela.exe needs no Visual C++ Redistributable (skipped with -SkipBuild).
+   The explicit --target keeps these artifacts apart from ordinary builds
+   in the same target folder and the flag off build scripts.
 2. Checks the FFmpeg folder: every file listed in
    installer\ffmpeg-win64-lgpl.sha256 present with that SHA-256, and
    `ffmpeg -buildconf` an LGPLv3 build (no --enable-gpl, no --enable-nonfree)
@@ -90,16 +94,27 @@ $TreeState = if ($dirty) { 'had uncommitted changes; the commit alone does not r
 Step "Sela $Version, commit $Commit ($TreeState)"
 
 # Build.
+$Target = 'x86_64-pc-windows-msvc'
 if (-not $SkipBuild) {
-    $cargoArgs = @('build', '--locked', '--release')
+    # Either variable would replace the target rustflags below.
+    foreach ($name in 'RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS') {
+        if ([Environment]::GetEnvironmentVariable($name)) { Fail "unset $name; it would drop +crt-static" }
+    }
+    $cargoArgs = @('build', '--locked', '--release', '--target', $Target)
     if ($Jobs -gt 0) { $cargoArgs += @('-j', "$Jobs") }
-    Step "cargo $($cargoArgs -join ' ')"
-    & cargo @cargoArgs
-    if ($LASTEXITCODE -ne 0) { Fail "cargo build failed (exit $LASTEXITCODE)" }
+    Step "cargo $($cargoArgs -join ' ') with +crt-static"
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
+    try {
+        & cargo @cargoArgs
+        $cargoExit = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS -ErrorAction SilentlyContinue
+    }
+    if ($cargoExit -ne 0) { Fail "cargo build failed (exit $cargoExit)" }
 }
 $metadata = cargo metadata --locked --offline --no-deps --format-version 1 --manifest-path (Join-Path $Root 'Cargo.toml') | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { Fail 'cargo metadata failed' }
-$Exe = Join-Path $metadata.target_directory 'release\sela.exe'
+$Exe = Join-Path $metadata.target_directory "$Target\release\sela.exe"
 if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { Fail "no release build at $Exe" }
 $reported = (& $Exe --version | Out-String).Trim()
 if ($reported -ne "Sela $Version (technical preview)") { Fail "$Exe --version printed '$reported', expected Sela $Version" }

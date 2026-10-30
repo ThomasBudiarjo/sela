@@ -50,6 +50,16 @@ Repeat the install command after updating source. Song profiles live outside the
 installation root; `cargo uninstall --root "$PWD/.amp/install" sela` removes the
 executable, not those profiles. Production upgrade/recovery is not qualified.
 
+### Build the Windows installer locally
+
+`scripts\build-installer.ps1` builds an unsigned, per-user Inno Setup
+installer (`dist\installer\Sela-<version>-win64-setup.exe`) with the pinned
+LGPL FFmpeg and every license notice; it installs to
+`%LOCALAPPDATA%\Programs\Sela` without administrator rights, and its
+uninstaller leaves the profile in `%LOCALAPPDATA%\sela` alone. Nothing is
+signed or published. See the [installer guide](docs/install.md) for
+prerequisites, the silent install/uninstall check and the open items.
+
 In an Amp orb, `scripts/run-orb-preview.sh` runs the installed app in the foreground
 using the verified software-GL backend. Amp Desktop supplies its graphical
 environment; the script does not replace DISPLAY, Wayland or audio settings.
