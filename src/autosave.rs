@@ -933,7 +933,16 @@ impl Store {
         match self.publish(&path, &bytes) {
             Ok(()) => {}
             Err(Unpublished::Kept(error)) => return Err(error),
-            Err(Unpublished::Unsynced(error)) => return Err(error),
+            Err(Unpublished::Unsynced(error)) => {
+                // The rename is what a crash finds: the revision may already
+                // be in place, and the marker recorded before this commit
+                // would then read as covered by it while the operator was
+                // told the commit failed. Remove it (best effort) so the
+                // report and the disk agree; `newest` is not bumped, so the
+                // next commit reuses the sequence.
+                let _ = self.fs.remove(&path);
+                return Err(error);
+            }
         }
         self.newest = sequence;
         self.last_fingerprint = Some(fingerprint);

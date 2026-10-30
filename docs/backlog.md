@@ -1911,8 +1911,12 @@ Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
   review round 1, 2026-10-23: extended to the merged integration code:
   OSIS/USFX/Zefania modules, bundles and translation files (`bibles`),
   autosave revisions (`recovery`), themes, v5 schedules, ffprobe reports and
-  showinfo lines, stage frames and settings; state-machine sequences
-  (delivery, schedule editing) and the future EW library importer remain.)
+  showinfo lines, stage frames and settings; review round 3 (fuzz-state,
+  2026-10-27, Windows): state-machine sequence suites `autosave_state`
+  (policy+store over a faulting in-memory fs with process kills),
+  `delivery_state` (adversarial command/ack wire) and `schedule_state`
+  (Vec model), each 100k-case campaigns green; found and fixed SEC-15/16.
+  Remains: a fuzz target for the future EW library importer.)
 - [ ] Audit dependency advisories/licenses, unsafe boundaries, secret storage and
   export permissions; remove unused capabilities and unresolved high-risk paths.
   (fuzz-audit, 2026-10-22: deny.toml + scripts/audit.sh pass with six
@@ -1921,11 +1925,21 @@ Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
   round 1); SQLite hardened on every connection incl. scripture translation
   files. Export permissions and secret storage wait for M5-05 and the
   providers.)
-- [ ] Test interruption/disk-full/corruption across each durable write boundary,
+- [x] Test interruption/disk-full/corruption across each durable write boundary,
   including imports, migrations, backup restore and cache publication.
+  (fuzz-state, 2026-10-27: docs/security.md "Durable writes" audits every
+  durable write path (settings, schedule files, autosave revisions/session,
+  library SQLite and migration backups, image/logo/video import, scripture
+  install, bundle export/backup/restore, EW import staging, profile lock,
+  frame log) with per-step interruption and ENOSPC behavior, previous-copy
+  survival and the covering test per path; SEC-14 fixed (folder-sync failure
+  after the autosave rename). Open items recorded there: no mid-write fault
+  seam on `settings.txt`, crash-left `.sela-backup-*` staging folders are
+  never cleaned, inert `.tmp` leftovers from a crash mid-import.)
 - [x] Document findings, fixes and explicitly accepted residual risks.
   (fuzz-audit, 2026-10-22: docs/security.md SEC-01..08 and residual risks;
-  review round 1, 2026-10-23: SEC-09..13.)
+  review round 1, 2026-10-23: SEC-09..13; fuzz-state, 2026-10-27: SEC-14..16
+  and the durable-writes table.)
 
 Acceptance: meaningful malformed/adversarial inputs exercise behavior beyond
 input rejection; no high-risk unresolved issue hidden by green happy-path tests.

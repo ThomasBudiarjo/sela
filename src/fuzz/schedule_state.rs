@@ -354,7 +354,7 @@ impl World {
             }
             Cmd::SetArrangement(i, a) if len > 0 => {
                 let at = i.index(len);
-                let wanted = a.map(|n| arrangement(n));
+                let wanted = a.map(arrangement);
                 assert!(self.schedule.set_arrangement(self.ids[at], wanted));
                 self.model[at].arrangement = wanted;
             }
