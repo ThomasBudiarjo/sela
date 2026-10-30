@@ -4408,3 +4408,69 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   - The suspicions listed in the scrutiny-r2 record.
 - Next: the owner runs the Windows run order on the three-monitor Windows host, then the parity-pending PP items in EW 8.0.49. After that, tickets can move toward `done` one at a time.
 - Follow-up (2026-10-23, ci-windows): Windows CI on `4e1b6ff` (run 39920759223) failed `transport::tests::video_backgrounds_round_trip_their_path_aspect_and_repeat`. The test built the sent path with `local()` (`C:\profile\...` on Windows) but compared the decoded path with the Unix literal `/profile/...`. Test-only fix: compare with the path it sent. `cargo test --lib transport` 23 passed, clippy -D warnings and the windows-gnu check exit 0; the Windows run on the pushed head is the evidence.
+### M2-02/M1-13 — video-assets: videos in preflight, the Go Live dialog and bundles; localized media errors — 2026-10-30
+
+- State: implemented-unqualified (Windows/GPU native checks and EW
+  observations open).
+- Scope / checklist items addressed: M2-02 "Videos in the Go Live
+  missing-file dialog and the schedule preflight report"; M1-13 "Videos in
+  bundles and backups" and "Localize image errors".
+- Dependency and reference observation IDs: M1-05h (background resolution
+  and substitution), M1-11b (preflight/Locate…), EW8-OBS-BUN-1/5 stay
+  UNOBSERVED; new PP-BUN-09 covers the packaging question.
+- Decisions: manifest version 2 only when a bundle carries a video entry —
+  a video-less bundle (even one only listing videos) stays version 1, so
+  this and previous Selas keep reading it, while a video bundle is refused
+  by an older Sela as "newer" instead of silently losing its videos; reads
+  work both ways. Videos are streamed (256 KiB chunks), never held whole in
+  RAM, embedded only while the profile copy matches its pin; budgets 1 GiB
+  per video, 2 GiB of videos per package (at most 64) and per backup are
+  Sela's choice until PP-BUN-09. An import never replaces a different
+  video: identical bytes are reused, a name conflict gets "name (n)" and
+  the schedule's pins follow. A submitted Go Live check cancels a queued
+  video relink (the preflight worker's `go_live` counter), so a Go Live
+  never waits behind a gigabyte copy. Errors stay data and are formatted on
+  the UI thread in the operator's language (`images::Error::message()`,
+  `videos::Error::message()`, `i18n::io_reason`).
+- Files / durable evidence paths: `src/preflight.rs`, `src/videos.rs`,
+  `src/images.rs`, `src/i18n.rs` (912 Msgs), `src/operator/assets.rs`,
+  `src/operator/video.rs`, `src/operator/schedule_files.rs`,
+  `src/operator/bundles.rs`, `src/operator/preview_live.rs`,
+  `src/bundle.rs`, `src/bundle/manifest.rs`, tests in
+  `src/bundle/tests.rs`, `src/videos/tests.rs`, `src/tests/video_assets.rs`
+  (new, 5 GPUI tests), `src/tests/video_playback.rs`,
+  `src/fuzz/portable.rs`; docs `bundle.md`, `media.md`, `backlog.md`,
+  `parity-pending.md`, `reference-observations.md`.
+- Verification (worktree `D:\Projects\sela-wt\w3-video-assets`,
+  `CARGO_TARGET_DIR=C:\sela-target\w3-video-assets`): `cargo fmt --all --
+  --check` exit 0; `cargo clippy --locked --all-targets -j 5 -- -D
+  warnings` exit 0; `cargo test --locked --all-targets -j 5 --
+  --test-threads=8` — the full run was red twice only on
+  `media::ffmpeg::tests::a_program_that_is_not_ffmpeg_fails_the_probe` and
+  `a_probe_child_that_hangs_is_killed_at_the_timeout` (their <10 s
+  child-spawn assertions under parallel load; `src/media/ffmpeg.rs` is
+  untouched by this stream), both green alone (`cargo test --lib
+  media::ffmpeg::tests`: 28 passed, 0 failed), and the full suite with
+  those two skipped passed: lib 751, bin 407, every integration target ok,
+  exit 0; `cargo build --locked --examples -j 5` exit 0. Scripts
+  untouched, so no ruff run.
+- UI evidence: GPUI `tests::video_assets` (5: preflight lists the missing
+  videos of masters and theme snapshots and Locate… restores them; locate
+  refusals reach an Indonesian operator in Indonesian; Go Live on a missing
+  video asks and Cancel keeps the scene; without FFmpeg a Go Live asks
+  before showing black; a full check queue holds a video Go Live until the
+  check answers) plus the 10 updated `tests::video_playback` tests;
+  headless, no screenshots.
+- Not run: native scripts (`bundle-windows.py`, `video-windows.py` —
+  worker scope, and no audience run), a real second machine, physical
+  display/GPU/audio.
+- Remaining checklist / blockers / smallest unblock action: PP-BUN-09
+  (observe whether and how EW packages videos, then re-check the budgets);
+  PP-BUN-01..08 and the `bundle-windows.py` run stay open; the M1-13
+  "Operator export options" item stays open (`embed_images`/`embed_videos`
+  are library-only).
+- Next action: the owner runs `scripts/bundle-windows.py` and
+  `scripts/video-windows.py` on the Windows host and works the PP items in
+  EW 8.0.49.
+- Delivery: local commits on `wave3/video-assets` — wip checkpoints
+  `819fd4f`, `de43b62`, `738320b` and the closing feat commits; not pushed.

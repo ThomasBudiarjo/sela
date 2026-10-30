@@ -1061,23 +1061,25 @@ folder; switching to it from the menu waits for M1-12b.
   restore never writes into an existing place.)
 - [ ] Operator export options: let the operator leave images out of a
   standalone schedule (list them only). The library supports it
-  (`ExportOptions::embed_images`, tested); File › Export Standalone
+  (`ExportOptions::embed_images`/`embed_videos`, tested); File › Export Standalone
   Schedule… always embeds. Shape the dialog (or its absence) after
   PP-BUN-01's record of EW's export options; found by review round 1.
-- [ ] Localize image errors: `images::Error`'s `Display` is English only,
-  so "The image “…” cannot be used: …" (`BundleErrImage`) and the Media
-  tab's image messages show English detail in Indonesian. Give
-  `images::Error` EN/ID `Msg` reasons as done for library and file system
-  failures (`src/operator/bundles.rs` `library_line`/`io_line`); found by
-  review round 2.
-- [ ] Videos in bundles and backups: M1-13 predates M2-02 video
-  backgrounds. A standalone schedule whose slides use a `Fill::Video`
-  background carries no video and its preflight does not list it, and a
-  profile backup leaves out `Resources/Videos` without listing it as
-  skipped (`src/bundle.rs` `profile_files`, `backgrounds`). Decide per
-  EW8-OBS-BUN-1/5 whether videos are packaged (size limits) or listed as
-  not included, then cover both in tests; found at the video-playback
-  integration (2026-10-23).
+- [x] Localize image errors: `images::Error`'s `Display` was English only.
+  (video-assets, 2026-10-30: `images::Error::message()` with EN/ID `Msg`s
+  for every variant, io kinds through `i18n::io_reason`; bundle, preflight,
+  Locate…, logo and Media-tab paths all use it;
+  `image_errors_are_shown_in_the_operators_language` covers every variant in
+  both languages.)
+- [x] Videos in bundles and backups. (video-assets, 2026-10-30: manifest
+  version 2 with a `video` role and `videos` records — a video-less bundle
+  stays version 1; packages stream each pinned video in (1 GiB per video,
+  2 GiB of videos, 64 videos per package) and list missing/changed/left-out
+  ones; import adopts them streamed, never replacing a different video (a
+  conflict gets "name (n)" and the pins follow); backups carry
+  `Resources/Videos/*` under the same per-video bound and a 2 GiB total with
+  skipped reasons. Packaging vs listing and the budgets are Sela's choice
+  until EW8-OBS-BUN-1/5 are observed — PP-BUN-09. Tests in
+  `src/bundle/tests.rs`, lines in `operator/bundles.rs` EN/ID.)
 
 Acceptance: S04 passes; portability does not imply permission to redistribute assets.
 
