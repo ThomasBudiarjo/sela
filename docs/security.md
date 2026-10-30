@@ -69,7 +69,7 @@ Every place untrusted bytes enter Sela, with its controls and tests.
 | Browser surfaces and web content | none | Sela embeds no web view and renders no HTML; web pages are out of scope (plan.md). A future web surface must be sandboxed (plan.md, later scope) | n/a |
 | Provider credentials and secrets | none | Sela stores no account, token or key today (offline, no providers). A scripture or licensing provider must keep credentials in the OS store, never in the profile, settings or support exports | With the provider |
 | Diagnostics and support export | not built yet (M5-05) | Required: opt-in, preview, redaction of lyrics, notes, user paths and secrets; no telemetry | With M5-05 |
-| Install and update | not built yet (M5-07) | Unsigned per-user Inno Setup installer built locally; no auto-update and no network at start; FFmpeg found by absolute path under the install folder (no PATH or DLL search order lookup); notices and source pointer shipped (below) | S08 with M5-07 |
+| Install and update | `installer/sela.iss`, `scripts/build-installer.ps1` (M1-16, [install.md](install.md)) | Unsigned per-user Inno Setup installer built locally (`PrivilegesRequired=lowest`, `%LOCALAPPDATA%\Programs\Sela`, HKCU uninstall entry); no auto-update and no network at start; FFmpeg found by absolute path under the install folder (no PATH or DLL search order lookup); FFmpeg files pinned by SHA-256; uninstall removes only installed files (no `[UninstallDelete]`); notices and source pointer shipped (below) | `scripts/check_installer_files.py` and its unit checks; `scripts/installer-smoke.ps1` (silent install/uninstall); S08 with M5-07 |
 
 ## Unsafe code
 
@@ -287,11 +287,14 @@ for the embedded fonts, and the FFmpeg LGPL entry with its source pointer.
 The output depends only on Cargo.lock, the pinned crate sources and this
 repository (no dates, sorted), so it is reproducible; `scripts/audit.sh`
 fails when it is out of date. Regenerate after any dependency change and
-review the diff. The installer (M5-07) must ship it next to `LICENSE`.
+review the diff. The installer ships it next to `LICENSE` (M1-16,
+[install.md](install.md)). On a Windows checkout without symlinks Zed's
+`crates/*/LICENSE-APACHE` links are plain files holding the link target;
+the generator follows them, so the output is the same on Linux and Windows.
 
-Open license item (L): for the bundled FFmpeg, the installer must ship
-FFmpeg's own license files and either the corresponding source or a written
-offer; the notices give the source pointer only. Decide with M5-07.
+Open license item (L): the installer ships FFmpeg's own `LICENSE.txt`, the
+GPLv3 text and `README-FFmpeg.txt` with the exact source pointer, but neither
+the corresponding source nor a written offer; decide with M5-07.
 
 ## Accepted residual risks
 
@@ -327,5 +330,7 @@ offer; the notices give the source pointer only. Decide with M5-07.
   revisit with provider credentials (scripture providers, M4).
 - A fuzz target for the EasyWorship library importer when it lands (see
   Entry points).
-- Installer: ship `THIRD-PARTY-NOTICES`, decide the FFmpeg source offer,
-  S08 install/upgrade checks (M5-07, PP-FUZZ-02).
+- Installer: `THIRD-PARTY-NOTICES` and the FFmpeg license files are shipped
+  and checked in the installed folder (M1-16); still open are signing, the
+  FFmpeg source offer, the notices of the libraries inside the FFmpeg DLLs and
+  the S08 install/upgrade checks (M5-07, PP-FUZZ-02).

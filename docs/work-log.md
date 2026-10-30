@@ -289,7 +289,7 @@ remain `planned`. Update the current state above when switching work.
 | M1-13 | implemented-unqualified | bundle-backup-restore (2026-10-23): strict ZIP subset + manifest v1 (`src/bundle`), standalone schedule export/open with preflight notes, profile backup and restore into a new folder, `sela-bundle` worker with Cancel and quit hold; U/I/fuzz/GPUI/S04 tests and `bundle-x11.py` PASS. Open: `bundle-windows.py` (NOT RUN, no Windows host; real second machine and NTFS case-insensitive volume), EW observations PP-BUN-01..08, menu-driven switch to a restored profile (M1-12b), real disk-full/read-only volumes, theme-snapshot images in preflight, operator export options (embed images on/off). Review round 1 (2026-10-23): pipe-safe open, panic-safe worker, too-late Cancel never replaces the schedule, shareable export permissions, localized library errors. Review round 2: mid-write panic cleanup tested, localized file system and per-failure library reasons; open item "Localize image errors". |
 | M1-14 | implemented-unqualified | OpenLyrics parser core plus the import framework (import-framework, 2026-10-22): File › Import ▸ Songs… / Song Folder… (UNOBSERVED placement), bounded `sela-import` worker, staged preview with warnings (new `Warning::IgnoredAttribute`) and per-file errors, duplicate policy Skip / Import as copy / Replace (best guess), one-transaction commit through the save path, cancel in every phase; GPUI tests and `song-import-x11.py` PASS. Open: Windows `song-import-windows.py` (not run), EW observations PP-IMPF-01..09. Review round 1 fixes landed (quit guard, folder-budget note, non-regular files, byte-limit message, Replace warning, Cancelling-path tests); round 2: resumed quits guarded, separate quit note, `O_NONBLOCK` open, end-to-end truncation and walk tests, native quit checks. |
 | M1-15 | active | scrutiny-r2 (2026-10-22): S01 and S02 automated as `scripts/scenario-s0{1,2}-x11.py` (PASS on Xvfb with the real audience process) and `scripts/scenario-s0{1,2}-windows.py` (NOT RUN, no Windows host). Themes (S01 uses a slide Color Fill), S03/S04, the 90-minute rehearsal and hardware remain open. bundle-backup-restore (2026-10-23): S04 automated (`tests/bundle_s04.rs`, `bundle-x11.py` PASS; `bundle-windows.py` NOT RUN). |
-| M1-16 | implemented-unqualified | Developer-local Linux install prerequisite; settings slice (versioned store + Options dialog with Output monitor) implemented-unqualified; language slice (i18n tables, all operator/editor strings migrated, Options language radio, runtime switch + persistence, native check) implemented-unqualified; a11y slice (AccessKit ids/roles/localized names, toggle/selected/expanded/disabled states, documented Tab order, Songs-row arrows, UIA dump + VAL-A11Y native scripts pass) implemented-unqualified; Windows installer, Narrator qualification and dependency gates remain open. scrutiny-r2 (2026-10-22): dialogs announced (SC2-A11Y-01), title reaches AT-SPI/UIA at once (SC2-A11Y-02), localized title (SC2-I18N-01), `.agents/setup` works with rustup 1.28 and installs mingw-w64, the Windows target, the E2E harness packages and ruff; Narrator and Windows runs open. |
+| M1-16 | implemented-unqualified | Developer-local Linux install prerequisite; settings slice (versioned store + Options dialog with Output monitor) implemented-unqualified; language slice (i18n tables, all operator/editor strings migrated, Options language radio, runtime switch + persistence, native check) implemented-unqualified; a11y slice (AccessKit ids/roles/localized names, toggle/selected/expanded/disabled states, documented Tab order, Songs-row arrows, UIA dump + VAL-A11Y native scripts pass) implemented-unqualified; Windows installer, Narrator qualification and dependency gates remain open. scrutiny-r2 (2026-10-22): dialogs announced (SC2-A11Y-01), title reaches AT-SPI/UIA at once (SC2-A11Y-02), localized title (SC2-I18N-01), `.agents/setup` works with rustup 1.28 and installs mingw-w64, the Windows target, the E2E harness packages and ruff; Narrator and Windows runs open. Installer slice (2026-10-29, implemented-unqualified): unsigned per-user Inno Setup installer (`scripts/build-installer.ps1`, `installer/sela.iss`, `+crt-static`, pinned LGPL FFmpeg by per-file SHA-256, all notices), `sela --media-check`, layout check `scripts/check_installer_files.py` with unit checks, silent install/uninstall check `scripts/installer-smoke.ps1` PASS on the developer machine (docs/install.md). Open: signing (M5-07), console window on Start-menu launch, clean machine/standard-user/offline operator launch, upgrade (S08). FFmpeg provenance confirmed 2026-10-30 (re-fetched with the pinned fetch script; SELA-PIN.txt and per-file hashes match the manifest). |
 | M2-01 | implemented-unqualified | media-core (2026-10-22): pinned LGPL 8.1 linux64/win64 builds with verified fetch scripts, locator + license check, startup locate on its own thread with log line and non-blocking "Video and audio unavailable" status (GPL/nonfree/missing), subprocess isolation (process group / Job Object; Linux children also die with a crashed Sela via `PR_SET_PDEATHSIG`) and CPU frames bounded by count and bytes (enforced). Open: Windows runs (PP-MC-03), macOS children outliving a crashed Sela, hardware decode, GPU/audio budgets, format matrix qualification, installer notices. |
 | M2-02 | implemented-unqualified | media-core (2026-10-22): framework-free supervised decoder (ffprobe metadata, raw RGBA frames with showinfo timestamps, bounded queue/backpressure, cancel, EOS, stall watchdog, crash/corrupt/unsupported/no-video, timestamp repair, `VideoFrame::background()`, `first_frame`), VAL-MEDIA-038 runtime check; 25 integration tests in `tests/media_decode.rs` (review round 2). video-playback (2026-10-23): video slide/master backgrounds presented by the renderer (first-frame gate, timestamps, loop, shared playback, text over video, failure keeps the scene), pin checks with black substitution (re-checked for every cue since review round 1), Media › Videos import and list; U/I/R/GPUI tests and `video-x11.py` PASS. Open: videos in the Go Live missing-file dialog and preflight, Windows runs (PP-MC-03, PP-VP-12), preload, seek, hardware decode, EW observations PP-VP-01..11. |
 | M2-03 | implemented-unqualified | video-playback (2026-10-23): Live transport row Play/Pause/Restart (wire kind 8 MEDIA; own Transport lane, lane byte 2, since safety-lane 2026-10-29, so masks never wait behind it), renderer reports (wire kind 9 STATUS, presented frame time) shown in the row, Repeating loop / play-once, masks never pause a video (best guess). Open: observed rules (EW8-OBS-VP-4..10), seek/stop/start position, keyboard routes once observed, audio transport (M2-04), Windows run (PP-VP-12, now including the Black-during-Pause step). |
@@ -302,7 +302,7 @@ remain `planned`. Update the current state above when switching work.
 | M4-04 | implemented-unqualified | Parser plus Scriptures tab (scripture stream 2026-10-22, review rounds 1-2 2026-10-23): reference/keyword search, completion, selection, pagination, Go Live, schedule snapshots (native save/reopen on Linux); EW observation (PP-BIB), scripture theme, Options › Scripture and the Windows run open. |
 | M4-07 | active | Parser cores implemented-unqualified: OpenSong, ChordPro, EasyWorship RTF words. OpenSong and ChordPro hooked into the M1-14 import framework with staged preview and commit, Linux native PASS (import-framework, 2026-10-22); Windows runs and EW comparison open. EasyWorship 6-8 library importer implemented-unqualified (ew-library-import, 2026-10-23): File › Import ▸ EasyWorship Library…, private `query_only` copies with `UTF8_U_CI`, metadata mapping, missing `word` rows, `song_uid` duplicates, re-import as duplicates, sources hashed before/after; GPUI tests and `ew-import-x11.py` PASS. Libraries over 500 songs import in turns (songs not yet in Sela's library first, review round 2). Open: every schema detail UNOBSERVED (PP-EWL-01..08 against a copy of the owner's EW 8.0.49 library), `ew-import-windows.py` NOT RUN, a run on a real library over 500 songs, description/tags fields. |
 | M5-02 | active | fuzz-audit slice (2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: threat model and unsafe inventory U-01..U-04 (docs/security.md), seeded fuzz suites with a retained corpus for every untrusted-input parser of the integration branch (incl. Bible modules, bundles, translation files, autosave revisions, themes, v5 schedules, FFmpeg reports, stage frames), SEC-01..13 fixed with regression tests, deny.toml + scripts/audit.sh passing with six documented unmaintained notices. fuzz-state slice (2026-10-27, Windows 11): state-machine sequence suites (`autosave_state`, `delivery_state`, `schedule_state`, 100k-case campaigns each) and the durable-write interruption/disk-full audit (docs/security.md "Durable writes"); SEC-14..16 fixed with regression tests (each verified failing with its fix reverted). Open: export permissions and secrets (M5-05, providers), a fuzz target for the future EW-library importer, audit open items (settings mid-write seam, backup-staging cleanup), Windows run (PP-FUZZ-01). |
-| M5-07 | active | Notices slice (fuzz-audit, 2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: reproducible THIRD-PARTY-NOTICES from Cargo.lock (scripts/third_party_notices.py, unit checks in scripts/test_third_party_notices.py, both run by scripts/audit.sh). Packages, checksums, FFmpeg source offer, installer and S08 open (PP-FUZZ-02). |
+| M5-07 | active | Notices slice (fuzz-audit, 2026-10-22, review rounds 1-2 2026-10-23) implemented-unqualified: reproducible THIRD-PARTY-NOTICES from Cargo.lock (scripts/third_party_notices.py, unit checks in scripts/test_third_party_notices.py, both run by scripts/audit.sh). M1-16 installer slice (2026-10-29): the generator follows git symlink placeholders, so Windows checkouts produce the same file; the FFmpeg entry now says LGPL-3.0-or-later and names commit 29e619e767; the installer ships the notices and FFmpeg's LICENSE.txt, GPL-3.0.txt and README-FFmpeg.txt (checked in the installed folder). Signing, FFmpeg source offer, notices of libraries inside the FFmpeg DLLs, other platforms' packages and S08 open (PP-FUZZ-02). |
 
 ## Session records
 
@@ -4453,3 +4453,94 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Fix 2 (M2-01 test): `media::ffmpeg::tests::a_file_that_cannot_run_fails_the_probe` wrote a text file named `ffmpeg.exe` and spawned it. 64-bit Windows hands a non-PE file to the 16-bit loader, which raises a system "Unsupported 16-Bit Application ... incompatibility with 64-bit versions of Windows" dialog on every test run (the owner kept seeing it; the test still passed). On Windows the test now uses a folder named `ffmpeg.exe`, which fails to start without a dialog. Open: a corrupt non-PE `ffmpeg.exe` in a locator candidate folder would raise the same dialog in the app during the probe; suppressing it needs `SetThreadErrorMode` around the probe spawn (an unsafe FFI site to inventory in docs/security.md); not done.
 - Pre-existing, not changed: `ruff format --check scripts` reports 18 files on ruff 0.16.10 on the pre-merge tree as well (CI does not run ruff format); `ruff check scripts` passes.
 - Verification: see the merge gate record for the next merge.
+
+### M1-16 — Per-user Windows installer slice — 2026-10-29/30 (Asia/Jakarta)
+
+- State: **implemented-unqualified** (the "Produce repeatable local Windows
+  installer/package" checklist box is ticked; clean machine, standard-user,
+  offline operator launch and upgrade stay with S08/M5-07, and signing is
+  open, so the ticket is not done).
+- Scope / checklist items addressed: M1-16 installer box; the headless part
+  of "verify clean install … safe uninstall" (silent install into a temp
+  folder, hash check, silent uninstall keeping profiles, on the developer's
+  own account). M5-07 notices side effects: FFmpeg entry corrected to
+  LGPL-3.0-or-later with the source commit, generator follows git symlink
+  placeholders so Windows checkouts produce the identical THIRD-PARTY-NOTICES.
+- Decisions: per-user Inno Setup 6 (`PrivilegesRequired=lowest`,
+  `{userpf}\Sela`, HKCU uninstall entry, no `[UninstallDelete]` so user data
+  can never be deleted by the uninstaller; enforced by
+  `scripts/check_installer_files.py`). AppId GUID 8041F498-AE53-44B6-848D-
+  5E27E9DD365A, never to change. `sela.exe` built with
+  `-C target-feature=+crt-static` on an explicit `--target
+  x86_64-pc-windows-msvc` (Zed's own Windows flag at a846890), so a clean
+  Windows needs no Visual C++ Redistributable; the PE import table is checked
+  (no VCRUNTIME/MSVCP imports). Version from Cargo.toml; numeric file version
+  MAJOR.MINOR.PATCH.0. FFmpeg shipped as `ffmpeg\bin` next to `sela.exe` (the
+  locator's install candidate, no code change), pinned per file by
+  `installer/ffmpeg-win64-lgpl.sha256`, with the build's LICENSE.txt, the
+  FSF GPLv3 text (copied verbatim from Git for Windows' libassuan COPYING,
+  word-compared with the SPDX text) and a generated README-FFmpeg.txt with
+  version, -buildconf output, archive SHA-256 and source pointer; ffplay,
+  doc, include, lib and presets are not shipped. New `sela --media-check`
+  (non-GUI) reports the FFmpeg the program would use and every refusal.
+  No `windows_subsystem` change: the console window on Start-menu launch and
+  the release-mode stderr log are recorded as an open item instead.
+  FFmpeg provenance: the manifest was recorded from the local copy before it
+  had SELA-PIN.txt; on 2026-10-30 the folder was re-fetched with the pinned
+  fetch script, SELA-PIN.txt matches the pinned archive and every per-file
+  hash still matches the manifest.
+- Files: `installer/sela.iss`, `installer/ffmpeg-win64-lgpl.sha256`,
+  `installer/GPL-3.0.txt`, `scripts/build-installer.ps1`,
+  `scripts/check_installer_files.py` + `scripts/test_check_installer_files.py`
+  (14 unit checks), `scripts/installer-smoke.ps1`, `docs/install.md`,
+  `src/main.rs` (--media-check), `src/media/ffmpeg.rs` (`report` + test),
+  `scripts/third_party_notices.py` (symlink placeholders, LGPL-3.0-or-later
+  entry) + its tests, regenerated `THIRD-PARTY-NOTICES`, README pointer,
+  backlog/security/media/parity-pending updates.
+- Verification (Windows 11, this machine, four other streams building
+  concurrently): `cargo fmt --all -- --check` exit 0; `cargo clippy --locked
+  --all-targets -j 5 -- -D warnings` exit 0; `cargo build --locked
+  --examples` exit 0; `python -m ruff check scripts` exit 0;
+  `scripts/test_check_installer_files.py` 14 passed,
+  `scripts/test_third_party_notices.py` 8 passed,
+  `scripts/third_party_notices.py --check` up to date (797,841 bytes);
+  `pwsh scripts/build-installer.ps1 -FFmpegDir
+  D:\Projects\sela\.amp\in\ffmpeg\n8.1.3-lgpl -Jobs 5` exit 0 (release build
+  7m04s, stage check PASS, staged `sela.exe --media-check` found FFmpeg in
+  the stage, ISCC 6.7.3 built `dist\installer\Sela-0.1.0-win64-setup.exe`,
+  ~63.3 MB, SHA-256 in `Sela-0.1.0-win64-setup.exe.sha256`);
+  `pwsh scripts/installer-smoke.ps1` PASS on both the first and the
+  static-CRT installer (silent install with desktop task into a path with a
+  space, 19 files / ~210 MB matching the stage hash for hash, Start menu +
+  desktop shortcuts, HKCU uninstall entry, installed `--version` and
+  `--media-check` (FFmpeg found in the install folder), silent uninstall
+  removed folder/shortcuts/entry, sample profile and the real
+  `%LOCALAPPDATA%\sela` byte-identical, Inno logs show per-user non-
+  administrative install). `cargo test --locked --all-targets -j 5 --
+  --test-threads=8` twice failed only
+  `media::ffmpeg::tests::a_probe_child_that_hangs_is_killed_at_the_timeout`
+  and `a_program_that_is_not_ffmpeg_fails_the_probe` (child-process spawn
+  timed out under the shared machine's load; both pass with the whole
+  `media::ffmpeg::tests` module serially in 0.78 s);
+  `cargo test --locked --all-targets --no-fail-fast -j 5 --
+  --test-threads=4` exit 0: 737 lib + 401 bin + 118 integration/example
+  tests passed, 0 failed.
+- Not run: the installed operator window and every `scripts/*-windows.py`
+  native run (another stream owns runs that take over keyboard/mouse); a
+  clean machine or VM without development tools; a separate standard-user
+  account; an offline first launch; upgrade/reinstall (S08); SmartScreen;
+  older/integrated-GPU hardware; `scripts/audit.sh` (bash; PP-FUZZ-01).
+- Remaining checklist / blockers / smallest unblock action: signing, the
+  FFmpeg source offer, notices of libraries inside the FFmpeg DLLs, the Sela
+  source archive question, MSI revisit (all M5-07); console window on
+  Start-menu launch; clean-machine and S08 runs need a spare machine/VM.
+- Next action: build from a clean clone and compare
+  `Sela-0.1.0-files.sha256`; run S08 when a disposable Windows machine exists.
+- Delivery: local commits `29d0e74` and `bbf5863` (wip checkpoints) and the
+  closing `feat(M1-16)` commit on `wave3/installer`; no push, nothing signed
+  or published.
+- Follow-up (2026-10-30): the final installer was rebuilt at the closing
+  commit with a clean tree and the smoke check re-run twice: one run left the
+  desktop shortcut behind (Inno/Explorer timing; inert leftover, removed by
+  hand, check failed the run as designed), the rerun passed all checks.
+  Recorded in docs/install.md.

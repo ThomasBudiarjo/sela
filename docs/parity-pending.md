@@ -312,8 +312,11 @@ Common Windows prerequisites are listed once in
   `song-metadata-windows.py`.
 - [ ] **PP-WIN-04 Power-loss and installer** (M1-01, M1-16). Steps: pull power
   during a save and a migration on a disposable profile; install with the
-  Windows installer when it exists. Sela now: process-abort tests only; no
-  installer. Re-run: none (manual).
+  Windows installer when it exists. Sela now: process-abort tests only; the
+  installer exists (M1-16, docs/install.md) and passes the headless silent
+  install/uninstall check on the developer machine; power loss and a clean
+  machine are not run. Re-run: `scripts/installer-smoke.ps1` (headless),
+  the rest manual.
 
 ## Stream: scrutiny-r2
 
@@ -1285,8 +1288,13 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   `THIRD-PARTY-NOTICES` and FFmpeg's own license files are in the install
   folder and readable; decide the FFmpeg source offer (docs/security.md,
   "Third-party notices"). Sela now: `THIRD-PARTY-NOTICES` is generated and
-  checked (`scripts/third_party_notices.py --check`); no installer. Re-run:
-  `scripts/audit.sh`.
+  checked (`scripts/third_party_notices.py --check`); the installer (M1-16)
+  installs `LICENSE`, `LICENSE-GPUI-APACHE`, `THIRD-PARTY-NOTICES`,
+  `SOURCE.txt` and `ffmpeg\{LICENSE.txt,GPL-3.0.txt,README-FFmpeg.txt}`,
+  checked byte for byte in the installed folder by
+  `scripts/installer-smoke.ps1`. Open: a reader opening them on a clean
+  machine, the source offer decision. Re-run: `scripts/audit.sh`,
+  `scripts/installer-smoke.ps1`.
 
 ## Windows script run order
 

@@ -62,9 +62,10 @@ so the unpacked folder runs in place.
 
 The default destination is the development folder the locator reads in
 debug builds. It is under `.amp/in/`, which git ignores: binaries are never
-committed. For the Windows installer, fetch `win64` into a staging folder
-and install its `bin` as `<install dir>\ffmpeg\bin` (with the notices
-below, M1-16/M5).
+committed. The Windows installer (M1-16, [install.md](install.md)) ships
+the build's `ffmpeg.exe`, `ffprobe.exe` and DLLs as
+`<install dir>\ffmpeg\bin`, checked against
+`installer/ffmpeg-win64-lgpl.sha256`, with the notices below.
 
 Checked on Linux: a fresh fetch (6 s), the idempotent re-run, a 1,000-byte
 download (size mismatch, exit 1, nothing unpacked), a right-sized zero file
@@ -166,10 +167,14 @@ letter and is accepted. Detecting it needs `GetDriveTypeW`, which is open.
 ## Redistribution obligations
 
 From the research note, for LGPLv3 and FFmpeg's legal checklist. They belong
-to the installer (M1-16) and the third-party notices and are not done yet;
-the fetch scripts only keep the build's own `LICENSE.txt` unmodified and
-write `SELA-PIN.txt` (source URL, tag, SHA-256, version, FFmpeg commit), from
-which item 2's README can be generated.
+to the installer (M1-16) and the third-party notices. Since the installer
+slice (2026-10-29, [install.md](install.md)) items 1, 2 (files) and 5 are
+met: the installer ships the binaries unmodified, `LICENSE.txt`,
+`GPL-3.0.txt` and a generated `README-FFmpeg.txt` with the version,
+`-buildconf` output, BtbN tag URL, archive SHA-256, per-file hashes and the
+source pointer. Open: the About/notices screen of item 2, the source or
+written offer of item 3 (owner decision) and the bundled library notices of
+item 4 (M5-07).
 
 1. Ship FFmpeg unmodified as separate executables and DLLs, so the user can
    replace them.
