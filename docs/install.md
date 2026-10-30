@@ -171,7 +171,11 @@ if it is empty. It never deletes the profile, libraries, schedules, imported
 media or backups, and `installer/sela.iss` has no rule that could (checked by
 `scripts/check_installer_files.py`). A file the user put into the install
 folder stays, and so does the folder. To remove all data as well, delete
-`%LOCALAPPDATA%\sela` by hand after a backup.
+`%LOCALAPPDATA%\sela` by hand after a backup. Observed once in four silent
+uninstall runs on the developer machine: the desktop shortcut survived the
+uninstall (Explorer held the .lnk; the leftover is inert because its target
+is gone) — delete it by hand if that happens. The smoke check treats a
+leftover shortcut as a failure.
 
 Reinstalling or installing a newer version over an old one uses the same
 `AppId`, so the uninstall entry is replaced and the profile is reused. Upgrade

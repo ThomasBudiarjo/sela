@@ -4494,3 +4494,8 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Delivery: local commits `29d0e74` and `bbf5863` (wip checkpoints) and the
   closing `feat(M1-16)` commit on `wave3/installer`; no push, nothing signed
   or published.
+- Follow-up (2026-10-30): the final installer was rebuilt at the closing
+  commit with a clean tree and the smoke check re-run twice: one run left the
+  desktop shortcut behind (Inno/Explorer timing; inert leftover, removed by
+  hand, check failed the run as designed), the rerun passed all checks.
+  Recorded in docs/install.md.
