@@ -292,7 +292,8 @@ impl World {
                 };
                 let lane = match what {
                     Submit::Scene(_) | Submit::Logo(_) => Lane::Cue,
-                    Submit::Mask(_) | Submit::Media(_) => Lane::Safety,
+                    Submit::Mask(_) => Lane::Safety,
+                    Submit::Media(_) => Lane::Transport,
                 };
                 let busy = self.outstanding.iter().any(|(_, l)| *l == lane);
                 match result {

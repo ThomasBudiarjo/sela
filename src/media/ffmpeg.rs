@@ -916,8 +916,16 @@ libavformat    62. 12.103 / 62. 12.103
     #[test]
     fn a_file_that_cannot_run_fails_the_probe() {
         let dir = tempfile::tempdir().unwrap();
-        pair(dir.path());
-        let error = probe_build(&dir.path().join(Tool::Ffmpeg.file_name())).unwrap_err();
+        let ffmpeg = dir.path().join(Tool::Ffmpeg.file_name());
+        // 64-bit Windows hands a non-PE file to the 16-bit loader, which pops
+        // a system "incompatible with 64-bit Windows" dialog on every run; a
+        // folder fails to start without one.
+        if cfg!(windows) {
+            fs::create_dir(&ffmpeg).unwrap();
+        } else {
+            pair(dir.path());
+        }
+        let error = probe_build(&ffmpeg).unwrap_err();
         assert!(matches!(error, ProbeError::Failed(_)), "{error:?}");
     }
 
