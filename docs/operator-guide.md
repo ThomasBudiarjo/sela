@@ -1,0 +1,736 @@
+# Sela operator guide and recovery runbook
+
+This guide is for volunteers who run a church service with Sela on Windows.
+It covers daily use, then what to do when something goes wrong.
+
+> **Sela is a technical preview. None of it is qualified for a real service
+> yet.** Hold a full rehearsal before you rely on it: the same computer, the
+> same projector, the same schedule and the same media. Keep another way to
+> show the words ready. This guide makes no promise about speed or about any
+> particular hardware.
+
+Sela aims to follow EasyWorship's layout, but many rules are still Sela's own
+best guess and may change. This guide describes Sela only. It does not claim
+that any behavior matches EasyWorship.
+
+Three words used below. The **profile** is the folder that holds your songs,
+media, schedules and settings; the default is `%LOCALAPPDATA%\sela`. The
+**audience output** is the full-screen picture on the projector. **Focus** is
+where the keyboard is working now; the focused control has a pale blue
+background.
+
+## Install and first run
+
+There is no public download yet. The installer is built locally and is not
+signed. Get `Sela-<version>-win64-setup.exe` from the person who looks after
+Sela at your church.
+
+1. Run the installer. Windows may warn you because the file is not signed.
+2. Follow the wizard. It needs no administrator rights. The default folder is
+   `%LOCALAPPDATA%\Programs\Sela`. The Start menu entry is always added. The
+   desktop shortcut is optional.
+3. On the last page, choose to start Sela, or start it from the Start menu.
+
+A console window opens with Sela and shows its log. Leave it open.
+
+On first start the title bar says `Sela — Technical preview` and Songs is
+empty. To change the language, open **Edit › Options...**, stay on **Main
+Output** and **General**, choose under **Language** and press **OK**.
+
+Only one Sela can use a profile at a time. A second copy shows **Sela is
+already running** and closes without changing anything. Switch to the first
+window.
+
+To upgrade, back up first, then run the newer installer. It reuses your
+profile. Upgrades are not qualified yet. To uninstall, use Windows Settings,
+Apps. The uninstaller never deletes your profile, schedules or backups.
+
+## The main window
+
+| Area | What it is |
+| --- | --- |
+| Menu bar | **File**, **Edit**, **Live**, **Profiles**, **View**, **Help** |
+| Toolbar, left | **New ▾**, **Open**, **Save** |
+| Toolbar, right | **Go Live**, **Logo**, **Black**, **Clear**, **Live ○ Off** |
+| **Schedule** pane | The running order, with **Up**, **Down**, **Remove** |
+| **Preview** pane | Slides of the selected item. The audience never sees it |
+| **Live** pane | What is on the audience output, with **‹ Previous**, **Next ›** |
+| Status row | **Collapse resources**, **Quit · Ctrl+Q**, **Reset layout**, output state, warnings |
+| **Resources** | Tabs **Songs**, **Scriptures**, **Media**, **Presentations**, **Themes** |
+
+Drag the thin lines between panes to resize them. **Reset layout** restores
+the sizes. Sela remembers the layout and the window position.
+
+Some controls are shown but not built yet. They are grey and do nothing:
+**Web**, **Remote** and **Alerts** in the toolbar, **Collections** in Songs,
+and the grey sections and tabs in **Options**. There is no remote control.
+
+| Menu | Rows that work | Grey rows |
+| --- | --- | --- |
+| **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
+| **Edit** | **Options...** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All** |
+| **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
+| **Profiles** | **Back Up Profile...**, **Restore Profile...** | **Default**, **Profiles Manager...**, **Add/Remove Demo Data...**, **Utilities ▸** |
+| **View** | None | Every row |
+| **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
+
+Some rows depend on the moment. **Show Logo on Live Output** needs a logo.
+**Export Standalone Schedule...** needs schedule items. **Open Recent** needs a
+schedule saved or opened before. The stage rows need Foldback.
+
+## Display setup
+
+You need a second display. By default the audience output never opens on the
+primary monitor, so with one monitor it fails.
+
+1. Connect the projector and set Windows to extend the desktop, not duplicate
+   it.
+2. Open **Edit › Options...** and stay on **Main Output** and **General**.
+3. Under **Output monitor**, keep **Default (first non-primary monitor)** or
+   choose a monitor. Avoid a row marked primary: the output would cover your
+   operator window.
+4. Press **OK**.
+5. Press **Live ○ Off** in the toolbar. The status row shows "Starting live
+   output…", then "Live output" with the size. The button says **Live ● On**.
+
+The output starts empty. Nothing shows until you go live. If Live output is on
+when you change the monitor, Sela restarts the output, so go live again. If a
+saved monitor is missing, the status row says so and Sela uses the first
+non-primary monitor.
+
+**Main Output › Song** holds **Copyright Info**. **Display Copyright
+Information** draws the strip under songs that have copyright text. **Show on
+first displayed slide only** limits it to one slide. **License Info** adds your
+license text, such as a CCLI license number, as a further line. Changes apply
+from the next slide sent to Live.
+
+## Songs and importing
+
+Click a song in **Songs** to see it in **Preview**.
+
+> **Careful:** a double-click on a Songs row sends its first slide straight to
+> Live when Live output is on.
+
+| Task | How |
+| --- | --- |
+| Search | Type at least two characters in the box under the list. It looks in titles, lyrics, slide labels, authors, copyright, license, administrator and song number. `Esc` clears it |
+| Select several | Ctrl+click, Shift+click, or `Ctrl+A` in the list |
+| New song | **+ New Song**, or **New Song** in the **New ▾** menu |
+| Other actions | Right-click a row, or press `Shift+F10`, for **New Song…**, **Edit Song…**, **Delete**, **Update items in Schedule**, **Sort by ▸**, **Refresh** |
+| Delete | Answer **Yes** or **No**. Schedules that use the song keep their copy and Live does not change |
+
+To import files, open **File** and use a row under **Import**: **Songs…** for
+files, **Song Folder…** for folders (three levels deep). Sela reads OpenLyrics,
+OpenSong and ChordPro. One import holds at most 500 files. Each must be UTF-8
+text under 1 MiB. Chords are removed.
+
+1. Choose the files. The **Import Songs** dialog lists each one. Nothing is
+   saved yet.
+2. Read the warnings on each row and the summary line.
+3. For each row choose **Import**, **Skip**, **Import as copy** or **Replace**.
+   **All duplicates** sets one choice on every duplicate.
+4. Press **Import (n)**, or **Cancel** to leave without changes.
+
+**Replace** drops that song's slide formatting and backgrounds, and the file's
+order replaces its arrangements. Schedules keep their copy. An import never
+touches Live. Finish or cancel an import before you quit.
+
+To import from EasyWorship, close EasyWorship, choose **EasyWorship Library…**
+and pick the EasyWorship folder, its Default profile folder, or the folder that
+holds `Songs.db` and `SongWords.db`. Then review as above. Sela works on a
+private copy and does not change your EasyWorship files. It takes 500 songs per
+run, so run it again for the rest. It has only been tested on made-up
+libraries, so check a sample of songs. Sela does not read EasyWorship schedules
+or packages.
+
+## Song editor basics
+
+**Edit Song…** and **+ New Song** open the editor in its own window. The title
+field is at the top left.
+
+| Part | What it does |
+| --- | --- |
+| **Words** | One row per slide, with a label cell (Verse 1, Chorus) and a lyrics cell. `Enter` starts a new line. `Ctrl+Enter` splits the slide at the cursor. `Backspace` at the start of an unlabeled slide joins it to the one before. **+** adds a slide. **−** removes one, unless an arrangement uses it |
+| **Slides** | Thumbnails of each slide |
+| **Arrangement** | The order slides play in: **New**, **Add slide**, **Move up**, **Move down**, **Remove**, **Make active**, **Next arrangement**. The first arrangement is the active one |
+| **Inspector** | **Authors**, **Copyright**, **License identifier**, **Administrator**, **Song number (CCLI)** |
+| **Library** | Saved songs, with **Duplicate**, **Delete**, **Discard edits** |
+| **Format** | A pane with **Text** and **Slide** tabs for font, size, color, alignment, outline, shadow and background. A change applies to the current slide |
+
+`Ctrl+A` in Words selects every slide, so a format change applies to all of
+them. Typing then replaces the whole song. **Undo** brings it back. The right
+side shows the slide as the audience would see it. A section too long for one
+slide is split, and the footer says how many slides it makes.
+
+**Apply** (or `Ctrl+S`) saves and stays open. **OK** saves and closes.
+**Cancel** closes. With unsaved edits it asks "Save changes before closing?"
+with **Yes**, **No** and **Cancel**.
+
+> **Answer that prompt straight away.** While it is open the main window
+> ignores all input, including Black and the other safety controls.
+
+The toolbar items **Text**, **Scripture**, **Shape**, **Media**, **Animate**
+and **Presentation** are not built. The tick box "Apply changes to items in
+schedule" does nothing yet. Use **Update items in Schedule** instead.
+
+## Schedule
+
+| Task | How |
+| --- | --- |
+| Add | Select songs and press **Add to Schedule**, or drag them onto the pane. A song dropped on a row goes before it. A schedule holds at most 32 items |
+| Select | Click a row, or use `Up` and `Down`. Ctrl+click and Shift+click select several. Preview follows. The audience output does not change |
+| Reorder | Drag rows, or use **Up** and **Down**. `Esc` cancels a drag |
+| Copy | Right-click a row and choose **Duplicate Item** |
+| Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
+| Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
+| Open | **Open**, `Ctrl+O` or **Open Recent**. With unsaved changes Sela asks first, with **Save**, **Don't Save**, **Cancel** |
+| Start empty | **Close Schedule**, or **New Schedule** in the **New ▾** menu |
+
+> **Careful:** `Ctrl+Delete` removes the selected item without asking.
+
+The pane shows "Unsaved" until you save. Removing the live item does not change
+the audience output. The Live pane then says "Live item is no longer in the
+schedule".
+
+**Files need attention.** When you open a schedule, Sela checks its images,
+videos, fonts and logo. If something is wrong this dialog opens. **Locate…**
+points at the original file, and Sela accepts only the exact same file.
+**Close** leaves the dialog. **Review files** in the Schedule pane reopens it.
+
+**Update items.** A schedule item keeps the song as it was when you added it.
+Editing the song later does not change the schedule. To bring edits in:
+
+1. Right-click any row in **Songs**.
+2. Choose **Update items in Schedule**.
+3. Review the old and new text, then press **Update** or **Cancel**.
+
+If nothing changed, Sela says "Schedule items are up to date". Live keeps its
+slide until the next Go Live.
+
+**Arrangements.** When the selected item's song has several arrangements,
+Preview shows an "Arrangement" button with the name. Each press moves this item
+to the next one. Other items and Live do not change.
+
+## Themes
+
+A theme sets the font, text color, margins, background and whether the
+copyright strip shows. A slide's own settings win over the theme. In the
+**Themes** tab, select a theme and use the buttons at the bottom:
+
+| Button | What it does |
+| --- | --- |
+| **New Theme**, **Edit…** | Open the Theme Editor: the Format pane, margins, **Reset Look**, **Apply**, **OK**, **Cancel** |
+| **Duplicate** | Copy a theme. **Default (built-in)** cannot be edited or deleted, so duplicate it to make your own |
+| **Delete** | Becomes **Confirm Delete**. Press again to delete |
+| **Set as Default** | Use it for songs with no theme of their own |
+| **Apply to Song** | Style the songs selected in the **Songs** tab |
+| **Apply to Item** | Style the selected schedule items |
+| **Item: Song Theme** | Return selected items to their song's theme |
+
+Rows show warnings such as a missing font or low contrast. A theme action never
+changes Live. The new look appears at the next Go Live. Scripture items keep
+the built-in look.
+
+## Scriptures
+
+The first time you open the tab it shows "Preparing Bibles…". KJV and WEB are
+included. Pick a translation in the left column.
+
+1. Keep **Reference** and type a reference such as `John 3:16-18`, or choose
+   **Keyword** and type at least two characters.
+2. While you type a book name, `Tab` takes the first suggestion. `Esc` clears
+   the box.
+3. Click a verse. Shift+click selects a range. Ctrl+click adds or removes one
+   verse. In the list, `Up`, `Down`, `Shift+Up`, `Shift+Down`, `Home`, `End`
+   and `Ctrl+A` also work.
+4. The selection appears in Preview. Press **Go Live**, or `Page Down` from the
+   list, or double-click a verse.
+5. To keep it for later, press **Add to Schedule**.
+
+These forms work: `John 3`, `John 3-4`, `John 3:16`, `John 3:16-18`,
+`John 3:16-4:2`, `1 Cor 13:4`. These do not: `John 3 16`, `John 3:16,18`,
+`I Corinthians 13`. For a one-chapter book, write `Jude 1:5`.
+
+Each slide shows its reference and translation at the bottom. A schedule item
+keeps its verses even if the translation file later changes. **Import Bible…**
+reads one OSIS, USFX or Zefania XML file. Sela marks an imported translation as
+restricted, because it cannot know the rights.
+
+## Media: images and videos
+
+The **Media** tab has **Videos** and **Images** in its left column. Files are
+copied into the profile. Originals stay where they are.
+
+- **Import image…** adds a PNG or JPEG. A photo that is too big is shrunk to
+  fit the output, and the footer says so.
+- **Import video…** adds a video. Sela first checks that it can play it.
+- **Cancel** stops an import. Nothing is added.
+- **Use As Logo Background**, or a right-click on an image, sets the logo.
+
+Images and videos are not schedule items. You cannot add them to the schedule
+from this tab, or delete or rename them here. Use them as a logo or a
+background. A theme has the same background controls as the steps below.
+
+1. In the Song Editor, press **Format** and open the **Slide** tab.
+2. In **BACKGROUND**, open the fill menu and choose **Media Fill**. **Color
+   Fill** and **None** are there too. **Master** follows the song master.
+3. Press **Select Media…**, pick **Videos** or **Images**, and choose a file.
+   **Import…** adds a new one.
+4. Set **Aspect Ratio** to **Maintain**, **Stretch** or **Zoom**. For a video,
+   set **Repeating**.
+
+**Edit Slide Layouts** sets a background for the whole song.
+
+### Video and sound on Live
+
+- Preview shows a video's first frame. Only Live plays it.
+- While a video plays, a row under the Live pane shows **Pause** or **Play**,
+  **Restart** and a status such as "Playing · 0:03 / 0:08". It has no keys.
+- **Next ›** to a slide with the same video keeps it playing. A slide with
+  another background stops it.
+- Sound goes to the Windows default output device at full level. Sela has no
+  volume or mute control and no audio-only items. Set the level on the computer
+  or the sound desk. Sound has not been checked on real speakers.
+- The row also shows "Sound on", "No sound output" or "Sound failed; the video
+  plays on silently".
+- Black, Clear and Logo do not stop a video or its sound. Press **Pause** for
+  silence.
+
+## Presentations
+
+The **Presentations** tab holds PowerPoint files as still pictures of their
+slides. Importing needs Microsoft PowerPoint on this computer. Showing does not:
+once imported, the slides live in your profile.
+
+> **What you lose:** animations, transitions, video and audio. Everything on a
+> slide appears at once, and a video shows only its poster picture. Check the
+> deck at your rehearsal.
+
+1. Close the deck in PowerPoint if you have it open and it has unsaved changes.
+2. In the tab, press **Import…** and choose a `.pptx`, `.ppsx`, `.ppt` or `.pps`
+   file. PowerPoint works unseen. This can take a while.
+3. Read the review. It gives the slide count and how many slides lose their
+   animations or their video or audio. Hidden slides are left out.
+4. Press **Import**, or **Cancel** to leave without changes.
+
+A deck can show up to 128 slides, and a password-protected file is refused.
+
+| Task | How |
+| --- | --- |
+| Preview | Click a row |
+| Go live | Double-click a row, or use **Go Live** after a click |
+| Add to the schedule | Press **Add to Schedule**, or drag the row onto the Schedule pane |
+| Remove | Press **Delete**, then **Yes**. Schedules that use the deck keep it |
+
+Step through a deck like a song, with **Next ›** and **‹ Previous**. The stage
+display shows the deck's name and slide number, but not the picture. Editing a
+deck is not possible: change it in PowerPoint and import it again.
+
+## Going live
+
+1. Press **Live ○ Off** and wait for "Live output" and the size in the status
+   row.
+2. Select an item. Click a Preview slide to choose where to start.
+3. Press **Go Live** or `Page Down`.
+
+You can also double-click a Preview slide, double-click a Songs row (first
+slide), or choose **Live › Go Live**. If Live output is off, Sela says "Turn on
+Live output first". `Page Down` in the Songs list moves in the list and does
+not go live. After the **Go Live** button or `Page Down`, keyboard focus moves
+to the Live pane. The other ways leave focus where it was.
+
+| Do this | To |
+| --- | --- |
+| **Next ›**, **‹ Previous**, `Right`, `Left` | Step one slide. They stop at the ends of the item |
+| Click a Live slide | Send that slide |
+| `Home`, `End` | Send the first or last slide of the live item |
+| `Page Down`, `Page Up` with focus in the Live pane | Send the next or previous schedule item, from its first slide |
+| A label key, such as `V` `2` `Enter` | Jump to that slide (see "Keyboard reference") |
+| `Down`, `Up` | Pick the next item for Preview. Live does not change |
+
+> **Watch your focus.** `Left`, `Right`, `Home` and `End` do not move Live while
+> focus is on a Songs or Schedule row. Press **Next ›** or click a Live slide.
+
+**Trust the Live pane.** It shows what the output has confirmed:
+
+- A red border on a tile, "On screen: …" and `● Live` on the schedule row mean
+  the output confirmed it.
+- An amber border, "◌ Preparing the slide…" or "◐ Requested: waiting for the
+  renderer…" mean it is on its way.
+- "✕ Failed: the slide was not applied" means the audience keeps what it had.
+
+Editing a song or theme never changes Live. The new version shows at the next
+Go Live. **Normalize text size across slides** in the Songs footer uses one
+text size for the whole item. It applies to Live at once and resets when Sela
+restarts.
+
+## Safety controls: Black, Clear, Logo
+
+| Control | Keys | What the audience sees |
+| --- | --- | --- |
+| **Black** | `B`, `.`, `Ctrl+B` | A black screen |
+| **Clear** | `Ctrl+C` | The background without the text |
+| **Logo** | `Ctrl+L` | Your logo image |
+
+The same commands are in the **Live** menu.
+
+- Press once for on and again for off.
+- Black and Logo replace each other. Clear works together with either.
+- They stay on through Go Live, **Next ›** and **‹ Previous**, so you can
+  prepare the next slide under Black, then press **Black** to reveal it.
+- A single click on a Live slide sends it and keeps the mask on. A double-click
+  sends it and turns all masks off.
+- They stay on if you turn Live output off and on. They do not survive
+  restarting Sela.
+- They do not touch the stage display, a playing video or its sound.
+
+**Set a logo first.** On the **Media** tab, select an image under **Images** and
+press **Use As Logo Background**. Until then **Logo** is grey. While a logo is
+being prepared, Sela covers the output with Black.
+
+**Read the button.** Plain means off. An amber outline means the change is on
+its way, or waiting for Live output. Pale red means the output confirmed it.
+
+**When the keys do not work.** Show keys are ignored in these cases:
+
+- Focus is in a text field. `B` types a letter and `Ctrl+C` copies. Press the
+  toolbar **Black** button instead.
+- A menu or a dialog such as **Options** is open. Press `Esc` first. A dialog
+  blocks the toolbar as well.
+- The Song Editor's close prompt is open. Answer it first.
+
+## Before every service
+
+1. Turn on the projector. Check **Options** if the monitor changed.
+2. Open the schedule. Fix anything in **Files need attention**.
+3. Press **Live ○ Off**, then **Black**.
+4. Send one slide of every item under Black, and watch the Live pane.
+5. Test **Black**, **Clear** and **Logo**, and any video with sound.
+6. Save the schedule and make a backup.
+7. Stop the computer sleeping. Sela's behavior after sleep is not checked.
+
+## Keyboard reference
+
+"Show keys" work unless focus is in a text field, or a menu or dialog is open.
+
+| Keys | Action | Where |
+| --- | --- | --- |
+| `B`, `.`, `Ctrl+B` | Black on or off | Show keys |
+| `Ctrl+C` | Clear on or off | Show keys |
+| `Ctrl+L` | Logo on or off | Show keys |
+| `Page Down` | Go Live | Show keys, not in the Songs list |
+| `Ctrl+S`, `Ctrl+O` | Save, open schedule | Show keys |
+| `Down`, `Up` | Next or previous schedule item | Show keys, not in the Songs or verse list or on a Preview slide |
+| `Shift+Down`, `Shift+Up` | Extend the Schedule selection | Show keys, not in the Songs or verse list |
+| `Ctrl+Delete` | Remove the selected item, no question | Show keys |
+| `Ctrl+Q` | Quit (asks if unsaved) | Main window. In the Song Editor it closes that window |
+| `Right`, `Left` | Next or previous Live slide | Not on a Songs or Schedule row |
+| `Home`, `End` | First or last Live slide | Not on a Songs or Schedule row |
+| `Page Down`, `Page Up` | Next or previous item goes live | Live pane |
+| `Home`, `End` | First or last item | Schedule row |
+| `Up`, `Down` | Move the Preview selection | Preview slide |
+| `Enter`, `Space` | Select the row or slide | Schedule row, Preview slide, Songs row |
+| `Tab`, `Shift+Tab` | Next or previous control | Main window, and inside a dialog |
+| `Enter`, `Space` | Press the focused button | Main window, dialogs |
+| `Esc` | Cancel a dialog, close a menu, cancel a row drag | Main window |
+| `Alt+F`, `E`, `L`, `P`, `V`, `H` | Open a menu | Not in a text field |
+| `Up`, `Down`, `Tab`, `Shift+Tab` | Move in a menu | Open menu |
+| `Left`, `Right` | Next menu. In the song menu, open or close **Sort by ▸** | Open menu |
+| `Left`, `Right`, `Up`, `Down` | Change a row's choice | **Import Songs** |
+| `Page Up`, `Page Down` | Scroll the report | **Troubleshooting Logs** |
+| `Up`, `Down`, `Page Up`, `Page Down` | Move in the list | Songs list |
+| `Home`, `End`, `Ctrl+Home`, `Ctrl+End` | First or last song | Songs list |
+| `Shift` with `Up`, `Down`, `Home`, `End` | Extend the selection | Songs list |
+| `Ctrl+A` | Select all songs | Songs list |
+| `Delete` | Ask to delete the song | Songs list |
+| `Shift+F10`, Menu key | Open the row menu | Songs list |
+| `Esc` | Clear the box | Search and reference boxes |
+| `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Select all, copy, cut, paste | Text fields |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo | Text fields, Song Editor |
+| Arrows, `Shift`+arrows, `Home`, `End` | Move, select | Text fields |
+| `Ctrl+S` | Save the song | Song Editor |
+| `Ctrl+Enter` | Split the slide at the cursor | Song Editor, lyrics |
+| `Ctrl+A` | Select every slide | Song Editor, Words or Slides |
+
+**Label keys** act on the live item and work wherever `Right` works. Press the
+letter, an optional number from 1 to 30, then `Enter`, without a long pause.
+`V` `2` `Enter` jumps to Verse 2. `C` `Enter` jumps to the first Chorus.
+
+| Key | Label | Key | Label |
+| --- | --- | --- | --- |
+| `V` | Verse | `I` | Intro |
+| `C` | Chorus | `E` | Ending |
+| `R` | Pre-Chorus | `T` | Tag |
+| `Shift+B` | Bridge | `M` | Misc |
+
+## Stage display
+
+Options calls this **Foldback**. It shows singers the current slide, the next
+slide and a clock.
+
+1. Open **Edit › Options...** and choose **Foldback**.
+2. Tick **Enable support for Foldback Output**.
+3. Under **Foldback monitor**, keep the Automatic row or choose a monitor.
+4. Under **Stage content**, set **Show clock** and **Show next slide**.
+5. Press **OK**.
+
+The stage starts and stops with Live output. Automatic needs a monitor that is
+neither primary nor the audience's. If there is none, the Live pane says "No
+free monitor for the stage output; choose one in Options › Foldback". After an
+item's last slide the stage shows the next item's title, then "End of
+schedule". The clock is local time, 24-hour, without seconds.
+
+To send a private note, choose **Live › Stage Message…**, type one line of up
+to 160 characters and press **Show on Stage**. **Clear Message** removes it. The
+audience never sees it.
+
+**Live › Show Stage Output** stops or starts only the stage, while Live output
+is on. If the Live pane says "Stage output lost", choose it once to restart the
+stage. A lost stage does not affect the audience output.
+
+## Backup, restore and portable bundles
+
+**Back up** before every upgrade, and often. Choose **Profiles › Back Up
+Profile...**, save the `.selabackup` file on another drive if you can, and read
+the result. It lists anything skipped.
+
+A backup holds songs, settings, the logo choice, images, videos, schedules in
+the profile and imported Bibles. It leaves out autosave copies and the built-in
+KJV and WEB, which Sela recreates. A video over 1 GiB, or videos past 2 GiB in
+total, are skipped. Unsaved changes and schedules saved outside the profile are
+not in it.
+
+**Restore** never replaces anything. It makes a new profile folder.
+
+1. Choose **Profiles › Restore Profile...** and pick the backup.
+2. Type a name for a new folder.
+3. Read the result. It gives the `--operator-library` path of the new profile.
+4. Close Sela and start it with that path (see runbook D, step 7).
+
+Sela has no menu to switch profiles yet.
+
+**Move a service to another computer.** Choose **File › Export Standalone
+Schedule...** and save the `.selapackage` file. Your schedule stays as it was.
+On the other computer, open it with **File › Open Schedule** and read the
+report. It says what was added, what is missing and which fonts that computer
+needs. The package carries the schedule's songs, themes, images and videos,
+with the same video limits as a backup. It never carries fonts, and it leaves
+out scripture from imported Bibles.
+
+## Autosave and recovery
+
+Sela autosaves the open schedule into `Recovery` in the profile, a few seconds
+after each change. Your schedule file does not change until you save. Autosave
+covers the schedule only, not an open Song Editor.
+
+| Line under the Schedule list | Meaning |
+| --- | --- |
+| "Unsaved changes are autosaved" | Your unsaved edits are protected |
+| "Autosave failed: … Sela retries every 30 seconds." | They are not protected. Sela keeps trying |
+| "Autosave is off: …" | No autosave for this run |
+
+After a crash, Sela asks **Recover the unsaved schedule?** (see runbook E).
+Copies stay in `Recovery` until newer ones replace them. There is no other way
+to browse them.
+
+## Troubleshooting
+
+Choose **Help › Troubleshooting Logs ▸**. It opens a dialog, not a submenu.
+Wait for "Reading the logs…" to finish, read the report, press **Save Report…**
+to save a `.txt` file, then **Close**. Nothing leaves the computer unless you
+send the file. Lyrics, notes, file paths and your account name are left out. A
+bare file name can still appear.
+
+| You see | What to do |
+| --- | --- |
+| "Turn on Live output first" | Press **Live ○ Off** |
+| "Select a song to preview first" | Select a song or schedule item |
+| "… is not on screen yet; use Go Live first" | Use Go Live. **Next ›** has no slide to step from |
+| "Preparing background…", "Resolving fonts…" | Wait. The current slide stays up |
+| "… output state unknown · turn Live off and on" | See runbook A. With one monitor, see "Display setup" |
+| "No logo set · Media → select an image → Use As Logo Background" | Set a logo |
+| "Video and audio unavailable: …" | See runbook B |
+| "Font ‘…’ is not installed (…); DejaVu Sans is used instead" | Install the font and reopen the schedule |
+| "“…” was saved by a newer version of Sela" | Update Sela on this computer |
+| "“…” is damaged or is not a Sela schedule file." | Open another copy. The open schedule is unchanged |
+
+## Recovery runbooks
+
+The rules for all of these:
+
+- Protect the audience first. Press **Black** if the picture could be wrong.
+- Do not quit in a hurry. Closing Sela or turning Live output off closes the
+  audience window, and the projector then shows the Windows desktop on that
+  monitor. Use the projector's own blank button first if it has one.
+- Save a report after the service and pass it on.
+
+None of this has been tried in a real service. Practice it at your rehearsal.
+
+### A. Projector or monitor lost during a service
+
+Sela may not notice a dead cable. "Live output" can stay normal while the
+projector is dark, so trust the room as well as the screen.
+
+1. Keep Sela open. Press **Black**.
+2. Check the projector's power, its input and the cable.
+3. Check that Windows still extends the desktop to that display.
+4. If the picture returns and the status row looks normal, go to step 7.
+5. If the Live pane shows "⚠ Disconnected from the audience output", or the
+   picture stays away, press **Live ● On** to turn it off, then press it again.
+   **Black** stays on. A running stage restarts too.
+6. Wait for "Live output" and the size. The new output is empty.
+7. Select the right slide and press **Go Live**.
+8. Check the Live pane, then press **Black** to reveal the slide.
+
+### B. Media fails to play
+
+1. If the picture on screen is wrong, press **Black**. If it is fine, leave it.
+2. If **Go Live with a missing file?** opens, press **Cancel**. The audience
+   keeps the current scene. **Go Live anyway** shows black behind the text.
+3. If the Live pane says "Last cue not shown: …", the audience kept the previous
+   slide. Move on with **Next ›** or another item.
+4. If it says "Video stopped; the last picture stays. Restart to try again",
+   press **Restart**. If that fails, go live with another slide.
+5. If there is no sound, the video plays on silently. Check that the Windows
+   default output device is connected and not muted, then the sound desk.
+6. If the status row says "Video and audio unavailable: …", carry on. Songs,
+   images, Live output and the safety controls still work. A video slide asks
+   first, as in step 2.
+7. After the service, fix missing files with **Review files** and **Locate…**.
+   For the FFmpeg warning, reinstall Sela. `sela.exe --media-check` in a console
+   prints why FFmpeg was refused.
+
+### C. Disk full
+
+You may see "Autosave failed: the disk is full. …", "Could not save “…” (…). It
+stays unsaved.", "Storage is full. Free space and retry; your draft is
+retained." or "The disk is full; free some space, then try again".
+
+1. Keep presenting. File work runs apart from Live output.
+2. Do not quit. Your unsaved schedule may exist only in Sela.
+3. Choose **File › Save Schedule As...** and save to a USB stick or other drive.
+4. Free space: delete files you do not need and empty the Recycle Bin. Delete
+   nothing inside `%LOCALAPPDATA%\sela`.
+5. Wait up to 30 seconds. The autosave failure line should go away.
+6. Retry what failed. In the Song Editor press **Apply**. Your draft is kept.
+
+### D. Corrupt profile
+
+If only settings are damaged, the status row says "Settings file was unreadable;
+using defaults. The old file was kept as settings.txt.bad." Your songs are safe.
+Set **Options** again.
+
+If the library is damaged, Resources shows "Song library unavailable (…)", or
+the editor says "Library is corrupt. Preserve the original and restore a
+known-good backup."
+
+1. If people are watching, leave the slide up or press **Black**.
+2. Try **File › Save Schedule As...** to another drive. It may fail.
+3. Blank the projector, then choose **File › Exit**.
+4. Copy the whole `%LOCALAPPDATA%\sela` folder somewhere safe. Delete nothing.
+5. If you have no backup, go to step 8.
+6. Start Sela and restore the backup into a new folder.
+7. Close Sela. Press `Win+R` and run the line below with the path from the
+   result. Then go to step 11.
+
+   ```text
+   "%LOCALAPPDATA%\Programs\Sela\sela.exe" --operator-library "PATH"
+   ```
+
+8. In File Explorer, rename `%LOCALAPPDATA%\sela` to `sela-damaged`.
+9. Start Sela. It makes a new, empty profile.
+10. Open your schedule from `sela-damaged\Schedules`, or a `.selapackage`. The
+    songs travel inside the file, but they do not appear in Songs.
+11. In **Files need attention**, use **Locate…** and pick the files in the old
+    `Resources\Images` and `Resources\Videos` folders.
+12. Set the logo and **Options** again, then run "Before every service".
+
+### E. Unexpected shutdown
+
+If only Sela stopped, the audience output should keep its last slide. If the
+computer stopped, the projector loses the picture.
+
+1. Blank the projector if the old slide is wrong for the moment.
+2. Start the computer if needed, then start Sela. If it says **Sela is already
+   running**, switch to the open window.
+3. At **Recover the unsaved schedule?**, read every line, then press **Restore**.
+   It has focus, so `Enter` works. If the prompt says the file was saved again
+   later, the file may be newer: press **Don't Restore** and open the file.
+4. If the heading is **Unsaved changes were lost**, press **OK** and open your
+   last saved schedule. If no prompt appears, use **Open Recent**.
+5. Deal with **Files need attention** if it opens.
+6. If the Schedule pane shows "Unsaved", press **Save**.
+7. Nothing has gone to the audience. Masks are off and Live is empty.
+8. Press **Black**. The Live pane says "Mask armed". Then press **Live ○ Off**.
+9. Select the slide, press **Go Live**, check the Live pane, then press **Black**
+   to reveal it.
+10. Reopen any song you were editing. Unsaved editor drafts are not recovered.
+
+## Rights and licensing
+
+- **Sela** is free software under the GNU AGPL 3.0 or later, with no warranty.
+  **Help › About Sela...** says so too. See `LICENSE` in the install folder. Other parts are listed in `THIRD-PARTY-NOTICES` there.
+- **FFmpeg** is included as a separate LGPL build (LGPL-3.0-or-later) in the
+  `ffmpeg` folder, with its license and build details. Some video and audio
+  formats may be covered by patents in some countries. The LGPL grants no patent
+  license.
+- **Bundled Bibles:** the KJV and WEB are public domain, except that the KJV is
+  under Crown patent in the United Kingdom. The name "World English Bible" is
+  reserved for faithful copies.
+- **Song lyrics remain the church's responsibility.** Sela checks no license
+  and reports nothing to any licensing body. **License Info** only prints the
+  text you type. You need the right to project, store and share each song.
+- **Imported Bibles** are yours to clear. Sela marks them restricted and leaves
+  them out of a `.selapackage`. A `.selaschedule` file and a profile backup
+  still hold their text, so share those with care.
+- **Images, videos and fonts** are yours to clear too. Sela never copies font
+  files into a package or backup.
+
+## Supported formats
+
+| Kind | Supported | Notes |
+| --- | --- | --- |
+| Song files | OpenLyrics and OpenSong (`.xml`, or no extension), ChordPro (`.cho`, `.chopro`, `.chordpro`, `.crd`, `.pro`) | UTF-8, 1 MiB each, 500 per import |
+| EasyWorship | A folder with `Songs.db` and `SongWords.db` | 256 MiB per file, 500 songs per run |
+| Bibles | OSIS, USFX, Zefania XML | 48 MiB, 66 books kept |
+| Images | PNG, JPEG | No GIF, BMP, TIFF, WebP or animated images |
+| Videos | `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.avi`, `.mpg`, `.mpeg` | 16 GiB. The file must be one FFmpeg can play |
+| Presentations | `.pptx`, `.ppsx`, `.ppt`, `.pps` | Needs PowerPoint to import. Still pictures only. 1 GiB, 128 shown slides |
+| Sela files | `.selaschedule`, `.selapackage`, `.selabackup` | A newer Sela's files are refused with a message |
+
+Not supported yet: PDF files, plain text lyrics, SongSelect files, OpenSong
+sets, EasyWorship schedules, audio-only items and network or streaming sources.
+
+The installer targets 64-bit Windows 10 and 11. No platform, graphics card,
+projector or video format is qualified yet.
+
+## Not verified from the code
+
+These could not be confirmed by reading the code, or depend on Windows or
+hardware. Please check them.
+
+- **Screenshots:** this guide has none. The app was not run for this guide, so
+  no step here has been executed. Everything comes from the source and docs.
+- SmartScreen's wording and buttons for the unsigned installer.
+- Whether closing the console window ends Sela and its outputs.
+- Where the audience window goes when its display is unplugged, and whether
+  Sela reports it. Hotplug, sleep and resume are untested (PP-DSP-02).
+- After a crash, whether the old audience window stays behind a new one. Its
+  process keeps running with no operator, and nothing in the code ends it. How
+  to close it is unknown, so runbook E does not cover it.
+- Whether the audience keeps its last slide on Windows after the operator is
+  killed (PP-DIAG-03).
+- Whether **Restart** reopens a sound device that failed.
+- The Windows steps: extending the desktop, the default sound device, `Win+R`.
+- Starting Sela with `--operator-library` from `Win+R`, and using **Restore
+  Profile...** while the library is damaged. Both follow from the code only.
+- Renaming the profile in runbook D. It follows from the code only. Moving a
+  restored profile into the default folder was left out.
+- Real full-disk behavior. Only fakes have tested it (PP-AUTO-07).
+- Sound on real speakers, volume and audio sync (M2-04).
+- Which video codecs play on a given computer.
+- The EasyWorship import against a real library (PP-EWL items).
+- A rehearsal by a second operator using only this guide (M5-08).
+- The Presentations steps with a deck open in PowerPoint (PP-PRES-03), and how
+  long an import takes on an older computer.
+- The fill menu's name in the Slide tab. Its button shows the current fill.

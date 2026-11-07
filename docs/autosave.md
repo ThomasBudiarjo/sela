@@ -22,7 +22,7 @@ and `Schedule::baseline` in `src/schedule.rs`.
   or the folder of `--operator-library PATH` (a bare file name such as
   `library.sqlite` means the current folder, `./library.sqlite`, so it is
   locked like any other profile). It holds `library.sqlite`,
-  `settings.txt`, `Resources/`, `Schedules/`, `Recovery/` and `sela.lock`.
+  `settings.txt`, `Resources/`, `Schedules/`, `Recovery/`, `Logs/` and `sela.lock`.
 - Before the operator window opens, `main` takes an OS lock on
   `<profile>/sela.lock` (`std::fs::File::try_lock`: `flock` on Unix,
   `LockFileEx` on Windows). The OS releases it when the process ends in any

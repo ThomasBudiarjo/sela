@@ -123,6 +123,12 @@ Common Windows prerequisites are listed once in
   not open from a text field (`Sela && !SelaTextInput`); a click elsewhere,
   such as on the current resource tab, frees the mnemonic. Re-run:
   `scripture-windows.py`, `menu-bar-windows.py`.
+- [ ] **PP-KEY-09 Focus after a double-click Go Live** (EW8-OBS-014, -047).
+  Steps: double-click a Songs row, then press Right; double-click a Preview
+  slide, then press Right; repeat with Live › Go Live; record whether the slide
+  steps. Sela now (best guess): only the Go Live button and Page Down move focus
+  to the Live pane, so Right on a Songs row does nothing after a double-click
+  (operator-guide.md warns about it). Re-run: `navigation-windows.py`.
 - [ ] **PP-KEY-02 Down from the search box** (EW8-OBS-047). Steps: type a
   query, press Down; record whether focus moves into the list. Sela now: no
   rule is recorded or tested for Down in the box. Re-run: `search-windows.py`.

@@ -2092,11 +2092,17 @@ artifacts are not described as published, signed releases.
 
 Depends on: M1-15, M3-07, M5-05, M5-06. Tests: N, H.
 
-- [ ] Document first run, display setup, library/import, schedule, themes, safety
+Progress (2026-11-07, **implemented-unqualified**): [operator guide](operator-guide.md),
+written from the code. No step in it has been executed, and its last section
+lists what could not be verified. Screenshots and the second operator's run are
+open.
+
+- [x] Document first run, display setup, library/import, schedule, themes, safety
   controls, keyboard actions, media/audio, stage/stream and backup transfer.
-- [ ] Provide projector-loss, failed media, disk-full, corrupt-profile, unexpected
+- [x] Provide projector-loss, failed media, disk-full, corrupt-profile, unexpected
   shutdown and lost-remote recovery instructions with audience-safe steps.
-- [ ] Explain rights/licensing and supported formats/providers/platforms accurately.
+  (Lost-remote has no steps: Sela has no remote control.)
+- [x] Explain rights/licensing and supported formats/providers/platforms accurately.
 - [ ] Include readable original screenshots and synthetic tutorial service fixtures.
 - [ ] Have a second operator execute install/rehearsal/recovery using only the docs;
   correct instructions that depend on unstated knowledge.
