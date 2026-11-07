@@ -3,7 +3,10 @@
 use sela::{
     delivery::{DeliveryError, Epoch, LiveState, Outcome, Payload, RendererSession},
     masks::Layer,
-    output::{ACKNOWLEDGMENT, Launch, Loss, Refusal, STARTUP, Status, Stream, Supervisor},
+    output::{
+        ACKNOWLEDGMENT, Launch, Loss, Refusal, STARTUP, Status, Stream, Supervisor,
+        previous::{self, Record},
+    },
     playback::{MediaAction, MediaStatus, PlayState},
     scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
     transport::Frame,
@@ -170,17 +173,42 @@ fn left_behind() {
     std::thread::sleep(Duration::from_secs(60));
 }
 
+/// The token rides on the command line as `--audience EPOCH` does; to the test
+/// harness it is one more name filter.
+fn left_behind_process(token: &str) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "left_behind", token, "--ignored"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// The stale-file case: this same program runs with that id, but it is not
+/// the renderer the file meant, as when an id is recycled mid-service.
+#[test]
+fn the_same_program_under_another_session_is_left_alone() {
+    let mut running = left_behind_process("livesession");
+    let stale = Record {
+        pid: running.id(),
+        token: "oldsession".into(),
+    };
+    assert!(!previous::end(&stale));
+    assert_eq!(
+        running.try_wait().unwrap(),
+        None,
+        "the live renderer survives"
+    );
+    running.kill().unwrap();
+    running.wait().unwrap();
+}
+
 #[test]
 fn a_renderer_left_behind_is_ended_once_the_new_one_is_up() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("audience.pid");
-    let mut old = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "left_behind", "--ignored"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::fs::write(&pid_file, old.id().to_string()).unwrap();
+    let mut old = left_behind_process("oldsession");
+    std::fs::write(&pid_file, format!("{} oldsession", old.id())).unwrap();
 
     let mut output = start_with("apply", Some(pid_file.clone()));
     assert_eq!(
@@ -196,22 +224,18 @@ fn a_renderer_left_behind_is_ended_once_the_new_one_is_up() {
         assert!(Instant::now() < end, "the old renderer ended");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let kept: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
-    assert_ne!(kept, old.id(), "the file names the new renderer");
+    let kept = previous::read(&pid_file).unwrap();
+    assert_ne!(kept.pid, old.id(), "the file names the new renderer");
+    assert_ne!(kept.token, "oldsession");
 }
 
 #[test]
 fn a_new_renderer_that_dies_before_connecting_keeps_the_old_one_named() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("audience.pid");
-    let mut old = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "left_behind", "--ignored"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::fs::write(&pid_file, old.id().to_string()).unwrap();
-    let id = old.id();
+    let mut old = left_behind_process("oldsession");
+    let record = format!("{} oldsession", old.id());
+    std::fs::write(&pid_file, &record).unwrap();
     let mut output = Supervisor::start(
         {
             let pid_file = pid_file.clone();
@@ -231,7 +255,7 @@ fn a_new_renderer_that_dies_before_connecting_keeps_the_old_one_named() {
         !matches!(o.status(), Status::Starting)
     });
     assert_eq!(old.try_wait().unwrap(), None, "the scene stays on screen");
-    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), id.to_string());
+    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), record);
     old.kill().unwrap();
     old.wait().unwrap();
 }
@@ -240,14 +264,9 @@ fn a_new_renderer_that_dies_before_connecting_keeps_the_old_one_named() {
 fn a_new_renderer_that_fails_to_connect_leaves_the_old_one_showing() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("audience.pid");
-    let mut old = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "left_behind", "--ignored"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::fs::write(&pid_file, old.id().to_string()).unwrap();
-    let id = old.id();
+    let mut old = left_behind_process("oldsession");
+    let record = format!("{} oldsession", old.id());
+    std::fs::write(&pid_file, &record).unwrap();
     let mut output = Supervisor::start(
         {
             let pid_file = pid_file.clone();
@@ -263,7 +282,7 @@ fn a_new_renderer_that_fails_to_connect_leaves_the_old_one_showing() {
         !matches!(o.status(), Status::Starting)
     });
     assert_eq!(old.try_wait().unwrap(), None, "the scene stays on screen");
-    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), id.to_string());
+    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), record);
     old.kill().unwrap();
     old.wait().unwrap();
 }

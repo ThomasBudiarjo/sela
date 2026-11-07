@@ -413,7 +413,7 @@ impl Supervisor {
             };
             // Only now: the old window stays up until this one can replace it.
             if let (Some(file), Some(child)) = (self.pid_file.take(), &self.child) {
-                previous::hand_over(file, child.id());
+                previous::hand_over(file, child.id(), self.epoch);
             }
             if self.wanted.as_ref().is_some_and(|w| w.extent() != extent) {
                 self.wanted = None;
@@ -610,29 +610,46 @@ fn spawn(launch: Launch) -> Spawned {
 
 /// A renderer left behind by an earlier operator. It keeps its scene when its
 /// controller dies, so a video and its sound go on with nothing to stop them.
-/// Ending one goes through `tasklist`/`taskkill` or `/proc`, so no unsafe code.
+///
+/// The file holds the renderer's process id and its session epoch, which is on
+/// its command line. Only a process that matches both is ended: ids are
+/// recycled, and with the image name alone a stale file could reach the
+/// running audience or the operator itself. No unsafe code.
 pub mod previous {
+    use crate::delivery::Epoch;
     use std::{
         path::{Path, PathBuf},
         process::{Command, Stdio},
     };
 
-    pub fn read(path: &Path) -> Option<u32> {
-        std::fs::read_to_string(path).ok()?.trim().parse().ok()
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Record {
+        pub pid: u32,
+        /// The epoch in hex, as `sela --audience` receives it.
+        pub token: String,
+    }
+
+    pub fn read(path: &Path) -> Option<Record> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut words = text.split_whitespace();
+        let pid = words.next()?.parse().ok()?;
+        let token = words.next()?.to_owned();
+        Some(Record { pid, token })
     }
 
     /// A new renderer is up: `file` names it from now on, and whatever the
     /// file named before ends. Off the UI thread, as both touch the disk.
-    pub(super) fn hand_over(file: PathBuf, current: u32) {
+    pub(super) fn hand_over(file: PathBuf, current: u32, epoch: Epoch) {
         let started = std::thread::Builder::new()
             .name("sela-output-previous".into())
             .spawn(move || {
                 let previous = read(&file);
-                if let Err(error) = std::fs::write(&file, current.to_string()) {
+                let record = format!("{current} {:x}", epoch.0);
+                if let Err(error) = std::fs::write(&file, record) {
                     crate::diagnostics::note(format!("renderer id not kept: {}", error.kind()));
                 }
-                if let Some(pid) = previous.filter(|pid| *pid != current) {
-                    end(pid);
+                if let Some(previous) = previous {
+                    end(&previous);
                 }
             });
         if let Err(error) = started {
@@ -640,15 +657,24 @@ pub mod previous {
         }
     }
 
-    /// Ends `pid` if it is this same program. An id can be reused after a
-    /// reboot, and a stranger's process must never be touched.
-    pub fn end(pid: u32) -> bool {
-        let same = same_program(pid);
-        if same {
-            crate::diagnostics::note(format!("ending the renderer left running as {pid}"));
-            kill(pid);
+    /// Ends the process only if it is still that renderer.
+    pub fn end(record: &Record) -> bool {
+        let is_it = record.pid != std::process::id()
+            && command_line(record.pid).is_some_and(|line| holds_token(&line, &record.token));
+        if is_it {
+            crate::diagnostics::note(format!(
+                "ending the renderer left running as {}",
+                record.pid
+            ));
+            kill(record.pid);
         }
-        same
+        is_it
+    }
+
+    fn holds_token(command_line: &str, token: &str) -> bool {
+        command_line
+            .split(|c: char| c.is_whitespace() || c == '\0')
+            .any(|word| word.trim_matches('"') == token)
     }
 
     fn quiet(mut command: Command) -> Command {
@@ -663,35 +689,22 @@ pub mod previous {
     }
 
     #[cfg(windows)]
-    fn same_program(pid: u32) -> bool {
-        let Some(name) = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()))
-        else {
-            return false;
-        };
-        let mut command = Command::new("tasklist");
-        command.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
-        quiet(command).output().is_ok_and(|output| {
-            image_of(&String::from_utf8_lossy(&output.stdout), pid)
-                .is_some_and(|image| image.eq_ignore_ascii_case(&name))
-        })
+    fn command_line(pid: u32) -> Option<String> {
+        let query =
+            format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &query]);
+        let output = quiet(command).output().ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     #[cfg(not(windows))]
-    fn same_program(pid: u32) -> bool {
-        let running = std::fs::read_link(format!("/proc/{pid}/exe"));
-        matches!((running, std::env::current_exe()), (Ok(a), Ok(b)) if a == b)
-    }
-
-    /// The image name in `tasklist /FO CSV` output: `"sela.exe","1234",...`.
-    /// The id is checked too, as "no tasks" is printed as plain text.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    fn image_of(listing: &str, pid: u32) -> Option<&str> {
-        let line = listing.lines().find(|line| line.starts_with('"'))?;
-        let mut fields = line.split("\",\"");
-        let image = fields.next()?.trim_start_matches('"');
-        (fields.next()? == pid.to_string()).then_some(image)
+    fn command_line(pid: u32) -> Option<String> {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn kill(pid: u32) {
@@ -716,13 +729,12 @@ pub mod previous {
         use super::*;
 
         #[test]
-        fn a_listing_gives_the_image_of_that_id_only() {
-            let row = "\"sela.exe\",\"1234\",\"Console\",\"1\",\"80,000 K\"\r\n";
-            assert_eq!(image_of(row, 1234), Some("sela.exe"));
-            assert_eq!(image_of(row, 99), None);
-            let none = "INFO: No tasks are running which match the specified criteria.\r\n";
-            assert_eq!(image_of(none, 1234), None);
-            assert_eq!(image_of("", 1234), None);
+        fn a_token_matches_a_whole_argument_only() {
+            let windows = "\"C:\\sela.exe\" --audience abc123 secondary\r\n";
+            assert!(holds_token(windows, "abc123"));
+            assert!(!holds_token(windows, "abc12"));
+            assert!(holds_token("sela\0--stage\0abc123\0window\0", "abc123"));
+            assert!(!holds_token("", "abc123"));
         }
 
         #[test]
@@ -730,10 +742,18 @@ pub mod previous {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("audience.pid");
             assert_eq!(read(&path), None);
-            std::fs::write(&path, "not a number").unwrap();
-            assert_eq!(read(&path), None);
-            std::fs::write(&path, "42\n").unwrap();
-            assert_eq!(read(&path), Some(42));
+            for damaged in ["not a number", "42", ""] {
+                std::fs::write(&path, damaged).unwrap();
+                assert_eq!(read(&path), None, "{damaged}");
+            }
+            std::fs::write(&path, "42 abc\n").unwrap();
+            assert_eq!(
+                read(&path),
+                Some(Record {
+                    pid: 42,
+                    token: "abc".into()
+                })
+            );
         }
 
         fn stranger() -> std::process::Child {
@@ -750,12 +770,25 @@ pub mod previous {
         }
 
         #[test]
-        fn another_program_with_the_id_is_left_alone() {
+        fn another_process_with_the_id_is_left_alone() {
             let mut child = stranger();
-            assert!(!end(child.id()));
+            let record = Record {
+                pid: child.id(),
+                token: "abc123".into(),
+            };
+            assert!(!end(&record));
             assert_eq!(child.try_wait().unwrap(), None, "still running");
             child.kill().unwrap();
             child.wait().unwrap();
+        }
+
+        #[test]
+        fn this_process_is_never_ended() {
+            let record = Record {
+                pid: std::process::id(),
+                token: "--exact".into(),
+            };
+            assert!(!end(&record));
         }
 
         #[test]
@@ -764,7 +797,8 @@ pub mod previous {
             let pid = child.id();
             child.kill().unwrap();
             child.wait().unwrap();
-            assert!(!end(pid));
+            let token = "abc123".into();
+            assert!(!end(&Record { pid, token }));
         }
     }
 }
