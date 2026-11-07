@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 8 uses `application_id=0x53454c41`, `user_version=8`, foreign keys on,
+Current schema 9 uses `application_id=0x53454c41`, `user_version=9`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,10 +70,12 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 8. Existing schema 1 to 7 upgrades only after
-the verified backup gate documented below, straight to schema 8 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema7-backup`, N = the
-version found on open). A schema-0 database
+Fresh schema 0 initializes schema 9. Existing schema 1 to 8 upgrades only after
+the verified backup gate documented below, straight to schema 9 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema8-backup`, N = the
+version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
+(M4-06, [presentations](presentations.md)), which the Songs list, search,
+import duplicates and `heads` leave out; every existing row is a song. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed

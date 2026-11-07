@@ -314,8 +314,18 @@ const SCHEMA8: &str = "CREATE TABLE themes(id BLOB PRIMARY KEY CHECK(length(id)=
 CREATE TABLE song_themes(song BLOB PRIMARY KEY REFERENCES songs(id), theme BLOB NOT NULL CHECK(length(theme)=16));
 CREATE TABLE theme_default(slot INTEGER PRIMARY KEY CHECK(slot=1), theme BLOB NOT NULL CHECK(length(theme)=16));
 PRAGMA user_version=8;";
-const SCHEMA_VERSIONS: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
-const CURRENT: i64 = 8;
+// Presentations (M4-06): a document of still slides, stored as a song with
+// empty lyrics and an image background per slide, so schedules, preflight,
+// bundles and Go Live treat it as they treat any song. `kind` sits here and
+// not in `Song`: a schedule snapshot compares songs by their content.
+const SCHEMA9: &str =
+    "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
+CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
+PRAGMA user_version=9;";
+const SCHEMA_VERSIONS: [i64; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const CURRENT: i64 = 9;
+/// `songs.kind` of a presentation; songs are 0.
+const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -330,7 +340,7 @@ const SEARCH_SHAPE: i64 = 7;
 // puts every row in the first group.
 /// Ranks and limits inside the FTS scan, so only the kept rows are joined to
 /// song heads (about 20% faster on 20k songs than joining every match first).
-const SEARCH_SQL: &str = "SELECT m.song,s.head,t.title FROM (SELECT f.rowid AS row,f.title AS title,bm25(song_search,10.0,1.0,2.0,0.0)=0 AS l,bm25(song_search,10.0,1.0,2.0,0.5) AS r FROM song_search f WHERE song_search MATCH ?1 ORDER BY l,r,f.title COLLATE NOCASE,f.title,f.rowid LIMIT ?2) t JOIN search_rows m ON m.row=t.row JOIN songs s ON s.id=m.song WHERE s.deleted=0 ORDER BY t.l,t.r,t.title COLLATE NOCASE,t.title,m.song";
+const SEARCH_SQL: &str = "SELECT m.song,s.head,t.title FROM (SELECT f.rowid AS row,f.title AS title,bm25(song_search,10.0,1.0,2.0,0.0)=0 AS l,bm25(song_search,10.0,1.0,2.0,0.5) AS r FROM song_search f WHERE song_search MATCH ?1 AND f.rowid NOT IN (SELECT p.row FROM search_rows p JOIN songs k ON k.id=p.song WHERE k.kind<>0) ORDER BY l,r,f.title COLLATE NOCASE,f.title,f.rowid LIMIT ?2) t JOIN search_rows m ON m.row=t.row JOIN songs s ON s.id=m.song WHERE s.deleted=0 ORDER BY t.l,t.r,t.title COLLATE NOCASE,t.title,m.song";
 
 impl SectionId {
     /// CPU-only allocation with a process-local counter; no random-device I/O.
@@ -610,7 +620,7 @@ impl Repository {
         let sql = if schedules {
             "SELECT id,head FROM schedules WHERE id>COALESCE(?,x'') ORDER BY id LIMIT 128"
         } else {
-            "SELECT id,head FROM songs WHERE deleted=0 AND id>COALESCE(?,x'') ORDER BY id LIMIT 128"
+            "SELECT id,head FROM songs WHERE deleted=0 AND kind=0 AND id>COALESCE(?,x'') ORDER BY id LIMIT 128"
         };
         self.db
             .prepare(sql)?
@@ -666,7 +676,7 @@ impl Repository {
             ),
         };
         let sql = format!(
-            "SELECT s.id,s.head,f.title FROM songs s JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 ORDER BY {ordering}"
+            "SELECT s.id,s.head,f.title FROM songs s JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 AND s.kind=0 ORDER BY {ordering}"
         );
         let mut statement = self.db.prepare_cached(&sql)?;
         let mut rows = statement.query([])?;
@@ -685,6 +695,25 @@ impl Repository {
             ));
         }
         Ok(songs)
+    }
+    /// Every current presentation with its title, by title. Titles come from
+    /// the search index, so no payload is decoded.
+    pub fn presentations(&self) -> Result<Vec<(Version, String)>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT s.id,s.head,f.title FROM songs s JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 AND s.kind<>0 ORDER BY f.title COLLATE NOCASE,f.title,s.id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            found.push((
+                Version {
+                    id: read_id(row.get(0)?)?,
+                    revision: row.get(1)?,
+                },
+                row.get(2)?,
+            ));
+        }
+        Ok(found)
     }
     /// Saved schedules at their current revision, with titles; items are not
     /// resolved. Same paging as `heads`.
@@ -745,6 +774,7 @@ impl Repository {
             tx.execute_batch(SCHEMA6)?;
             tx.execute_batch(SCHEMA7)?;
             tx.execute_batch(SCHEMA8)?;
+            tx.execute_batch(SCHEMA9)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -875,6 +905,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 9 && upgrade {
+            tx.execute_batch(SCHEMA9)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA9").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -905,6 +942,9 @@ impl Repository {
             tx.prepare("SELECT id,revision,payload FROM themes")?;
             tx.prepare("SELECT song,theme FROM song_themes")?;
             tx.prepare("SELECT slot,theme FROM theme_default")?;
+        }
+        if version >= 9 || upgrade {
+            tx.prepare("SELECT id,kind FROM songs")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -1056,6 +1096,21 @@ impl Repository {
         tx.commit()?;
         Ok(v)
     }
+    /// Saves a new presentation through the same path as a song, so its
+    /// revisions and index rows are ordinary ones, marked in one transaction.
+    pub fn save_presentation(&mut self, song: Song) -> Result<Version> {
+        song.validate()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let v = write_song(&tx, None, &song)?;
+        tx.execute(
+            "UPDATE songs SET kind=? WHERE id=?",
+            params![KIND_PRESENTATION, &v.id.0[..]],
+        )?;
+        tx.commit()?;
+        Ok(v)
+    }
     /// Saves every write of an import batch in ONE transaction through the
     /// same path as `save_song`, so the search index follows (M1-07, M1-14).
     /// Any failure, or `canceled` seen between songs or before the commit,
@@ -1113,7 +1168,7 @@ impl Repository {
         if by_title.is_empty() {
             return Ok(found);
         }
-        let mut statement = self.db.prepare_cached("SELECT s.id,s.head,f.title,m.row FROM songs s JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 ORDER BY s.id")?;
+        let mut statement = self.db.prepare_cached("SELECT s.id,s.head,f.title,m.row FROM songs s JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 AND s.kind=0 ORDER BY s.id")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let title: String = row.get(2)?;
@@ -1826,6 +1881,8 @@ fn read_theme_id(bytes: Vec<u8>) -> Result<ThemeId> {
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
     SaveSong(Option<Version>, Song),
+    SavePresentation(Song),
+    Presentations,
     SaveSchedule(Option<Version>, Schedule),
     Song(Version),
     Arrangement(Version),
@@ -1914,6 +1971,8 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
     }
     match request.command {
         Command::SaveSong(v, s) => repo.save_song(v, s).map(Reply::Saved),
+        Command::SavePresentation(s) => repo.save_presentation(s).map(Reply::Saved),
+        Command::Presentations => repo.presentations().map(Reply::Catalog),
         Command::SaveSchedule(v, s) => repo.save_schedule(v, s).map(Reply::Saved),
         Command::Song(v) => repo.song(v).map(Reply::Song),
         Command::Arrangement(v) => repo.arrangement(v).map(Reply::Arrangement),
@@ -2712,7 +2771,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=9").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=10").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -2967,7 +3026,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=9", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=10", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5154,6 +5213,115 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
             .unwrap();
         assert!(matches!(Repository::open(&path), Err(Error::Exists)));
     }
+    /// A presentation's two image slides.
+    fn deck(title: &str) -> Song {
+        let mut deck = titled(title);
+        deck.sections = (0..2)
+            .map(|index| Section {
+                id: SectionId::allocate(),
+                label: format!("Slide {}", index + 1),
+                lyrics: String::new(),
+                format: Default::default(),
+                background: Some(Background {
+                    fill: crate::background::Fill::Media(Some(crate::background::ImageRef {
+                        name: format!("sela-slide-{index}.png"),
+                        sha256: [index; 32],
+                    })),
+                    aspect: crate::background::Aspect::Maintain,
+                }),
+            })
+            .collect();
+        deck
+    }
+    #[test]
+    fn a_presentation_stays_out_of_every_song_listing() {
+        let (_d, _p, mut r) = fixture();
+        let hymn = r.save_song(None, titled("Harvest Hymn")).unwrap();
+        let v = r.save_presentation(deck("Harvest Report")).unwrap();
+        assert_eq!(r.presentations().unwrap(), [(v, "Harvest Report".into())]);
+        let order = SongOrder::default();
+        assert_eq!(r.library(order).unwrap(), [(hymn, "Harvest Hymn".into())]);
+        assert_eq!(r.heads(false, None).unwrap(), [hymn]);
+        assert_eq!(r.catalog(None).unwrap().len(), 1);
+        let hits = r.search("harvest", 1).unwrap();
+        assert_eq!(hits.hits.len(), 1, "{hits:?}");
+        assert!(!hits.truncated);
+        let keys = [DuplicateKey {
+            title: batch::title_key("Harvest Report"),
+            lyrics: [0; 32],
+        }];
+        assert_eq!(r.find_duplicates(&keys).unwrap(), [None]);
+        // A schedule still reads it, as any pinned song.
+        assert_eq!(r.song(v).unwrap().sections.len(), 2);
+    }
+    #[test]
+    fn a_deleted_presentation_leaves_the_list_and_keeps_its_revision() {
+        let (_d, _p, mut r) = fixture();
+        let v = r.save_presentation(deck("Report")).unwrap();
+        r.delete_song(v).unwrap();
+        assert!(r.presentations().unwrap().is_empty());
+        assert_eq!(r.song(v).unwrap().title, "Report");
+    }
+    #[test]
+    fn an_invalid_presentation_saves_nothing() {
+        let (_d, _p, mut r) = fixture();
+        assert!(r.save_presentation(deck("  ")).is_err());
+        assert!(r.presentations().unwrap().is_empty());
+    }
+    /// A schema 8 library: a current one without `kind`, holding one song.
+    fn schema8_without_kind(path: &std::path::Path) -> Version {
+        let mut repo = Repository::open(path).unwrap();
+        let v = repo.save_song(None, titled("Eight")).unwrap();
+        drop(repo);
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+        )
+        .unwrap();
+        v
+    }
+    #[test]
+    fn schema8_migration_marks_every_song_a_song_behind_a_verified_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let v = schema8_without_kind(&path);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), 9);
+        assert_eq!(repo.library(SongOrder::default()).unwrap().len(), 1);
+        assert!(repo.presentations().unwrap().is_empty());
+        repo.save_presentation(deck("After")).unwrap();
+        let backup = d.path().join("library.schema8-backup");
+        assert_eq!(schema_of(&backup), 8);
+        let old = Repository::open_internal(&backup, false).unwrap();
+        old.verify_history(&AtomicBool::new(false), std::time::Instant::now())
+            .unwrap();
+        assert_eq!(old.song(v).unwrap().title, "Eight");
+    }
+    #[test]
+    fn schema8_migration_abort_keeps_schema8_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA9";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 9 abort hook did not run");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        schema8_without_kind(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::tests::schema8_migration_abort_keeps_schema8_and_the_verified_backup",
+                "--nocapture",
+            ])
+            .env(CHILD, &path)
+            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(schema_of(&path), 8);
+        assert_eq!(schema_of(&d.path().join("library.schema8-backup")), 8);
+    }
     /// A schema 7 library: a current one with the schema 8 tables removed
     /// (schema 8 only adds tables), holding two songs, one with a revision.
     fn schema7_without_themes(path: &std::path::Path) -> Version {
@@ -5164,7 +5332,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v
@@ -5175,7 +5343,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let path = d.path().join("library");
         let v = schema7_without_themes(&path);
         let repo = Repository::open(&path).unwrap();
-        assert_eq!(schema_of(&path), 8);
+        assert_eq!(schema_of(&path), 9);
         assert_eq!(repo.themes().unwrap(), ThemeSet::default());
         assert_eq!(repo.song_theme(v.id).unwrap(), None);
         let current = repo.song(v).unwrap();
@@ -5231,7 +5399,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         )
         .unwrap();
         Repository::open(&path).unwrap();
-        assert_eq!(schema_of(&path), 8);
+        assert_eq!(schema_of(&path), 9);
     }
 
     #[test]
