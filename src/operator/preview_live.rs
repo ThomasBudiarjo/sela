@@ -139,20 +139,15 @@ pub(crate) fn tile(
                         .object_fit(gpui::ObjectFit::Cover)
                 }))
                 .child(
+                    // One text element: GPUI lays out its lines, empty ones
+                    // included. A div per line was thousands of elements on
+                    // every frame for a long item, and delayed the Black
+                    // indicator past its bound (PP-TIME-01).
                     div()
                         .debug_selector(move || format!("tile-text-{index}"))
-                        .flex()
-                        .flex_col()
-                        .items_center()
+                        .text_center()
                         .whitespace_nowrap()
-                        .children(slide.text.lines().map(|line| {
-                            // An empty line keeps its height in the stack.
-                            div().text_center().child(if line.is_empty() {
-                                " ".to_owned()
-                            } else {
-                                line.to_owned()
-                            })
-                        })),
+                        .child(slide.text.clone()),
                 ),
         )
         .child(
@@ -1395,6 +1390,13 @@ mod tests {
             "all 14 lines inside the tile: text {text:?} box {frame:?}"
         );
         assert!(text.left() >= frame.left() && text.right() <= frame.right());
+    }
+
+    #[gpui::test]
+    fn an_empty_line_keeps_its_height_in_a_tile(cx: &mut TestAppContext) {
+        let (_, three) = render_tile(cx, "One\nTwo\nThree".into());
+        let (_, gap) = render_tile(cx, "One\n\nThree".into());
+        assert_eq!(gap.size.height, three.size.height);
     }
 
     #[gpui::test]

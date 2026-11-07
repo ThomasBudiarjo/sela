@@ -1346,14 +1346,13 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
 
 ## Stream: operator timing
 
-- [ ] **PP-TIME-01 Black button lags on a heavy item** (M0-08, M1-10, found
-  2026-11-07). `prep-windows.py` fails its 250 ms bound: Go Live on the
-  100-slide heavy song, then Ctrl+B at once, lights the button at 281-313 ms.
-  The audience itself goes black at 125-157 ms, so output safety holds and only
-  the indicator is late. It was 172 ms on 2026-10-08, and `de610c4` measures the
-  same as HEAD, so a change between those two caused it. Steps: bisect with
-  release builds of `prep-windows.py`, or read `SELA_FRAME_LOG`, which `nw.App`
-  does not pass on today. Re-run: `prep-windows.py`.
+- [x] **PP-TIME-01 Black button lags on a heavy item** (M0-08, M1-10, found
+  and fixed 2026-11-07). `prep-windows.py` failed its 250 ms bound: Go Live on
+  the heavy song, then Ctrl+B at once, lit the button at 281-313 ms, while the
+  audience went black at 125-157 ms. Cause: a div per text line in every tile
+  (`467fc81`), rebuilt on every frame. One text element per tile brings it to
+  141-156 ms. Evidence: work-log record "M1-10 — Black indicator". Re-run:
+  `prep-windows.py`.
 
 ## Stream: output handover
 
