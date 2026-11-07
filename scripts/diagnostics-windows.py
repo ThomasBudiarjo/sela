@@ -65,8 +65,8 @@ def open_report(hwnd: int) -> None:
     nw.press(hwnd, "alt+h")
     time.sleep(0.4)
     a11y.click_node(hwnd, wait_node(hwnd, "bar-help-logs"))
-    wait_node(hwnd, "diagnostics-preview")
-    time.sleep(1.0)
+    wait_node(hwnd, "dialog-confirm")
+    time.sleep(0.5)
 
 
 def save_report(app: nw.App, hwnd: int, path: pathlib.Path) -> str:

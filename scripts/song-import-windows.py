@@ -114,9 +114,17 @@ def drive_folder_dialog(pid: int, owner: int, folder: pathlib.Path) -> None:
     deadline = time.monotonic() + 12
     while nw.user32.IsWindow(dialog) and nw.user32.IsWindowVisible(dialog):
         if time.monotonic() > deadline:
-            raise nw.Failure("the folder dialog did not close")
+            box = nw.dialog_text(edit) if edit is not None else ""
+            found = [nw.title(h) for h in nw.top_dialogs(pid)]
+            buttons = [nw.title(b) for b in nw.child_windows(dialog, "Button")]
+            width, height, pixels = nw.capture_client(dialog)
+            nw.write_png(ROOT / ".amp/in/artifacts/folder-dialog.png", width, height, pixels)
+            raise nw.Failure(
+                f"the folder dialog did not close ({found}, box {box!r}, {buttons}, "
+                f"folder {folder})"
+            )
         nw.activate(dialog)
-        if not nw.click_dialog_button(dialog, "Select Folder"):
+        if not nw.press_dialog_button(dialog, "Import", "Select Folder"):
             nw.press(dialog, "enter")
         time.sleep(1.5)
     time.sleep(0.4)

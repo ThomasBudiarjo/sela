@@ -54,6 +54,11 @@ impl Operator {
         };
     }
 
+    /// The report is read: Save Report… has something to save.
+    pub(crate) fn diagnostics_ready(&self) -> bool {
+        self.diagnostics.text.is_some()
+    }
+
     /// Page Up/Down: the buttons hold focus, so the keys reach the preview
     /// through the dialog. Does nothing in any other dialog.
     pub(crate) fn scroll_report(&mut self, down: bool, cx: &mut Context<Self>) {

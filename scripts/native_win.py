@@ -67,6 +67,7 @@ user32.EnumWindows.argtypes = [WNDENUMPROC, w.LPARAM]
 user32.EnumChildWindows.argtypes = [w.HWND, WNDENUMPROC, w.LPARAM]
 user32.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPCWSTR]
 user32.SendMessageW.restype = ctypes.c_ssize_t
+user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
 WM_SETTEXT = 0x000C
 BM_CLICK = 0x00F5
@@ -88,8 +89,12 @@ def child_windows(hwnd: int, cls: str) -> list[int]:
 
 
 def dialog_filename_edit(dialog: int) -> int | None:
-    """The File name/Folder edit box of a common file dialog (#32770)."""
-    for host in child_windows(dialog, "ComboBoxEx32"):
+    """The File name/Folder edit box of a common file dialog (#32770).
+
+    It sits in a FloatNotifySink. The first ComboBoxEx32 of a modern dialog is
+    the address bar, whose edit takes the text and does nothing with it.
+    """
+    for host in child_windows(dialog, "FloatNotifySink"):
         for combo in child_windows(host, "ComboBox"):
             for edit in child_windows(combo, "Edit"):
                 return edit
@@ -104,12 +109,22 @@ def set_dialog_text(edit: int, text: str) -> None:
         raise Failure(f"WM_SETTEXT failed: {ctypes.get_last_error()}")
 
 
+def dialog_text(edit: int) -> str:
+    box = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(edit, box, 512)
+    return box.value
+
+
 def click_dialog_button(dialog: int, *names: str) -> bool:
-    """BM_CLICK the first dialog button whose label matches (sans '&')."""
+    """BM_CLICK the first dialog button whose label matches (sans '&').
+
+    Posted, not sent: Save runs the "Confirm Save As" modal inside the click,
+    so a sent message would not return until someone answered that prompt.
+    """
     wanted = {name.lower() for name in names}
     for button in child_windows(dialog, "Button"):
         if title(button).replace("&", "").strip().lower() in wanted:
-            user32.SendMessageW(button, BM_CLICK, 0, None)
+            user32.PostMessageW(button, BM_CLICK, 0, 0)
             return True
     return False
 
@@ -326,6 +341,21 @@ def click(hwnd: int, x: int, y: int) -> None:
     down.u.mi = MOUSEINPUT(dwFlags=0x0002)
     up.u.mi = MOUSEINPUT(dwFlags=0x0004)
     _send([down, up])
+
+
+def press_dialog_button(dialog: int, *names: str) -> bool:
+    """A real mouse click on a dialog button. The folder picker ignores BM_CLICK
+    on Select Folder."""
+    wanted = {name.lower() for name in names}
+    for button in child_windows(dialog, "Button"):
+        if title(button).replace("&", "").strip().lower() in wanted:
+            box = w.RECT()
+            user32.GetWindowRect(button, ctypes.byref(box))
+            point = w.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+            user32.ScreenToClient(dialog, ctypes.byref(point))
+            click(dialog, point.x, point.y)
+            return True
+    return False
 
 
 def _mouse_button(flag: int) -> None:

@@ -358,10 +358,16 @@ def main() -> int:
         deadline = time.monotonic() + 8
         while True:
             time.sleep(0.5)
-            if row_nodes()[0]["y"] < y0 - 3 * ROW_H:
+            doc = nodes()
+            if row_nodes(doc)[0]["y"] < y0 - 3 * ROW_H:
                 break
             if time.monotonic() > deadline:
                 raise nw.Failure("dragging at the bottom edge never scrolled the list")
+            # The autosave line can appear under the list during the drag and
+            # shorten it, leaving a resting pointer outside (winrun-1107).
+            list_node = a11y.nodes_by_id({"nodes": doc})["schedule-list"]
+            list_bottom = list_node["y"] + list_node["height"] - oy
+            nw.drag_to(hwnd, start[0], list_bottom - 6)
         scrolled = row_nodes()[0]["y"]
         summary["autoscroll_first_row_moved_px"] = y0 - scrolled
         shot("09-autoscroll-drag")
@@ -402,8 +408,21 @@ def main() -> int:
         shot("12-after-esc")
 
         # Back to a short schedule: rows 1..3 are enough for the update checks.
-        while len(row_nodes()) > 3:
-            nw.click(hwnd, *row_xy(len(row_nodes())))
+        # UIA reports scrolled-out rows too, at points that can be outside the
+        # window, so only a row fully inside the list is clicked.
+        while True:
+            doc = nodes()
+            rows = row_nodes(doc)
+            if len(rows) <= 3:
+                break
+            box = a11y.nodes_by_id({"nodes": doc})["schedule-list"]
+            visible = next(
+                index
+                for index, row in enumerate(rows, 1)
+                if box["y"] <= row["y"]
+                and row["y"] + row["height"] <= box["y"] + box["height"]
+            )
+            nw.click(hwnd, *row_xy(visible, doc))
             nw.press(hwnd, "ctrl+delete")
             time.sleep(0.25)
         names = titles()

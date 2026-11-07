@@ -281,7 +281,9 @@ def main() -> int:
         # Each UIA poll above costs about a second while the clip moves the
         # box 180 screen px/s (60 px/s in the 640-wide video at 3x), so one
         # capture here can already read ~200 px. Poll the pixels instead: the
-        # restarted clip's box starts at 0 and must pass x <= 90 within 3 s.
+        # restarted clip's box starts at 0 and must come back well behind
+        # where it was. The click itself costs about half a second, so the
+        # first capture reads about 100 px.
         deadline = time.monotonic() + 3
         lowest = None
         while True:
@@ -289,7 +291,7 @@ def main() -> int:
             x = box_x(width, height, pixels)
             if x is not None:
                 lowest = x if lowest is None else min(lowest, x)
-                if x <= 90:
+                if x <= summary["box_before_restart"] / 2:
                     break
             if time.monotonic() > deadline:
                 raise nw.Failure(f"Restart did not start over (box x {lowest})")

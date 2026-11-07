@@ -269,7 +269,7 @@ impl Operator {
             | Dialog::Bundle
             | Dialog::About
             | Dialog::ImportSongs => None,
-            Dialog::Diagnostics => Some(t!(Msg::DiagnosticsSave)),
+            Dialog::Diagnostics => self.diagnostics_ready().then(|| t!(Msg::DiagnosticsSave)),
             Dialog::Presentation => self
                 .presentation_reviewing()
                 .then(|| t!(Msg::PresentationConfirm)),

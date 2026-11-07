@@ -336,12 +336,19 @@ def run(args, data: pathlib.Path, summary: dict, check, apps: list) -> None:
     b.menu("alt+p", "bar-profiles-restore")
     b.dialog(backup)
     time.sleep(0.6)
-    # The Save dialog's own "Confirm Save As" (Yes) is answered by
-    # drive_file_dialog; Sela then refuses because the folder exists.
-    b.dialog(destination)
+    # A Save dialog enters an existing folder instead of returning it, so the
+    # name in the way is a file. Its "Confirm Save As" (Yes) is answered by
+    # drive_file_dialog; Sela then refuses because the path exists.
+    occupied = destination.parent / "Occupied"
+    occupied.write_text("in the way", encoding="utf-8")
+    b.dialog(occupied)
     lines = b.lines("bundle-result", "already exists")
     check.expect(
-        has(lines, "Nothing was changed."), f"existing folder refused: {lines}"
+        has(lines, "Nothing was changed."), f"existing path refused: {lines}"
+    )
+    check.expect(
+        occupied.read_text(encoding="utf-8") == "in the way",
+        "the file in the way is untouched",
     )
     check.expect(
         (destination / "library.sqlite").read_bytes() == restored_library,

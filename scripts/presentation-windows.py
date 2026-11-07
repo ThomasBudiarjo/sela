@@ -62,6 +62,13 @@ def wait_node(hwnd: int, aid: str, timeout: float = 60.0) -> dict:
     raise nw.Failure(f"timed out waiting for {aid}")
 
 
+def lit_share(window: int) -> float:
+    """The share of sampled pixels that are bright."""
+    _, _, pixels = nw.capture_client(window)
+    sample = pixels[::4001 * 4]
+    return sum(1 for value in sample if value > 200) / max(1, len(sample))
+
+
 def click(hwnd: int, aid: str) -> None:
     a11y.click_node(hwnd, wait_node(hwnd, aid))
 
@@ -78,6 +85,11 @@ def main() -> int:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     summary: dict = {"binary": str(args.binary)}
+
+    def shot(window: int, name: str) -> None:
+        width, height, pixels = nw.capture_client(window)
+        nw.write_png(args.out / f"{name}.png", width, height, pixels)
+
     status = 1
     with tempfile.TemporaryDirectory(prefix="sela-presentation-") as temp:
         root = pathlib.Path(temp)
@@ -101,6 +113,7 @@ def main() -> int:
             wait_node(hwnd, "dialog-confirm", 120.0)
             review = wait_node(hwnd, "presentation-status")["name"]
             summary["review"] = review
+            shot(hwnd, "review-dialog")
             if "1 slide" not in review or "hidden" not in review:
                 raise nw.Failure(f"unexpected review: {review}")
             click(hwnd, "dialog-confirm")
@@ -111,7 +124,7 @@ def main() -> int:
             seen = lo.audience(app.process.pid, 15)
             if not seen:
                 raise nw.Failure("no audience window after Live output on")
-            audience = seen[0]
+            _, audience = seen
             blank = lo.digest(audience)
             row = wait_node(hwnd, "presentation-0")
             origin = a11y.client_origin(hwnd)
@@ -122,8 +135,14 @@ def main() -> int:
             nw.click(hwnd, x, y)
             if not a11y.wait_for(8.0, lambda: lo.digest(audience) != blank):
                 raise nw.Failure("the slide never reached the audience output")
+            # A new deck's slide is white: black here means no picture.
+            shown = a11y.wait_for(8.0, lambda: lit_share(audience) > 0.5)
             width, height, pixels = nw.capture_client(audience)
             nw.write_png(args.out / "audience-slide.png", width, height, pixels)
+            shot(hwnd, "operator-live")
+            summary["lit_share"] = round(lit_share(audience), 3)
+            if not shown:
+                raise nw.Failure("the audience shows no slide picture")
             summary["status"] = "PASS"
             status = 0
             print("PASS: import, review, Live")
