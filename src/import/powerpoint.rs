@@ -358,28 +358,29 @@ mod tests {
         std::env::var_os("SELA_PPT_TEST_CHILD").is_some()
     }
 
-    #[test]
-    fn child_exports_two_slides() {
+    /// The test harness leaves its own line open, so reports start a new one.
+    fn report(lines: &str) {
         if in_child() {
-            println!("started 7\ndeck 2 960 540\nslide 1 0 3 0\nslide 2 1 0 1\ndone");
+            println!("\n{lines}");
         }
     }
 
     #[test]
+    fn child_exports_two_slides() {
+        report("started 7\ndeck 2 960 540\nslide 1 0 3 0\nslide 2 1 0 1\ndone");
+    }
+
+    #[test]
     fn child_goes_quiet() {
+        report("deck 2 960 540");
         if in_child() {
-            println!("
-deck 2 960 540");
             std::thread::sleep(Duration::from_secs(30));
         }
     }
 
     #[test]
     fn child_cannot_open() {
-        if in_child() {
-            println!("
-fail open");
-        }
+        report("fail open");
     }
 
     #[test]
@@ -387,17 +388,12 @@ fail open");
 
     #[test]
     fn child_skips_a_slide() {
-        if in_child() {
-            println!("deck 2 960 540\nslide 1 0 0 0\ndone");
-        }
+        report("deck 2 960 540\nslide 1 0 0 0\ndone");
     }
 
     #[test]
     fn child_has_an_empty_deck() {
-        if in_child() {
-            println!("
-deck 0 960 540");
-        }
+        report("deck 0 960 540");
     }
 
     #[test]
