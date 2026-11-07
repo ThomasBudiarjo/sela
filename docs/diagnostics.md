@@ -119,6 +119,27 @@ Known limits:
 - Case folding is ASCII only, so a non-ASCII account name matches only in the
   spelling the environment gives.
 
+## Collecting hardware evidence
+
+For a qualification run, keep one folder per run with these items. The
+[run order](parity-pending.md#windows-script-run-order) names the scripts, and
+[native testing](native-testing.md) has their prerequisites.
+
+1. The Windows build, the GPU and driver version, each display's size, scale
+   and refresh rate, and how each one is connected.
+2. The commit of the build (`SOURCE.txt` in an install, `git rev-parse HEAD` in
+   a checkout), and `sela.exe --media-check` output.
+3. A saved support report from the end of the run. `audience.log` in it names
+   the adapter and monitor the renderer used.
+4. The script's `summary.json` and captures.
+5. For pacing, a run with `SELA_FRAME_LOG=<file>` set, which logs operator
+   renders only. It says nothing about the audience output, so a camera on the
+   physical display stays the evidence for what the audience saw.
+6. What was not checked, and why.
+
+The report is redacted, so the fixture names in it are not proof of what ran.
+Keep the run's own notes beside it.
+
 ## Not built
 
 - Frame timing, dropped frames and cache memory in the report. The renderer

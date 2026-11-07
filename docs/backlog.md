@@ -2039,7 +2039,8 @@ mark in the report. Open below: frame timing and cache numbers, the Windows run
   synthetic secrets/content; verify excluded bytes are actually absent.
   (Rotation, failed writes and export, and planted bytes pass; a real full disk
   has not been tried.)
-- [ ] Document troubleshooting and how to collect hardware qualification evidence.
+- [x] Document troubleshooting and how to collect hardware qualification evidence.
+  ([Operator guide](operator-guide.md), [diagnostics](diagnostics.md#collecting-hardware-evidence).)
 
 Acceptance: actionable support evidence without content disclosure or frame stalls.
 
