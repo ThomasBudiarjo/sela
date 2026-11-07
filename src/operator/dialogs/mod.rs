@@ -90,6 +90,9 @@ impl Operator {
         if self.dialog == Some(Dialog::ImportSongs) && dialog != Dialog::ImportSongs {
             self.cancel_song_import();
         }
+        if self.dialog == Some(Dialog::Presentation) && dialog != Dialog::Presentation {
+            self.cancel_presentation();
+        }
         self.dialog = Some(dialog);
         self.dialog_message = None;
         self.item_menu = None;

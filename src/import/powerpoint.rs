@@ -43,6 +43,10 @@ pub const QUIET_LIMIT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(100);
 const SCRIPT: &str = include_str!("powerpoint-export.ps1");
 const SCRIPT_FILE: &str = "sela-export.ps1";
+const COPY_STEM: &str = "sela-presentation";
+/// How long the script gets to close the deck and quit PowerPoint once it has
+/// said its last word.
+const EXIT_GRACE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -162,30 +166,13 @@ pub fn store(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let mut sections = Vec::with_capacity(prepared.slides.len());
-    for (index, slide) in prepared.slides.iter().enumerate() {
-        let number = index + 1;
-        let named = prepared
-            .staging
-            .path()
-            .join(format!("{SLIDE_PREFIX}{digest}-{number:04}.png"));
-        fs::rename(&slide.file, &named).map_err(failed)?;
-        let image =
-            images::import_fitted(profile, &named, fit, cancel).map_err(|error| match error {
-                images::Error::Cancelled => Error::Canceled,
-                other => Error::Failed(format!("slide {number}: {other}")),
-            })?;
-        sections.push(Section {
-            id: SectionId::allocate(),
-            label: format!("Slide {number}"),
-            lyrics: String::new(),
-            format: Default::default(),
-            background: Some(Background {
-                fill: Fill::Media(Some(image.image_ref())),
-                aspect: Aspect::Maintain,
-            }),
-        });
-    }
+    let mut created = Vec::new();
+    let sections = copy_slides(&prepared, &digest, profile, fit, cancel, &mut created);
+    let sections = sections.inspect_err(|_| {
+        for picture in &created {
+            let _ = fs::remove_file(picture);
+        }
+    })?;
     Ok(Song {
         title: prepared.title,
         authors: String::new(),
@@ -197,6 +184,47 @@ pub fn store(
         variants: Vec::new(),
         master: None,
     })
+}
+
+/// One section per slide. `created` collects the pictures that were not in the
+/// profile before, the ones a failure may take back: a file that was already
+/// there belongs to an earlier import of the same deck.
+fn copy_slides(
+    prepared: &Prepared,
+    digest: &str,
+    profile: &Path,
+    fit: Extent,
+    cancel: &AtomicBool,
+    created: &mut Vec<PathBuf>,
+) -> Result<Vec<Section>, Error> {
+    let folder = images::images_dir(profile);
+    let mut sections = Vec::with_capacity(prepared.slides.len());
+    for (index, slide) in prepared.slides.iter().enumerate() {
+        let number = index + 1;
+        let name = format!("{SLIDE_PREFIX}{digest}-{number:04}.png");
+        let named = prepared.staging.path().join(&name);
+        fs::rename(&slide.file, &named).map_err(|error| Error::Failed(error.kind().to_string()))?;
+        let fresh = !folder.join(&name).exists();
+        let image =
+            images::import_fitted(profile, &named, fit, cancel).map_err(|error| match error {
+                images::Error::Cancelled => Error::Canceled,
+                other => Error::Failed(format!("slide {number}: {other}")),
+            })?;
+        if fresh {
+            created.push(folder.join(&image.name));
+        }
+        sections.push(Section {
+            id: SectionId::allocate(),
+            label: format!("Slide {number}"),
+            lyrics: String::new(),
+            format: Default::default(),
+            background: Some(Background {
+                fill: Fill::Media(Some(image.image_ref())),
+                aspect: Aspect::Maintain,
+            }),
+        });
+    }
+    Ok(sections)
 }
 
 /// The two bytes-level facts about a file, before PowerPoint touches it. A
@@ -289,8 +317,16 @@ pub fn export(source: &Path, out: &Path, cancel: &AtomicBool) -> Result<Export, 
         return Err(Error::Unavailable);
     }
     check_file(source)?;
+    let failed = |error: io::Error| Error::Failed(error.kind().to_string());
     let script = out.join(SCRIPT_FILE);
-    std::fs::write(&script, SCRIPT).map_err(|error| Error::Failed(error.to_string()))?;
+    fs::write(&script, SCRIPT).map_err(failed)?;
+    // PowerPoint hands back a deck it already has open under that path, and
+    // closing that one would throw away the operator's unsaved edits.
+    let mut copy = out.join(COPY_STEM);
+    if let Some(extension) = source.extension() {
+        copy.set_extension(extension);
+    }
+    fs::copy(source, &copy).map_err(failed)?;
     let mut command = Command::new("powershell.exe");
     command
         .args([
@@ -301,12 +337,13 @@ pub fn export(source: &Path, out: &Path, cancel: &AtomicBool) -> Result<Export, 
         ])
         .arg("-File")
         .arg(&script)
-        .env("SELA_PPT_SOURCE", source)
+        .env("SELA_PPT_SOURCE", &copy)
         .env("SELA_PPT_OUT", out)
         .env("SELA_PPT_WIDTH", EXPORT_WIDTH.to_string())
         .env("SELA_PPT_SLIDE_LIMIT", SLIDE_LIMIT.to_string());
     let result = drive(command, out, QUIET_LIMIT, cancel);
-    let _ = std::fs::remove_file(&script);
+    let _ = fs::remove_file(&script);
+    let _ = fs::remove_file(&copy);
     result
 }
 
@@ -385,14 +422,12 @@ fn drive(
             }
         }
     };
-    if result.is_ok() {
-        // Quitting PowerPoint takes a moment; the slides are already out.
-        if child.wait_timeout(Duration::from_secs(20)).is_none() {
-            child.kill_and_wait();
-        }
-    } else {
+    // Only a child that hung or was canceled is cut short: otherwise the
+    // script's cleanup is what closes the deck and quits PowerPoint.
+    let hung = matches!(result, Err(Error::TimedOut | Error::Canceled));
+    if hung || child.wait_timeout(quiet.min(EXIT_GRACE)).is_none() {
         child.kill_and_wait();
-        end_powerpoint(powerpoint, &result);
+        end_powerpoint(powerpoint);
     }
     let missing = export
         .slides
@@ -406,16 +441,32 @@ fn drive(
 }
 
 /// Ending the child leaves a PowerPoint it started without a client. A
-/// PowerPoint the operator opened was never reported, so it is never ended.
-fn end_powerpoint(started: Option<u32>, result: &Result<(), Error>) {
-    let hung = matches!(result, Err(Error::TimedOut | Error::Canceled));
-    if let (Some(id), true, true) = (started, hung, cfg!(windows)) {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &id.to_string(), "/F"])
+/// PowerPoint the operator had open was never reported, and one they opened
+/// since joins this process and has a window: neither is ever ended.
+fn end_powerpoint(started: Option<u32>) {
+    let Some(id) = started.filter(|_| cfg!(windows)) else {
+        return;
+    };
+    let hidden = format!(
+        "$p = Get-Process -Id {id} -ErrorAction Stop; \
+         if ($p.ProcessName -ne 'POWERPNT' -or $p.MainWindowHandle -ne 0) {{ exit 1 }}"
+    );
+    let quiet = |command: &mut Command| {
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let is_ours = quiet(Command::new("powershell.exe").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &hidden,
+    ]));
+    if is_ours {
+        quiet(Command::new("taskkill").args(["/PID", &id.to_string(), "/F"]));
     }
 }
 
@@ -608,6 +659,47 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_copy_takes_back_the_pictures_it_added() {
+        let profile = tempfile::tempdir().unwrap();
+        let prepared = prepare(
+            Path::new("D.pptx"),
+            &NO_CANCEL,
+            |_: &Path, out: &Path, _: &AtomicBool| {
+                let slide = |index, bytes: &[u8]| {
+                    let file = slide_file(out, index);
+                    fs::write(&file, bytes).unwrap();
+                    Slide {
+                        index,
+                        file,
+                        hidden: false,
+                        effects: 0,
+                        media: 0,
+                    }
+                };
+                Ok(Export {
+                    size: (960, 540),
+                    slides: vec![slide(1, &png(1)), slide(2, b"not a picture")],
+                })
+            },
+        )
+        .unwrap();
+        assert!(store(prepared, profile.path(), FIT, &NO_CANCEL).is_err());
+        let folder = images::images_dir(profile.path());
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_failure_keeps_the_pictures_of_an_earlier_import() {
+        let profile = tempfile::tempdir().unwrap();
+        let once = || prepare(Path::new("D.pptx"), &NO_CANCEL, fake(&[(false, 0, 0)])).unwrap();
+        store(once(), profile.path(), FIT, &NO_CANCEL).unwrap();
+        let cancel = AtomicBool::new(true);
+        assert!(store(once(), profile.path(), FIT, &cancel).is_err());
+        let folder = images::images_dir(profile.path());
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_title_fits_the_song_rules() {
         assert_eq!(title_of(Path::new("  .pptx")), "Presentation");
         let long = "é".repeat(400) + ".pptx";
@@ -658,6 +750,29 @@ mod tests {
         if in_child() {
             println!("\n{lines}");
         }
+    }
+
+    #[test]
+    fn child_fails_and_cleans_up_slowly() {
+        report("fail open");
+        if in_child() {
+            std::thread::sleep(Duration::from_secs(1));
+            let done = std::env::var_os("SELA_PPT_TEST_DONE").unwrap();
+            fs::write(done, "quit").unwrap();
+        }
+    }
+
+    /// `fail` comes first and the script's `finally` after it, so ending the
+    /// child at once would leave a hidden PowerPoint behind.
+    #[test]
+    fn the_script_finishes_its_cleanup_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("quit");
+        let mut command = child("child_fails_and_cleans_up_slowly");
+        command.env("SELA_PPT_TEST_DONE", &done);
+        let error = drive(command, dir.path(), Duration::from_secs(20), &NO_CANCEL).unwrap_err();
+        assert_eq!(error, Error::CouldNotOpen);
+        assert!(done.exists(), "the cleanup ran");
     }
 
     #[test]

@@ -62,15 +62,16 @@ Known limits:
 
 - Deleting a deck leaves its pictures in the profile, since a schedule may still
   name them.
-- A Cancel or crash during the copy can leave pictures behind for the same
-  reason. Their digest names make them harmless, and a later import reuses them.
+- A failed or canceled copy takes back the pictures it added. A failed save or
+  a crash can leave some behind, and no command removes them yet. A later import
+  of the same deck reuses them.
 - A slide PNG over the 8 MiB image limit fails the import and names the slide.
 - A schedule holding over 256 distinct slides has the rest reported as unchecked
   by preflight, and a standalone bundle refuses over 512 images.
 - The stage display shows the deck's title and slide label with an empty body:
   performers do not see the picture.
 - Update items never offers a deck: a deck has one revision.
-- Quitting during an import ends the export, with no prompt.
+- Quit waits while an import runs: finish it or press Cancel first.
 - A 128-slide deck in Preview holds about 32 MiB of decoded tiles (336 x 188 RGBA
   each); no budget beyond the 128-tile cap applies to them yet (M2-05).
 
@@ -88,7 +89,9 @@ are therefore these:
 - Sela reads only the first four bytes itself, to tell a ZIP package from the
   OLE container of an encrypted file and from a renamed file.
 - `AutomationSecurity` is forced to disable macros and `DisplayAlerts` is off.
-- The file opens read-only, with no window.
+- PowerPoint gets a private copy, read-only, with no window. Given the original
+  path it would return a deck the operator already has open, and closing that
+  would lose their unsaved edits.
 - A `::sela-no-password::` suffix on the name makes a protected file fail. It
   would otherwise open a password prompt nobody could see. A protected `.pptx`
   is recognized before PowerPoint starts; a protected `.ppt` fails to open.
@@ -103,7 +106,9 @@ PowerPoint is a COM server, so it runs outside the Job Object. Three cases:
 - The export started PowerPoint: the script quits it. It leaves once its client
   process has ended.
 - The export timed out or was canceled: PowerPoint may hang, so a process this
-  run started, and only that one, is ended with `taskkill`.
+  run started is ended with `taskkill`, but only while it has no window. A deck
+  the operator opened since joins the same process and gives it one.
 
-A hang inside a PowerPoint the operator already had open is not ended. The
-operator's unsaved work comes first.
+Any other failure lets the script finish, since its cleanup is what quits
+PowerPoint. A hang inside a PowerPoint the operator has open is not ended: their
+unsaved work comes first.

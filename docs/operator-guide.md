@@ -306,7 +306,7 @@ once imported, the slides live in your profile.
 > slide appears at once, and a video shows only its poster picture. Check the
 > deck at your rehearsal.
 
-1. Close the deck in PowerPoint if you have it open and it has unsaved changes.
+1. Save the deck in PowerPoint first. The import reads the saved file.
 2. In the tab, press **Import…** and choose a `.pptx`, `.ppsx`, `.ppt` or `.pps`
    file. PowerPoint works unseen. This can take a while.
 3. Read the review. It gives the slide count and how many slides lose their
@@ -314,6 +314,7 @@ once imported, the slides live in your profile.
 4. Press **Import**, or **Cancel** to leave without changes.
 
 A deck can show up to 128 slides, and a password-protected file is refused.
+Sela will not quit during an import: press **Cancel** first.
 
 | Task | How |
 | --- | --- |

@@ -199,6 +199,11 @@ impl Operator {
         )
     }
 
+    /// Work is under way: quitting has to wait for it or for a Cancel.
+    pub(crate) fn presentation_running(&self) -> bool {
+        self.presentations.import.is_some() && !self.presentation_finished()
+    }
+
     /// Only an OK is left to press.
     pub(crate) fn presentation_finished(&self) -> bool {
         let saved = matches!(
@@ -266,7 +271,11 @@ impl Operator {
             Ok(done) => done,
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
-                if !matches!(import.stage, Stage::Exporting(_)) {
+                // Once stored, the song goes on through `save` and `pending`.
+                let saving = matches!(import.stage, Stage::Saving)
+                    && self.presentations.save.is_none()
+                    && self.presentations.pending.is_none();
+                if !saving && !matches!(import.stage, Stage::Exporting(_)) {
                     return false;
                 }
                 Done::Stored(Err(Error::Failed("the import stopped".into())))
@@ -287,15 +296,24 @@ impl Operator {
 
     /// The storage reply: the import is over either way.
     pub(crate) fn presentation_saved(&mut self, reply: Result<Reply, storage::Error>) {
+        self.presentations.stale = true;
+        // A Cancel got here first: the deck is listed, and the selection and
+        // any Go Live waiting on it belong to what the operator did since.
+        let waiting = matches!(
+            self.presentations.import.as_ref().map(|i| &i.stage),
+            Some(Stage::Saving)
+        );
+        if !waiting {
+            return;
+        }
+        let pending = self.presentations.pending.take();
         match reply {
             Ok(Reply::Saved(version)) => {
                 self.presentations.selected = Some(version);
-                self.presentations.stale = true;
                 self.focus_song(version);
-                if let (Some(import), Some((title, slides))) = (
-                    self.presentations.import.as_mut(),
-                    self.presentations.pending.take(),
-                ) {
+                if let (Some(import), Some((title, slides))) =
+                    (self.presentations.import.as_mut(), pending)
+                {
                     import.stage =
                         Stage::Saved(t!(Msg::PresentationSlides, title = title, slides = slides));
                 }

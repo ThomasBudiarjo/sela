@@ -413,6 +413,10 @@ impl Operator {
                         }
                         changed = true;
                     }
+                    Err(error) if matches!(request, Request::SavePresentation) => {
+                        self.presentation_saved(Err(error));
+                        changed = true;
+                    }
                     Err(error) if matches!(request, Request::DeleteSong(..)) => {
                         self.song_message =
                             Some((t!(Msg::DeleteQueueFull, error = format!("{error:?}")), true));

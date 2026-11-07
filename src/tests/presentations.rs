@@ -60,6 +60,13 @@ fn begin(
     cx.run_until_parked();
 }
 
+/// Leaves the schedule with unsaved changes.
+fn add_song_from_songs(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    click(cx, "Songs");
+    add_song(cx, operator, "Signal Hymn");
+    click(cx, "Presentations");
+}
+
 fn status(cx: &VisualTestContext, operator: &Entity<Operator>) -> bool {
     operator.read_with(cx, |o, _| o.presentation_reviewing())
 }
@@ -212,6 +219,38 @@ fn a_cancel_while_the_slides_copy_saves_nothing(cx: &mut TestAppContext) {
         assert!(o.presentation_titles().is_empty());
         assert!(!o.presentation_importing());
     });
+}
+
+#[gpui::test]
+fn quit_waits_for_a_running_import_and_keeps_its_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir);
+    add_song_from_songs(&mut cx, &operator);
+    begin(&mut cx, &operator, deck(3));
+    settle(&mut cx, &operator, "review", |o| o.presentation_reviewing());
+    cx.run_until_parked();
+    let closed = operator.update_in(&mut cx, |o, window, cx| o.may_close(window, cx));
+    assert!(!closed);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, Some(Dialog::Presentation), "no Unsaved over it");
+        assert!(o.presentation_importing());
+        assert!(o.dialog_message.is_some());
+    });
+}
+
+#[gpui::test]
+fn a_save_reply_after_a_cancel_leaves_the_selection_alone(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir);
+    let stray = sela::storage::Version {
+        id: sela::storage::Id([9; 16]),
+        revision: 1,
+    };
+    let selected = operator.read_with(&cx, |o, _| o.selected_song);
+    operator.update(&mut cx, |o, _| {
+        o.presentation_saved(Ok(sela::storage::Reply::Saved(stray)));
+    });
+    operator.read_with(&cx, |o, _| assert_eq!(o.selected_song, selected));
 }
 
 #[gpui::test]

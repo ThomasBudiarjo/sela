@@ -383,6 +383,9 @@ impl Operator {
             } else {
                 self.song_message = Some((message, true));
             }
+        } else if self.presentation_running() {
+            // Quitting now would leave PowerPoint and its export behind.
+            self.dialog_message = Some(t!(Msg::ImportQuitBlocked).into());
         } else if self.saving_file() {
             self.schedule_message = Some(t!(Msg::SavingWaitDone).into());
         } else if self.bundles.running() {
