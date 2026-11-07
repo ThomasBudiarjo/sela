@@ -291,7 +291,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const NO_CANCEL: AtomicBool = AtomicBool::new(false);
+    static NO_CANCEL: AtomicBool = AtomicBool::new(false);
 
     fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let path = dir.join(name);
