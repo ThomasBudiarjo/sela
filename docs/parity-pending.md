@@ -116,6 +116,13 @@ Common Windows prerequisites are listed once in
   plain letters are text, Ctrl+B/L do nothing and Ctrl+C copies while a text
   field has focus (`SelaShow && !SelaTextInput`). Re-run: `search-windows.py`,
   `a11y-windows.py`.
+- [ ] **PP-KEY-08 Alt menu mnemonics while a text field has focus**
+  (EW8-OBS-010). Steps: with focus in the Songs search box press Alt+L, Alt+F
+  and Alt+V; repeat in the Scripture reference box; record whether the menu
+  opens and whether a character is typed. Sela now (best guess): the menus do
+  not open from a text field (`Sela && !SelaTextInput`); a click elsewhere,
+  such as on the current resource tab, frees the mnemonic. Re-run:
+  `scripture-windows.py`, `menu-bar-windows.py`.
 - [ ] **PP-KEY-02 Down from the search box** (EW8-OBS-047). Steps: type a
   query, press Down; record whether focus moves into the list. Sela now: no
   rule is recorded or tested for Down in the box. Re-run: `search-windows.py`.

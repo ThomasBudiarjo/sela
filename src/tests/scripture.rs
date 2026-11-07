@@ -2,7 +2,7 @@
 //! the real scripture worker over synthetic bundles in a temporary profile,
 //! and the fake audience child for renderer receipts.
 use super::*;
-use crate::operator::{ScriptureTab, translation_label};
+use crate::operator::{ScriptureTab, TopMenu, translation_label};
 use sela::scripture::{TranslationInfo, VerseId, bundled, bundled::Bundle};
 
 fn v(book: u8, chapter: u16, verse: u16) -> VerseId {
@@ -150,6 +150,23 @@ fn typing_a_reference_previews_it_and_go_live_shows_it_with_its_reference(cx: &m
 
 fn cx_has_rows(o: &Operator, count: usize) -> bool {
     tab(o).rows.len() == count
+}
+
+/// Windows pass #29: Alt mnemonics stay out of a text field, so `Alt+L` opened
+/// nothing until the tab click moved focus off the box.
+#[gpui::test]
+fn alt_l_opens_the_live_menu_once_a_tab_click_leaves_the_box(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "John 3:16");
+    cx.simulate_keystrokes("alt-l");
+    operator.read_with(&cx, |o, _| assert!(o.bar_menu.is_none(), "text field"));
+
+    click(&mut cx, "Scriptures");
+    cx.simulate_keystrokes("alt-l");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.bar_menu.map(|m| m.top), Some(TopMenu::Live));
+    });
+    assert!(cx.debug_bounds("bar-live-show").is_some());
 }
 
 #[gpui::test]
