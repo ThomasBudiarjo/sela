@@ -71,6 +71,8 @@ Known limits:
   performers do not see the picture.
 - Update items never offers a deck: a deck has one revision.
 - Quitting during an import ends the export, with no prompt.
+- A 128-slide deck in Preview holds about 32 MiB of decoded tiles (336 x 188 RGBA
+  each); no budget beyond the 128-tile cap applies to them yet (M2-05).
 
 ## How the export runs
 

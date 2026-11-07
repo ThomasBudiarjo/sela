@@ -271,7 +271,7 @@ fn check_program(program: &Path) -> Result<(), ProbeError> {
 }
 
 /// True for a PE image: an `MZ` header whose `e_lfanew` field points at the
-/// `PE  ` signature. A file too short to hold them is not one.
+/// `PE\0\0` signature. A file too short to hold them is not one.
 fn is_pe_image(file: &mut (impl Read + Seek)) -> io::Result<bool> {
     const E_LFANEW: u64 = 0x3c;
     fn exact<const N: usize>(file: &mut impl Read) -> io::Result<Option<[u8; N]>> {
@@ -290,7 +290,7 @@ fn is_pe_image(file: &mut (impl Read + Seek)) -> io::Result<bool> {
         return Ok(false);
     };
     file.seek(SeekFrom::Start(u32::from_le_bytes(offset).into()))?;
-    Ok(exact::<4>(file)? == Some(*b"PE  "))
+    Ok(exact::<4>(file)? == Some(*b"PE\0\0"))
 }
 
 fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
@@ -1017,11 +1017,11 @@ libavformat    62. 12.103 / 62. 12.103
         let mut image = vec![0; 0x84];
         image[..2].copy_from_slice(b"MZ");
         image[0x3c] = 0x80;
-        image[0x80..].copy_from_slice(b"PE  ");
+        image[0x80..].copy_from_slice(b"PE\0\0");
         assert!(check(&image));
 
         let mut dos = image.clone();
-        dos[0x80..].copy_from_slice(b"NE  ");
+        dos[0x80..].copy_from_slice(b"NE\0\0");
         assert!(!check(&dos), "a 16-bit New Executable");
         let mut past_the_end = image.clone();
         past_the_end[0x3c] = 0xf0;
