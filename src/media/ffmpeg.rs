@@ -10,7 +10,8 @@
 use std::env::consts::EXE_SUFFIX;
 use std::ffi::OsString;
 use std::fmt;
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -240,10 +241,56 @@ pub fn locate() -> Result<Located, NotFound> {
 
 /// Runs `ffmpeg -hide_banner -buildconf` and `-version` with the probe bounds.
 pub fn probe_build(ffmpeg: &Path) -> Result<ProbeOutput, ProbeError> {
+    check_program(ffmpeg)?;
+    check_program(&ffmpeg.with_file_name(Tool::Ffprobe.file_name()))?;
     Ok(ProbeOutput {
         buildconf: run(ffmpeg, &["-hide_banner", "-buildconf"], PROBE_TIMEOUT)?,
         version: run(ffmpeg, &["-hide_banner", "-version"], PROBE_TIMEOUT)?,
     })
+}
+
+/// Refuses a file Windows could only hand to its 16-bit loader, which raises
+/// a system "Unsupported 16-Bit Application" dialog instead of failing the
+/// spawn. An absent `ffprobe` is `locate_with`'s refusal, not this one.
+fn check_program(program: &Path) -> Result<(), ProbeError> {
+    if !cfg!(windows) || !program.exists() {
+        return Ok(());
+    }
+    let name = || program.file_name().unwrap_or_default().display();
+    match File::open(program).and_then(|mut file| is_pe_image(&mut file)) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ProbeError::Failed(format!(
+            "could not start: {} is not a Windows program",
+            name()
+        ))),
+        Err(error) => Err(ProbeError::Failed(format!(
+            "could not start: reading {}: {error}",
+            name()
+        ))),
+    }
+}
+
+/// True for a PE image: an `MZ` header whose `e_lfanew` field points at the
+/// `PE  ` signature. A file too short to hold them is not one.
+fn is_pe_image(file: &mut (impl Read + Seek)) -> io::Result<bool> {
+    const E_LFANEW: u64 = 0x3c;
+    fn exact<const N: usize>(file: &mut impl Read) -> io::Result<Option<[u8; N]>> {
+        let mut bytes = [0; N];
+        match file.read_exact(&mut bytes) {
+            Ok(()) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    if exact::<2>(file)? != Some(*b"MZ") {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(E_LFANEW))?;
+    let Some(offset) = exact::<4>(file)? else {
+        return Ok(false);
+    };
+    file.seek(SeekFrom::Start(u32::from_le_bytes(offset).into()))?;
+    Ok(exact::<4>(file)? == Some(*b"PE  "))
 }
 
 fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
@@ -943,16 +990,46 @@ libavformat    62. 12.103 / 62. 12.103
     fn a_file_that_cannot_run_fails_the_probe() {
         let dir = tempfile::tempdir().unwrap();
         let ffmpeg = dir.path().join(Tool::Ffmpeg.file_name());
-        // 64-bit Windows hands a non-PE file to the 16-bit loader, which pops
-        // a system "incompatible with 64-bit Windows" dialog on every run; a
-        // folder fails to start without one.
-        if cfg!(windows) {
-            fs::create_dir(&ffmpeg).unwrap();
-        } else {
-            pair(dir.path());
-        }
+        pair(dir.path());
         let error = probe_build(&ffmpeg).unwrap_err();
         assert!(matches!(error, ProbeError::Failed(_)), "{error:?}");
+    }
+
+    /// Only Windows raises the 16-bit dialog: the real test binary stands in
+    /// for `ffmpeg`, so a refusal can only come from the bad `ffprobe`.
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_ffprobe_is_refused_without_being_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join(Tool::Ffmpeg.file_name());
+        fs::copy(std::env::current_exe().unwrap(), &ffmpeg).unwrap();
+        put(dir.path(), &[Tool::Ffprobe]);
+        let error = probe_build(&ffmpeg).unwrap_err();
+        let ProbeError::Failed(reason) = error else {
+            panic!("{error:?}");
+        };
+        assert!(reason.contains("not a Windows program"), "{reason}");
+    }
+
+    #[test]
+    fn only_an_mz_header_pointing_at_a_pe_signature_is_a_pe_image() {
+        let check = |bytes: &[u8]| is_pe_image(&mut io::Cursor::new(bytes)).unwrap();
+        let mut image = vec![0; 0x84];
+        image[..2].copy_from_slice(b"MZ");
+        image[0x3c] = 0x80;
+        image[0x80..].copy_from_slice(b"PE  ");
+        assert!(check(&image));
+
+        let mut dos = image.clone();
+        dos[0x80..].copy_from_slice(b"NE  ");
+        assert!(!check(&dos), "a 16-bit New Executable");
+        let mut past_the_end = image.clone();
+        past_the_end[0x3c] = 0xf0;
+        assert!(!check(&past_the_end), "e_lfanew beyond the file");
+        assert!(!check(&image[..0x20]), "cut before e_lfanew");
+        assert!(!check(b"not a real executable"));
+        assert!(!check(b""));
+        assert!(check(&fs::read(std::env::current_exe().unwrap()).unwrap()) == cfg!(windows));
     }
 
     #[test]
