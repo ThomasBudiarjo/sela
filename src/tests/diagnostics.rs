@@ -88,6 +88,19 @@ fn a_report_that_cannot_be_saved_says_why_and_keeps_the_dialog(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn help_about_shows_the_legal_notices_and_esc_closes_it(cx: &mut TestAppContext) {
+    let (mut cx, operator, _) = with_library(cx, None, "apply");
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.simulate_keystrokes("alt-h");
+    click(&mut cx, "bar-help-about");
+    assert!(cx.debug_bounds("about-text").is_some());
+    operator.read_with(&cx, |o, _| assert_eq!(o.dialog, Some(Dialog::About)));
+    assert!(cx.debug_bounds("dialog-confirm").is_none(), "only Close");
+    cx.simulate_keystrokes("escape");
+    operator.read_with(&cx, |o, _| assert_eq!(o.dialog, None));
+}
+
+#[gpui::test]
 fn the_report_opens_without_a_profile_and_esc_closes_it(cx: &mut TestAppContext) {
     let (mut cx, operator, _) = with_library(cx, None, "apply");
     cx.simulate_resize(size(px(1280.), px(800.)));

@@ -48,6 +48,31 @@ pub(crate) enum Dialog {
     Diagnostics,
     /// Import of a PowerPoint file: progress, review, result (M4-06).
     Presentation,
+    /// Help › About Sela: the version and the legal notices the AGPL asks an
+    /// interactive program to show (M5-07).
+    About,
+}
+
+fn about_body() -> gpui::AnyElement {
+    let lines = [
+        t!(Msg::AboutVersion, version = env!("CARGO_PKG_VERSION")),
+        t!(Msg::AboutLicense).to_owned(),
+        t!(Msg::AboutWarranty).to_owned(),
+        t!(Msg::AboutFiles).to_owned(),
+    ];
+    div()
+        .id("about-text")
+        .debug_selector(|| "about-text".into())
+        .role(Role::Label)
+        .aria_label(lines.join(" "))
+        .accessibility_id("about-text")
+        .flex()
+        .flex_col()
+        .gap_2()
+        .text_size(px(TEXT_SMALL))
+        .text_color(rgb(MUTED))
+        .children(lines.into_iter().map(|line| div().child(line)))
+        .into_any_element()
 }
 
 impl Operator {
@@ -218,6 +243,7 @@ impl Operator {
                 .as_ref()
                 .map(|view| view.heading.clone())
                 .unwrap_or_default(),
+            Dialog::About => t!(Msg::AboutHeading).into(),
             Dialog::Diagnostics => t!(Msg::DiagnosticsHeading).into(),
             Dialog::Presentation => t!(Msg::PresentationHeading).into(),
             Dialog::GoLiveMissing => t!(Msg::GoLiveMissingHeading).into(),
@@ -238,6 +264,7 @@ impl Operator {
             | Dialog::Preflight
             | Dialog::FileError
             | Dialog::Bundle
+            | Dialog::About
             | Dialog::ImportSongs => None,
             Dialog::Diagnostics => Some(t!(Msg::DiagnosticsSave)),
             Dialog::Presentation => self
@@ -263,6 +290,7 @@ impl Operator {
             Dialog::Preflight => Some(self.preflight_body(cx)),
             Dialog::Bundle => Some(self.bundle_body()),
             Dialog::Diagnostics => Some(self.diagnostics_body(cx)),
+            Dialog::About => Some(about_body()),
             Dialog::Presentation => Some(self.presentation_body()),
             Dialog::GoLiveMissing => Some(self.go_live_missing_body()),
             Dialog::UpdateItems => Some(self.update_items_body()),
@@ -350,7 +378,10 @@ impl Operator {
                             t!(Msg::ButtonNo)
                         } else if matches!(dialog, Dialog::Remove(_)) {
                             t!(Msg::ButtonKeep)
-                        } else if matches!(dialog, Dialog::Preflight | Dialog::Diagnostics) {
+                        } else if matches!(
+                            dialog,
+                            Dialog::Preflight | Dialog::Diagnostics | Dialog::About
+                        ) {
                             t!(Msg::PreflightClose)
                         } else if dialog == Dialog::Bundle {
                             if self.bundles.view.as_ref().is_some_and(|v| v.working) {

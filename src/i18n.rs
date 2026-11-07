@@ -388,6 +388,11 @@ pub enum Msg {
     PresentationSelectFirst,
     PresentationPrompt,
     PresentationListLabel,
+    AboutHeading,
+    AboutVersion,
+    AboutLicense,
+    AboutWarranty,
+    AboutFiles,
     DiagnosticsHeading,
     DiagnosticsNote,
     DiagnosticsLoading,
@@ -1344,6 +1349,11 @@ impl Msg {
         Msg::PresentationSelectFirst,
         Msg::PresentationPrompt,
         Msg::PresentationListLabel,
+        Msg::AboutHeading,
+        Msg::AboutVersion,
+        Msg::AboutLicense,
+        Msg::AboutWarranty,
+        Msg::AboutFiles,
         Msg::DiagnosticsHeading,
         Msg::DiagnosticsNote,
         Msg::DiagnosticsLoading,
@@ -2325,6 +2335,17 @@ impl Msg {
             Self::PresentationSelectFirst => "Select a presentation first",
             Self::PresentationPrompt => "Choose a PowerPoint file",
             Self::PresentationListLabel => "Presentations",
+            Self::AboutHeading => "About Sela",
+            Self::AboutVersion => "Sela {version}, technical preview",
+            Self::AboutLicense => {
+                "Sela is free software: you can redistribute it and change it under the terms of \
+                 the GNU Affero General Public License, version 3 or any later version."
+            }
+            Self::AboutWarranty => "It comes with ABSOLUTELY NO WARRANTY.",
+            Self::AboutFiles => {
+                "The install folder holds LICENSE, THIRD-PARTY-NOTICES and SOURCE.txt, which says \
+                 where to get the source. FFmpeg is a separate LGPL program in its own folder."
+            }
             Self::DiagnosticsHeading => "Troubleshooting Logs",
             Self::DiagnosticsNote => {
                 "This is everything the report holds. Lyrics, notes, file paths and your account \
@@ -3551,6 +3572,19 @@ impl Msg {
             Self::PresentationSelectFirst => "Pilih presentasi terlebih dahulu",
             Self::PresentationPrompt => "Pilih berkas PowerPoint",
             Self::PresentationListLabel => "Presentasi",
+            Self::AboutHeading => "Tentang Sela",
+            Self::AboutVersion => "Sela {version}, pratinjau teknis",
+            Self::AboutLicense => {
+                "Sela adalah perangkat lunak bebas: Anda dapat menyebarluaskan dan mengubahnya \
+                 menurut ketentuan GNU Affero General Public License, versi 3 atau versi yang \
+                 lebih baru."
+            }
+            Self::AboutWarranty => "Sela diberikan TANPA JAMINAN APA PUN.",
+            Self::AboutFiles => {
+                "Folder instalasi berisi LICENSE, THIRD-PARTY-NOTICES, dan SOURCE.txt, yang \
+                 menyebutkan tempat mendapatkan kode sumber. FFmpeg adalah program LGPL terpisah \
+                 di foldernya sendiri."
+            }
             Self::DiagnosticsHeading => "Log Pemecahan Masalah",
             Self::DiagnosticsNote => {
                 "Inilah seluruh isi laporan. Lirik, catatan, lokasi berkas, dan nama akun Anda \
@@ -4549,7 +4583,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 945);
+        assert_eq!(Msg::ALL.len(), 950);
     }
 
     #[test]

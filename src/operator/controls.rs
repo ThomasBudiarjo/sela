@@ -456,7 +456,11 @@ impl Operator {
                 Some(Dialog::Diagnostics) => self.prompt_support_report(cx),
                 Some(Dialog::Presentation) => self.confirm_presentation(),
                 Some(
-                    Dialog::Preflight | Dialog::FileError | Dialog::StageMessage | Dialog::Bundle,
+                    Dialog::Preflight
+                    | Dialog::FileError
+                    | Dialog::StageMessage
+                    | Dialog::Bundle
+                    | Dialog::About,
                 )
                 | None => return,
             },
