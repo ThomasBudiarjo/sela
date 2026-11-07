@@ -907,7 +907,8 @@ impl BarItem {
             | BarItem::GoLive
             | BarItem::BlackOnLive
             | BarItem::ClearOnLive
-            | BarItem::ShowLiveOutput => true,
+            | BarItem::ShowLiveOutput
+            | BarItem::TroubleshootingLogs => true,
             // Mirrors the toolbar Logo button: usable only when a logo is
             // chosen or already showing.
             BarItem::LogoOnLive => !(operator.logo.is_none() && !operator.masks.is_on(Mask::Logo)),
@@ -1219,6 +1220,7 @@ impl Operator {
                 window.dispatch_action(Box::new(Quit), cx);
             }
             BarItem::Options => self.open_options(window, cx),
+            BarItem::TroubleshootingLogs => self.open_diagnostics(window, cx),
             BarItem::GoLive => self.go_live(),
             BarItem::LogoOnLive => self.toggle_mask(Mask::Logo),
             BarItem::BlackOnLive => self.toggle_mask(Mask::Black),

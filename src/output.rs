@@ -535,6 +535,7 @@ impl Supervisor {
     }
 
     fn lose(&mut self, loss: Loss) {
+        crate::diagnostics::note(format!("output lost: {loss}"));
         self.status = Status::Lost(loss);
         self.delivery.disconnect();
         self.wanted = None;

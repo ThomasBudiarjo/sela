@@ -8,6 +8,7 @@ pub mod autosave;
 pub mod background;
 pub mod bundle;
 pub mod delivery;
+pub mod diagnostics;
 pub mod fonts;
 pub mod format;
 #[cfg(test)]

@@ -367,7 +367,10 @@ fn prepare_frame(
         )
         .map_err(|failure| {
             // Startup-style diagnostic on stderr; stdout stays binary.
-            eprintln!("audience: video cue rejected: {}", failure.describe());
+            sela::diagnostics::stderr_line(&format!(
+                "audience: video cue rejected: {}",
+                failure.describe()
+            ));
             PreparationFailure::Resource
         })?;
         let ready = compositor
@@ -630,14 +633,14 @@ impl Audience {
                     }
                 })?;
                 // Startup-only provenance on stderr; stdout stays binary.
-                eprintln!(
+                sela::diagnostics::stderr_line(&format!(
                     "audience monitor {:?} {}x{} at {},{}",
                     target.name(),
                     target.size().width,
                     target.size().height,
                     target.position().x,
                     target.position().y
-                );
+                ));
                 // Operator keeps keyboard focus. winit's set_fullscreen activates
                 // the window on Windows, so the output is a non-activated
                 // borderless window covering the monitor instead.
@@ -693,7 +696,7 @@ impl ApplicationHandler for Audience {
                 Err(error) => return self.fail(el, format!("no compatible adapter: {error}")),
             };
         // Startup-only provenance, before Ready/live frames; stdout stays binary.
-        eprintln!("audience adapter {:?}", adapter.get_info());
+        sela::diagnostics::stderr_line(&format!("audience adapter {:?}", adapter.get_info()));
         let (device, queue) =
             match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) {
                 Ok(pair) => pair,

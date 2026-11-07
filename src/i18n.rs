@@ -362,6 +362,13 @@ pub enum Msg {
     PreflightLocate,
     PreflightLocatePrompt,
     PreflightClose,
+    DiagnosticsHeading,
+    DiagnosticsNote,
+    DiagnosticsLoading,
+    DiagnosticsPreview,
+    DiagnosticsSave,
+    DiagnosticsSaved,
+    DiagnosticsSaveFailed,
     PreflightRelinked,
     PreflightRelinkFailed,
     PreflightFont,
@@ -1285,6 +1292,13 @@ impl Msg {
         Msg::PreflightLocate,
         Msg::PreflightLocatePrompt,
         Msg::PreflightClose,
+        Msg::DiagnosticsHeading,
+        Msg::DiagnosticsNote,
+        Msg::DiagnosticsLoading,
+        Msg::DiagnosticsPreview,
+        Msg::DiagnosticsSave,
+        Msg::DiagnosticsSaved,
+        Msg::DiagnosticsSaveFailed,
         Msg::PreflightRelinked,
         Msg::PreflightRelinkFailed,
         Msg::PreflightFont,
@@ -2226,6 +2240,16 @@ impl Msg {
             Self::PreflightLocate => "Locate…",
             Self::PreflightLocatePrompt => "Locate the original file",
             Self::PreflightClose => "Close",
+            Self::DiagnosticsHeading => "Troubleshooting Logs",
+            Self::DiagnosticsNote => {
+                "This is everything the report holds. Lyrics, notes, file paths and your account \
+                 name are left out, and nothing leaves this computer unless you send the file."
+            }
+            Self::DiagnosticsLoading => "Reading the logs…",
+            Self::DiagnosticsPreview => "Report preview",
+            Self::DiagnosticsSave => "Save Report…",
+            Self::DiagnosticsSaved => "Saved “{name}”",
+            Self::DiagnosticsSaveFailed => "Could not save “{name}”: {error}",
             Self::PreflightRelinked => "Restored {name}",
             Self::PreflightRelinkFailed => "Could not restore {name}: {error}",
             Self::PreflightFont => {
@@ -3408,6 +3432,17 @@ impl Msg {
             Self::PreflightLocate => "Cari…",
             Self::PreflightLocatePrompt => "Cari berkas asli",
             Self::PreflightClose => "Tutup",
+            Self::DiagnosticsHeading => "Log Pemecahan Masalah",
+            Self::DiagnosticsNote => {
+                "Inilah seluruh isi laporan. Lirik, catatan, lokasi berkas, dan nama akun Anda \
+                 tidak disertakan, dan tidak ada yang keluar dari komputer ini kecuali Anda \
+                 mengirim berkasnya."
+            }
+            Self::DiagnosticsLoading => "Membaca log…",
+            Self::DiagnosticsPreview => "Pratinjau laporan",
+            Self::DiagnosticsSave => "Simpan Laporan…",
+            Self::DiagnosticsSaved => "Tersimpan “{name}”",
+            Self::DiagnosticsSaveFailed => "Tidak dapat menyimpan “{name}”: {error}",
             Self::PreflightRelinked => "{name} dipulihkan",
             Self::PreflightRelinkFailed => "Tidak dapat memulihkan {name}: {error}",
             Self::PreflightFont => {
@@ -4395,7 +4430,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 912);
+        assert_eq!(Msg::ALL.len(), 919);
     }
 
     #[test]

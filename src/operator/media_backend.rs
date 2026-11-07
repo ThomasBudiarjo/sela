@@ -64,7 +64,7 @@ impl MediaBackend {
             Err(mpsc::TryRecvError::Disconnected) => Err(NotFound { tried: Vec::new() }),
         };
         self.pending = None;
-        eprintln!("sela: {}", log_line(&result));
+        sela::diagnostics::note(format!("sela: {}", log_line(&result)));
         self.availability = Availability::from_result(&result);
         true
     }

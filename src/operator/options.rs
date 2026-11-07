@@ -488,7 +488,7 @@ impl Operator {
                     let timed_out = cx.background_executor().now() - started >= CLOSE_WAIT;
                     let done = this.update_in(cx, |this, window, cx| {
                         if timed_out && this.settings.pending_saves > 0 {
-                            eprintln!("{}", t!(Msg::SettingsCloseTimeout));
+                            sela::diagnostics::note(t!(Msg::SettingsCloseTimeout));
                             this.settings.close_forced = true;
                         }
                         if !timed_out && this.settings.pending_saves > 0 {

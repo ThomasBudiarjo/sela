@@ -22,6 +22,7 @@ mod arrangement_rendering;
 mod autosave_health;
 mod autosave_recovery;
 mod bundle_transfer;
+mod diagnostics;
 mod ew_library_import;
 mod focus_modality;
 mod layout_startup;
@@ -3428,7 +3429,7 @@ mod menu_bar {
             ("alt-l", TopMenu::Live, Some(0)),
             ("alt-p", TopMenu::Profiles, None),
             ("alt-v", TopMenu::View, None),
-            ("alt-h", TopMenu::Help, None),
+            ("alt-h", TopMenu::Help, Some(3)),
         ];
         for (key, top, highlight) in cases {
             cx.simulate_keystrokes(key);

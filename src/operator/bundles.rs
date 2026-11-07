@@ -489,7 +489,7 @@ impl Operator {
 
     /// The backup dialogs start beside the profile folder (a backup inside
     /// the profile would be carried by the next one).
-    fn backup_dir(&self) -> PathBuf {
+    pub(super) fn backup_dir(&self) -> PathBuf {
         self.profile
             .as_deref()
             .and_then(Path::parent)
@@ -618,7 +618,7 @@ impl Operator {
         }));
     }
 
-    fn finish_file_prompt(&mut self) {
+    pub(super) fn finish_file_prompt(&mut self) {
         if let Some(task) = self.file_prompt.take() {
             task.detach();
         }

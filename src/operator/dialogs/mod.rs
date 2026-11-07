@@ -1,6 +1,6 @@
 use super::*;
 
-actions!(operator, [DismissDialog]);
+actions!(operator, [DismissDialog, ScrollDialogUp, ScrollDialogDown]);
 
 /// Upper bound on tab-stop hops while wrapping focus inside a dialog; far
 /// above the number of tab stops the operator renders at once.
@@ -44,6 +44,8 @@ pub(crate) enum Dialog {
     /// A standalone schedule or profile backup job: progress with Cancel,
     /// then its result (M1-13).
     Bundle,
+    /// Help › Troubleshooting Logs: the support report preview (M5-05).
+    Diagnostics,
 }
 
 impl Operator {
@@ -74,6 +76,9 @@ impl Operator {
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog == Some(Dialog::Bundle) {
             self.bundles.view = None;
+        }
+        if self.dialog == Some(Dialog::Diagnostics) {
+            self.diagnostics = Default::default();
         }
         self.dialog = None;
         self.dialog_message = None;
@@ -138,6 +143,12 @@ impl Operator {
             .key_context("SelaDialog")
             .on_action(cx.listener(|this, _: &DismissDialog, window, cx| {
                 this.dismiss_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollDialogUp, _, cx| {
+                this.scroll_report(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollDialogDown, _, cx| {
+                this.scroll_report(true, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
                 this.trap_focus(true, window, cx);
@@ -205,6 +216,7 @@ impl Operator {
                 .as_ref()
                 .map(|view| view.heading.clone())
                 .unwrap_or_default(),
+            Dialog::Diagnostics => t!(Msg::DiagnosticsHeading).into(),
             Dialog::GoLiveMissing => t!(Msg::GoLiveMissingHeading).into(),
             Dialog::UpdateItems => t!(Msg::MenuUpdateSchedule).into(),
             Dialog::Recovery if self.recovery_restorable() => t!(Msg::RecoveryHeading).into(),
@@ -224,6 +236,7 @@ impl Operator {
             | Dialog::FileError
             | Dialog::Bundle
             | Dialog::ImportSongs => None,
+            Dialog::Diagnostics => Some(t!(Msg::DiagnosticsSave)),
             Dialog::GoLiveMissing => Some(t!(Msg::GoLiveAnyway)),
             Dialog::UpdateItems => Some(t!(Msg::UpdateItemsConfirm)),
             Dialog::Recovery => self.recovery_restorable().then(|| t!(Msg::RecoveryRestore)),
@@ -243,6 +256,7 @@ impl Operator {
             }),
             Dialog::Preflight => Some(self.preflight_body(cx)),
             Dialog::Bundle => Some(self.bundle_body()),
+            Dialog::Diagnostics => Some(self.diagnostics_body(cx)),
             Dialog::GoLiveMissing => Some(self.go_live_missing_body()),
             Dialog::UpdateItems => Some(self.update_items_body()),
             Dialog::Recovery => Some(self.recovery_body()),
@@ -273,7 +287,11 @@ impl Operator {
             .w(px(
                 if matches!(
                     dialog,
-                    Dialog::Preflight | Dialog::UpdateItems | Dialog::Recovery | Dialog::Bundle
+                    Dialog::Preflight
+                        | Dialog::UpdateItems
+                        | Dialog::Recovery
+                        | Dialog::Bundle
+                        | Dialog::Diagnostics
                 ) {
                     PREFLIGHT_DIALOG_W
                 } else {
@@ -324,7 +342,7 @@ impl Operator {
                             t!(Msg::ButtonNo)
                         } else if matches!(dialog, Dialog::Remove(_)) {
                             t!(Msg::ButtonKeep)
-                        } else if dialog == Dialog::Preflight {
+                        } else if matches!(dialog, Dialog::Preflight | Dialog::Diagnostics) {
                             t!(Msg::PreflightClose)
                         } else if dialog == Dialog::Bundle {
                             if self.bundles.view.as_ref().is_some_and(|v| v.working) {

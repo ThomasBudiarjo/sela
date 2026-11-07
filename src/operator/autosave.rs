@@ -61,9 +61,20 @@ pub(crate) struct AutosaveState {
     closing: Option<Task<()>>,
     /// The Close job is queued; resubmitted if the queue was full.
     close_sent: bool,
+    /// Whether the run before this one ended uncleanly, once the worker knows.
+    previous_unclean: Option<bool>,
 }
 
 impl AutosaveState {
+    /// For the support report.
+    pub(crate) fn previous_run(&self) -> &'static str {
+        match self.previous_unclean {
+            None => "unknown",
+            Some(false) => "ended cleanly",
+            Some(true) => "did not end cleanly",
+        }
+    }
+
     pub(crate) fn start(profile: Option<&Path>, cx: &mut Context<Operator>) -> Self {
         let setup = cx.try_global::<AutosaveSetup>().map(|s| s.0.clone());
         let refused = cx.try_global::<AutosaveRefused>().map(|r| r.0.clone());
@@ -101,6 +112,7 @@ impl AutosaveState {
             health,
             clock,
             offer: None,
+            previous_unclean: None,
             prompt_pending: false,
             window_closing: false,
             last: None,
@@ -198,13 +210,17 @@ impl Operator {
         match reply {
             Reply::Opened(Ok(startup)) => {
                 state.health = Health::Ready;
+                state.previous_unclean = Some(startup.unclean);
+                if startup.unclean {
+                    sela::diagnostics::note("the previous run did not end cleanly");
+                }
                 if let Some(offer) = startup.offer {
                     state.offer = Some(offer);
                     state.prompt_pending = true;
                 }
             }
             Reply::Opened(Err(failure)) => {
-                eprintln!("autosave unavailable: {:?}", failure.error);
+                sela::diagnostics::note(format!("autosave unavailable: {:?}", failure.error));
                 state.health = Health::Off(failure.error);
                 state.worker = None;
                 // The previous run's copy was still readable: it can be
@@ -264,7 +280,7 @@ impl Operator {
                 }
                 if let Err(error) = result {
                     // Closing anyway: the operator asked to quit.
-                    eprintln!("autosave close: {error:?}");
+                    sela::diagnostics::note(format!("autosave close: {error:?}"));
                 }
                 state.closed = true;
                 state.close_sent = false;
@@ -549,7 +565,9 @@ impl Operator {
                                 this.submit_close();
                                 return false;
                             }
-                            eprintln!("autosave close: no reply within {CLOSE_WAIT:?}");
+                            sela::diagnostics::note(format!(
+                                "autosave close: no reply within {CLOSE_WAIT:?}"
+                            ));
                             this.autosave.forced = true;
                         }
                         if let Some(task) = this.autosave.closing.take() {

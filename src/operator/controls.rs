@@ -441,6 +441,7 @@ impl Operator {
                     self.close_dialog(window, cx);
                     self.restore_recovery();
                 }
+                Some(Dialog::Diagnostics) => self.prompt_support_report(cx),
                 Some(
                     Dialog::Preflight | Dialog::FileError | Dialog::StageMessage | Dialog::Bundle,
                 )

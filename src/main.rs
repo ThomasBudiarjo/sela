@@ -203,7 +203,8 @@ fn audience_main(args: &[std::ffi::OsString], stage: bool) -> ! {
     match result {
         Ok(()) => std::process::exit(0),
         Err(error) => {
-            eprintln!("{}: {error}", if stage { "stage" } else { "audience" });
+            let name = if stage { "stage" } else { "audience" };
+            sela::diagnostics::stderr_line(&format!("{name}: {error}"));
             std::process::exit(1);
         }
     }
@@ -223,6 +224,9 @@ fn stage_launcher() -> operator::StageLauncher {
             .arg(std::env::var_os("SELA_STAGE_MONITOR").unwrap_or_else(|| monitor.into()));
         if let Some(backend) = std::env::var_os("SELA_AUDIENCE_BACKEND") {
             command.arg(backend);
+        }
+        if let Some(log) = sela::diagnostics::child_log("stage") {
+            command.stderr(log);
         }
         sela::output::Launch {
             command,
@@ -245,6 +249,9 @@ fn audience_launcher(slot: std::sync::Arc<operator::MonitorSlot>) -> operator::L
             .arg(std::env::var_os("SELA_AUDIENCE_MONITOR").unwrap_or_else(|| slot.get().into()));
         if let Some(backend) = std::env::var_os("SELA_AUDIENCE_BACKEND") {
             command.arg(backend);
+        }
+        if let Some(log) = sela::diagnostics::child_log("audience") {
+            command.stderr(log);
         }
         sela::output::Launch {
             command,
@@ -411,7 +418,11 @@ fn main() {
             .filter(|p| !p.as_os_str().is_empty());
         if let Some(profile) = profile {
             match sela::profile::ProfileLock::acquire(profile) {
-                Ok(lock) => cx.set_global(HeldProfile(lock)),
+                Ok(lock) => {
+                    cx.set_global(HeldProfile(lock));
+                    sela::diagnostics::init(profile);
+                    sela::diagnostics::note(format!("sela {} started", env!("CARGO_PKG_VERSION")));
+                }
                 Err(sela::profile::LockError::Held) => {
                     instance::open(profile, cx);
                     return;
@@ -419,7 +430,7 @@ fn main() {
                 // A read-only or lock-less folder: run, but without autosave,
                 // which says why (another operator may share the folder).
                 Err(sela::profile::LockError::Unavailable(error)) => {
-                    eprintln!("profile lock unavailable: {error}");
+                    sela::diagnostics::note(format!("profile lock unavailable: {error}"));
                     let reason = match sela::autosave::Error::from_io(&error) {
                         sela::autosave::Error::ReadOnly => sela::autosave::Error::ReadOnly,
                         _ => sela::autosave::Error::Unlocked,
@@ -498,7 +509,7 @@ fn main() {
             operator.read(cx).focus.clone().focus(window, cx);
             operator
         }) {
-            eprintln!("Cannot open the Sela operator window: {error:#}");
+            sela::diagnostics::note(format!("Cannot open the Sela operator window: {error:#}"));
             cx.quit();
         }
         cx.activate(true);

@@ -2010,14 +2010,25 @@ release is possible only with an explicit release-scope decision.
 
 Depends on: M0-09, M1-12, M3-07. Tests: U, I, N, H.
 
+Progress (2026-11-07, **implemented-unqualified**; see
+[diagnostics](diagnostics.md)): bounded rotating log, renderer logs, panic note,
+Help › Troubleshooting Logs preview and Save Report…, redaction, the unclean
+mark in the report. Open below: frame timing and cache numbers, the Windows run
+(`diagnostics-windows.py`), rendered-state inspection and the runbook.
+
 - [ ] Add bounded logs and diagnostics UI for adapters, outputs, decoders, frame
   timing, queues/cache memory and recovery failures.
-- [ ] Create opt-in support export with preview/redaction; omit lyrics, private
+  (Logs, adapter through the renderer log, outputs, FFmpeg and autosave are done;
+  frame timing and queue/cache memory are not.)
+- [x] Create opt-in support export with preview/redaction; omit lyrics, private
   notes, paths identifying users and secrets by default; no mandatory telemetry.
 - [ ] Define crash artifacts and detect/recover unclean shutdown without reapplying
   an unintended cue or leaking content into reports.
+  (Panic note and the unclean mark are done; a native fault leaves no artifact.)
 - [ ] Test log rotation, export failure, disk full and redaction using planted
   synthetic secrets/content; verify excluded bytes are actually absent.
+  (Rotation, failed writes and export, and planted bytes pass; a real full disk
+  has not been tried.)
 - [ ] Document troubleshooting and how to collect hardware qualification evidence.
 
 Acceptance: actionable support evidence without content disclosure or frame stalls.

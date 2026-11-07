@@ -1,0 +1,120 @@
+# Diagnostics and support reports (M5-05)
+
+Sela keeps a small local log and can build one support report. Nothing is sent
+anywhere: there is no telemetry and no upload. The operator reads the report
+in a preview and decides whether to save it, and only then whether to send it
+to anyone.
+
+## What is written
+
+All files live in `<profile>/Logs/`.
+
+| File | Written by | Bound |
+| --- | --- | --- |
+| `sela.log`, `sela.1.log`, `sela.2.log` | operator, `sela-log` thread | 512 KiB per file, three files; a line is cut at 2 KiB |
+| `audience.log`, `audience.1.log` | audience renderer, as its stderr | one file per run; the run before is kept |
+| `stage.log`, `stage.1.log` | stage renderer, as its stderr | as above |
+| `last-panic.txt` | panic hook of the operator | 32 KiB, replaced by the next panic |
+
+`diagnostics::note` never blocks. The queue holds 256 lines. A full queue drops
+the line and counts it, and a failed write is counted too. Both counts appear
+in the report. A failed write closes the file, and the next line opens it
+again, so a log recovers after a full disk without a restart.
+
+Log lines record events and error text. They must never carry lyrics, song or
+schedule text, or notes. A new `note` call has to keep to that rule, because
+redaction cannot recognize lyrics.
+
+The renderers do not have a line bound of their own: they print a few startup
+lines and one line per rejected video cue, and a new run starts a new file.
+
+### Why renderers write to a file and not to a pipe
+
+The audience output has to keep showing the scene after the operator dies. A
+pipe to the operator would break at that moment, and `eprintln!` panics when
+stderr fails. So the child's stderr is a file the operator opens for it
+(`diagnostics::child_log`), and renderer code calls
+`diagnostics::stderr_line`, which ignores a failed write such as a full disk.
+Use `stderr_line` for any new renderer diagnostic. The file also keeps
+reporting after the operator is gone, which is when it matters most.
+
+### Panics
+
+A panic in the operator process leaves `last-panic.txt` with the time, thread
+name, location and backtrace. The panic message is left out, since a message
+can quote the text being handled. The default hook still prints it to stderr.
+
+A renderer panic has no such note: its message reaches `audience.log` or
+`stage.log` through stderr, message included. The preview shows it before
+anything is saved.
+
+### An unclean end
+
+Autosave already marks a clean close (`autosave::Startup::unclean`), so there is
+no second marker. An unclean start adds a log line and sets `previous run` in
+the report. Sela reapplies nothing to the audience at startup: Live stays empty
+until the operator goes live, and the schedule returns only through the
+Recovery prompt (M1-12).
+
+## The report
+
+Help › Troubleshooting Logs opens a preview of the exact text. Save Report…
+writes those same bytes as a `.txt` file through a temporary file and a rename,
+so a failed save leaves nothing behind. Reading and redaction run on a
+background thread; the dialog shows "Reading the logs…" until then. Page Up and
+Page Down scroll the preview while the buttons keep focus. The report text is
+in English; only the dialog is localized.
+
+The report holds:
+
+- the Sela version, OS and architecture;
+- display sizes and positions;
+- each output's connection state and delivery counters, which include the
+  renderer's `Connected` extent and capabilities;
+- FFmpeg availability and autosave health;
+- whether the previous run ended cleanly, and the log's drop and failure counts;
+- the last panic note, each renderer log (last 16 KiB) and the operator log
+  (last 64 KiB).
+
+The graphics adapter is in `audience.log`: the renderer prints it at startup.
+
+`Snapshot` has no field for song, schedule or scripture content, so that text
+can reach a report only through a log line, which the rule above forbids.
+
+### Redaction
+
+`Redaction::apply` runs over the whole text, in this order:
+
+1. The profile folder becomes `<profile>` and the home folder `<home>`, in the
+   three spellings logs use: as is, with `/`, and with the doubled `\\` of
+   `{:?}`. Case is ignored.
+2. Whatever follows such a tag as a path becomes `…`, and every other absolute
+   path becomes `<path>`: drive paths, UNC paths and Unix paths.
+3. The account name becomes `<user>` and the computer name `<computer>`, as
+   whole words of at least three characters.
+
+A path can hold spaces, so a path runs to a double quote, a pipe, a closing
+single quote, a `: ` or the end of the line. This may cost the rest of a line,
+which is the safe side of the trade.
+
+Known limits:
+
+- A bare file name with no folder, such as `sermon.mp4`, stays.
+- A relative path stays.
+- An account name of one or two characters stays, since it would match inside
+  ordinary words.
+- Case folding is ASCII only, so a non-ASCII account name matches only in the
+  spelling the environment gives.
+
+## Not built
+
+- Frame timing, dropped frames and cache memory in the report. The renderer
+  reports no such numbers to the operator yet (M0-09 has the Windows pacing
+  work). The opt-in `SELA_FRAME_LOG` stays a developer tool.
+- A live diagnostics view: the report is a snapshot taken when the dialog
+  opens.
+- A crash dump of a native fault. A fault that is not a Rust panic leaves only
+  the unclean mark.
+- Lines of the editor process, which has no log (`--edit`).
+- EasyWorship's Troubleshooting Logs row is a submenu whose items are
+  unobserved (PP-DIAG-01). Sela keeps the row's name and opens this dialog.

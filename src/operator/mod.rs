@@ -41,6 +41,7 @@ mod assets;
 mod autosave;
 mod bundles;
 mod controls;
+mod diagnostics;
 mod dialogs;
 mod frame_log;
 mod layout;
@@ -65,8 +66,8 @@ use controls::{
     ControlSet, DIALOG_TAB_INDEX, IMAGE_TAB_INDEX, SCHEDULE_TAB_INDEX, SLIDE_TAB_INDEX,
     SONG_TAB_INDEX, mark_disabled,
 };
-use dialogs::DismissDialog;
 pub(super) use dialogs::{Dialog, Then};
+use dialogs::{DismissDialog, ScrollDialogDown, ScrollDialogUp};
 pub(crate) use media_backend::MediaLocator;
 pub(crate) use menus::{BarMenu, TopMenu};
 use menus::{
@@ -376,6 +377,7 @@ pub(super) struct Operator {
     pub(super) song_import: song_import::SongImport,
     /// Standalone schedules and profile backups (M1-13).
     pub(super) bundles: bundles::Bundles,
+    pub(super) diagnostics: diagnostics::DiagnosticsView,
     pub(super) images: Vec<String>,
     pub(super) image_rows: Vec<FocusHandle>,
     pub(super) selected_image: Option<String>,
@@ -560,6 +562,8 @@ impl Operator {
             KeyBinding::new("right", MenuOpenSub, Some("SelaSongMenu")),
             KeyBinding::new("left", MenuCloseSub, Some("SelaSongMenu")),
             KeyBinding::new("escape", DismissDialog, Some("SelaDialog")),
+            KeyBinding::new("pageup", ScrollDialogUp, Some("SelaDialog")),
+            KeyBinding::new("pagedown", ScrollDialogDown, Some("SelaDialog")),
             KeyBinding::new("enter", MenuConfirm, Some("SelaSongMenu")),
             KeyBinding::new("space", MenuConfirm, Some("SelaSongMenu")),
             KeyBinding::new("escape", MenuDismiss, Some("SelaSongMenu")),
@@ -690,6 +694,7 @@ impl Operator {
             assets,
             song_import: Default::default(),
             bundles,
+            diagnostics: Default::default(),
             images: Vec::new(),
             image_rows: Vec::new(),
             selected_image: None,

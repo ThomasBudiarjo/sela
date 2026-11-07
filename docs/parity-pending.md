@@ -1316,6 +1316,25 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   machine, the source offer decision. Re-run: `scripts/audit.sh`,
   `scripts/installer-smoke.ps1`.
 
+## Stream: diagnostics
+
+- [ ] **PP-DIAG-01 Help › Troubleshooting Logs in EW** (EW8-OBS-053 names the
+  row with its ▸). Steps: open the submenu in EW 8.0.49; record its items,
+  what each one does and where any file goes. Sela now (best guess): the row
+  keeps EW's name and ▸ and opens one dialog with the report preview. Re-run:
+  `diagnostics-windows.py`.
+- [ ] **PP-DIAG-02 Report and logs on Windows** (M5-05). Steps: run
+  `diagnostics-windows.py`; read `report-run-1.txt` by hand for anything that
+  identifies the owner, and look at the dialog at 100 % and 125 %. Sela now:
+  GPUI and unit tests only; no rendered state was inspected, and
+  `diagnostics-windows.py` has never run. Re-run: itself.
+- [ ] **PP-DIAG-03 The renderer survives the operator with a file as stderr**
+  (M5-05, M0-04). Steps: Live output on with a song live, kill the operator,
+  confirm the audience keeps the scene; fill the disk under `Logs\` and send a
+  video cue that fails. Sela now: renderer output goes through
+  `diagnostics::stderr_line`, which ignores failed writes; no native check.
+  Re-run: `live-output-windows.py`.
+
 ## Windows script run order
 
 Prerequisites for every run: Windows 11 with Python 3 on PATH, the repository
@@ -1366,6 +1385,7 @@ timing):
 | 31 | `ew-import-windows.py` | seed; native folder dialog; writes its own synthetic EasyWorship library to a temporary folder (never point it at a real one; PP-EWL-07) |
 | 32 | `bundle-windows.py` | seed (`--portable-song`, built with `cargo build --locked --examples`); native Save and Open dialogs; no audience output (bundle-backup-restore, PP-BUN-08) |
 | 33 | `video-windows.py` | `scripts\fetch-ffmpeg.ps1` first (it makes its clip with the pinned FFmpeg); seed (`--video-song`, done by the script); secondary monitor (PP-VP-12) |
+| 34 | `diagnostics-windows.py` | seed; secondary monitor; native Save dialog; kills the operator on purpose (PP-DIAG-02) |
 
 Linux counterparts, where they exist, are named `scripts/<feature>-x11.py`
 (see [e2e-linux.md](e2e-linux.md)); a Linux pass does not replace these runs.
