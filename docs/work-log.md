@@ -4721,3 +4721,4 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Fix: one text element per tile, whose line breaks GPUI lays out, empty lines included. Pinned by `an_empty_line_keeps_its_height_in_a_tile` beside `tall_paginated_page_fits_the_whole_tile`.
 - Measured, three runs each, release, DISPLAY1: before 297/312/282 ms, after 156/141/141 ms to the lit button (2026-10-08: 172 ms); audience 125-141 ms. `operator-black.png` inspected: lines centered inside the tiles, Black lit.
 - Not done: tiles are still not virtualized, so every tile is built on each frame. A measured problem no longer asks for it (M2-05 keeps the open item).
+- Native on `12f54c7` (`.amp/in/artifacts/winrun-1107-tile/`): 14, 21 and 25 PASS at attempt 1. The other twelve scripts last ran on `1606275`, which differs only in this tile element.
