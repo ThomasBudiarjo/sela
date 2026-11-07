@@ -8,6 +8,7 @@ pub mod ew_library;
 pub mod ew_rtf;
 pub mod openlyrics;
 pub mod opensong;
+pub mod powerpoint;
 pub mod song;
 pub mod worker;
 
