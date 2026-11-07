@@ -11,6 +11,7 @@ use crate::{
 };
 use std::{
     io,
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -36,6 +37,10 @@ pub enum Stream {
 pub struct Launch {
     pub command: Command,
     pub frames: Stream,
+    /// Where this renderer's process id is kept between runs. A renderer
+    /// outlives a crashed operator on purpose, so the next session finds it
+    /// here and ends it once its own output is up (`previous`).
+    pub pid_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +81,7 @@ pub enum Refusal {
     WrongExtent,
 }
 
-type Spawned = io::Result<(Child, PipeWorkers)>;
+type Spawned = io::Result<(Child, PipeWorkers, Option<PathBuf>)>;
 
 /// One renderer session. Holds at most one cue awaiting acknowledgment and
 /// one newer wanted cue; a later request replaces the unsent one, so rapid
@@ -89,6 +94,9 @@ pub struct Supervisor {
     status: Status,
     started: Instant,
     spawning: Option<Receiver<Spawned>>,
+    /// Names a renderer of an earlier session; it stays named there until
+    /// this one connects, so a failed start never loses track of it.
+    pid_file: Option<PathBuf>,
     child: Option<Child>,
     pipes: Option<PipeWorkers>,
     delivery: Delivery,
@@ -122,7 +130,7 @@ impl Supervisor {
             .name("sela-output-spawn".into())
             .spawn(move || {
                 let result = spawn(launch(epoch));
-                if let Err(mpsc::TrySendError::Disconnected(Ok((child, _)))) =
+                if let Err(mpsc::TrySendError::Disconnected(Ok((child, ..)))) =
                     sender.try_send(result)
                 {
                     reap(child);
@@ -133,6 +141,7 @@ impl Supervisor {
             status: Status::Starting,
             started: now,
             spawning: Some(spawning),
+            pid_file: None,
             child: None,
             pipes: None,
             delivery: Delivery::new(epoch),
@@ -346,9 +355,10 @@ impl Supervisor {
         }
         if let Some(spawning) = &self.spawning {
             match spawning.try_recv() {
-                Ok(Ok((child, pipes))) => {
+                Ok(Ok((child, pipes, pid_file))) => {
                     self.child = Some(child);
                     self.pipes = Some(pipes);
+                    self.pid_file = pid_file;
                     self.spawning = None;
                 }
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => return self.lose(Loss::Spawn),
@@ -401,6 +411,10 @@ impl Supervisor {
                     max_texture_dimension,
                 },
             };
+            // Only now: the old window stays up until this one can replace it.
+            if let (Some(file), Some(child)) = (self.pid_file.take(), &self.child) {
+                previous::hand_over(file, child.id());
+            }
             if self.wanted.as_ref().is_some_and(|w| w.extent() != extent) {
                 self.wanted = None;
                 self.submissions.drop_wanted();
@@ -568,6 +582,7 @@ fn spawn(launch: Launch) -> Spawned {
     let Launch {
         mut command,
         frames,
+        pid_file,
     } = launch;
     command.stdin(Stdio::piped());
     match frames {
@@ -585,10 +600,171 @@ fn spawn(launch: Launch) -> Spawned {
         return Err(io::ErrorKind::BrokenPipe.into());
     };
     match PipeWorkers::new(reader, writer) {
-        Ok(pipes) => Ok((child, pipes)),
+        Ok(pipes) => Ok((child, pipes, pid_file)),
         Err(error) => {
             reap(child);
             Err(error)
+        }
+    }
+}
+
+/// A renderer left behind by an earlier operator. It keeps its scene when its
+/// controller dies, so a video and its sound go on with nothing to stop them.
+/// Ending one goes through `tasklist`/`taskkill` or `/proc`, so no unsafe code.
+pub mod previous {
+    use std::{
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+    };
+
+    pub fn read(path: &Path) -> Option<u32> {
+        std::fs::read_to_string(path).ok()?.trim().parse().ok()
+    }
+
+    /// A new renderer is up: `file` names it from now on, and whatever the
+    /// file named before ends. Off the UI thread, as both touch the disk.
+    pub(super) fn hand_over(file: PathBuf, current: u32) {
+        let started = std::thread::Builder::new()
+            .name("sela-output-previous".into())
+            .spawn(move || {
+                let previous = read(&file);
+                if let Err(error) = std::fs::write(&file, current.to_string()) {
+                    crate::diagnostics::note(format!("renderer id not kept: {}", error.kind()));
+                }
+                if let Some(pid) = previous.filter(|pid| *pid != current) {
+                    end(pid);
+                }
+            });
+        if let Err(error) = started {
+            crate::diagnostics::note(format!("old renderer left running: {error}"));
+        }
+    }
+
+    /// Ends `pid` if it is this same program. An id can be reused after a
+    /// reboot, and a stranger's process must never be touched.
+    pub fn end(pid: u32) -> bool {
+        let same = same_program(pid);
+        if same {
+            crate::diagnostics::note(format!("ending the renderer left running as {pid}"));
+            kill(pid);
+        }
+        same
+    }
+
+    fn quiet(mut command: Command) -> Command {
+        command.stdin(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command
+    }
+
+    #[cfg(windows)]
+    fn same_program(pid: u32) -> bool {
+        let Some(name) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()))
+        else {
+            return false;
+        };
+        let mut command = Command::new("tasklist");
+        command.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+        quiet(command).output().is_ok_and(|output| {
+            image_of(&String::from_utf8_lossy(&output.stdout), pid)
+                .is_some_and(|image| image.eq_ignore_ascii_case(&name))
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn same_program(pid: u32) -> bool {
+        let running = std::fs::read_link(format!("/proc/{pid}/exe"));
+        matches!((running, std::env::current_exe()), (Ok(a), Ok(b)) if a == b)
+    }
+
+    /// The image name in `tasklist /FO CSV` output: `"sela.exe","1234",...`.
+    /// The id is checked too, as "no tasks" is printed as plain text.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn image_of(listing: &str, pid: u32) -> Option<&str> {
+        let line = listing.lines().find(|line| line.starts_with('"'))?;
+        let mut fields = line.split("\",\"");
+        let image = fields.next()?.trim_start_matches('"');
+        (fields.next()? == pid.to_string()).then_some(image)
+    }
+
+    fn kill(pid: u32) {
+        let id = pid.to_string();
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("taskkill");
+            command.args(["/PID", &id, "/F"]);
+            command
+        } else {
+            let mut command = Command::new("kill");
+            command.args(["-9", &id]);
+            command
+        };
+        command.stdout(Stdio::null());
+        if let Err(error) = quiet(command).status() {
+            crate::diagnostics::note(format!("old renderer left running: {}", error.kind()));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_listing_gives_the_image_of_that_id_only() {
+            let row = "\"sela.exe\",\"1234\",\"Console\",\"1\",\"80,000 K\"\r\n";
+            assert_eq!(image_of(row, 1234), Some("sela.exe"));
+            assert_eq!(image_of(row, 99), None);
+            let none = "INFO: No tasks are running which match the specified criteria.\r\n";
+            assert_eq!(image_of(none, 1234), None);
+            assert_eq!(image_of("", 1234), None);
+        }
+
+        #[test]
+        fn a_damaged_or_missing_file_names_no_process() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("audience.pid");
+            assert_eq!(read(&path), None);
+            std::fs::write(&path, "not a number").unwrap();
+            assert_eq!(read(&path), None);
+            std::fs::write(&path, "42\n").unwrap();
+            assert_eq!(read(&path), Some(42));
+        }
+
+        fn stranger() -> std::process::Child {
+            let mut command = if cfg!(windows) {
+                let mut command = Command::new("ping");
+                command.args(["-n", "30", "127.0.0.1"]);
+                command
+            } else {
+                let mut command = Command::new("sleep");
+                command.arg("30");
+                command
+            };
+            command.stdout(Stdio::null()).spawn().unwrap()
+        }
+
+        #[test]
+        fn another_program_with_the_id_is_left_alone() {
+            let mut child = stranger();
+            assert!(!end(child.id()));
+            assert_eq!(child.try_wait().unwrap(), None, "still running");
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+
+        #[test]
+        fn a_process_that_is_gone_is_nothing_to_end() {
+            let mut child = stranger();
+            let pid = child.id();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(!end(pid));
         }
     }
 }
@@ -656,6 +832,7 @@ mod tests {
             |_| Launch {
                 command: Command::new("sela-definitely-missing-audience-binary"),
                 frames: Stream::Stdout,
+                pid_file: None,
             },
             now,
         );

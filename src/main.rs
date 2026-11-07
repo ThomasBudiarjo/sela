@@ -231,6 +231,7 @@ fn stage_launcher() -> operator::StageLauncher {
         sela::output::Launch {
             command,
             frames: sela::output::Stream::Stdout,
+            pid_file: sela::diagnostics::child_pid_file("stage"),
         }
     })
 }
@@ -256,6 +257,7 @@ fn audience_launcher(slot: std::sync::Arc<operator::MonitorSlot>) -> operator::L
         sela::output::Launch {
             command,
             frames: sela::output::Stream::Stdout,
+            pid_file: sela::diagnostics::child_pid_file("audience"),
         }
     })
 }

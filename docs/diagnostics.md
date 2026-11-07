@@ -15,6 +15,7 @@ All files live in `<profile>/Logs/`.
 | `audience.log`, `audience.1.log` | audience renderer, as its stderr | one file per run; the run before is kept |
 | `stage.log`, `stage.1.log` | stage renderer, as its stderr | as above |
 | `last-panic.txt` | panic hook of the operator | 32 KiB, replaced by the next panic |
+| `audience.pid`, `stage.pid` | output supervisor | the id of the last renderer started |
 
 `diagnostics::note` never blocks. The queue holds 256 lines. A full queue drops
 the line and counts it, and a failed write is counted too. Both counts appear
@@ -37,6 +38,18 @@ stderr fails. So the child's stderr is a file the operator opens for it
 `diagnostics::stderr_line`, which ignores a failed write such as a full disk.
 Use `stderr_line` for any new renderer diagnostic. The file also keeps
 reporting after the operator is gone, which is when it matters most.
+
+### A renderer left behind
+
+A renderer keeps its scene when the operator dies, so it can also outlive the
+service: a video and its sound go on with no controller. The next session reads
+the old id from `<name>.pid`, starts its own renderer, and ends the old one once
+the new one has connected, so the projector never shows the desktop between
+them. A new renderer that fails leaves the old one showing.
+
+The old process is ended only if that id is still this same program
+(`output::previous`), since ids are reused. Quitting without turning Live output
+on leaves the old renderer running.
 
 ### Panics
 

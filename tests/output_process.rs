@@ -141,6 +141,10 @@ fn fake_audience() {
 }
 
 fn start(mode: &'static str) -> Supervisor {
+    start_with(mode, None)
+}
+
+fn start_with(mode: &'static str, pid_file: Option<std::path::PathBuf>) -> Supervisor {
     Supervisor::start(
         move |epoch| {
             let mut command = Command::new(std::env::current_exe().unwrap());
@@ -151,10 +155,117 @@ fn start(mode: &'static str) -> Supervisor {
             Launch {
                 command,
                 frames: Stream::Stderr,
+                pid_file,
             }
         },
         Instant::now(),
     )
+}
+
+/// Stands in for a renderer left behind by a crashed operator: this same
+/// program, running on with nobody attached.
+#[test]
+#[ignore = "child process of a_renderer_left_behind_is_ended_once_the_new_one_is_up"]
+fn left_behind() {
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn a_renderer_left_behind_is_ended_once_the_new_one_is_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("audience.pid");
+    let mut old = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "left_behind", "--ignored"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::fs::write(&pid_file, old.id().to_string()).unwrap();
+
+    let mut output = start_with("apply", Some(pid_file.clone()));
+    assert_eq!(
+        old.try_wait().unwrap(),
+        None,
+        "still up while the new one starts"
+    );
+    until(&mut output, "connection", |o| {
+        matches!(o.status(), Status::Connected { .. })
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    while old.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the old renderer ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let kept: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    assert_ne!(kept, old.id(), "the file names the new renderer");
+}
+
+#[test]
+fn a_new_renderer_that_dies_before_connecting_keeps_the_old_one_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("audience.pid");
+    let mut old = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "left_behind", "--ignored"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::fs::write(&pid_file, old.id().to_string()).unwrap();
+    let id = old.id();
+    let mut output = Supervisor::start(
+        {
+            let pid_file = pid_file.clone();
+            move |_| {
+                let mut command = Command::new(std::env::current_exe().unwrap());
+                command.args(["--exact", "no_such_test"]);
+                Launch {
+                    command,
+                    frames: Stream::Stderr,
+                    pid_file: Some(pid_file),
+                }
+            }
+        },
+        Instant::now(),
+    );
+    until(&mut output, "the early exit", |o| {
+        !matches!(o.status(), Status::Starting)
+    });
+    assert_eq!(old.try_wait().unwrap(), None, "the scene stays on screen");
+    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), id.to_string());
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
+#[test]
+fn a_new_renderer_that_fails_to_connect_leaves_the_old_one_showing() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("audience.pid");
+    let mut old = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "left_behind", "--ignored"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::fs::write(&pid_file, old.id().to_string()).unwrap();
+    let id = old.id();
+    let mut output = Supervisor::start(
+        {
+            let pid_file = pid_file.clone();
+            move |_| Launch {
+                command: Command::new("sela-definitely-missing-audience-binary"),
+                frames: Stream::Stdout,
+                pid_file: Some(pid_file),
+            }
+        },
+        Instant::now(),
+    );
+    until(&mut output, "the failed spawn", |o| {
+        !matches!(o.status(), Status::Starting)
+    });
+    assert_eq!(old.try_wait().unwrap(), None, "the scene stays on screen");
+    assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), id.to_string());
+    old.kill().unwrap();
+    old.wait().unwrap();
 }
 
 fn until(output: &mut Supervisor, what: &str, done: impl Fn(&Supervisor) -> bool) {

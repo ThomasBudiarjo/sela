@@ -156,6 +156,12 @@ pub fn child_log(name: &str) -> Option<File> {
         .ok()
 }
 
+/// Where the id of a renderer child is kept between runs, while there is a
+/// log folder for it (`output::previous`).
+pub fn child_pid_file(name: &str) -> Option<PathBuf> {
+    LOG.get().map(|log| log.dir.join(format!("{name}.pid")))
+}
+
 fn open_child_log(dir: &Path, name: &str) -> io::Result<File> {
     fs::create_dir_all(dir)?;
     let current = dir.join(format!("{name}.log"));

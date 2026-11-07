@@ -257,6 +257,7 @@ fn fake_launcher(mode: &'static str) -> Launcher {
         Launch {
             command,
             frames: Stream::Stderr,
+            pid_file: None,
         }
     })
 }

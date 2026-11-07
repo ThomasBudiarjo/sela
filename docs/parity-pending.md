@@ -1344,6 +1344,16 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   script never quits a PowerPoint it did not start, untested with a real
   session. Re-run: none.
 
+## Stream: output handover
+
+- [ ] **PP-OUT-01 Handover from a renderer left behind** (M1-10, M3-01). Steps:
+  with a video slide live and sound on, kill the operator (Task Manager), start
+  Sela, turn Live output on; watch the projector and listen. Repeat with the
+  stage output on. Sela now: the old window stays until the new one has
+  connected, then it is ended; `tests/output_process.rs` covers this with fake
+  renderers only. Not checked: which window is on top in between, and a brief
+  gap between them. Re-run: `audience-smoke-windows.py`.
+
 ## Stream: diagnostics
 
 - [ ] **PP-DIAG-01 Help › Troubleshooting Logs in EW** (EW8-OBS-053 names the

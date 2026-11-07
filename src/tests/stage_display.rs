@@ -215,6 +215,7 @@ fn output_command(role: &'static str, mode: &'static str, logs: &std::path::Path
     Launch {
         command,
         frames: Stream::Stderr,
+        pid_file: None,
     }
 }
 

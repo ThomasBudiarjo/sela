@@ -662,6 +662,8 @@ computer stopped, the projector loses the picture.
 6. If the Schedule pane shows "Unsaved", press **Save**.
 7. Nothing has gone to the audience. Masks are off and Live is empty.
 8. Press **Black**. The Live pane says "Mask armed". Then press **Live ○ Off**.
+   If the old slide was still showing, it stays until the new output is ready,
+   and Sela then ends the old output. A video left playing stops at that moment.
 9. Select the slide, press **Go Live**, check the Live pane, then press **Black**
    to reveal it.
 10. Reopen any song you were editing. Unsaved editor drafts are not recovered.
@@ -715,9 +717,9 @@ hardware. Please check them.
 - Whether closing the console window ends Sela and its outputs.
 - Where the audience window goes when its display is unplugged, and whether
   Sela reports it. Hotplug, sleep and resume are untested (PP-DSP-02).
-- After a crash, whether the old audience window stays behind a new one. Its
-  process keeps running with no operator, and nothing in the code ends it. How
-  to close it is unknown, so runbook E does not cover it.
+- After a crash, the handover from the old audience window to the new one on
+  real displays (PP-OUT-01). If you quit without turning Live output on, the old
+  window stays; only Task Manager closes it.
 - Whether the audience keeps its last slide on Windows after the operator is
   killed (PP-DIAG-03).
 - Whether **Restart** reopens a sound device that failed.
