@@ -601,6 +601,7 @@ impl Render for Operator {
                             ),
                     )
                 })
+                .when(self.tab == 3, |d| d.child(self.presentation_footer(cx)))
                 .when(self.tab == 4, |d| d.child(self.theme_footer(cx)))
                 .when(
                     self.tab == 2 && self.video.category == super::video::Category::Videos,

@@ -1741,15 +1741,25 @@ permissioned and can remain blocked without disabling the core application.
 
 Depends on: M1-13, M4-01, M2-01. Tests: U, I, R, N, H, L.
 
+Progress (2026-11-07, **implemented-unqualified**; see
+[presentations](presentations.md)): PowerPoint files as still slides through the
+installed PowerPoint, schema 9 `songs.kind`, the Presentations tab. PDF stays out
+of scope (Mission 2026-10), so its half of each item below stays open.
+
 - [ ] Evaluate native integration, conversion and rasterization for each format,
   including Office availability, animations, embedded media, fonts and licensing.
-- [ ] Choose/document supported fidelity and platform matrix; never label a static
+  (PowerPoint done; PDF out of scope.)
+- [x] Choose/document supported fidelity and platform matrix; never label a static
   slide conversion as full PowerPoint animation/media compatibility.
-- [ ] Isolate untrusted document processing with bounded work, no macro execution
+- [x] Isolate untrusted document processing with bounded work, no macro execution
   or unattended external-link fetching; stage import before applying.
 - [ ] Test malformed/password-protected/huge documents, missing fonts, mixed slide
   sizes, embedded media and interrupted conversion with original fixtures.
+  (Renamed, protected, empty, over-limit, hung and canceled are tested, the real
+  protected file by hand; a real huge deck, missing fonts and mixed sizes are not.)
 - [ ] Inspect resulting slides and expose unsupported-feature warnings before service.
+  (The review counts hidden, animated and media slides; nobody has looked at
+  rendered slides on an audience output yet.)
 
 Acceptance: supported paths are usable offline with honest fidelity diagnostics.
 

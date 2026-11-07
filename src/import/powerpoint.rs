@@ -7,9 +7,17 @@
 //! cancel or a report it cannot read ends it. Blocking: call it on a worker
 //! thread, never on the UI thread or the live frame path.
 
-use crate::media::process::Supervised;
+use crate::{
+    arrangement::{MAX_SECTIONS, SectionId},
+    background::{Aspect, Background, Fill},
+    images::{self, SLIDE_PREFIX},
+    media::process::Supervised,
+    scene::Extent,
+    storage::{Section, Song},
+};
+use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -22,7 +30,11 @@ use std::{
 
 pub const EXTENSIONS: [&str; 4] = ["pptx", "ppsx", "ppt", "pps"];
 pub const FILE_LIMIT: u64 = 1024 * 1024 * 1024;
+/// Slides a file may hold, hidden ones included.
 pub const SLIDE_LIMIT: usize = 500;
+/// Slides a presentation may show: it is stored as a song's sections.
+pub const SHOWN_LIMIT: usize = MAX_SECTIONS;
+const TITLE_LIMIT: usize = 200;
 /// Width of an exported slide; the height follows the slide's own shape.
 pub const EXPORT_WIDTH: u32 = 1920;
 /// Longest silence from the child. The first start of PowerPoint on a slow
@@ -64,6 +76,127 @@ pub struct Export {
     /// Slide shape in PowerPoint's points.
     pub size: (u32, u32),
     pub slides: Vec<Slide>,
+}
+
+/// A presentation exported into a private folder, not yet in the profile: a
+/// Cancel at the review leaves nothing behind.
+#[derive(Debug)]
+pub struct Prepared {
+    pub title: String,
+    /// The slides that will show; hidden ones are left out.
+    pub slides: Vec<Slide>,
+    pub hidden: usize,
+    staging: tempfile::TempDir,
+}
+
+impl Prepared {
+    pub fn with_effects(&self) -> usize {
+        self.slides.iter().filter(|s| s.effects > 0).count()
+    }
+
+    pub fn with_media(&self) -> usize {
+        self.slides.iter().filter(|s| s.media > 0).count()
+    }
+}
+
+/// Exports `source` into a new private folder. `export` is [`export`] outside
+/// tests. Blocking: worker threads only.
+pub fn prepare(
+    source: &Path,
+    cancel: &AtomicBool,
+    export: impl FnOnce(&Path, &Path, &AtomicBool) -> Result<Export, Error>,
+) -> Result<Prepared, Error> {
+    let staging = tempfile::Builder::new()
+        .prefix("sela-presentation-")
+        .tempdir()
+        .map_err(|error| Error::Failed(error.kind().to_string()))?;
+    let exported = export(source, staging.path(), cancel)?;
+    let total = exported.slides.len();
+    let slides: Vec<Slide> = exported.slides.into_iter().filter(|s| !s.hidden).collect();
+    if slides.is_empty() {
+        return Err(Error::Empty);
+    }
+    if slides.len() > SHOWN_LIMIT {
+        return Err(Error::TooManySlides(slides.len()));
+    }
+    Ok(Prepared {
+        title: title_of(source),
+        hidden: total - slides.len(),
+        slides,
+        staging,
+    })
+}
+
+/// The file's name without its extension, as a song title has to be.
+fn title_of(source: &Path) -> String {
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().trim().to_owned())
+        .unwrap_or_default();
+    let mut end = stem.len().min(TITLE_LIMIT);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    match &stem[..end] {
+        "" => "Presentation".into(),
+        title => title.into(),
+    }
+}
+
+/// Copies the slides into the profile and makes the document to save: one
+/// section per slide, its picture kept whole on a black background. Names
+/// come from the content, so importing the same slides again reuses them and
+/// two decks never collide. Blocking: worker threads only.
+pub fn store(
+    prepared: Prepared,
+    profile: &Path,
+    fit: Extent,
+    cancel: &AtomicBool,
+) -> Result<Song, Error> {
+    let failed = |error: io::Error| Error::Failed(error.kind().to_string());
+    let mut digest = Sha256::new();
+    for slide in &prepared.slides {
+        digest.update(fs::read(&slide.file).map_err(failed)?);
+    }
+    let digest: String = digest.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let mut sections = Vec::with_capacity(prepared.slides.len());
+    for (index, slide) in prepared.slides.iter().enumerate() {
+        let number = index + 1;
+        let named = prepared
+            .staging
+            .path()
+            .join(format!("{SLIDE_PREFIX}{digest}-{number:04}.png"));
+        fs::rename(&slide.file, &named).map_err(failed)?;
+        let image =
+            images::import_fitted(profile, &named, fit, cancel).map_err(|error| match error {
+                images::Error::Cancelled => Error::Canceled,
+                other => Error::Failed(format!("slide {number}: {other}")),
+            })?;
+        sections.push(Section {
+            id: SectionId::allocate(),
+            label: format!("Slide {number}"),
+            lyrics: String::new(),
+            format: Default::default(),
+            background: Some(Background {
+                fill: Fill::Media(Some(image.image_ref())),
+                aspect: Aspect::Maintain,
+            }),
+        });
+    }
+    Ok(Song {
+        title: prepared.title,
+        authors: String::new(),
+        copyright: String::new(),
+        license: String::new(),
+        administrator: String::new(),
+        song_number: String::new(),
+        sections,
+        variants: Vec::new(),
+        master: None,
+    })
 }
 
 /// The two bytes-level facts about a file, before PowerPoint touches it. A
@@ -319,6 +452,168 @@ mod tests {
         ));
     }
 
+    fn png(color: u8) -> Vec<u8> {
+        let mut bytes = io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(32, 18, image::Rgba([color, 0, 0, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    /// A stand-in for PowerPoint: `flags` is (hidden, effects, media) per slide.
+    fn fake(
+        flags: &[(bool, u32, u32)],
+    ) -> impl FnOnce(&Path, &Path, &AtomicBool) -> Result<Export, Error> {
+        let flags = flags.to_vec();
+        move |_, out, _| {
+            let slides = flags
+                .iter()
+                .enumerate()
+                .map(|(index, &(hidden, effects, media))| {
+                    let file = slide_file(out, index + 1);
+                    fs::write(&file, png(index as u8)).unwrap();
+                    Slide {
+                        index: index + 1,
+                        file,
+                        hidden,
+                        effects,
+                        media,
+                    }
+                })
+                .collect();
+            Ok(Export {
+                size: (960, 540),
+                slides,
+            })
+        }
+    }
+
+    const FIT: Extent = Extent {
+        width: 1920,
+        height: 1080,
+    };
+
+    #[test]
+    fn hidden_slides_are_left_out_and_counted_with_what_stills_lose() {
+        let flags = [(false, 2, 0), (true, 0, 0), (false, 0, 1), (false, 0, 0)];
+        let prepared = prepare(Path::new("Sunday Notices.pptx"), &NO_CANCEL, fake(&flags)).unwrap();
+        assert_eq!(prepared.title, "Sunday Notices");
+        assert_eq!(prepared.slides.len(), 3);
+        assert_eq!(prepared.hidden, 1);
+        assert_eq!(prepared.with_effects(), 1);
+        assert_eq!(prepared.with_media(), 1);
+    }
+
+    #[test]
+    fn a_deck_with_only_hidden_slides_or_too_many_is_refused() {
+        let all_hidden = prepare(Path::new("a.pptx"), &NO_CANCEL, fake(&[(true, 0, 0)]));
+        assert_eq!(all_hidden.unwrap_err(), Error::Empty);
+        let many = vec![(false, 0, 0); SHOWN_LIMIT + 1];
+        let error = prepare(Path::new("a.pptx"), &NO_CANCEL, fake(&many)).unwrap_err();
+        assert_eq!(error, Error::TooManySlides(SHOWN_LIMIT + 1));
+        // Hidden slides do not count against what can show.
+        let mut fits = vec![(false, 0, 0); SHOWN_LIMIT];
+        fits.push((true, 0, 0));
+        assert!(prepare(Path::new("a.pptx"), &NO_CANCEL, fake(&fits)).is_ok());
+    }
+
+    #[test]
+    fn a_canceled_review_leaves_no_staging_folder() {
+        let prepared = prepare(Path::new("a.pptx"), &NO_CANCEL, fake(&[(false, 0, 0)])).unwrap();
+        let folder = prepared.staging.path().to_path_buf();
+        assert!(folder.is_dir());
+        drop(prepared);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn stored_slides_become_sections_with_whole_pictures_out_of_the_image_list() {
+        let profile = tempfile::tempdir().unwrap();
+        let prepared = prepare(
+            Path::new("Deck.pptx"),
+            &NO_CANCEL,
+            fake(&[(false, 0, 0), (false, 0, 0)]),
+        )
+        .unwrap();
+        let song = store(prepared, profile.path(), FIT, &NO_CANCEL).unwrap();
+        song.validate().unwrap();
+        assert_eq!(song.title, "Deck");
+        assert_eq!(song.sections.len(), 2);
+        assert_eq!(song.sections[1].label, "Slide 2");
+        assert_eq!(song.sections[0].lyrics, "");
+        let background = song.sections[0].background.as_ref().unwrap();
+        assert_eq!(background.aspect, Aspect::Maintain);
+        let Fill::Media(Some(image)) = &background.fill else {
+            panic!("{background:?}");
+        };
+        assert!(image.name.starts_with(SLIDE_PREFIX), "{}", image.name);
+        assert!(images::list(profile.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_same_slides_imported_twice_share_their_files() {
+        let profile = tempfile::tempdir().unwrap();
+        let names = |song: Song| -> Vec<_> {
+            song.sections
+                .iter()
+                .map(|section| format!("{:?}", section.background))
+                .collect()
+        };
+        let once = || {
+            let prepared =
+                prepare(Path::new("D.pptx"), &NO_CANCEL, fake(&[(false, 0, 0)])).unwrap();
+            store(prepared, profile.path(), FIT, &NO_CANCEL).unwrap()
+        };
+        assert_eq!(names(once()), names(once()));
+        let folder = profile.path().join("Resources").join("Images");
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_cancel_during_the_copy_is_reported_as_one() {
+        let profile = tempfile::tempdir().unwrap();
+        let prepared = prepare(Path::new("D.pptx"), &NO_CANCEL, fake(&[(false, 0, 0)])).unwrap();
+        let cancel = AtomicBool::new(true);
+        let error = store(prepared, profile.path(), FIT, &cancel).unwrap_err();
+        assert_eq!(error, Error::Canceled);
+    }
+
+    #[test]
+    fn a_slide_the_image_rules_refuse_names_its_number() {
+        let profile = tempfile::tempdir().unwrap();
+        let prepared = prepare(
+            Path::new("D.pptx"),
+            &NO_CANCEL,
+            |_: &Path, out: &Path, _: &AtomicBool| {
+                let file = slide_file(out, 1);
+                fs::write(&file, b"not a picture").unwrap();
+                Ok(Export {
+                    size: (960, 540),
+                    slides: vec![Slide {
+                        index: 1,
+                        file,
+                        hidden: false,
+                        effects: 0,
+                        media: 0,
+                    }],
+                })
+            },
+        )
+        .unwrap();
+        let error = store(prepared, profile.path(), FIT, &NO_CANCEL).unwrap_err();
+        let Error::Failed(reason) = error else {
+            panic!("{error:?}");
+        };
+        assert!(reason.starts_with("slide 1: "), "{reason}");
+    }
+
+    #[test]
+    fn a_title_fits_the_song_rules() {
+        assert_eq!(title_of(Path::new("  .pptx")), "Presentation");
+        let long = "é".repeat(400) + ".pptx";
+        assert!(title_of(Path::new(&long)).len() <= TITLE_LIMIT);
+    }
+
     #[test]
     fn reports_parse_and_noise_does_not() {
         assert_eq!(parse("started 42"), Some(Report::Started(42)));
@@ -495,12 +790,14 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        let out = dir.path().join("out");
-        fs::create_dir(&out).unwrap();
-        let export = export(&deck, &out, &NO_CANCEL).unwrap();
-        assert_eq!(export.slides.len(), 2);
-        assert!(export.slides[1].hidden);
-        assert!(fs::metadata(&export.slides[0].file).unwrap().len() > 1000);
-        assert!(!out.join(SCRIPT_FILE).exists());
+        let prepared = prepare(&deck, &NO_CANCEL, export).unwrap();
+        assert_eq!(prepared.slides.len(), 1);
+        assert_eq!(prepared.hidden, 1);
+        assert!(fs::metadata(&prepared.slides[0].file).unwrap().len() > 1000);
+        assert!(!prepared.staging.path().join(SCRIPT_FILE).exists());
+        let profile = tempfile::tempdir().unwrap();
+        let song = store(prepared, profile.path(), FIT, &NO_CANCEL).unwrap();
+        song.validate().unwrap();
+        assert_eq!(song.title, "made");
     }
 }

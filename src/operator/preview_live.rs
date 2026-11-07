@@ -1,8 +1,8 @@
 use super::*;
 use sela::preparation::cue::LIVE_DEPTH;
 
-/// Thumbnails kept for tiles at once.
-const MAX_THUMBNAILS: usize = 32;
+/// Thumbnails kept for tiles at once: every slide of the largest item.
+const MAX_THUMBNAILS: usize = sela::arrangement::MAX_SECTIONS;
 
 /// What an item's slides were projected from: the song revision and the
 /// stored arrangement choice. Items with the same key show the same slides,
@@ -277,9 +277,13 @@ impl Operator {
     /// Double-click in Songs goes straight to Live (documented), from the
     /// first slide (provisional).
     pub(crate) fn song_to_live(&mut self, index: usize) {
-        let Some((version, _)) = self.songs().get(index).cloned() else {
-            return;
-        };
+        if let Some((version, _)) = self.songs().get(index).cloned() {
+            self.version_to_live(version);
+        }
+    }
+
+    /// Goes live with a library document from its first slide.
+    pub(crate) fn version_to_live(&mut self, version: Version) {
         // A library Go Live is a newer explicit request even while its song is
         // still loading; an older double-click must not unmask the previous item.
         self.unmask.cancel();

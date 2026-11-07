@@ -28,6 +28,8 @@ pub(crate) enum Control {
     Black,
     Clear,
     ImportImage,
+    ImportPresentation,
+    DeletePresentation,
     UseAsLogo,
     ImageMenuLogo,
     Normalize,
@@ -69,7 +71,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 44] = [
+    pub(crate) const ALL: [Control; 46] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -89,6 +91,8 @@ impl Control {
         Self::Black,
         Self::Clear,
         Self::ImportImage,
+        Self::ImportPresentation,
+        Self::DeletePresentation,
         Self::UseAsLogo,
         Self::ImageMenuLogo,
         Self::Normalize,
@@ -149,6 +153,8 @@ impl Control {
                 | Self::NewMenu
                 | Self::NewSongItem
                 | Self::ImportImage
+                | Self::ImportPresentation
+                | Self::DeletePresentation
                 | Self::CancelImport
                 | Self::UseAsLogo
                 | Self::ImageMenuLogo
@@ -279,7 +285,8 @@ impl Operator {
                 if self.collapsed
                     && (self.controls.resources_focused(window)
                         || self.song_rows.values().any(|f| f.is_focused(window))
-                        || self.image_rows.iter().any(|f| f.is_focused(window)))
+                        || self.image_rows.iter().any(|f| f.is_focused(window))
+                        || self.presentations.row_focused(window))
                 {
                     self.controls[Control::CollapseResources].focus(window, cx);
                 }
@@ -302,6 +309,8 @@ impl Operator {
             Control::Black => self.toggle_mask(Mask::Black),
             Control::Clear => self.toggle_mask(Mask::Clear),
             Control::ImportImage => self.prompt_import(cx),
+            Control::ImportPresentation => self.prompt_presentation(cx),
+            Control::DeletePresentation => self.delete_presentation(window, cx),
             Control::MediaVideos if !self.collapsed && self.tab == 2 => {
                 self.video.category = video::Category::Videos;
                 self.video.message = None;
@@ -347,6 +356,9 @@ impl Operator {
             Control::Arrangement => self.cycle_arrangement(),
             Control::OpenSchedule => self.open_schedule(window, cx),
             Control::SaveSchedule => self.save_schedule(cx),
+            Control::AddToSchedule if !self.collapsed && self.tab == 3 => {
+                self.add_presentation();
+            }
             Control::AddToSchedule if !self.collapsed && self.tab == 0 => {
                 let mut songs = self.selected_songs();
                 if songs.is_empty() {
@@ -442,6 +454,7 @@ impl Operator {
                     self.restore_recovery();
                 }
                 Some(Dialog::Diagnostics) => self.prompt_support_report(cx),
+                Some(Dialog::Presentation) => self.confirm_presentation(),
                 Some(
                     Dialog::Preflight | Dialog::FileError | Dialog::StageMessage | Dialog::Bundle,
                 )
@@ -462,6 +475,9 @@ impl Operator {
                 }
                 if self.dialog == Some(Dialog::Recovery) {
                     self.decline_recovery();
+                }
+                if self.dialog == Some(Dialog::Presentation) {
+                    self.cancel_presentation();
                 }
                 if self.dialog == Some(Dialog::Bundle)
                     && self.bundles.view.as_ref().is_some_and(|v| v.working)

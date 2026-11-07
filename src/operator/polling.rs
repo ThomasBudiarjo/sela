@@ -9,6 +9,7 @@ impl Operator {
             | self.poll_schedule_files()
             | self.poll_song_import()
             | self.poll_bundles()
+            | self.poll_presentation()
             | self.poll_media_backend()
             | self.poll_scripture(cx);
         changed |= self.poll_autosave(cx);
@@ -336,6 +337,10 @@ impl Operator {
                         Some(t!(Msg::ScheduleStorageFailed, error = format!("{error:?}")));
                 }
                 (Some(Request::SongImport(job)), reply) => import_reply = Some((job, reply)),
+                (Some(Request::Presentations), Ok(Reply::Catalog(list))) => {
+                    self.presentations.set_list(list);
+                }
+                (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
                 (_, Err(error)) => self.library_error = Some(storage_message(error)),
                 _ => {}
             }
@@ -367,8 +372,16 @@ impl Operator {
                 Some(job)
             } else if let Some(command) = self.search.take_command() {
                 Some((command, Request::Search))
+            } else if let Some(song) = self.presentations.take_save() {
+                Some((
+                    storage::Command::SavePresentation(song),
+                    Request::SavePresentation,
+                ))
+            } else if self.presentations.take_stale() {
+                Some((storage::Command::Presentations, Request::Presentations))
             } else if self.catalog_stale {
                 self.catalog_stale = false;
+                self.presentations.mark_stale();
                 self.search.refresh();
                 Some((storage::Command::Library(self.song_order), Request::Catalog))
             } else {

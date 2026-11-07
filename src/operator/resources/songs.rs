@@ -57,12 +57,7 @@ impl Operator {
     /// Deletes through the storage worker. Schedules keep their pinned
     /// revisions and nothing is sent to the audience.
     pub(crate) fn queue_delete(&mut self, version: Version) {
-        let title = self
-            .catalog
-            .iter()
-            .find(|(v, _)| *v == version)
-            .map(|(_, title)| title.clone())
-            .unwrap_or_default();
+        let title = self.library_title(version).unwrap_or_default();
         self.song_message = Some(if self.worker.is_none() {
             (t!(Msg::NoLibraryOpen).into(), true)
         } else if self.queued.is_some() || matches!(self.request, Some(Request::DeleteSong(..))) {

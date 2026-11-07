@@ -268,6 +268,8 @@ pub(crate) enum Request {
     Open,
     Catalog,
     Search,
+    Presentations,
+    SavePresentation,
     Song(Version),
     DeleteSong(Version, String),
     /// Reading the songs a schedule file save embeds.
@@ -377,6 +379,7 @@ pub(super) struct Operator {
     pub(super) song_import: song_import::SongImport,
     /// Standalone schedules and profile backups (M1-13).
     pub(super) bundles: bundles::Bundles,
+    pub(super) presentations: resources::PresentationsTab,
     pub(super) diagnostics: diagnostics::DiagnosticsView,
     pub(super) images: Vec<String>,
     pub(super) image_rows: Vec<FocusHandle>,
@@ -695,6 +698,7 @@ impl Operator {
             song_import: Default::default(),
             bundles,
             diagnostics: Default::default(),
+            presentations: Default::default(),
             images: Vec::new(),
             image_rows: Vec::new(),
             selected_image: None,

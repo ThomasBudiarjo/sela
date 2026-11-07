@@ -1316,6 +1316,28 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   machine, the source offer decision. Re-run: `scripts/audit.sh`,
   `scripts/installer-smoke.ps1`.
 
+## Stream: presentations
+
+- [ ] **PP-PRES-01 EW's Presentations tab** (EW8-OBS-PRES-1). Steps: in EW
+  8.0.49 open the Presentations tab, import a `.pptx`; record the control that
+  starts it, whether it needs PowerPoint, what a slide shows, whether
+  animations play, what happens to hidden slides, and how the deck reaches the
+  Schedule and Live. Sela now (best guess): **Import…**, **Add to Schedule** and
+  **Delete** in the tab footer; still pictures; hidden slides left out. Re-run:
+  `presentation-windows.py`.
+- [ ] **PP-PRES-02 Import on Windows** (M4-06). Steps: run
+  `presentation-windows.py`, then a deck with a video, a 4:3 deck and a deck
+  with a font missing on this machine; look at each slide on the audience
+  output. Sela now: the real PowerPoint export is tested in
+  `import::powerpoint::tests::the_installed_powerpoint_exports_a_deck_it_made`
+  (ignored by default); the operator flow is tested with a stand-in, and no
+  rendered slide has been inspected. Re-run: itself.
+- [ ] **PP-PRES-03 A PowerPoint the operator has open** (M4-06). Steps: with a
+  deck open and unsaved in PowerPoint, import another file; confirm the open
+  deck and its window stay, and that Cancel leaves them alone. Sela now: the
+  script never quits a PowerPoint it did not start, untested with a real
+  session. Re-run: none.
+
 ## Stream: diagnostics
 
 - [ ] **PP-DIAG-01 Help › Troubleshooting Logs in EW** (EW8-OBS-053 names the
@@ -1386,6 +1408,7 @@ timing):
 | 32 | `bundle-windows.py` | seed (`--portable-song`, built with `cargo build --locked --examples`); native Save and Open dialogs; no audience output (bundle-backup-restore, PP-BUN-08) |
 | 33 | `video-windows.py` | `scripts\fetch-ffmpeg.ps1` first (it makes its clip with the pinned FFmpeg); seed (`--video-song`, done by the script); secondary monitor (PP-VP-12) |
 | 34 | `diagnostics-windows.py` | seed; secondary monitor; native Save dialog; kills the operator on purpose (PP-DIAG-02) |
+| 35 | `presentation-windows.py` | seed; secondary monitor; Microsoft PowerPoint installed and closed; native Open dialog (PP-PRES-02) |
 
 Linux counterparts, where they exist, are named `scripts/<feature>-x11.py`
 (see [e2e-linux.md](e2e-linux.md)); a Linux pass does not replace these runs.

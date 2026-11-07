@@ -46,6 +46,8 @@ pub(crate) enum Dialog {
     Bundle,
     /// Help › Troubleshooting Logs: the support report preview (M5-05).
     Diagnostics,
+    /// Import of a PowerPoint file: progress, review, result (M4-06).
+    Presentation,
 }
 
 impl Operator {
@@ -217,12 +219,13 @@ impl Operator {
                 .map(|view| view.heading.clone())
                 .unwrap_or_default(),
             Dialog::Diagnostics => t!(Msg::DiagnosticsHeading).into(),
+            Dialog::Presentation => t!(Msg::PresentationHeading).into(),
             Dialog::GoLiveMissing => t!(Msg::GoLiveMissingHeading).into(),
             Dialog::UpdateItems => t!(Msg::MenuUpdateSchedule).into(),
             Dialog::Recovery if self.recovery_restorable() => t!(Msg::RecoveryHeading).into(),
             Dialog::Recovery => t!(Msg::RecoveryLostHeading).into(),
-            Dialog::DeleteSong(version) => match self.catalog.iter().find(|(v, _)| *v == version) {
-                Some((_, title)) => t!(Msg::DialogDeleteTitled, title = shown_title(title)),
+            Dialog::DeleteSong(version) => match self.library_title(version) {
+                Some(title) => t!(Msg::DialogDeleteTitled, title = shown_title(&title)),
                 None => t!(Msg::DialogDeleteGeneric).into(),
             },
         };
@@ -237,6 +240,9 @@ impl Operator {
             | Dialog::Bundle
             | Dialog::ImportSongs => None,
             Dialog::Diagnostics => Some(t!(Msg::DiagnosticsSave)),
+            Dialog::Presentation => self
+                .presentation_reviewing()
+                .then(|| t!(Msg::PresentationConfirm)),
             Dialog::GoLiveMissing => Some(t!(Msg::GoLiveAnyway)),
             Dialog::UpdateItems => Some(t!(Msg::UpdateItemsConfirm)),
             Dialog::Recovery => self.recovery_restorable().then(|| t!(Msg::RecoveryRestore)),
@@ -257,6 +263,7 @@ impl Operator {
             Dialog::Preflight => Some(self.preflight_body(cx)),
             Dialog::Bundle => Some(self.bundle_body()),
             Dialog::Diagnostics => Some(self.diagnostics_body(cx)),
+            Dialog::Presentation => Some(self.presentation_body()),
             Dialog::GoLiveMissing => Some(self.go_live_missing_body()),
             Dialog::UpdateItems => Some(self.update_items_body()),
             Dialog::Recovery => Some(self.recovery_body()),
@@ -292,6 +299,7 @@ impl Operator {
                         | Dialog::Recovery
                         | Dialog::Bundle
                         | Dialog::Diagnostics
+                        | Dialog::Presentation
                 ) {
                     PREFLIGHT_DIALOG_W
                 } else {
@@ -352,6 +360,7 @@ impl Operator {
                             }
                         } else if dialog == Dialog::FileError
                             || (dialog == Dialog::Recovery && !self.recovery_restorable())
+                            || (dialog == Dialog::Presentation && self.presentation_finished())
                         {
                             t!(Msg::ButtonOk)
                         } else if dialog == Dialog::Recovery {

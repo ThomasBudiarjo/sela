@@ -362,6 +362,32 @@ pub enum Msg {
     PreflightLocate,
     PreflightLocatePrompt,
     PreflightClose,
+    PresentationHeading,
+    PresentationReading,
+    PresentationSaving,
+    PresentationSlides,
+    PresentationHidden,
+    PresentationEffects,
+    PresentationMedia,
+    PresentationNote,
+    PresentationConfirm,
+    PresentationImport,
+    PresentationDelete,
+    PresentationEmptyTitle,
+    PresentationEmptyHint,
+    PresentationUnavailable,
+    PresentationNotAFile,
+    PresentationPassword,
+    PresentationCouldNotOpen,
+    PresentationTooLarge,
+    PresentationTooMany,
+    PresentationNoSlides,
+    PresentationTimedOut,
+    PresentationFailed,
+    PresentationNoProfile,
+    PresentationSelectFirst,
+    PresentationPrompt,
+    PresentationListLabel,
     DiagnosticsHeading,
     DiagnosticsNote,
     DiagnosticsLoading,
@@ -1292,6 +1318,32 @@ impl Msg {
         Msg::PreflightLocate,
         Msg::PreflightLocatePrompt,
         Msg::PreflightClose,
+        Msg::PresentationHeading,
+        Msg::PresentationReading,
+        Msg::PresentationSaving,
+        Msg::PresentationSlides,
+        Msg::PresentationHidden,
+        Msg::PresentationEffects,
+        Msg::PresentationMedia,
+        Msg::PresentationNote,
+        Msg::PresentationConfirm,
+        Msg::PresentationImport,
+        Msg::PresentationDelete,
+        Msg::PresentationEmptyTitle,
+        Msg::PresentationEmptyHint,
+        Msg::PresentationUnavailable,
+        Msg::PresentationNotAFile,
+        Msg::PresentationPassword,
+        Msg::PresentationCouldNotOpen,
+        Msg::PresentationTooLarge,
+        Msg::PresentationTooMany,
+        Msg::PresentationNoSlides,
+        Msg::PresentationTimedOut,
+        Msg::PresentationFailed,
+        Msg::PresentationNoProfile,
+        Msg::PresentationSelectFirst,
+        Msg::PresentationPrompt,
+        Msg::PresentationListLabel,
         Msg::DiagnosticsHeading,
         Msg::DiagnosticsNote,
         Msg::DiagnosticsLoading,
@@ -2240,6 +2292,39 @@ impl Msg {
             Self::PreflightLocate => "Locate…",
             Self::PreflightLocatePrompt => "Locate the original file",
             Self::PreflightClose => "Close",
+            Self::PresentationHeading => "Import Presentation",
+            Self::PresentationReading => "PowerPoint is exporting “{name}”…",
+            Self::PresentationSaving => "Saving the slides…",
+            Self::PresentationSlides => "“{title}”: {slides} slide(s)",
+            Self::PresentationHidden => "{count} hidden slide(s) left out",
+            Self::PresentationEffects => "{count} slide(s) lose their animations",
+            Self::PresentationMedia => "{count} slide(s) lose their video or audio",
+            Self::PresentationNote => {
+                "Slides become still pictures: animations, transitions, video and audio are not \
+                 shown."
+            }
+            Self::PresentationConfirm => "Import",
+            Self::PresentationImport => "Import…",
+            Self::PresentationDelete => "Delete",
+            Self::PresentationEmptyTitle => "No presentations",
+            Self::PresentationEmptyHint => "Import a PowerPoint file to show its slides",
+            Self::PresentationUnavailable => {
+                "Importing a presentation needs Microsoft PowerPoint on this computer"
+            }
+            Self::PresentationNotAFile => "This file is not a PowerPoint presentation",
+            Self::PresentationPassword => "This presentation is password protected",
+            Self::PresentationCouldNotOpen => {
+                "PowerPoint could not open this file; it may be damaged or password protected"
+            }
+            Self::PresentationTooLarge => "This file is larger than 1 GiB",
+            Self::PresentationTooMany => "It has {count} slides; a presentation can show {max}",
+            Self::PresentationNoSlides => "This presentation has no slides to show",
+            Self::PresentationTimedOut => "PowerPoint stopped responding",
+            Self::PresentationFailed => "Could not import the presentation: {error}",
+            Self::PresentationNoProfile => "Open a library before importing a presentation",
+            Self::PresentationSelectFirst => "Select a presentation first",
+            Self::PresentationPrompt => "Choose a PowerPoint file",
+            Self::PresentationListLabel => "Presentations",
             Self::DiagnosticsHeading => "Troubleshooting Logs",
             Self::DiagnosticsNote => {
                 "This is everything the report holds. Lyrics, notes, file paths and your account \
@@ -3432,6 +3517,40 @@ impl Msg {
             Self::PreflightLocate => "Cari…",
             Self::PreflightLocatePrompt => "Cari berkas asli",
             Self::PreflightClose => "Tutup",
+            Self::PresentationHeading => "Impor Presentasi",
+            Self::PresentationReading => "PowerPoint sedang mengekspor “{name}”…",
+            Self::PresentationSaving => "Menyimpan slide…",
+            Self::PresentationSlides => "“{title}”: {slides} slide",
+            Self::PresentationHidden => "{count} slide tersembunyi tidak disertakan",
+            Self::PresentationEffects => "{count} slide kehilangan animasinya",
+            Self::PresentationMedia => "{count} slide kehilangan video atau audionya",
+            Self::PresentationNote => {
+                "Slide menjadi gambar diam: animasi, transisi, video, dan audio tidak ditampilkan."
+            }
+            Self::PresentationConfirm => "Impor",
+            Self::PresentationImport => "Impor…",
+            Self::PresentationDelete => "Hapus",
+            Self::PresentationEmptyTitle => "Belum ada presentasi",
+            Self::PresentationEmptyHint => "Impor berkas PowerPoint untuk menampilkan slidenya",
+            Self::PresentationUnavailable => {
+                "Impor presentasi memerlukan Microsoft PowerPoint di komputer ini"
+            }
+            Self::PresentationNotAFile => "Berkas ini bukan presentasi PowerPoint",
+            Self::PresentationPassword => "Presentasi ini dilindungi kata sandi",
+            Self::PresentationCouldNotOpen => {
+                "PowerPoint tidak dapat membuka berkas ini; mungkin rusak atau dilindungi kata sandi"
+            }
+            Self::PresentationTooLarge => "Berkas ini lebih besar dari 1 GiB",
+            Self::PresentationTooMany => {
+                "Berkas ini memiliki {count} slide; presentasi dapat menampilkan {max}"
+            }
+            Self::PresentationNoSlides => "Presentasi ini tidak memiliki slide untuk ditampilkan",
+            Self::PresentationTimedOut => "PowerPoint berhenti merespons",
+            Self::PresentationFailed => "Tidak dapat mengimpor presentasi: {error}",
+            Self::PresentationNoProfile => "Buka pustaka sebelum mengimpor presentasi",
+            Self::PresentationSelectFirst => "Pilih presentasi terlebih dahulu",
+            Self::PresentationPrompt => "Pilih berkas PowerPoint",
+            Self::PresentationListLabel => "Presentasi",
             Self::DiagnosticsHeading => "Log Pemecahan Masalah",
             Self::DiagnosticsNote => {
                 "Inilah seluruh isi laporan. Lirik, catatan, lokasi berkas, dan nama akun Anda \
@@ -4430,7 +4549,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 919);
+        assert_eq!(Msg::ALL.len(), 945);
     }
 
     #[test]

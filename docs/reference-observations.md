@@ -728,6 +728,7 @@ session; the steps are PP-EWL-01..08 in parity-pending.md.
 
 | ID | State | Record |
 |---|---|---|
+| EW8-OBS-PRES-1 | UNOBSERVED | EW's Presentations tab: how a PowerPoint file is imported, whether it needs PowerPoint, and what plays. Sela imports through the installed PowerPoint as still pictures, with **Import…**, **Add to Schedule** and **Delete** in the tab footer, and hidden slides left out. Observation steps: PP-PRES-01. |
 | EW8-OBS-EWL-1 | UNOBSERVED | Where an operator imports an EasyWorship library into another program, and whether EW offers its own export. Sela adds File › Import ▸ EasyWorship Library… after Song Folder…, opening a folder chooser. |
 | EW8-OBS-EWL-2 | UNOBSERVED | Where EW 8.0.49 keeps `Songs.db` and `SongWords.db` (EW 6/7 per public sources: `...\EasyWorship\Default\v6.1\Databases\Data`), and whether EW keeps them in WAL or rollback-journal mode. Sela accepts the profile folder or any folder down to `Data` and copies a `-wal`/`-journal` beside a database. |
 | EW8-OBS-EWL-3 | UNOBSERVED | The `UTF8_U_CI` collation's exact rules (case folding, accents, Indonesian/Unicode text). Sela: Unicode lower case, then code point order; it only sorts the preview. |

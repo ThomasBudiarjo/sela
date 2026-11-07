@@ -122,7 +122,7 @@ impl Operator {
             .collect()
     }
 
-    fn focus_song(&mut self, version: Version) {
+    pub(super) fn focus_song(&mut self, version: Version) {
         self.selected_song = Some(version);
         self.clear_entry_selection();
         self.live_on_load = None;

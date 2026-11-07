@@ -10,6 +10,7 @@ mod song_select;
 mod songs;
 mod themes;
 
+pub(crate) use presentations::PresentationsTab;
 #[cfg(test)]
 pub(crate) use scriptures::translation_label;
 pub(crate) use scriptures::{ScriptureTab, bind_scripture_keys};
@@ -65,7 +66,7 @@ impl Operator {
             1 => self.scripture_detail(cx),
             2 if self.video.category == super::video::Category::Videos => self.video_list(cx),
             2 => self.image_list(cx),
-            3 => presentations::detail(),
+            3 => self.presentation_list(cx),
             _ => self.theme_list(window, cx),
         }
     }

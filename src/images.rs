@@ -35,6 +35,9 @@ pub const DEFAULT_FIT: Extent = Extent {
 
 /// Size of the slide-tile thumbnails in Preview and Live (2x the 168x94
 /// tile for high-DPI displays).
+/// Stored name prefix of a presentation's slides (M4-06). They are not
+/// images an operator picks, so the Media list leaves them out.
+pub const SLIDE_PREFIX: &str = "sela-slide-";
 pub const TILE: Extent = Extent {
     width: 336,
     height: 188,
@@ -202,7 +205,10 @@ pub fn list(profile: &Path) -> Result<Vec<String>, Error> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if valid_name(&name) && entry.file_type().is_ok_and(|t| t.is_file()) {
+        if valid_name(&name)
+            && !name.starts_with(SLIDE_PREFIX)
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
             names.push(name);
             if names.len() == MAX_IMAGES {
                 break;
