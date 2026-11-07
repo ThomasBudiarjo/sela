@@ -3,8 +3,12 @@
 An open-source, offline-first worship presentation platform built with Rust and
 GPUI. Windows is the first-class deployment target; macOS and Linux are planned.
 
-**Status: native technical preview with offline song authoring, basic song
-schedules and live output. None of it is qualified for use in a service yet.**
+**Status: native technical preview. Songs, schedules, themes, scripture,
+images, video, PowerPoint slides, stage display, backups and live output are
+built, but none of it is qualified for use in a service yet.**
+
+Operators start with the [operator guide](docs/operator-guide.md), which also
+holds the recovery runbooks.
 
 ## Build the technical preview
 
@@ -29,8 +33,8 @@ overwrites it, and retry/recovery may require a fresh profile destination. See t
 
 See [bootstrap and Windows instructions](docs/gpui-bootstrap.md) for dependency
 provenance, prerequisites, verification commands and qualification limits.
-Windows build/native verification and the independent-audience feasibility gate
-remain open; this is not an installable Sunday-ready release.
+Native qualification on Windows and the independent-audience feasibility gate
+remain open; this is not a Sunday-ready release.
 
 ### Install the Linux developer preview locally
 
@@ -81,26 +85,21 @@ owned text/font/image commands, worker preparation/upload and native presentatio
 receipts, including stale/failed/expired cue retention and restart without replay.
 The operator's Go Live and Black/Clear/Logo masks use the same renderer through
 `sela --audience`.
-[Verified backup/restore](docs/storage.md) is available through
-the storage worker API, not yet through an operator recovery interface.
+[Backup and restore](docs/bundle.md) are in the Profiles menu.
 
 Section IDs and named arrangements persist with immutable song revisions and
 survive editor save/load/duplicate/undo. Preview and Live follow a song's first
-arrangement; Ctrl+Enter in the lyrics splits a section (undoable). Arrangement-
-editing controls and audience pagination are not yet available; see the
+arrangement; Ctrl+Enter in the lyrics splits a section (undoable). See the
 [arrangement contract](docs/arrangement.md).
 
 The [operator shell](docs/operator-shell.md) provides separate panes, resizable
-dividers, collapsible Resources and five resource tabs. Songs opens the working
-editor; other resource libraries are not implemented. **Live ○ Off** starts the
+dividers, collapsible Resources and five resource tabs. **Live ○ Off** starts the
 audience output on the secondary monitor (`SELA_AUDIENCE_MONITOR` picks another
 monitor index or `window`). Pick a song in Songs, a slide in Preview, then
 **Go Live**; Live shows only what the renderer confirmed on screen, and
 **‹ Previous / Next ›** step through the live song. **Logo / Black / Clear**
 (Ctrl+L/B/C; Page Down is Go Live) light up once the audience confirms them;
-Media → Images imports a picture and sets it as the logo. Plain white-on-black
-text, resized to fit each slide (optionally the same size on every slide), no
-themes yet. **Add to Schedule** (or drag a song into Schedule) builds a service
+Media → Images imports a picture and sets it as the logo. **Add to Schedule** (or drag a song into Schedule) builds a service
 order of pinned song revisions; Ctrl+S / Ctrl+O save and open it, with an
 unsaved-changes guard on Open, New Schedule and quit. Double-click a song to
 send it straight to Live. `sela --operator-library PATH` opens the
