@@ -7,7 +7,8 @@ Uses a private profile. Run 1: Live output on, then Help › Troubleshooting
 Logs previews the report; Save Report… through the native dialog writes a file
 without the profile path or the account name, and `sela.log` and
 `audience.log` exist. The operator is then killed. Run 2: the report says the
-previous run did not end cleanly. Needs a secondary monitor and exclusive
+previous run did not end cleanly, and Live output on ends the renderer that
+outlived the kill. Needs a secondary monitor and exclusive
 keyboard and mouse. Reports and summary.json go to --out.
 """
 
@@ -50,6 +51,16 @@ def wait_node(hwnd: int, aid: str, timeout: float = 15.0) -> dict:
     raise nw.Failure(f"timed out waiting for {aid}")
 
 
+def alive(pid: int) -> bool:
+    listing = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return f'"{pid}"' in listing
+
+
 def open_report(hwnd: int) -> None:
     nw.press(hwnd, "alt+h")
     time.sleep(0.4)
@@ -88,6 +99,7 @@ def main() -> int:
         logs = profile / "Logs"
         subprocess.run([str(args.seed), str(library)], check=True)
         app = None
+        left_behind = None
         try:
             app = nw.App(args.binary, ["--operator-library", str(library)])
             hwnd = app.window()
@@ -109,6 +121,7 @@ def main() -> int:
                 if not (logs / name).is_file():
                     raise nw.Failure(f"{name} is missing")
             summary["audience_log"] = (logs / "audience.log").read_text(encoding="utf-8")
+            left_behind = int((logs / "audience.pid").read_text(encoding="utf-8").split()[0])
             app.process.kill()
             app.process.wait(10)
             app.close()
@@ -123,6 +136,16 @@ def main() -> int:
             second = save_report(app, hwnd, args.out / "report-run-2.txt")
             if "previous run: did not end cleanly" not in second:
                 raise nw.Failure("the report does not name the unclean end")
+            # The renderer of run 1 outlived the kill; Live ends it (PP-OUT-01).
+            nw.press(hwnd, "escape")
+            time.sleep(0.5)
+            a11y.show_live_output(hwnd)
+            deadline = time.monotonic() + 20
+            while alive(left_behind):
+                if time.monotonic() > deadline:
+                    raise nw.Failure("the renderer left behind was not ended")
+                time.sleep(0.5)
+            left_behind = None
             summary["status"] = "PASS"
             status = 0
             print("PASS: report preview, redaction, logs and the unclean end")
@@ -133,6 +156,8 @@ def main() -> int:
         finally:
             if app is not None:
                 app.close()
+            if left_behind is not None and alive(left_behind):
+                subprocess.run(["taskkill", "/PID", str(left_behind), "/F"], check=False)
             (args.out / "summary.json").write_text(
                 json.dumps(summary, indent=2), encoding="utf-8"
             )

@@ -101,6 +101,20 @@ pub fn note(line: impl AsRef<str>) {
     }
 }
 
+/// For a renderer: a panic prints where it happened and not its message, which
+/// could quote the slide's text, because stderr is a log the report carries.
+pub fn quiet_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let location = info.location().map(ToString::to_string);
+        stderr_line(&format!(
+            "panic on {} at {}",
+            thread.name().unwrap_or("unnamed"),
+            location.as_deref().unwrap_or("unknown")
+        ));
+    }));
+}
+
 /// `eprintln!` for a renderer, whose stderr may fail while it must keep
 /// showing the scene (a full disk under its log file, a closed console).
 pub fn stderr_line(line: &str) {
@@ -383,34 +397,52 @@ impl Redaction {
     pub fn apply(&self, text: &str) -> String {
         let mut text = text.to_owned();
         for (folder, tag) in &self.folders {
-            text = replace_ignoring_case(&text, folder, tag, false);
+            text = replace_ignoring_case(&text, folder, tag, Bound::Folder);
         }
         let mut lines: Vec<String> = text.split('\n').map(scrub_paths).collect();
         for (name, tag) in &self.names {
             for line in &mut lines {
-                *line = replace_ignoring_case(line, name, tag, true);
+                *line = replace_ignoring_case(line, name, tag, Bound::Word);
             }
         }
         lines.join("\n")
     }
 }
 
-/// ASCII-case-insensitive replacement; `whole` keeps it to whole words.
-fn replace_ignoring_case(text: &str, needle: &str, with: &str, whole: bool) -> String {
+/// What has to surround a match for it to count.
+#[derive(Clone, Copy)]
+enum Bound {
+    /// Not inside a longer word.
+    Word,
+    /// The folder ends here. `C:\\Users\\Rina2` is not `C:\\Users\\Rina`: it is
+    /// left for `scrub_paths`, which takes the whole path.
+    Folder,
+}
+
+impl Bound {
+    fn holds(self, before: Option<char>, after: Option<char>) -> bool {
+        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        match self {
+            Self::Word => !word(before) && !word(after),
+            Self::Folder => after.is_none_or(|c| "\\/\"':|)],".contains(c)),
+        }
+    }
+}
+
+/// ASCII-case-insensitive replacement of the matches `bound` allows.
+fn replace_ignoring_case(text: &str, needle: &str, with: &str, bound: Bound) -> String {
     let (haystack, needle) = (text.to_ascii_lowercase(), needle.to_ascii_lowercase());
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(found) = haystack[at..].find(&needle) {
         let start = at + found;
         let end = start + needle.len();
-        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        let bounded = !word(text[..start].chars().next_back()) && !word(text[end..].chars().next());
+        let bounded = bound.holds(
+            text[..start].chars().next_back(),
+            text[end..].chars().next(),
+        );
         out.push_str(&text[at..start]);
-        out.push_str(if !whole || bounded {
-            with
-        } else {
-            &text[start..end]
-        });
+        out.push_str(if bounded { with } else { &text[start..end] });
         at = end;
     }
     out.push_str(&text[at..]);
@@ -433,10 +465,10 @@ fn scrub_paths(line: &str) -> String {
         if let Some(tag) = tag {
             out.push_str(tag);
             out.push_str("/…");
-            at += path_end(rest);
+            at += path_end(rest, previous);
         } else if starts_path(rest, previous) {
             out.push_str(PATH);
-            at += path_end(rest);
+            at += path_end(rest, previous);
         } else {
             let next = rest.chars().next().map_or(1, char::len_utf8);
             out.push_str(&rest[..next]);
@@ -465,12 +497,13 @@ fn starts_path(rest: &str, previous: Option<char>) -> bool {
 }
 
 /// Byte length of the path `rest` starts with. Ends at a double quote, a
-/// pipe, a `: ` that starts the error text, or a quote closing the path.
-fn path_end(rest: &str) -> usize {
+/// pipe, a `: ` that starts the error text, or the single quote that closes a
+/// path opened by one (`opened_by`); any other apostrophe is part of a name.
+fn path_end(rest: &str, opened_by: Option<char>) -> usize {
     let mut chars = rest.char_indices().peekable();
     while let Some((index, c)) = chars.next() {
         let next = chars.peek().map(|(_, c)| *c);
-        let closes_quote = c == '\'' && !next.is_some_and(char::is_alphanumeric);
+        let closes_quote = c == '\'' && opened_by == Some('\'');
         if c == '"' || c == '|' || closes_quote || (c == ':' && next == Some(' ')) {
             return index;
         }
@@ -744,10 +777,22 @@ mod tests {
             ("/home/rina/Musik/a b.mp3", "<path>"),
             ("('/home/rina/x.mp4') failed", "('<path>') failed"),
             (r"D:\Don't Stop.mp4", "<path>"),
+            (r"D:\Lagu\Jesus' Love\Rahasia.mp4", "<path>"),
             ("file:///D:/Ibadah Minggu/a.png", "file:///<path>"),
         ] {
             assert_eq!(Redaction::default().apply(line), want, "{line}");
         }
+    }
+
+    #[test]
+    fn a_sibling_of_a_known_folder_is_a_path_of_its_own() {
+        let redacted = redaction().apply(concat!(
+            r"C:\Users\Rina Putri2\Videos\Rahasia.mp4",
+            "\n",
+            r"C:\Users\Rina Putri\AppData\Local\sela-old\Rahasia.png",
+        ));
+        assert!(!redacted.contains("Rahasia"), "{redacted}");
+        assert!(!redacted.contains("sela-old"), "{redacted}");
     }
 
     #[test]
@@ -900,6 +945,33 @@ mod tests {
         let note = fs::read_to_string(dir.path().join(LOG_DIR).join(PANIC_FILE)).unwrap();
         assert!(note.contains("diagnostics.rs"), "{note}");
         assert!(!note.contains("PLANTED-LYRIC"), "{note}");
+    }
+
+    /// Run by `a_renderer_panic_keeps_its_message_out_of_stderr`.
+    #[test]
+    fn child_panics_as_a_renderer() {
+        if in_child().is_some() {
+            quiet_panics();
+            panic!("{LYRIC}");
+        }
+    }
+
+    #[test]
+    fn a_renderer_panic_keeps_its_message_out_of_stderr() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "diagnostics::tests::child_panics_as_a_renderer",
+                "--nocapture",
+            ])
+            .env("SELA_DIAGNOSTICS_CHILD", "unused")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "the child panicked");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("diagnostics.rs"), "{stderr}");
+        assert!(!stderr.contains("PLANTED-LYRIC"), "{stderr}");
     }
 
     #[test]

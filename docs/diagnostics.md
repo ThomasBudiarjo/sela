@@ -15,7 +15,7 @@ All files live in `<profile>/Logs/`.
 | `audience.log`, `audience.1.log` | audience renderer, as its stderr | one file per run; the run before is kept |
 | `stage.log`, `stage.1.log` | stage renderer, as its stderr | as above |
 | `last-panic.txt` | panic hook of the operator | 32 KiB, replaced by the next panic |
-| `audience.pid`, `stage.pid` | output supervisor | the id of the last renderer started |
+| `audience.pid`, `stage.pid` | output supervisor | the process id and session epoch of the last renderer that connected |
 
 `diagnostics::note` never blocks. The queue holds 256 lines. A full queue drops
 the line and counts it, and a failed write is counted too. Both counts appear
@@ -47,9 +47,11 @@ the old id from `<name>.pid`, starts its own renderer, and ends the old one once
 the new one has connected, so the projector never shows the desktop between
 them. A new renderer that fails leaves the old one showing.
 
-The old process is ended only if that id is still this same program
-(`output::previous`), since ids are reused. Quitting without turning Live output
-on leaves the old renderer running.
+The old process is ended only if it has that id **and** that session's epoch on
+its command line (`output::previous`). Ids are recycled, and the operator and
+every renderer share an image name, so anything less could end the running
+audience output. The file is never cleared: a stale record simply matches
+nothing. Quitting without turning Live output on leaves the old renderer running.
 
 ### Panics
 
@@ -57,9 +59,8 @@ A panic in the operator process leaves `last-panic.txt` with the time, thread
 name, location and backtrace. The panic message is left out, since a message
 can quote the text being handled. The default hook still prints it to stderr.
 
-A renderer panic has no such note: its message reaches `audience.log` or
-`stage.log` through stderr, message included. The preview shows it before
-anything is saved.
+A renderer's panic prints its thread and location to its log, also without the
+message (`diagnostics::quiet_panics`).
 
 ### An unclean end
 
@@ -114,6 +115,7 @@ Known limits:
 
 - A bare file name with no folder, such as `sermon.mp4`, stays.
 - A relative path stays.
+- A `file://server/share` address stays. Nothing logs one today.
 - An account name of one or two characters stays, since it would match inside
   ordinary words.
 - Case folding is ASCII only, so a non-ASCII account name matches only in the

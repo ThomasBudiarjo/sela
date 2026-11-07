@@ -185,6 +185,7 @@ fn audience_main(args: &[std::ffi::OsString], stage: bool) -> ! {
         );
         std::process::exit(2);
     };
+    sela::diagnostics::quiet_panics();
     sela::timer::raise_resolution();
     let result = audience::run(audience::Config {
         epoch: sela::delivery::Epoch(epoch),
