@@ -1298,8 +1298,9 @@ provisional software-decode matrix is in [media](media.md). Windows row
 - [ ] Use the M0 interop findings to compare native/software decode options,
   codec/container coverage, GPU transfer paths and distribution obligations.
 - [ ] Pin a supported format matrix, hardware/software fallback and failure policy.
-- [ ] Report skipped GPL and decoder variants explicitly in the Windows
-  media check (PP-MC-03). Verify console output agrees with `summary.json`.
+- [x] Report skipped GPL and decoder variants explicitly in the Windows
+  media check. Five reporting cases verified against `summary.json`.
+  The optional native GPL run remains open in PP-MC-03.
 - [ ] Test real Windows integrated-GPU decode, timestamp delivery and device loss.
 - [ ] Define worker/process isolation and CPU/GPU frame/audio memory budgets.
 - [ ] Record unsupported/proprietary formats and create feasibility follow-ups.

@@ -266,7 +266,9 @@ def main() -> int:
             MISSING_TEXT,
             "unavailable (Missing)",
         )
-        if not args.skip_cargo:
+        if args.skip_cargo:
+            check.summary["media_decode"] = "skipped: --skip-cargo"
+        else:
             env = dict(os.environ, SELA_REQUIRE_FFMPEG="1")
             for key in ("SELA_FFMPEG_DIR", "SELA_FFMPEG_NO_DEV_COPY"):
                 env.pop(key, None)
@@ -291,8 +293,11 @@ def main() -> int:
     if check.summary["failures"]:
         print(f"FAIL: {len(check.summary['failures'])} check(s) failed; see {args.out}")
         return 1
+    gpl = check.summary.get("gpl", "refusal verified")
+    decode = check.summary.get("media_decode", "passed")
     print(
-        "PASS: FFmpeg accepted without a console window; missing (and GPL) FFmpeg show the status while the show runs"
+        f"PASS: FFmpeg accepted without a console window, missing warning verified, "
+        f"GPL {gpl}, media_decode {decode}"
     )
     return 0
 

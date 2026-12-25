@@ -4779,3 +4779,21 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   Those require dedicated sessions and devices. The targeted tests used
   disposable local profiles and subprocess fixtures. Next product work is
   the M1-10 pending-load case in Current state.
+
+### M2-01 — Accurate Windows media check output (2026-12-25, Asia/Jakarta)
+
+- Scope from PLAN-002, PP-MC-03. Make skipped checks visible in both
+  terminal output and the JSON report. Verify optional flags and a failed
+  check without launching the desktop.
+- Reporting slice implemented. `scripts/media-backend-windows.py` reads
+  optional skip reasons from its JSON summary when printing the PASS line.
+  An omitted GPL folder and explicit `--skip-cargo` are visible separately.
+- `python -X utf8 .amp/in/artifacts/plan-002/report.py` failed first on the
+  false GPL claim, then passed four combinations of optional flags and one
+  injected check failure. This local test ran the command entry point with
+  desktop and subprocess calls stubbed. `python -m ruff check scripts/media-backend-windows.py`,
+  `python -X utf8 .amp/in/artifacts/plan-002/check.py` and `git diff --check`
+  passed. No media runtime change. No new native or GPL evidence.
+- M2-01 remains implemented-unqualified. Re-run row 28 with `--gpl-dir`
+  during a dedicated Windows session with an available GPL build. Resume
+  M1-10 as listed above.
