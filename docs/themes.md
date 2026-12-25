@@ -1,8 +1,8 @@
 # Themes and background resolution (M1-08)
 
-Status: **implemented-unqualified** (2026-10-22, stream "themes"). Windows
-native runs, EasyWorship observation of the Themes tab and screen-reader
-checks remain open (see [parity pending](parity-pending.md#stream-themes)).
+Status **implemented-unqualified**. Windows rows 17 and 27 passed.
+EasyWorship observation of the Themes tab and screen-reader checks
+remain open (see [parity pending](parity-pending.md#stream-themes)).
 
 ## What a theme is
 
@@ -246,7 +246,7 @@ song editor already does.
   by another connection is retried; margin fields are named and Use default
   works from the keyboard).
 - R: none. Long/short text and landscape sizes are covered by raster/fit
-  unit tests only; no golden image and no physical display run.
+  unit tests only. Golden images and physical qualification remain open.
 - N: `scripts/themes-x11.py` (PASS on Xvfb; step 6 puts Evening Navy itself
   on the audience before editing that theme), `scripts/themes-windows.py`
-  (not run: no Windows host).
+  (PASS, row 27, PP-TH-07).

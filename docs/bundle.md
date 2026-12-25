@@ -1,8 +1,8 @@
 # Portable bundles, backup and restore (M1-13)
 
 State: **implemented-unqualified** (stream `bundle-backup-restore`,
-2026-10-23). Linux U/I, GPUI, fuzz and `scripts/bundle-x11.py` checks pass;
-`scripts/bundle-windows.py` is NOT RUN (no Windows host) and no EasyWorship
+2026-10-23). Linux U/I, GPUI, fuzz and `scripts/bundle-x11.py` passed.
+Windows row 32 passed on 2026-11-07 (PP-BUN-07/08). No EasyWorship
 behavior was observed for this ticket (EW8-OBS-BUN-1..7 are UNOBSERVED best
 guesses, PP-BUN-01..08 in [parity-pending.md](parity-pending.md)).
 
@@ -354,7 +354,7 @@ dropped from it.
 | Fuzz | `src/fuzz/portable.rs` | mutated packages and backups: the reader never panics or writes past a declared size; imports either succeed with only images and one schedule inside the profile or leave it empty with nothing beside it; restores either produce an openable library or leave nothing; mutated manifests decode and round trip or are refused |
 | GPUI | `src/tests/bundle_transfer.rs` | `export_standalone_schedule_writes_a_package_without_saving_the_schedule`, `opening_a_standalone_schedule_unpacks_it_and_preflight_explains_what_is_missing` (incl. Locate… and the keyboard after the report closes), `damaged_or_misplaced_bundles_change_nothing_and_say_why`, `backup_and_restore_from_the_profiles_menu_never_touch_the_open_profile`, `a_running_job_can_be_cancelled_and_holds_back_quit`, `an_import_that_finishes_after_cancel_never_replaces_the_schedule`, `a_job_that_panics_reports_failure_and_frees_the_worker`; `operator::bundles::tests::library_failures_are_explained_in_the_operator_language` and `file_system_failures_never_show_the_english_error_kind` (EN and ID); the panicking-job test panics mid-backup (review round 2) |
 | N (Linux) | `scripts/bundle-x11.py` | see its docstring; PASS on Xvfb `:122` |
-| N (Windows) | `scripts/bundle-windows.py` | NOT RUN: no Windows host |
+| N (Windows) | `scripts/bundle-windows.py` | PASS with local profiles. Second-machine transfer remains open. |
 
 Not covered: real disk-full and read-only volumes during an import or
 restore (the error paths are typed and unit-tested only through

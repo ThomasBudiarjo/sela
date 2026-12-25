@@ -1,13 +1,9 @@
 # Parity pending: EasyWorship observations and Windows runs
 
-This is the single checklist of what the owner still has to do on Windows:
-observe EasyWorship **8.0.49** (the pinned reference) and run Sela's Windows
-native scripts. It was seeded on 2026-10-22 from every open item in
-[reference-observations.md](reference-observations.md) (unobserved best
-guesses, runbook W01–W06/G01 leftovers, the "Open:" list of the M0-02 status
-row) and from the "not run"/Windows items in the [work log](work-log.md)
-ticket status index and recent records. Linux runs
-([e2e-linux.md](e2e-linux.md)) never close an item here.
+Use this checklist for remaining EasyWorship **8.0.49** observations and
+Windows checks. A checked script covers only the assertions in that script.
+Separate observations, accessible interaction, device and release checks stay
+open until exercised. Row numbers refer to the [run order](#windows-script-run-order).
 
 How to use it:
 
@@ -67,7 +63,9 @@ Common Windows prerequisites are listed once in
   (EW8-OBS-066b). Steps: start a Songs-tab Go Live on a large song and, while
   it loads, click another Live slide; record which wins. Sela now: the older
   pending Songs Go Live still replaces the newer Live selection when it loads
-  (behavior unchanged, UNOBSERVED). Re-run: `live-output-windows.py`.
+  (source review, UNOBSERVED). M1-10 needs a controlled delayed load and
+  assertions on both renderer submissions and the acknowledged slide. The
+  existing `live-output-windows.py` smoke alone cannot decide this race.
 
 ## Masks and logo (W03)
 
@@ -323,13 +321,11 @@ Common Windows prerequisites are listed once in
 - [ ] **PP-WIN-03 Song editor modal close user test** (SC-SONG-03). Steps: owner
   test of the editor close prompt with receipt counts (VAL-FOCUS-001). Re-run:
   `song-metadata-windows.py`.
-- [ ] **PP-WIN-04 Power-loss and installer** (M1-01, M1-16). Steps: pull power
-  during a save and a migration on a disposable profile; install with the
-  Windows installer when it exists. Sela now: process-abort tests only; the
-  installer exists (M1-16, docs/install.md) and passes the headless silent
-  install/uninstall check on the developer machine; power loss and a clean
-  machine are not run. Re-run: `scripts/installer-smoke.ps1` (headless),
-  the rest manual.
+- [ ] **PP-WIN-04 Power loss and installer** (M1-01, M1-16). Keep physical
+  interruption tests during save and migration on disposable hardware and
+  data separate from process termination. `scripts/installer-smoke.ps1` passed on the developer machine.
+  Run the unsigned installer on a clean offline standard-user account, launch
+  from Start, verify output and profile persistence, then exercise S08.
 
 ## Stream: scrutiny-r2
 
@@ -387,12 +383,9 @@ Common Windows prerequisites are listed once in
   Bahasa Indonesia, add an item to an untitled schedule, read the title bar.
   Sela now: "Sela — Pratinjau teknis" and "Jadwal tanpa judul* — Sela"
   (EW8-OBS-067 itself is still unobserved). Re-run: `i18n-windows.py`.
-- [ ] **PP-SC2-07 Run the S01 and S02 Windows scenarios** (not run: no
-  Windows host on 2026-10-22). Steps: `python scripts\scenario-s01-windows.py`
-  then `python scripts\scenario-s02-windows.py` with a secondary monitor and
-  the keyboard idle; attach `.amp/in/artifacts/scenario-s0{1,2}-windows/`.
-  Sela now: both PASS on Linux/X11 (`scenario-s0{1,2}-x11.py`, xvfb `:111`,
-  2026-10-22). Re-run: these two scripts.
+- [x] **PP-SC2-07 Run the S01 and S02 Windows scenarios**. Rows 24 and 25
+  passed on 2026-10-29/30 and 2026-11-07 respectively. S01 used a color
+  fill. Named theme persistence, EW behavior and load testing stay in M1-15.
 - [ ] **PP-SC2-08 Normalize text size while a Go Live is in flight**
   (SC2-LIVE-04; EW8-OBS-014). Steps: with item A live, select item B, press
   Go Live and immediately click "Normalize text size across slides"; record
@@ -460,12 +453,12 @@ framework", reference-observations "Song import — UNOBSERVED best guesses").
   whether part of it was saved. Sela now: one transaction, nothing saved on
   cancel or failure. Re-run: `song-import-windows.py`; GPUI
   `cancel_while_files_are_read_commits_nothing`.
-- [ ] **PP-IMPF-07 Windows run of `song-import-windows.py`** (NOT RUN: no
-  Windows host on 2026-10-22). Steps: run it (see the run order table) and
-  inspect `01-import-preview.png` and `05-audience-imported-slide.png`;
-  check the common folder dialog accepts the typed path (the script presses
-  Enter until it closes). Sela now: the Linux counterpart
-  `song-import-x11.py` passes. Re-run: the script itself.
+- [x] **PP-IMPF-07 Windows run of `song-import-windows.py`**. Row 23 passed
+  2026-11-07 using the folder picker's Import button. Reviewed captures
+  `01-import-preview.png` and `05-audience-imported-slide.png` on 2026-12-25.
+  Preview shows three ready and two invalid entries, with the final warning
+  partly below the viewport. The audience shows accented text and a footer.
+  Verify warning reachability during PP-IMPF-08.
 - [ ] **PP-IMPF-08 Indonesian and Narrator pass of the import dialog.**
   Steps: switch to Bahasa Indonesia, open the preview with duplicates and
   failures, check for clipping; with Narrator, Tab through the choice groups
@@ -554,10 +547,10 @@ structure and counts only.
   library duplicate with Skip. Re-run: GPUI
   `an_easyworship_library_is_previewed_committed_and_reimported_as_duplicates`,
   `ew-import-windows.py`.
-- [ ] **PP-EWL-07 Windows run of `ew-import-windows.py`** (NOT RUN: no
-  Windows host on 2026-10-23). Steps: run it (see the run order table) and
-  inspect `01-ew-preview.png` and `03-ew-duplicates.png`; check that the
-  common folder dialog accepts the typed profile path. Then point Sela's
+- [ ] **PP-EWL-07 Real library comparison**. Synthetic row 31 passed
+  2026-11-07. Reviewed `01-ew-preview.png` and `03-ew-duplicates.png`
+  on 2026-12-25 (one duplicate initially, four on repeat, one missing
+  words row). With permission, point Sela's
   File › Import ▸ EasyWorship Library… by hand at a copy of the owner's real
   library and record counts only: songs staged, failed rows by reason,
   warnings by kind, duplicates, time to the preview, and the source hashes
@@ -618,10 +611,10 @@ schedule; never on a service in use.
   asks about recovery again. Sela now: the normal unsaved guard; Don't Save
   marks the run clean and the next start asks nothing. Re-run:
   `autosave-windows.py`.
-- [ ] **PP-AUTO-06 Run `autosave-windows.py`** (M1-12, S03; NOT RUN: no
-  Windows host on 2026-10-22). Checks LockFileEx as the profile lock and
-  TerminateProcess as the kill, which the Linux run (`autosave-x11.py`,
-  PASS) cannot. Prerequisites: seed (`--second-song`), secondary monitor.
+- [x] **PP-AUTO-06 Run `autosave-windows.py`** (M1-12, S03). Row 26
+  passed 2026-10-29/30. Second instance refused, TerminateProcess after
+  a newer edit, committed schedule restored with loss disclosure and no
+  repeat prompt after a clean exit.
 - [ ] **PP-AUTO-07 Real Windows failure conditions** (M1-12 checklist 5).
   Steps: on a disposable profile, (a) put the profile on a small nearly full
   VHD and edit until autosave fails, then free space; (b) deny write on
@@ -662,10 +655,9 @@ schedule; never on a service in use.
   recording each prompt (wording, buttons, default), whether a running
   schedule/Live output is closed or kept on switch, and which data (songs,
   media, schedules, settings, backups) is per profile (list
-  `%ProgramData%\Softouch\EasyWorship\` before and after). Sela now: one
-  implicit profile per library folder; Profiles items rendered inert; no
-  create/switch/rename (M1-12b planned). Re-run: none yet (M1-12b adds its
-  own scripts).
+  `%ProgramData%\Softouch\EasyWorship\` before and after). Sela has one
+  profile per library folder. Backup and restore work. Default and Profiles
+  Manager are inert. M1-12b is blocked on this observation.
 - [ ] **PP-AUTO-11 EW crash between a Save and the next autosave**
   (EW8-OBS-078). Steps: open a saved schedule, add an item and wait until
   EW has autosaved it (if PP-AUTO-01 shows EW autosaves at all), add one
@@ -748,19 +740,15 @@ by it.
   copying it took too long"), never the system's English error text, and
   no unfinished file left. Re-run: `bundle-windows.py` (hostile package
   step), `cargo test --bin sela operator::bundles`.
-- [ ] **PP-BUN-07 Restore onto an existing folder (Windows dialogs).** Steps:
-  run `bundle-windows.py`; its second restore types an existing folder name,
-  answers the Save dialog's replace prompt with Yes and expects Sela's
-  "already exists … Nothing was changed." Sela now: covered on Linux by the
-  GPUI test `backup_and_restore_from_the_profiles_menu_never_touch_the_open_profile`
-  only (the GTK chooser opens a typed folder instead of returning it).
-  Re-run: `bundle-windows.py`.
-- [ ] **PP-BUN-08 Windows run of `bundle-windows.py`** (NOT RUN: no Windows
-  host). Prerequisites: common list below; builds `sela.exe` and
-  `examples/seed_library.exe` with `--portable-song`; takes over keyboard
-  and mouse; also checks NTFS case-insensitive names (a different
-  `HARBOR.png` already in profile B makes the copy `harbor (2).png`).
-  Re-run: `python scripts/bundle-windows.py`.
+- [x] **PP-BUN-07 Refuse an occupied restore destination**. Row 32 passed
+  2026-11-07. The Windows Save dialog enters an existing directory. The
+  script instead puts a file at the target, confirms replacement in Windows
+  and checks Sela refuses the path without changing the restored profile.
+  Existing directory refusal is covered separately by the GPUI test
+  `backup_and_restore_from_the_profiles_menu_never_touch_the_open_profile`.
+- [x] **PP-BUN-08 Windows run of `bundle-windows.py`**. Row 32 passed
+  2026-11-07, including rename to `harbor (2).png` with `HARBOR.png`
+  preserved. Transfer to another physical machine remains open in M1-13.
 
 - [ ] **PP-BUN-09 Whether EW packages videos, and with what limits**
   (EW8-OBS-BUN-1/5). Steps: in a disposable profile put a small and a
@@ -830,8 +818,8 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   (EW8-OBS-056). Steps: open each menu in Options › Main Output › Song and
   record the choices and their effect on output. Sela now: not built (the
   strip uses the slide face). Re-run: none yet.
-- [ ] **PP-SB-09 Windows run of `songs-browser-windows.py`** (NOT RUN: no
-  Windows host on 2026-10-22). Steps: seed with
+- [x] **PP-SB-09 Windows run of `songs-browser-windows.py`**. Row 20a
+  passed 2026-11-07. To reproduce, seed with
   `seed_library.exe --sort-songs`, run the script with the audience on the
   secondary monitor; it covers mouse and keyboard Sort by with UIA ticks,
   label search, the Options Song tab, the strip ink on slides 1 and 2 with
@@ -904,9 +892,10 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   usage checks (exit 2 for `-Platform` without a value, `-Dest -Force`,
   `-Platform bogus`, `-Bogus x`) under `powershell` on Windows; confirm it
   ran rather than printed `SKIPPED`, and also run it with
-  `SELA_PWSH=powershell.exe` if `pwsh` is installed, so Windows PowerShell
-  5.1 is covered. Sela now: Linux only (`scripts/media-backend-x11.py`
-  PASS; `fetch-ffmpeg.ps1` ran under PowerShell 7.4.6 on Linux only).
+  5.1 is covered. Row 28 passed 2026-11-07 for the accepted and missing
+  copies, plus 23 `media_decode` tests. The saved `summary.json` explicitly
+  skips GPL (`--gpl-dir` absent) despite the generic PASS message. Keep
+  that variant, PowerShell version checks and timeout cases open.
   Re-run: the same commands.
 - [ ] **PP-MC-05 Media that points at a network address** (wave
   completeness check 2026-10-23; best guess in reference-observations
@@ -1031,12 +1020,10 @@ reference-observations "Video playback — UNOBSERVED best guesses".
   (the flag the copy polls; a cancel during the chunked copy itself:
   `cargo test --locked --lib videos::tests::import_refuses_non_video_and_cancelled_imports_leave_no_file`
   with `SELA_REQUIRE_FFMPEG=1`).
-- [ ] **PP-VP-12 Windows run of `scripts/video-windows.py`**. Steps: as in
-  [Windows script run order](#windows-script-run-order) row 33. Sela now:
-  Linux only (`scripts/video-x11.py` PASS on `:123`, 2026-10-23). Re-run:
-  the same script; also `cargo test --locked --bin sela audience::video`
-  with `SELA_REQUIRE_GPU=1 SELA_REQUIRE_FFMPEG=1` (the real-GPU playback
-  tests) and `tests::video_playback`.
+- [ ] **PP-VP-12 Windows video playback and GPU tests**. Row 33 passed
+  2026-11-07. Still verify `cargo test --locked --bin sela audience::video`
+  with `SELA_REQUIRE_GPU=1 SELA_REQUIRE_FFMPEG=1` and record the separate
+  `tests::video_playback` result. Speaker and sync checks belong to PP-VP-13.
 
 ## Stream: scripture
 
@@ -1092,12 +1079,10 @@ is a Sela best guess recorded in docs/reference-observations.md
   `.selaschedule` version 5, reopened and played without its translation
   file. Re-run: `python3 scripts/scripture-x11.py` (save/reopen through the
   portal dialogs), `scripture-windows.py` (save through the native dialog).
-- [ ] **PP-BIB-09 Windows run of the Sela check** (M4-03/M4-04). Steps: run
-  `python scripts/scripture-windows.py` (row 29 below) on the three-monitor
-  setup and inspect its captures, including the per-slide reference strip
-  on the 1080p audience (on Linux it is checked by
-  `scripture-x11.py --kind dual`; the 351 px xvfb window is too small for
-  it). Not run: no Windows host on 2026-10-22.
+- [x] **PP-BIB-09 Windows run of the Sela check** (M4-03/M4-04).
+  Row 29 passed 2026-11-07. Reviewed 1080p captures `03-audience-kjv.png`,
+  `05-audience-web.png` and `06-keyword-live.png` on 2026-12-25. The
+  reference and translation are visible below the verses in each.
 - [ ] **PP-BIB-10 Bible import** (M4-03). Steps: in EW, import one
   public-domain OSIS/Zefania file if EW offers it; record the dialog and the
   rights wording, and whether the shown passage, selection or Preview change
@@ -1168,12 +1153,9 @@ reference-observations.md, "Themes — UNOBSERVED best guesses".
   on a 16:9 output, or white text on a near-white background. Sela now: row
   and editor warnings (font, image, WCAG contrast < 3:1, aspect mismatch >
   2%); EW is believed to show none. Re-run: `themes-windows.py`.
-- [ ] **PP-TH-07 Windows run of `themes-windows.py`** (NOT RUN: no Windows
-  host). Prerequisites as in the run order below; seed `--themes`; secondary
-  monitor for the audience. Also re-run `song-editor-windows.py` (editor
-  buttons now carry AccessKit ids `editor-button-N`; the theme editor's
-  margin fields are `theme-margin-<side>-field`, Use default is
-  `theme-margins-default`).
+- [x] **PP-TH-07 Windows themes and editor runs**. Rows 27 and 17 passed
+  2026-10-29/30. Applying and editing a theme kept Live unchanged until
+  re-cued. This does not exercise S01's named theme across a restart.
 - [ ] **PP-TH-08 Song Editor Layouts tab theme selector and Master edit scope**
   (EW8-OBS-057; TH-BG-09; backlog M1-08a). Steps: open a themed song in the
   Song Editor › Layouts; record the "Theme - name" selector (which themes it
@@ -1277,14 +1259,10 @@ Design note: [stage-display.md](stage-display.md). Linux evidence (GPUI tests,
   Message…, one line, private until Show on Stage. Re-run: GPUI
   `the_stage_message_is_private_until_ok_and_never_reaches_the_audience`,
   `stage-display-windows.py` step 4.
-- [ ] **PP-STG-08 Windows stage run** (NOT RUN: no Windows host on
-  2026-10-22). Steps: three monitors (primary operator plus two others),
-  `cargo build --locked` and `cargo build --locked --example seed_library`,
-  then `python scripts\stage-display-windows.py` (optionally `--stage
-  \\.\DISPLAYn`); record PASS/FAIL, placement and captures in the work log.
-  Checks the production borderless placement on a free monitor, both
-  receipts, the message, stage termination isolation, the stage-only
-  restart, Options › Foldback disable and settings.txt.
+- [x] **PP-STG-08 Windows stage run**. Row 30 passed 2026-10-29/30 with
+  three monitors. `stage-display-windows/summary.json` records the stage
+  message, loss and restart, with zero next-slide or note pixels on the
+  audience capture. See PP-STG-09 for the remaining physical checks.
 - [ ] **PP-STG-09 Physical stage monitor** (M3-01/M3-02 hardware). Steps: a
   real stage/confidence monitor at performer distance (3–6 m): readability
   of current/next/clock/message; mixed DPI and refresh between audience and
@@ -1331,13 +1309,11 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   Schedule and Live. Sela now (best guess): **Import…**, **Add to Schedule** and
   **Delete** in the tab footer; still pictures; hidden slides left out. Re-run:
   `presentation-windows.py`.
-- [ ] **PP-PRES-02 Import on Windows** (M4-06). Steps: run
-  `presentation-windows.py`, then a deck with a video, a 4:3 deck and a deck
-  with a font missing on this machine; look at each slide on the audience
-  output. Sela now: the real PowerPoint export is tested in
-  `import::powerpoint::tests::the_installed_powerpoint_exports_a_deck_it_made`
-  (ignored by default); the operator flow is tested with a stand-in, and no
-  rendered slide has been inspected. Re-run: itself.
+- [ ] **PP-PRES-02 Import on Windows** (M4-06). Row 35 passed 2026-11-07
+  with a fixture deck, including a bright audience frame. The review, tiles
+  and audience slide were inspected. Still try a deck with an embedded
+  video, a 4:3 deck and one with a missing font. Compare each output
+  against the import warnings and documented still-slide policy.
 - [ ] **PP-PRES-03 A PowerPoint the operator has open** (M4-06). Steps: with a
   deck open and unsaved in PowerPoint, import another file; confirm the open
   deck and its window stay, and that Cancel leaves them alone. Sela now: the
@@ -1358,11 +1334,10 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
 
 - [ ] **PP-OUT-01 Handover from a renderer left behind** (M1-10, M3-01). Steps:
   with a video slide live and sound on, kill the operator (Task Manager), start
-  Sela, turn Live output on; watch the projector and listen. Repeat with the
-  stage output on. Sela now: the old window stays until the new one has
-  connected, then it is ended; `tests/output_process.rs` covers this with fake
-  renderers only. Not checked: which window is on top in between, and a brief
-  gap between them. Re-run: `audience-smoke-windows.py`.
+  Sela, turn Live output on, watch the projector and listen. Repeat with
+  stage enabled. Row 34 passed 2026-11-07 for audience process handover.
+  Still verify window stacking, a possible desktop flash, stale audio and
+  stage behavior. The handover assertion checks process lifetime only.
 
 ## Stream: diagnostics
 
@@ -1371,11 +1346,10 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   what each one does and where any file goes. Sela now (best guess): the row
   keeps EW's name and ▸ and opens one dialog with the report preview. Re-run:
   `diagnostics-windows.py`.
-- [ ] **PP-DIAG-02 Report and logs on Windows** (M5-05). Steps: run
-  `diagnostics-windows.py`; read `report-run-1.txt` by hand for anything that
-  identifies the owner, and look at the dialog at 100 % and 125 %. Sela now:
-  GPUI and unit tests only; no rendered state was inspected, and
-  `diagnostics-windows.py` has never run. Re-run: itself.
+- [ ] **PP-DIAG-02 Report and logs on Windows** (M5-05). Row 34 passed
+  2026-11-07. Manual review of `report-run-1.txt` on 2026-12-25 found
+  masked paths and no account name. Still inspect the actual dialog at
+  100% and 125% DPI. The saved report cannot demonstrate layout.
 - [ ] **PP-DIAG-03 The renderer survives the operator with a file as stderr**
   (M5-05, M0-04). Steps: Live output on with a song live, kill the operator,
   confirm the audience keeps the scene; fill the disk under `Logs\` and send a
@@ -1384,6 +1358,25 @@ notices only), so there is nothing to observe in EW 8.0.49. Windows runs:
   Re-run: `live-output-windows.py`.
 
 ## Windows script run order
+
+### Recorded Windows results
+
+Latest passing run per Sela script at the 2026-12-25 audit, from local
+`.amp/in/artifacts/<run>/summary.json` and the dated
+[work log](work-log.md#session-records). These span three builds. Row 22
+observes EasyWorship separately and is excluded. Re-run affected rows after
+changes. Attach the date, revision, result and evidence path here.
+
+| Run | Build | Date | Latest passing rows |
+| --- | --- | --- | --- |
+| `winrun-1029` | `1cd16bd` | 2026-10-29/30 | 01, 03–12, 16–20, 24, 26, 27, 30 |
+| `winrun-1107-final` | `1606275` | 2026-11-07 | 02, 13, 15, 20a, 23, 28, 29, 31–35 |
+| `winrun-1107-tile` | `12f54c7` | 2026-11-07 | 14, 21, 25 |
+
+Row 21 failed on `1606275` before the tile fix. The last run repeated
+rows 14 and 25 alongside it. A pass covers only the tested options.
+
+### Running the scripts
 
 Prerequisites for every run: Windows 11 with Python 3 on PATH, the repository
 root as the working directory, `cargo build --locked` and `cargo build --locked

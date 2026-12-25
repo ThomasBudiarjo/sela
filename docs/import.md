@@ -421,8 +421,8 @@ Still unobserved in EW 8.0.49:
 Status: **implemented-unqualified** (ew-library-import stream, 2026-10-23).
 Linux evidence only: unit tests in `src/import/ew_library.rs` and
 `src/import/worker.rs`, GPUI tests in `src/tests/ew_library_import.rs` and
-`scripts/ew-import-x11.py`. `scripts/ew-import-windows.py` is NOT RUN (no
-Windows host). Every schema detail below is an **UNOBSERVED best guess**
+`scripts/ew-import-x11.py`. Windows row 31 passed with a synthetic library
+on 2026-11-07. Every schema detail below is an **UNOBSERVED best guess**
 from public sources (the open-source OpenLP EasyWorship importer's
 description of `Songs.db`/`SongWords.db` and the one read-only look at the
 owner's `SongWords.db` recorded under "Observed format" above). The checks
@@ -586,15 +586,14 @@ How EW itself treats a re-import is UNOBSERVED (PP-EWL-06).
   from the library, re-import as duplicates, cancel, sources unchanged; a
   folder without a library.
 - Native: `scripts/ew-import-x11.py` (PASS on Linux/Xvfb) and
-  `scripts/ew-import-windows.py` (NOT RUN: no Windows host). Both build the
+  `scripts/ew-import-windows.py` (PASS, PP-EWL-07 fixture). Both build the
   library with `scripts/ew_library_fixture.py`.
 
 ## Import framework (M1-14)
 
 Status: **implemented-unqualified** (import-framework stream, 2026-10-22).
-Linux evidence only: GPUI tests and `scripts/song-import-x11.py`. Windows
-(`scripts/song-import-windows.py`) and every EasyWorship comparison are open
-(docs/parity-pending.md, "Stream: import-framework").
+GPUI and `scripts/song-import-x11.py` passed. Windows row 23 passed on
+2026-11-07. See [open EW comparisons](parity-pending.md#stream-import-framework).
 
 ### Entry point and chooser
 
@@ -759,11 +758,11 @@ keyboard focus moves to its row. Live is never touched.
   (SQLite trigger) rolling back the batch, then a retry; duplicate choices
   (bulk, Replace, copy, double Replace refused).
 - Native: `scripts/song-import-x11.py` (PASS on Linux/Xvfb) and
-  `scripts/song-import-windows.py` (NOT RUN: no Windows host).
+  `scripts/song-import-windows.py` (PASS, PP-IMPF-07).
 - Fixtures: `tests/fixtures/import/batch/` (original synthetic text).
 
-Open: the EasyWorship observations listed in parity-pending; Windows run;
-cancel during a long commit is covered by the storage flag test and the
+Open EasyWorship observations are listed in parity-pending.
+Cancel during a long commit is covered by the storage flag test and the
 queued-commit GPUI test, not by a native run; per-file read timeouts (a hung
 network share would hold the worker, never the UI); `.txt`/EasyWorship
 lyrics files and SongSelect formats are not imported; several songs in one

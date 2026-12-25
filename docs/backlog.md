@@ -1,8 +1,9 @@
 # Implementation backlog
 
-This is the executable backlog for [the engineering baseline](plan.md), from an
-empty repository to a qualified release. Updated 2026-10-04. A native bootstrap
-exists; the work log distinguishes implementation from qualification.
+This backlog tracks the [engineering baseline](plan.md) through release.
+For the next action read [current state](work-log.md#current-state), then
+the [ticket index](work-log.md#ticket-status-index). Audit baseline
+2026-12-25, code `73bf9d7`.
 
 The goal is comprehensive EasyWorship feature, layout, and operator-UX coverage
 with original code/assets, Rust, GPUI, offline operation, and a separately paced
@@ -14,10 +15,9 @@ tickets for gaps. Never silently shrink the target to the easiest subset.
 ## How to pick up work
 
 1. Read `AGENTS.md`, `plan.md`, [the work log](work-log.md), and this document.
-2. Check Git status; preserve unrelated work. Find the active ticket in the log.
-3. Resume its first unfinished checklist item. Otherwise pick the earliest
-   dependency-ready ticket. Start with **M0-01**, then M0-03/M0-04; M0-02 can run
-   alongside these when the reference installation is available.
+2. Check Git status and preserve unrelated work. Resume the current slice.
+3. If its next check needs unavailable hardware or reference access, record
+   that constraint and take an independent action from the queue below.
 4. Read the ticket's dependencies, reference observations, and required test
    environments. Record scope and intended checks before implementing.
 5. Make a coherent slice, run applicable checks, inspect UI changes, and update
@@ -36,12 +36,40 @@ UI may proceed while physical renderer qualification is unavailable. M1-02a
 starts the reversible shell ahead of M0-10; reference unknowns and hardware/
 release gates remain open. This permission is not a feature-parity finding.
 
+### Windows preview priorities
+
+The [approved scope](plan.md#mission-2026-10-plan) defines current work.
+The full compatibility inventory remains the release target. Use the
+[Windows results](parity-pending.md#recorded-windows-results) before
+scheduling a repeat. A recorded pass applies to the named build and options.
+
+| Priority | Owner | Next evidence or decision |
+| --- | --- | --- |
+| 1. Prevent unexpected live changes | M1-10, M0-08 | Reproduce a delayed Songs Go Live followed by a newer Live action. Observe PP-W02-04 and mask restoration before choosing behavior. |
+| 2. Keep output predictable during failures | M0-09 → M0-10, M5-05 | Exercise loss and reconnect, record the selected monitor and frame timing, then verify handover with video and sound (PP-OUT-01). |
+| 3. Rehearse a recoverable service | M1-09, M1-12, M1-13, M1-15, M1-16 | Extend S01 with a named theme, repeat S04 on a second machine, exercise a clean install and Narrator, then run the 90-minute projector rehearsal. |
+| 4. Close feature gaps | M1-12b, M2-01–05, M3-01–02, M4-03–04, M4-06–07 | Use the EW session for Profiles and remaining rules. Test A/V sync, stage readability, scripture layout, PowerPoint edge cases and real library copies separately. |
+
+The EW session can unblock several rows at once. Keep the Windows work moving
+while it is unavailable. Full-gate dependencies still apply to qualification.
+In particular, camera capture (M2-07) and NDI (M3-08) belong to full M2-08
+and M3-07 coverage. They do not prevent testing local files or audience and
+stage today.
+
+Outside this mission per the owner, retain M2-07, M3-08, M4-01/02, M4-05,
+M4-08–11 and M5-04 for later planning. Only the stage clock of M3-05 and
+PowerPoint of M4-06 are in scope. Keep provider, source distribution,
+signing and publication decisions explicit. No new deferral or release
+exception is implied.
+
 ### Milestone navigation
+
+Counts include separately headed children (M1-12b), excluding inline slices.
 
 | Milestone | Tickets | Gate |
 | --- | --- | --- |
 | [M0: Output feasibility](#m0--establish-output-feasibility) | 10 | M0-10: independent output qualified on Windows |
-| [M1: Minimum viable Sunday](#m1--minimum-viable-sunday-saved-and-recoverable) | 16 | M1-15: saved/reopened service and 90-minute rehearsal |
+| [M1: Minimum viable Sunday](#m1--minimum-viable-sunday-saved-and-recoverable) | 17 | M1-15: saved/reopened service and 90-minute rehearsal |
 | [M2: Media](#m2--production-media-and-bounded-resource-usage) | 8 | M2-08: media/failure/performance qualification |
 | [M3: Production outputs](#m3--production-outputs-messages-and-timing) | 8 | M3-07: multi-output soak |
 | [M4: Authoring and interoperability](#m4--complete-authoring-interchange-and-control-coverage) | 12 | M5-06 audits complete workflow coverage |
@@ -49,8 +77,7 @@ release gates remain open. This permission is not a feature-parity finding.
 
 ### Status and closure
 
-All implementation tickets initially have status **planned**. The work log is
-the status index; each ticket below is the checklist source of truth.
+Use the work log for current ticket states and the checklists below for acceptance.
 
 - `planned`: not started; dependencies or resources may still be missing.
 - `active`: implementation/checks in progress; exactly identify the current slice.
@@ -145,11 +172,11 @@ Sources checked 2026-10-04:
 - [Scripture guide](https://support.easyworship.com/support/solutions/articles/24000020401-scriptures):
   historical 2020 documentation only; not evidence of exact 8.0.49 behavior.
 - [Pinned reference update listing](https://www.easyworship.com/software/update):
-  EasyWorship 8.0.49 per the baseline; installed reference still needs observation.
+  EasyWorship 8.0.49 per the baseline. See [installed observations](reference-observations.md).
 
 Marketing pages may describe newer features. M0-02 records whether each exists
-in the pinned build. No exact shortcut, mask precedence, pane dimension, or
-drag/drop behavior has been verified in this planning task.
+in the pinned build. Use [pending observations](parity-pending.md) for
+unverified shortcuts, masks, layout and drag behavior.
 
 | Feature family / audit target | Implementation owners | Evidence still needed |
 | --- | --- | --- |
@@ -168,7 +195,7 @@ drag/drop behavior has been verified in this planning task.
 | Mobile remote, pairing, permissions | M4-09, M4-10 | Native/mobile-web feasibility and real devices |
 | MIDI send/receive/sync, Stream Deck, Companion, presenter remotes | M4-11 | Protocol mapping and actual controller tests |
 | SongSelect/CCLI, reporting, premium media, online designer, Planning import | M4-05, M4-12 | Provider permission/API availability; separate services not automatically part of offline core |
-| Profiles/settings, backup, recovery, help, installation, accessibility/localization | M1-12, M1-13, M1-16, M5-03–M5-08 | Full settings/dialog inventory and native behavior |
+| Profiles/settings, backup, recovery, help, installation, accessibility/localization | M1-12, M1-12b, M1-13, M1-16, M5-03–M5-08 | Full settings/dialog inventory and native behavior |
 
 M0-02 expands this into individual observations. New discoveries must get an
 owner ticket, not disappear into an unsupported-features footnote. Licensed
@@ -238,7 +265,8 @@ alone. Partial observations unblock only the workflows they actually cover.
 Depends on: M0-01. Tests: U, I, N, E feasibility.
 
 Bounded slice **implemented-unqualified**; see `docs/native-testing.md` and the
-M0-03 work-log record. Windows/native accessibility and physical checks remain open.
+M0-03 work-log record. Windows UIA automation exists. Narrator and physical
+qualification remain open.
 Shared Linux X11 harness (2026-10-22, **implemented-unqualified**):
 `scripts/native_x11.py` with private Xvfb or two-monitor Xorg displays, private
 profiles and D-Bus sessions, AT-SPI control ids, portal file dialogs and tagged
@@ -266,7 +294,7 @@ reason to switch GPUI to a web implementation or postpone all other testing.
 Depends on: M0-01. Tests: I, N, H, P.
 
 - [x] Prototype a separately paced audience surface showing animated diagnostics
-  while GPUI remains the operator frontend; no full operator layout yet.
+  while GPUI remains the operator frontend.
 - [x] Compare feasible backend/window ownership and render-thread/process choices;
   inspect upstream patterns and record the chosen boundary and alternatives.
 - [x] Inject deliberate UI stalls and slow preparation; measure output continuity
@@ -345,7 +373,7 @@ FFV1/RGBA copy path. M0-07d now renders worker-prepared explicit-font text over
 asymmetric images on a native surface, with receipt-correlated retention checks.
 Resized-output preparation, transitions, production budgets and hardware remain open.
 Windows DX12 composition and video readback passed on Intel UHD and RTX 4060
-(2026-10-06); the native cue driver is ported to Win32 but not yet run there.
+(2026-10-06). See M0-08 for the subsequent Windows native cue checks.
 
 - [x] Render text over solid color and still images with explicit logical/physical
   coordinates, aspect fit/crop, alpha and color-space assumptions.
@@ -391,6 +419,11 @@ media extensions and no UI-only indicator pretending to change audience output.
 
 Depends on: M0-04, M0-06, M0-07. Tests: I, N, H, P.
 
+Partial implementation in `src/audience.rs` handles resize, reconfigures
+outdated surfaces, skips timeouts and occlusion, and exits on other acquisition
+failures. `tests/output_process.rs` covers stale extents, deadlines and
+session loss with subprocess fixtures. This leaves physical recovery open.
+
 - [ ] Expose adapter/output IDs, frame intervals, missed frames, preparation and
   acknowledgment timings; bound buffers and separate CPU/GPU memory estimates.
 - [ ] Define lifecycle for resize, minimize, occlusion, output loss, device loss
@@ -398,6 +431,9 @@ Depends on: M0-04, M0-06, M0-07. Tests: I, N, H, P.
 - [ ] Rebuild invalid surfaces/resources off the critical path where possible;
   never apply stale cues during recovery.
 - [ ] Test injected loss and actual unplug/replug, DPI moves and sleep/resume.
+  Separate simulated controller/renderer death from physical output loss.
+  Capture target identity, last acknowledged slide, mask and frame intervals
+  before loss and after reconnect. Inspect any fallback to the desktop.
 - [ ] Define operator warnings and explicit reassign/retry controls; do not
   silently present to an unintended monitor after topology changes.
 - [ ] Verify diagnostics exclude content and do not introduce measurable stalls.
@@ -430,8 +466,9 @@ M1-01a/b are locally merged as prerequisites to the UI-first exception:
 worker exist. Verified online backup and fresh-profile restore include live WAL
 and actual process-abort tests. M1-06b adds schema-2 section IDs/arrangements and
 transactional schema-1 upgrade gated by verified backup, including actual aborted
-migration rollback. Themes/assets, destructive upgrades, recovery UI and power-loss
-qualification remain open. No physical-output gate is waived.
+migration rollback. The current schema is 9 (`src/storage.rs`, `SCHEMA9`),
+including metadata, search labels, themes and the presentation discriminator.
+Verify upgrade recovery on real volumes and power loss. M0-10 remains open.
 
 - [ ] Define songs, revisions, arrangements, themes, schedules and asset references;
   document stable IDs and transaction boundaries; media bytes stay outside SQLite.
@@ -482,8 +519,8 @@ Depends on: M0-02, M1-02. Tests: U, N, E if viable.
 
 M1-03a adds keyboard access to current shell controls only. Tab/Shift+Tab and
 Enter/Space are explicitly provisional Sela accessibility policy, not installed
-reference observations. Native input/focus/selection checks passed; text-entry,
-modal scopes, multi-selection and live commands remain open. M1-02d's menu bar
+reference observations. Native checks now include text entry, modal scopes,
+multi-selection and live commands (rows 10–13, 18–20, 25). M1-02d's menu bar
 extends the same rule to menu commands: every menu item dispatches a GPUI action
 in the `Sela`/`SelaMenuBar` key contexts or calls the same Operator method as
 its toolbar/keyboard equivalent.
@@ -492,7 +529,8 @@ its toolbar/keyboard equivalent.
 - [x] Modal scope: every dialog (and Options) sits in one centred backdrop; Tab/Shift+Tab wrap inside, pointer and Live shortcuts do not reach the window behind, Esc cancels and returns focus (focus-scopes-resource-browser). The song editor's close prompt is a modal in its window (song-metadata-fields) and blocks all operator pointer and key input while open (fix-sunday-focus-modality); native check open.
 - [ ] Define focus traversal, text-input ownership and selection
   anchors for single, range and multi-selection where observed (Songs list done: Shift/Ctrl click, Shift+arrows/Home/End, Ctrl+A).
-- [ ] Implement next/previous, Go Live and safety bindings in the proper contexts.
+- [ ] Verify the existing Next/Previous, Go Live and safety action contexts
+  against EW focus rules. Include PP-KEY-08/09 and PP-SC2-01.
 - [ ] Test typing in search/editor, open modal, unfocused panes, repeat keys and
   boundary slides so navigation cannot accidentally fire while entering text.
   scrutiny-r2 (2026-10-22): an open Songs row menu now keeps every show key
@@ -519,7 +557,7 @@ B/C/L-in-search best guess), 061, 064, 065 (context menu, sort, delete confirm).
 
 - [ ] Implement observed resource tabs, list/grid sizing, sorting, context actions,
   collections/folders and selection behavior; audit any missing browser controls.
-  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media/other tabs, grid sizing and collections remain.)
+  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media, Presentations, Scriptures and Themes have implementations. Audit per-tab controls, grid sizing and collections.)
 - [ ] Add asynchronous, cancellable search with result generations to reject
   stale queries; implement empty/loading/error states without list selection drift.
 - [ ] Virtualize large lists and bound thumbnail requests/cache ownership.
@@ -540,7 +578,8 @@ B/C/L-in-search best guess), 061, 064, 065 (context menu, sort, delete confirm).
   test, the focus-scopes-resource-browser 20k Windows run and the 20k
   database benchmark; songs-browser repeated only the benchmark, on this
   Linux VM.)
-- [ ] Defer decoder-specific thumbnail production to M2-05, not browser behavior.
+
+Decoder-specific thumbnail production belongs to M2-05. M1-04 owns browser behavior.
 
 Acceptance: resource browsing remains responsive and cannot act on stale results.
 
@@ -740,8 +779,9 @@ maintained in the song save/delete transaction; quoted-term queries with a
 last-term prefix; bm25 ranking with title weighted, deterministic ties;
 generation-tagged `Command::Search`, repair and rebuild; 20k-song database
 benchmark (pooled p50 18.1 ms, p95 75.9 ms; one-letter prefix p95 109 ms
-misses the ceiling). Open: the operator search box, EW search behavior
-(W04, unobserved), end-to-end latency, short-prefix cost, Linux/macOS.
+misses the ceiling). The one-letter result measures database behavior.
+The operator requires two characters. See M1-07b for end-to-end timings
+and EW8-OBS-044..047 for the observed parts of W04.
 
 Foundation / operator-module-split-tokens (**implemented-unqualified**,
 2026-10-08): `src/operator.rs` is split into `src/operator/` modules with a
@@ -756,10 +796,13 @@ operator library search box. Searching starts at 2 characters (owner decision),
 typing never triggers live shortcuts, stale results are dropped by generation,
 and Esc/clear restore the full list. Measured on a 20k library: keystroke to
 painted list p95 81.5-83.8 ms (three runs of 30 two-letter queries, release).
-Truncation hint added in focus-scopes-resource-browser. Open: slide-label search (documented deviation from EW8-OBS-045, see below), Narrator and older-hardware runs.
+Truncation hint added in focus-scopes-resource-browser.
 
-<a id="m1-07-search-label-matching"></a>Backlog (M1-07 search label matching): EW8-OBS-045 matches slide/section text labels; Sela indexes only title, lyrics and metadata. Index the labels (extra FTS column, schema bump, index rebuild) and add a native check that a label-only query finds the song. Not done because it changes the schema; the two-character minimum is a separate owner-approved deviation.
-**Done, implemented-unqualified (songs-browser, 2026-10-22):** schema 7 adds the `labels` FTS column (distinct labels per song, label-only hits sorted after every other hit, bm25 weight 0.5), migrated by a rebuild behind the verified `.schema6-backup`; storage and GPUI tests plus `scripts/songs-browser-x11.py` (label-only "etsa" hit) pass on Linux. Open: EW ranking observation (PP-SB-04), the Windows script and the reference-laptop timings (PP-SB-09/10).
+<a id="m1-07-search-label-matching"></a>Slide-label matching (EW8-OBS-045)
+is **implemented-unqualified**. Schema 7 indexed distinct labels behind
+a verified schema-6 backup. Label-only hits sort last. Linux and Windows
+(row 20a, PP-SB-09) passed. Verify EW ranking (PP-SB-04), Narrator and
+reference-laptop timings (PP-SB-10).
 
 - [x] Add indexed/FTS search for observed title/lyrics/metadata queries and filters.
   (Index in M1-07a, Songs search box in M1-07b; EW also matches slide labels,
@@ -792,7 +835,7 @@ Progress (stream "themes", 2026-10-22, **implemented-unqualified**; see
 `.selaschedule` v4 item snapshots, margins carried to the audience as cue
 insets, the operator Themes tab (thumbnails, warnings, default, apply to song
 and to schedule items) and the Song Editor theme mode. GPUI tests and
-`scripts/themes-x11.py` pass on Linux; `scripts/themes-windows.py`, the EW
+`scripts/themes-x11.py` and Windows rows 17 and 27 passed. The EW
 Themes tab observation and screen-reader checks are open
 ([parity pending](parity-pending.md#stream-themes)). Review round 1
 (2026-10-23): substitutes are never frozen into schedule items, Apply to Song
@@ -841,7 +884,7 @@ identity) is **implemented-unqualified**; see
 [operator shell](operator-shell.md#m1-09a--basic-schedule). The remainder (duplicate,
 Shift/Ctrl multi-select and group move, drag reorder with autoscroll and Esc
 cancel, reviewable Update items in Schedule) is **implemented-unqualified**; see
-the work-log record "schedule-remainder". Theme/asset references remain open.
+the work-log record "schedule-remainder".
 
 Schedule files (**implemented-unqualified**, owner decision 2026-10-13): the
 user-facing schedule is a `.selaschedule` file with Save, Save As, Open, Open
@@ -849,22 +892,22 @@ Recent (10), Close Schedule, native dialogs, bounded reads, atomic writes and
 hidden schedule-only song revisions; see
 [storage](storage.md#schedule-files) and
 [operator shell](operator-shell.md#schedule-files--native-evidence-and-open-points-2026-10-15).
-Open: EW title-bar/default-folder observation (UNOBSERVED EW8-OBS-067..069),
-Export Standalone Schedule, theme/asset snapshots in the file.
+`src/schedule_file.rs` writes v4 with theme snapshots, v5 for scripture
+and v6 for video references. M1-13 owns standalone export. Check title and
+default folder against EW8-OBS-067..069.
 Sunday-core scrutiny fixes (2026-10-22, SC-SCHFILE-01..03, SC-SCHED-01,
 SC-HARNESS-01): Open Recent keeps the chosen path across a guarded save, an
 edit during a guarded save prompts again, New/Close/Open/Recent are refused
 while a save runs, a late save never retitles a replaced document, Update items
 shows full multiline slides, and Don't Save on quit still prompts for edits
-made during the settings wait. Native re-runs are pending (work log
-"fix-sunday-schedule-documents").
+made during the settings wait. Windows rows 12, 13 and 24 passed.
 
 - [x] Schedule documents: Save/Save As/Open/Open Recent/Close, versioned JSON,
   limits, atomic worker writes, hidden revisions (VAL-SCHFILE-001..007).
 - [x] Add/remove/reorder/duplicate items and observed context/drag-drop actions,
-  including correct insertion target, autoscroll and canceled drag (GPUI-tested;
-  native drag not executed).
-- [ ] Persist song/theme versions and asset/font references in schedule snapshots.
+  including insertion target, autoscroll and canceled drag (GPUI and row 13).
+- [ ] Verify song and theme revisions, pinned assets and font resolution after
+  reopen on a fresh profile, including missing resources (S01 and S04).
 - [x] Make library refresh explicit with a reviewable difference (Cancel leaves
   everything; no undo, the old revisions stay in the library).
 - [x] Define stable selection/live identity when preceding items move or delete.
@@ -883,15 +926,14 @@ Clear/Logo toggles, Ctrl+B/L/C, Page Down, Live single/double-click, Media
 Images and picture logo) are **implemented-unqualified**; see
 [operator shell](operator-shell.md#m1-10c--masks-and-picture-logo).
 
-- [ ] Connect preview preparation, slide selection, Go Live, next/previous and
-  safety buttons to domain commands rather than editing state directly.
-  (Done for single songs, masks and selected schedule items (M1-09a);
-  schedule-level next/previous from Live is open.)
+- [x] Connect preview preparation, slide selection, Go Live, next/previous and
+  safety controls. `CuePreparer` handles live preparation off the UI thread.
+  `navigation::step_live_item` handles Page Down/Up from Live (rows 10–12, 25).
 - [ ] Show preparing/failed/disconnected/requested states separately from Live.
 - [ ] Implement observed double-click, boundary navigation, auto-follow and
   contiguous/combined mode behavior using reference observations.
-  (Preview/Live double-click and › stop at the end done; arrow keys,
-  auto-follow and layout modes open.)
+  (Arrow navigation, Preview/Live double-click and end stops exist.
+  Verify focus, auto-follow, layout modes and reference boundaries.)
 - [ ] Bound preview work and give audience rendering priority under overload.
 - [ ] Test delayed/rejected apply, repeated Go Live, rapid navigation, live item
   removal and masked Go Live; inspect audience and operator state together.
@@ -904,8 +946,11 @@ Images and picture logo) are **implemented-unqualified**; see
   newest requested slide, so a Go Live still in preparation lands normalized
   (SC2-LIVE-04, GPUI test). Review round 2: it rebuilds that request in
   place, so the old-sizing cue never reaches the audience and a pending
-  double-click unmask survives (SC2-LIVE-05, GPUI tests). Windows and
-  physical display runs open.
+  double-click unmask survives (SC2-LIVE-05, GPUI tests). Windows S02
+  passed on `12f54c7`. Physical display qualification remains open.
+- [ ] Verify operator restart during live video with audio (PP-OUT-01).
+  Row 34 verifies process handover. Check for a desktop flash, continued
+  sound and stage behavior during the gap before a new output connects.
 - [ ] Linux/X11: keep the operator's input focus when the audience window maps.
   winit 0.30's X11 backend ignores `with_active(false)`, so Openbox focuses the
   monitor-covering audience (found by `scripts/live-output-x11.py --kind dual`,
@@ -913,49 +958,51 @@ Images and picture logo) are **implemented-unqualified**; see
   example `_NET_WM_USER_TIME` 0 or a non-focus input hint) and drop
   `--tolerate-audience-focus` from the dual run.
 
-Acceptance: Live reflects renderer acknowledgment; preview/selection never leaks
-to audience and rapid input cannot apply an older scene last. Reference records:
-EW8-OBS-047, 048-052 (keys and focus), 066 (Go Live under masks).
+- [ ] **Pending library Go Live** (EW8-OBS-066b, PP-W02-04). Hold the load
+  reply for B while A is live, click or step A and then release B. Trace
+  `live_on_load` in `src/operator/preview_live.rs` and `polling.rs`.
+  The older request can replace a newer Live selection. Add deterministic
+  GPUI coverage for success, failure and a superseding request. Observe
+  the pinned build before deciding which actions supersede a pending load.
+  Verify both the cue order and acknowledged slide, including under Black.
 
-UNOBSERVED (non-blocking, behavior unchanged): a pending Songs Go Live
-(`live_on_load`, set while the song is still loading) is not cleared by a later
-Live click or step on the current item, so the older Songs Go Live still
-replaces the newer Live selection once it loads, even with no mask on. Which
-intent should win has not been observed in EasyWorship; see
-`docs/reference-observations.md` (Go Live under masks).
+Acceptance: Live reflects renderer acknowledgment. Selection alone cannot
+reach the audience. Rapid input cannot apply an older scene last. Reference
+records EW8-OBS-047..052 and EW8-OBS-066/066b apply.
 
 ### M1-11 — Still-image assets and missing-resource preflight
 
 Depends on: M1-01, M1-04, M1-08. Tests: U, I, R, N.
 
-Note: M1-10c added only a minimal profile `Resources/Images/` folder (PNG/JPEG
-copy-import on a bounded worker, 8 MiB cap, SHA-256 identity) to source the
-logo. Nothing below is done by it; thumbnails, metadata and preflight remain.
-
 Progress: M1-11a (import hardening, `preflight::check`/`Worker` and the
-hash-checked relink API, no operator UI) is **implemented-unqualified**; see
+hash-checked relink API) is **implemented-unqualified**. See
 [images](images.md#m1-11a--import-hardening-and-preflight-api). PNG/JPEG only,
 managed copies, 8 MiB / 16384 px / 64 MiB decoded, Exif orientation applied,
 ICC ignored (sRGB), APNG refused, identical re-import reused, cancellable
-atomic copy. Next: M1-11b, the operator preflight report, Locate…/relink and
-import cancel UI.
+atomic copy. The shrink path can read up to 48 MiB and 48 MP of source
+data. Managed files remain bounded at 8 MiB.
 
 M1-11b (**implemented-unqualified**): operator preflight UI (missing-file
 report on schedule open, Locate…, Go Live warning, Cancel import, import
-notes) and downscaling of large photos at import; see
+notes) and downscaling at import. See
 [images](images.md#m1-11b--preflight-ui-and-photo-downscale). Open: native
-Locate… chooser and import runs, thumbnails, EW media observation.
+image import, resource thumbnails and EW media observation.
 
 - [x] Import supported still-image formats on bounded workers; document supported
   dimensions, byte limits, orientation, color handling and animated-file policy.
   (PNG/JPEG; other formats unsupported and EW's format list unobserved.)
 - [x] Store media outside SQLite with stable identity and managed/reference policy.
   (Managed copies only, pinned by name and SHA-256; no reference mode.)
-- [ ] Add original thumbnail pipeline and lazy loading without decoding in frames.
+- [ ] Finish lazy resource thumbnails. Preview and Live already request
+  fitted thumbnails through `src/operator/preview_live.rs`.
+- [ ] Align English and Indonesian guidance with `images::import_with`.
+  Test the 48 MiB/48 MP shrink path and 8 MiB managed-file limit separately
+  so a rejected photo gets the right recovery advice.
 - [x] Preflight a schedule for missing/corrupt files and fonts; provide locate/repair
   actions without silently replacing unrelated assets.
-  (M1-11a APIs; M1-11b operator report, Locate…, Go Live warning. Native
-  Locate… chooser not driven.)
+  (Windows row 16 covers a missing image. Row 32 drives Locate… and
+  verifies the repaired copy against the original. Video relinking still
+  needs native coverage.)
 - [x] Test moved files, same-name different bytes, decompression bombs, permission
   denied, metadata rotation and cancellation mid-import.
   (Permission denial ran on Windows through an ignored `icacls` test; the
@@ -963,7 +1010,7 @@ Locate… chooser and import runs, thumbnails, EW media observation.
 
 Acceptance: failed imports/preflight preserve current library and live scene.
 
-### M1-12 — Autosave, revision recovery and local profiles
+### M1-12 — Autosave, revision recovery and profile locking
 
 Depends on: M1-01, M1-09. Tests: U, I, N, P; S03.
 
@@ -972,13 +1019,10 @@ Progress (autosave-recovery, 2026-10-22): **implemented-unqualified**; see
 (temp + fsync + rename), 2 s quiet / 10 s maximum cadence on the worker
 thread, close flush, OS profile lock with a second-instance notice, recovery
 prompt with honest loss disclosure, 20-revision / 4 MiB retention. Linux U/I,
-GPUI and `scripts/autosave-x11.py` pass; `autosave-windows.py`, EW
-observations (EW8-OBS-071..078 UNOBSERVED), real disk/ACL faults, power loss
-and the older-hardware hitch measurement are open (PP-AUTO-01..11).
-**Local profile management is not delivered here**: one implicit profile per
-library folder; the Profiles menu (Default, Profiles Manager…) stays inert.
-Create/switch/rename moved to M1-12b below (planned), so the title's "local
-profiles" is only partly covered by this ticket.
+GPUI and `scripts/autosave-x11.py` pass. Windows row 26 passed (PP-AUTO-06).
+EW recovery observations, real disk/ACL faults, power loss and the older
+laptop hitch measurement remain open. Each library folder has an implicit
+profile. M1-12b owns profile management and M1-13 owns backup and restore.
 
 - [x] Define committed/dirty state, bounded autosave cadence, flush/close behavior,
   profile location and single-instance/concurrent-open policy.
@@ -989,20 +1033,19 @@ profiles" is only partly covered by this ticket.
   (Recovery folder copies only; portable backup/restore stays with M1-13.)
 - [x] Inject termination before/during/after commit; recover the last committed
   revision and disclose newer unsaved work rather than claiming zero loss.
-  (SIGKILL child-process tests and the X11 script; TerminateProcess on Windows
-  not run.)
+  (SIGKILL child-process tests, X11 script and Windows TerminateProcess.)
 - [x] Test disk full, locked/read-only profile, corrupt latest revision, exhausted
   backup budget and autosave while output is active.
   (Injected faults and GPUI receipts; real volumes/ACLs on Windows: PP-AUTO-07.)
-- [ ] Local profile management (create, switch, rename profiles): not done;
-  owned by M1-12b.
 
 Acceptance: S03 passes and live rendering shows no autosave-induced sustained hitch.
 
 ### M1-12b — Local profile management (Profiles menu)
 
-Depends on: M1-12. Tests: U, I, N. State: **planned** (split from M1-12 in
-its 2026-10-22 review; nothing built).
+Depends on: M1-12, M0-02 (PP-AUTO-10). Tests: U, I, N.
+**Blocked** on observing EW8-OBS-077. `src/profile.rs` provides per-folder
+locking. In `src/operator/menus.rs` only Default and Profiles Manager are
+relevant to this split. Backup and Restore already have handlers.
 
 - [ ] Observe EW 8.0.49's Profiles menu and Profiles Manager… (create,
   rename, delete, switch, what is per profile: songs, media, schedules,
@@ -1010,9 +1053,10 @@ its 2026-10-22 review; nothing built).
 - [ ] Profile list and chooser behind Profiles > Default / Profiles Manager…
   (currently rendered inert, docs/operator-shell.md), with the existing
   per-folder lock, `Recovery/` and settings reused per profile.
-- [ ] Switching profiles closes the current one like a quit (unsaved guard,
-  autosave close flush, lock release) before opening the other; a locked
-  profile shows the M1-12 already-running notice.
+- [ ] Follow observed switch behavior for unsaved work and Live output.
+  Preserve the current profile and schedule if opening the target fails.
+  Verify autosave flush and lock ownership during switching. Show the
+  M1-12 locked-profile notice when the target is busy.
 - [ ] Rename/delete never touch a profile another operator holds; failure
   paths (read-only, locked, name collision) tested.
 
@@ -1027,15 +1071,15 @@ Progress (bundle-backup-restore, 2026-10-23): **implemented-unqualified**;
 see [bundle](bundle.md). Standalone schedules (`.selapackage`, File › Export
 Standalone Schedule…, opened through File › Open Schedule) and profile
 backups (`.selabackup`, Profiles › Back Up Profile… / Restore Profile…) as a
-strict ZIP subset with a version-1 manifest, on the `sela-bundle` worker.
-Linux U/I/fuzz/GPUI tests and `scripts/bundle-x11.py` PASS;
-`scripts/bundle-windows.py` NOT RUN (no Windows host); EW behavior
-unobserved (EW8-OBS-BUN-1..7, PP-BUN-01..08). Restore creates a new profile
+strict ZIP subset (manifest v1, v2 with video entries) on the `sela-bundle`
+worker. Linux U/I/fuzz/GPUI and `scripts/bundle-x11.py` passed. Windows
+row 32 passed the local round trip and collision checks. EW behavior remains
+unobserved (PP-BUN-01..06 and PP-BUN-09). Restore creates a new profile
 folder; switching to it from the menu waits for M1-12b.
 
 - [x] Specify versioned manifest, snapshots, asset hashes, relative references,
   optional embedded assets and permitted font/content redistribution.
-  (docs/bundle.md: manifest v1, schedule snapshots, SHA-256 per file and
+  (docs/bundle.md: manifests v1/v2, schedule snapshots, SHA-256 per file and
   image, profile-relative paths and recent schedules, images embedded by
   default or listed; fonts never embedded (license unknowable), restricted
   scripture left out and listed.)
@@ -1054,8 +1098,8 @@ folder; switching to it from the menu waits for M1-12b.
   (Done on Linux: two profiles at different paths with different font
   catalogs (`tests/bundle_s04.rs`, `bundle-x11.py`), names that differ only
   in case never replace each other (platform-independent rule), aborted
-  restore child process after 1 and 4 files. Open: a real second machine and
-  a case-insensitive NTFS volume (`bundle-windows.py`, PP-BUN-08).)
+  restore child process after 1 and 4 files. Windows case-insensitive
+  collision verified (PP-BUN-08). A real second machine remains open.)
 - [x] Document format and recovery steps; never overwrite original data on failure.
   (docs/bundle.md "Recovery steps"; exports replace only when complete,
   restore never writes into an existing place.)
@@ -1101,8 +1145,8 @@ Depends on: M1-05, M1-06. Tests: U, I, N, L.
   Song Folder… (UNOBSERVED placement), bounded `sela-import` worker, staged
   preview with warnings and per-file errors, duplicate policy Skip / Import as
   copy / Replace (UNOBSERVED best guess), one-transaction commit, cancel in every
-  phase. GPUI tests and `song-import-x11.py` PASS; Windows script not run, EW
-  behavior unobserved: parity-pending PP-IMPF-01..09.)
+  phase. GPUI, `song-import-x11.py` and Windows row 23 passed.
+  EW comparison and accessibility remain open, see PP-IMPF-01..09.)
 - [x] Test malformed XML, unknown fields, repeated labels, Unicode and partial batch
   failure using redistributable fixtures; keep originals untouched.
   (Parser part done: malformed/hostile XML, unknown fields, repeated labels, Unicode
@@ -1122,14 +1166,13 @@ Tests: I, N, E if viable, H, P; S01–S04.
 - [ ] Prepare a complete synthetic service with arrangements, image/color themes,
   saved snapshots, keyboard navigation and expected audience slides.
 - [ ] Execute S01–S04, including failed preparation and safety controls under load.
-  scrutiny-r2 (2026-10-22): S01 and S02 are automated as
-  `scripts/scenario-s0{1,2}-x11.py` (PASS on Xvfb with the real audience
-  process; themes do not exist yet, so S01 uses a slide Color Fill) and
-  `scripts/scenario-s0{1,2}-windows.py` (NOT RUN: no Windows host). S03/S04
-  wait for M1-12/M1-13; load and hardware parts are open. bundle-backup-restore
-  (2026-10-23): S04 is automated as `tests/bundle_s04.rs` and
-  `scripts/bundle-x11.py` (PASS on Xvfb) with `scripts/bundle-windows.py`
-  NOT RUN.
+  - [x] Windows script coverage of S01 (row 24, color fill), S02 (row 25),
+    S03 (row 26, terminated process) and S04 (row 32, two local profiles).
+    See [recorded Windows results](parity-pending.md#recorded-windows-results).
+  - [ ] Extend S01 through save and restart with a named theme. Verify
+    against the saved revision after changing the library default.
+  - [ ] Complete S02 under load with observed mask semantics, S03 on the
+    target hardware and S04 on a second offline machine.
 - [ ] Run a 90-minute rehearsal on an older Windows integrated-GPU laptop with
   independent projector output while searching, editing and autosaving.
 - [ ] Record frame/control timings, memory trend, recovery outcomes, manual visual
@@ -1144,11 +1187,9 @@ surprises or UI-workload stalls in the measured audience output.
 
 Depends on: M1-02, M1-03, M1-12. Tests: I, N, H.
 
-M1-16a is a **partial developer-local Linux install/check slice**, not completion
-of this Windows ticket or its dependency gates. Cargo local installation and the
-installed native song editor are checked in the orb; Windows packaging, upgrade,
-settings, accessibility and service rehearsal remain open. See README install
-instructions and the work log for precise evidence and limits.
+M1-16a covers the Linux developer install only. The Windows installer,
+settings and accessibility implementation below still need a clean offline
+account, Narrator, upgrade and rehearsal checks. See [install](install.md).
 
 - [x] Produce repeatable local Windows installer/package with required runtime
   dependencies and profile/data locations; no publishing/signing secret required.
@@ -1208,7 +1249,7 @@ instructions and the work log for precise evidence and limits.
   `scripts/a11y-windows.py` (names in EN/ID/restored EN, UIA toggles, list
   selection, full Tab walk with focus-fill probes and audience-verified
   Enter/Space activation) — see operator-shell.md M1-16-a11y. Open: high-DPI
-  sizing sweep, library search box exposure (pending feature).
+  sizing sweep and Narrator on the existing library search field (PP-WIN-01).
 - [ ] Record screen-reader/native accessibility gaps for M5-03 rather than hiding them.
   2026-10-08: recorded in operator-shell.md M1-16-a11y — GPUI rev `a846890`
   has no `aria_disabled` (worked around via synthetic node mutation), no
@@ -1235,13 +1276,8 @@ Acceptance: another Windows operator can install and rehearse M1 from instructio
 
 Depends on: M0-07, M1-15. Tests: I, H, P, L.
 
-Progress: the FFmpeg base slice (2026-10-22) records the subprocess LGPL 8.1
-build, its pin, the redistribution obligations and the patent caveat in
-[media](media.md). The locator (`SELA_FFMPEG_DIR`, install folder, debug dev
-folder, never PATH) and the `-buildconf` refusal of `--enable-gpl` and
-`--enable-nonfree` are unit-tested in `src/media/ffmpeg.rs` but not wired into
-the app: discovery off the UI thread, logging the accepted version and the
-missing-FFmpeg warning stay open. No checkbox below is satisfied yet.
+See [media](media.md) for the FFmpeg 8.1 pin, locator, licensing decisions
+and outstanding redistribution questions.
 
 Progress (media-core, 2026-10-22; implemented-unqualified): pinned
 `linux64` and `win64` LGPL builds with `scripts/fetch-ffmpeg` and
@@ -1255,13 +1291,15 @@ Windows; the Job Object and, on Linux, `PR_SET_PDEATHSIG` also end children
 when Sela itself dies; macOS has no such mechanism yet) and
 the CPU frames a decoder holds are bounded by count and by `frame_budget`
 bytes (enforced; review round 1 fixed a reported-only bound); a
-provisional software-decode matrix is in [media](media.md). Checkboxes stay
-open: no hardware decode, GPU/audio budgets or Windows evidence yet.
-Windows runs: parity-pending PP-MC-03.
+provisional software-decode matrix is in [media](media.md). Windows row
+28 passed for accepted and missing FFmpeg. The GPL case was skipped
+(PP-MC-03). Hardware decode and GPU/audio budgets remain open.
 
 - [ ] Use the M0 interop findings to compare native/software decode options,
   codec/container coverage, GPU transfer paths and distribution obligations.
 - [ ] Pin a supported format matrix, hardware/software fallback and failure policy.
+- [ ] Report skipped GPL and decoder variants explicitly in the Windows
+  media check (PP-MC-03). Verify console output agrees with `summary.json`.
 - [ ] Test real Windows integrated-GPU decode, timestamp delivery and device loss.
 - [ ] Define worker/process isolation and CPU/GPU frame/audio memory budgets.
 - [ ] Record unsupported/proprietary formats and create feasibility follow-ups.
@@ -1275,9 +1313,7 @@ Depends on: M2-01, M0-06. Tests: U, I, R, H.
 
 Progress: `media::ffmpeg::input_args` (2026-10-22) builds the decoder input
 arguments with `-nostdin -hide_banner -protocol_whitelist file` before `-i`
-and accepts only absolute local file paths ([media](media.md)). The
-crafted-playlist runtime check (VAL-MEDIA-038), the Job Object supervisor and
-all decoding stay open.
+and accepts only absolute local file paths ([media](media.md)).
 
 Progress (media-core, 2026-10-22; implemented-unqualified): framework-free
 `media::decode::Decoder` (ffprobe metadata, then `ffmpeg` to raw RGBA over a
@@ -1289,9 +1325,7 @@ corrupt/unsupported/no-video classification, timestamp repair and
 (`first_frame` for posters). `tests/media_decode.rs` decodes generated clips
 (VFR, odd and 1x1 sizes, short clips, unknown codec, truncated and garbage
 files) and checks VAL-MEDIA-038 (a crafted HLS/ffconcat playlist naming
-`http://` fails with a protocol error and nothing connects). Not done: frames
-are not presented anywhere, so the scene-stability, stale-frame, seek and
-text-over-video items stay open for the video-playback stream.
+`http://` fails with a protocol error and nothing connects).
 
 Progress (video-playback, 2026-10-23; implemented-unqualified): video Media
 Fill per slide or song master (`Fill::Video`, codec tag 4, Repeating),
@@ -1304,9 +1338,8 @@ texture (no decode or upload in the redraw), shared across slides of the
 same video, looping with `-stream_loop`. Evidence: U/I/R tests
 (`audience::video::tests` on a real adapter), GPUI `tests::video_playback`,
 `scripts/video-x11.py` PASS (docs/media.md "Video backgrounds and
-playback"). Windows (`video-windows.py`, PP-VP-12), hardware decode and EW
-observations (PP-VP-01..11) are open. The boxes below are ticked from
-Linux evidence only.
+playback"). Windows row 33 passed. Required GPU tests (PP-VP-12),
+hardware decode and EW observations remain open.
 
 - [x] Implement open/probe/preload/decode/frame delivery outside UI/render paths.
   (Preparation worker primes; `audience-video` thread presents; video-playback.)
@@ -1331,11 +1364,14 @@ Linux evidence only.
   lists video rows for masters, slides and theme snapshots with Locate…
   repairing via `videos::relink`; a submitted Go Live check cancels a queued
   video relink. GPUI `tests::video_assets` (5).)
+- [ ] Align `VideosEmptyHint` in both languages with `videos::extension`.
+  M4V, MPG and MPEG are accepted but absent from the hint.
 - [ ] EW8-OBS-032 Volume and Media Usage for a video fill (not built).
 - [ ] FFmpeg children end when Sela itself crashes or is killed, on every
   platform (media-core review rounds 1-2). Linux: `PR_SET_PDEATHSIG(SIGKILL)`
   on the spawning thread, tested (`a_child_dies_when_its_parent_is_sigkilled`).
-  Windows: Job Object `KILL_ON_JOB_CLOSE`, written, not run (PP-MC-03).
+  Windows row 28 ran the decoder drop and external-kill tests. Explicitly
+  check parent death with Job Object `KILL_ON_JOB_CLOSE` separately.
   macOS: open, no parent-death signal (needs a watchdog pipe or kqueue
   `NOTE_EXIT` helper); only matters if macOS becomes a target.
 
@@ -1365,8 +1401,8 @@ GPUI `tests::video_playback`, `scripts/video-x11.py`.
 - [x] Masks never wait behind a transport command. (safety-lane, 2026-10-29:
   a third `Lane::Transport`, lane byte 2, with its own slot at both ends;
   the renderer applies a mask ahead of earlier transport and refuses a
-  kind on the wrong lane. U/I/GPUI fake-renderer tests; the Windows step
-  in `scripts/video-windows.py` is not run; docs/delivery.md.)
+  kind on the wrong lane. U/I/GPUI fake-renderer tests and Windows
+  row 33 passed. See [delivery](delivery.md).)
 - [ ] Keyboard routes for Play/Pause and Restart once EW's media shortcuts
   are observed (PP-VP-07; buttons only today).
 - [x] Inspect transport feedback against actual presented position, not only requests.
@@ -1387,10 +1423,9 @@ is the master clock and the output callback (atomics and the ring only)
 keeps within 40 ms of it, following Pause/Play/Restart, loop and the end;
 masks never mute it (best guess, EW8-OBS-VP-13). Windows opens the default
 device through `cpal` 0.18.2; elsewhere a null output consumes in real time.
-The report's audio state shows in the Live transport row. Headless tests
-only (unit, real decode, real-GPU playback with the null output, GPUI,
-`scripts/video-x11.py`); no speakers, capture measurement, Windows run,
-volume, mute, fades, routing, device loss or audio-only items (PP-VP-13).
+The report's audio state shows in the Live transport row. Row 33 exercises
+Windows video transport. Speaker output, capture measurement, volume, mute,
+fades, routing, device loss and audio-only items remain open (PP-VP-13).
 
 - [ ] Define master clock, drift correction, mute/volume/fade and output-device routing.
 - [ ] Implement audio-only resources and observed playlist/background-audio behavior.
@@ -1488,7 +1523,8 @@ Options › Foldback (enable, monitor, clock, next) whose Automatic monitor is
 never the audience's and which refuses to start without a free monitor;
 failure isolation both ways tested (GPUI + X11 kill). Audience and stage only:
 alternate/stream/house outputs (M3-03), per-output themes, mixed DPI/refresh,
-hotplug/topology reorder and Windows/physical routes remain open, so no box
+hotplug/topology reorder and physical qualification remain open. Row 30
+passed on Windows for audience and stage only, so no box
 below is ticked yet (the isolation/bounds box is done for audience+stage only).
 
 - [ ] Model audience, stage, alternate/stream and house outputs with stable identity,
@@ -1546,6 +1582,10 @@ Acceptance: all selected outputs show the intended shared cue with their own lay
 
 Depends on: M3-01, M0-08. Tests: U, I, R, N, H.
 
+The private stage message exists in `src/operator/stage.rs`. Row 30
+exercised stage and audience placement. Keep public alerts, timed overlays
+and the full recipient isolation matrix separate (PP-STG-07).
+
 - [ ] Observe compose/show/hide, presets, recipients, priority, duration and mask
   interaction for message and nursery alerts.
 - [ ] Implement bounded overlay commands with explicit output targeting and acknowledgment.
@@ -1553,12 +1593,15 @@ Depends on: M3-01, M0-08. Tests: U, I, R, N, H.
 - [ ] Test simultaneous alerts, long text, rapid replacement, output loss, mask
   transitions and timeout/expiry while operator UI stalls.
 - [ ] Verify private speaker alerts cannot appear on public outputs by default.
+  Include a regression test that an active private stage message stays
+  out of saved reports. `src/operator/diagnostics.rs` currently collects
+  supervisor status and counters separately from the operator status line.
 
 Acceptance: only intended recipients see an applied alert; stale alerts do not reappear.
 
 ### M3-05 — Clocks, countdowns and service timers
 
-Depends on: M3-02, M3-04. Tests: U, R, N, H.
+Depends on: M3-02 for the stage clock, additionally M3-04 for overlays. Tests: U, R, N, H.
 
 Owner scope (Mission 2026-10): only the stage clock. Progress (stage-display,
 2026-10-22): the stage process draws local time of day ("HH:MM", chrono
@@ -1682,7 +1725,7 @@ Depends on: M1-01, M1-13. Tests: U, I, L.
   restricted items out of standalone schedules and lists them.)
 - [x] Document translation availability and permissions independently from UI parity.
   (docs/scripture.md "Bundled translations and provenance".) State:
-  implemented-unqualified (no Windows run; work-log record "scripture").
+  implemented-unqualified (Windows row 29, PP-BIB-09).
 
 Acceptance: a functional offline provider path; "90+ translations" cannot be
 claimed from a generic provider interface without licensed content.
@@ -1715,7 +1758,8 @@ Depends on: M4-03, M1-04, M1-08, M1-10. Tests: U, I, R, N.
   `.selaschedule` v5 (then v4) save/reopen through the portal dialogs since review
   round 2); the 1080p reference strip is checked natively on Linux by
   `scripture-x11.py --kind dual` (strip at [748, 988, 1170, 1042]); the
-  Windows run is open (PP-BIB-09).
+  Windows run and 1080p reference strip were checked (PP-BIB-09).
+  Keep the editor and malformed reference visual checks open.
 
 Acceptance: selected verses appear in intended order with correct translation
 and references; historical support documentation alone is not UX verification.
@@ -1737,18 +1781,19 @@ Depends on: M1-05, M1-10, M1-14. Tests: U, I, N, L.
 Acceptance: local reporting works offline; external integration is separately
 permissioned and can remain blocked without disabling the core application.
 
-### M4-06 — PDF/PowerPoint import and fidelity strategy
+### M4-06 — PowerPoint still-slide import and fidelity
 
-Depends on: M1-13, M4-01, M2-01. Tests: U, I, R, N, H, L.
+Depends on: M1-01, M1-11, M1-13. Tests: U, I, R, N, H, L.
 
 Progress (2026-11-07, **implemented-unqualified**; see
 [presentations](presentations.md)): PowerPoint files as still slides through the
-installed PowerPoint, schema 9 `songs.kind`, the Presentations tab. PDF stays out
-of scope (Mission 2026-10), so its half of each item below stays open.
+installed PowerPoint, schema 9 `songs.kind`, the Presentations tab. This
+path uses exported images. It requires neither the M4-01 editor nor FFmpeg
+decoding. Retain PDF in the compatibility inventory for a future scope
+decision. It is outside Mission 2026-10.
 
-- [ ] Evaluate native integration, conversion and rasterization for each format,
-  including Office availability, animations, embedded media, fonts and licensing.
-  (PowerPoint done; PDF out of scope.)
+- [x] Evaluate installed PowerPoint export, Office availability and
+  limitations for animations, embedded media and fonts ([presentations](presentations.md)).
 - [x] Choose/document supported fidelity and platform matrix; never label a static
   slide conversion as full PowerPoint animation/media compatibility.
 - [x] Isolate untrusted document processing with bounded work, no macro execution
@@ -1758,34 +1803,31 @@ of scope (Mission 2026-10), so its half of each item below stays open.
   (Renamed, protected, empty, over-limit, hung and canceled are tested, the real
   protected file by hand; a real huge deck, missing fonts and mixed sizes are not.)
 - [ ] Inspect resulting slides and expose unsupported-feature warnings before service.
-  (The review counts hidden, animated and media slides; nobody has looked at
-  rendered slides on an audience output yet.)
+  (Review counts hidden, animated and media slides. Windows row 35
+  included a rendered fixture slide. Check the remaining decks and
+  operator-owned open presentation in PP-PRES-02/03.)
+- [ ] Verify cleanup after a failed database save. Track newly copied
+  slide images separately from reused images and never delete a slide
+  still referenced by a schedule or another presentation.
 
 Acceptance: supported paths are usable offline with honest fidelity diagnostics.
 
 ### M4-07 — Additional importers and migration from existing libraries
 
-Depends on: M1-13, M1-14, M4-06. Tests: U, I, N, L.
+Depends on: M1-13, M1-14. Tests: U, I, N, L.
+Song and library importers share the song import framework and have no
+PowerPoint dependency.
 
 - [ ] Audit needed EasyWorship/library/schedule and other interchange formats,
   public specifications, lawful access and available user-owned fixtures.
 - [ ] Create one child ticket per feasible format/version, with supported field
   mapping, duplicate policy, preservation guarantees and unsupported data report.
-  - [ ] OpenSong song files: parser core `import::opensong` is
-    implemented-unqualified (field mapping and line rules in docs/import.md);
-    framework hookup, staged preview and native VAL-IMPORT-005 remain.
-    import-framework 2026-10-22: hooked into the M1-14 framework (`.xml`
-    without an OpenLyrics root, or no extension with XML content), staged
-    preview and commit done; Linux native run `song-import-x11.py` PASS
-    (extensionless OpenSong file with a repeated `[C]` tag). Open: Windows
-    `song-import-windows.py`, EW comparison PP-IMPF-02.
-  - [ ] ChordPro files: parser core `import::chordpro` is
-    implemented-unqualified (directive table in docs/import.md); framework
-    hookup, staged preview and native VAL-IMPORT-006 remain.
-    import-framework 2026-10-22: hooked in by extension (`.cho`, `.chopro`,
-    `.chordpro`, `.crd`, `.pro`), staged preview and commit done; Linux
-    native run `song-import-x11.py` PASS. Open: Windows
-    `song-import-windows.py`, EW comparison PP-IMPF-02.
+  - [ ] OpenSong (`import::opensong`, VAL-IMPORT-005). Parser, staged
+    preview and commit implemented, including extensionless XML.
+    Linux and Windows row 23 passed. EW comparison PP-IMPF-02 is open.
+  - [ ] ChordPro (`import::chordpro`, VAL-IMPORT-006). Parser, staged
+    preview and commit implemented. Linux and Windows row 23 passed.
+    EW comparison PP-IMPF-02 is open. See [import](import.md) for mapping.
 - [ ] Implement read-only source access, staged preview and transactional import;
   do not bypass encryption/DRM or mutate the original installation's database.
 - [ ] Test cross-version, malformed, partially missing assets and duplicate IDs;
@@ -1802,12 +1844,11 @@ Depends on: M1-13, M1-14, M4-06. Tests: U, I, N, L.
   `vendor_id`; description/tags reported as not imported), `ew_rtf::parse`
   per newest `word` row, missing `word` row as a failed row, `song_uid`
   duplicates inside an import, re-import as library duplicates, the
-  framework's staged preview and one-transaction commit. Sources hashed
-  before/after in unit, GPUI and native tests. Linux native
-  `ew-import-x11.py` PASS. Open: every schema detail is an UNOBSERVED guess
-  to check on a copy of the owner's EW 8.0.49 library (PP-EWL-01..08),
-  Windows `ew-import-windows.py` (NOT RUN, PP-EWL-07), EW8 non-ASCII words
-  (PP-IMP-01/PP-EWL-08).
+  framework's staged preview and one-transaction commit. Source fingerprints
+  were compared before and after import. Linux `ew-import-x11.py` and
+  Windows row 31 passed on synthetic libraries.
+  Check the schema and non-ASCII words on an authorized copy of a real
+  EW 8.0.49 library (PP-EWL-01..08, PP-IMP-01).
   - [ ] Libraries over 500 songs: implemented-unqualified (review round
     2026-10-23). At most 500 songs per import, songs whose titles are not
     in Sela's library first, so importing again continues with the rest
@@ -1933,7 +1974,8 @@ shortcuts, unbounded caches, or skipped work masquerading as optimization.
 
 ### M5-02 — Data safety, fuzzing and dependency/security audit
 
-Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
+Depends on: M1-13, M4-06, M4-07 for local data. Tests: U, I, L.
+Add M4-08 and M4-09 coverage when those features exist.
 
 - [x] Threat-model archives, documents, media, network clients, browser surfaces,
   provider credentials, diagnostics and update/install paths.
@@ -1951,7 +1993,8 @@ Depends on: M1-13, M4-06, M4-07, M4-08, M4-09. Tests: U, I, L.
   (policy+store over a faulting in-memory fs with process kills),
   `delivery_state` (adversarial command/ack wire) and `schedule_state`
   (Vec model), each 100k-case campaigns green; found and fixed SEC-15/16.
-  Remains: a fuzz target for the future EW library importer.)
+  Remaining coverage includes the existing EW database importer and the
+  PowerPoint export report parser. Use synthetic inputs only.)
 - [ ] Audit dependency advisories/licenses, unsafe boundaries, secret storage and
   export permissions; remove unused capabilities and unresolved high-risk paths.
   (fuzz-audit, 2026-10-22: deny.toml + scripts/audit.sh pass with six
@@ -1981,7 +2024,8 @@ input rejection; no high-risk unresolved issue hidden by green happy-path tests.
 
 ### M5-03 — Accessibility, localization and layout qualification
 
-Depends on: M1-16, M4-01, M4-04. Tests: U, R, N, H.
+Depends on: M1-16, M4-04. Tests: U, R, N, H.
+Include M4-01 in the full editor audit once available.
 
 - [ ] Audit all panes/dialogs/editors for keyboard-only operation, focus order,
   accessible names/roles/states and screen-reader behavior on Windows.
@@ -2018,13 +2062,14 @@ release is possible only with an explicit release-scope decision.
 
 ### M5-05 — Diagnostics, crash reports and support workflow
 
-Depends on: M0-09, M1-12, M3-07. Tests: U, I, N, H.
+Depends on: M0-09, M1-12. Tests: U, I, N, H.
+Repeat for all supported outputs at M3-07.
 
 Progress (2026-11-07, **implemented-unqualified**; see
 [diagnostics](diagnostics.md)): bounded rotating log, renderer logs, panic note,
 Help › Troubleshooting Logs preview and Save Report…, redaction, the unclean
-mark in the report. Open below: frame timing and cache numbers, the Windows run
-(`diagnostics-windows.py`), rendered-state inspection and the runbook.
+mark in the report. Row 34 passed and the runbook exists. Open below
+are frame timing and cache numbers, DPI inspection and real fault cases.
 
 - [ ] Add bounded logs and diagnostics UI for adapters, outputs, decoders, frame
   timing, queues/cache memory and recovery failures.
@@ -2046,8 +2091,8 @@ Acceptance: actionable support evidence without content disclosure or frame stal
 
 ### M5-06 — Final parity audit and volunteer usability rehearsal
 
-Depends on: M0-02, M3-07, M4-02, M4-04, M4-05, M4-07, M4-08,
-M4-10, M4-11, M4-12, M5-03. Tests: N, H, L.
+Depends on: M0-02, M3-07, M4-02, M4-04, M4-05, M4-06, M4-07,
+M4-08, M4-09, M4-10, M4-11, M4-12, M5-03. Tests: N, H, L.
 
 - [ ] Walk every reference observation and feature-family entry; link implemented
   behavior to its tests or record exact remaining difference and owner ticket.
@@ -2065,7 +2110,8 @@ gap changes release scope, not the factual implementation status of that feature
 
 ### M5-07 — Install, upgrade, signing and release artifacts
 
-Depends on: M1-16, M5-02, M5-04. Tests: I, N, H, L; S08.
+Depends on: M1-16, M5-02 for Windows, plus M5-04 for other platforms.
+Tests: I, N, H, L. S08 applies to each supported installer.
 
 - [ ] Produce reproducible versioned packages for the declared release platforms,
   checksums, dependency notices and AGPL source/build availability.
@@ -2098,11 +2144,12 @@ written from the code. No step in it has been executed, and its last section
 lists what could not be verified. Screenshots and the second operator's run are
 open.
 
-- [x] Document first run, display setup, library/import, schedule, themes, safety
-  controls, keyboard actions, media/audio, stage/stream and backup transfer.
-- [x] Provide projector-loss, failed media, disk-full, corrupt-profile, unexpected
-  shutdown and lost-remote recovery instructions with audience-safe steps.
-  (Lost-remote has no steps: Sela has no remote control.)
+- [x] Draft instructions for first run, display setup, library/import, schedule,
+  themes, safety controls, keyboard, media/audio, stage and backup transfer.
+- [x] Draft runbooks for projector loss, failed media, disk full, corrupt
+  profiles and unexpected shutdown.
+- [ ] Add stream guidance when M3-03 ships and lost-remote recovery when
+  M4-09 ships. Neither workflow is available in the Windows preview.
 - [x] Explain rights/licensing and supported formats/providers/platforms accurately.
 - [ ] Include readable original screenshots and synthetic tutorial service fixtures.
 - [ ] Have a second operator execute install/rehearsal/recovery using only the docs;

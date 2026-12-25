@@ -1,8 +1,8 @@
 # Stage (Foldback) output — M3-01/M3-02 slice
 
 State: **implemented-unqualified** (stage-display stream, 2026-10-22). Linux
-GPUI tests and a Linux X11 run pass; no Windows host, no physical stage
-monitor and no EasyWorship 8.0.49 session were available. EasyWorship calls
+GPUI, Linux X11 and Windows row 30 passed. Physical viewing distance and
+EasyWorship behavior remain open. EasyWorship calls
 this output **Foldback** (EW8-OBS-054/056); Sela's UI uses that name in
 Options and "stage" elsewhere. Owner scope (plan.md, Mission 2026-10) keeps
 only the stage clock from clocks/timers (M3-05).
@@ -195,8 +195,9 @@ Foldback › General tab.
   every scene): `src/tests/stage_display.rs`, fourteen tests.
 - N (X11): `scripts/stage-display-x11.py --display :118` PASS; captures in
   `.amp/in/artifacts/stage-display-x11/`.
-- Not run: `scripts/stage-display-windows.py` (no Windows host), physical
-  stage monitor at viewing distance, mixed DPI/refresh, hotplug.
+- Windows `scripts/stage-display-windows.py` passed (PP-STG-08).
+  Open checks include performer viewing distance, mixed DPI/refresh
+  and hotplug (PP-STG-09).
 
 No new GPUI pattern was introduced (menus, modal dialog, TextInput and
 AccessKit roles follow existing Sela code at zed `a846890`; the CheckBox and

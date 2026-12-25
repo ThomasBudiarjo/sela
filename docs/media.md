@@ -70,7 +70,7 @@ the build's `ffmpeg.exe`, `ffprobe.exe` and DLLs as
 Checked on Linux: a fresh fetch (6 s), the idempotent re-run, a 1,000-byte
 download (size mismatch, exit 1, nothing unpacked), a right-sized zero file
 (SHA-256 mismatch, exit 1, nothing unpacked) and an unknown platform
-(exit 2). The PowerShell script has not run (no Windows host).
+(exit 2). The pinned Windows download was verified on 2026-10-30.
 
 ## Lookup order
 
@@ -652,7 +652,7 @@ or hardware claim (M2-08).
   and `song_library::tests::a_cancelled_select_media_video_import_leaves_no_file`
   (real FFmpeg).
 - N: `scripts/video-x11.py` (PASS on `:123`); `scripts/video-windows.py`
-  NOT RUN (no Windows host).
+  passed on 2026-11-07 (row 33). See PP-VP-12/13 for GPU and audio checks.
 
 ### Open
 
@@ -680,12 +680,11 @@ or hardware claim (M2-08).
   each one's full text in a hint).
 - Windows: `scripts/media-backend-windows.py` (adds the console-window check
   and runs `tests/media_decode.rs` on Windows, which exercises the Job
-  Object): written and linted, **not run** (no Windows host).
-  `scripts/fetch-ffmpeg.ps1` ran under PowerShell 7.4.6 **on Linux**
-  (`-Platform linux64`: download, size and SHA-256 verified, unpack, then
-  "already holds"; usage mistakes exit 2, covered by
-  `fetch_ffmpeg_ps1_reports_usage_mistakes_as_exit_2` with `SELA_PWSH`),
-  not under Windows PowerShell 5.1 or on Windows.
+  Object) passed on 2026-11-07 for accepted and missing builds, including
+  23 decoder tests. The GPL option was skipped. The pinned Windows
+  download passed on 2026-10-30. PowerShell 7.4.6 on Linux covered download,
+  reuse and usage errors. Verify the Windows PowerShell 5.1 cases separately
+  (PP-MC-03).
 - Narrow window: at 720x440 the Live output line and the warning truncate;
   hovering either shows its full text in a hint (`StatusHint`; GPUI test
   `hovering_truncated_status_items_shows_their_full_text`, x11 run

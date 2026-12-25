@@ -13,7 +13,8 @@ item going live from its snapshot after its translation file was deleted;
 with `--kind dual` also the per-slide reference strip on a 1920x1080
 audience). A damaged or restricted translation row says so in words
 ("(damaged)", "(restricted)", EN/ID) in both its visible and accessible
-label, tested in GPUI; only its red colour is untested. Windows runs, EasyWorship
+label, tested in GPUI. Its red color remains unverified. Windows row 29
+passed (PP-BIB-09). EasyWorship
 8.0.49 observations and physical-output checks are still open
 (docs/parity-pending.md, Stream: scripture).
 

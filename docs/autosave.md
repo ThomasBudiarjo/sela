@@ -1,7 +1,7 @@
 # M1-12 — Autosave, revision recovery and local profiles
 
 State: **implemented-unqualified** (autosave-recovery stream, 2026-10-22).
-Linux unit, integration, GPUI and native X11 checks pass; the Windows run,
+Linux unit, integration, GPUI, X11 and Windows row 26 passed.
 EasyWorship observations, physical power loss and the older-hardware hitch
 measurement are open (see [parity-pending.md](parity-pending.md#stream-autosave-recovery)).
 EasyWorship 8.0.49 behaviour after a crash, and whether it autosaves
@@ -41,15 +41,11 @@ and `Schedule::baseline` in `src/schedule.rs`.
 - The standalone editor mode (`--library PATH`) takes no lock; SQLite's own
   locking covers its database writes.
 
-**Local profile management is not delivered by M1-12.** There is exactly one
-implicit profile per library folder. EasyWorship's Profiles menu (Default ✓,
-Profiles Manager… to create, switch, rename and delete profiles; captured in
-[operator-shell.md](operator-shell.md)) stays rendered but inert. Creating,
-switching and renaming profiles, and what EW keeps per profile, belong to
-ticket **M1-12b** (planned) in the backlog; the EW observation is
-EW8-OBS-077 / PP-AUTO-10. Everything above (lock, `Recovery/`, settings) is
-already per profile folder, so M1-12b adds the chooser and the switch, not a
-new storage layout.
+Each library folder is one implicit profile. In Sela's Profiles menu,
+Default and Profiles Manager… are inert. Backup and restore are available
+through M1-13. M1-12b is blocked on observing EW profile creation,
+switching, renaming, deletion and data ownership (EW8-OBS-077 / PP-AUTO-10).
+The lock, `Recovery/` and settings already belong to the profile folder.
 
 ## Committed, dirty, uncommitted
 
@@ -279,7 +275,7 @@ marker or commit.
   instance, SIGKILL after a newer edit, the prompt closed unanswered and
   recorded `offered`, the prompt again with the "closed before answered"
   wording and Restore, clean quit, clean start).
-- Windows: `scripts/autosave-windows.py`, **not run** (no Windows host).
+- Windows `scripts/autosave-windows.py` passed (PP-AUTO-06, 2026-10-29/30).
 
 ## Upstream GPUI studied (zed `a846890`)
 
