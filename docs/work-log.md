@@ -11,9 +11,8 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-0. **M5-01 slide tiles** (2026-12-28): repeat `prep-windows.py` and look at
-   Preview/Live on Windows with the owner's go-ahead, then take the next
-   measured cost.
+0. **M5-01**: slide tiles done and checked natively (2026-12-28). Next
+   measure startup, idle RAM and the 20k search in a release build.
 1. **M1-10 pending load** has deterministic coverage for late success and
    failure, and a failed load no longer goes live later. The rest needs
    EW8-OBS-066b / PP-W02-04 before changing selection or mask behavior.
@@ -4865,3 +4864,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the desktop and need the owner's go-ahead.
 - Seen, not changed: Up/Down in Preview moves the selection without scrolling
   it into view. EW's rule is unobserved (M1-10, auto-follow).
+
+### M5-01 — Native run of the slide tile change (2026-12-28, Asia/Jakarta)
+
+- State: M5-01 stays active. Owner's go-ahead given for this run. Release
+  builds of `8230a13` (before) and `195cc7d` (after), 1600x1000 client at 120
+  DPI on DISPLAY5, Intel UHD and RTX 4060 laptop.
+- New `scripts/slide-tiles-windows.py`: 160 wheel notches down and up at 16 ms
+  each over Preview, with the 200-slide song in Preview and Live.
+- CPU time of the operator process per render, two runs each in opposite
+  order: before 16.43-17.17 ms, after 7.01-7.36 ms.
+- Render intervals did not change: p50 16.0-16.7 ms and p95 17.1-18.4 ms for
+  both, four runs each. The old version also held 60 Hz here, so this machine
+  shows headroom, not a smoother scroll. The headless test puts the old cost
+  about 2 ms higher than this run does.
+- `prep-windows.py`, two runs each: button lit 156/157 ms before, 156/141 ms
+  after; audience black 141/141 and 141/125 ms. No difference to claim.
+- Checked in the new version: no blank tile in any capture after scrolling or
+  after a resize from two to three columns (inspected), UIA lists all 200
+  slides with names, and Down moves on from a focused slide that is scrolled
+  out. Evidence in `.amp/in/artifacts/slide-tiles-windows/`.
+- `python -m ruff check scripts/slide-tiles-windows.py` passed. No Rust change.
+- Not run: the other native scripts, a short item's row spacing on screen
+  (GPUI test only), Narrator, and older hardware, where 17 ms per render on
+  this CPU would have missed frames.

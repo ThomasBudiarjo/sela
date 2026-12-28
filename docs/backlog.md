@@ -1962,9 +1962,10 @@ path or an explicit blocked/deferred decision; this gate alone is not parity.
 Depends on: M1-15; repeat after M2-08 and M3-07. Tests: P, H.
 
 Progress (2026-12-28): Preview and Live draw only the slide tiles near the
-viewport. A 200-slide item in both panes went from about 19 ms to about 6 ms
-of operator frame time, measured headless with
-`tests::slide_tiles::slide_tile_frame_cost`. Native timing is not repeated yet.
+viewport. With a 200-slide item in both panes the operator's CPU time per
+render while scrolling went from about 17 ms to about 7 ms on Windows
+(`scripts/slide-tiles-windows.py`). Both versions keep 60 Hz on the developer
+laptop, so the gain is headroom there; older hardware is not measured.
 
 - [ ] Specify baseline machines, OS/drivers, release build settings, cold/warm
   definitions, dataset, sample count and percentile methodology.
