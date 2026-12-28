@@ -493,7 +493,9 @@ and native-tested. M1-02b/c add contemporary chrome and official-image-directed
 toolbar placement (D-UI-01), including New Song entry. M1-02d adds the observed
 main menu bar (EW8-OBS-010/053: File, Edit, Live, Profiles, View, Help) with
 Alt+mnemonic and mouse access, action-parity dispatch and disabled unbuilt items;
-see the M1-02d section of operator-shell.md. Persisted layout
+see the M1-02d section of operator-shell.md. M1-02e (owner request, 2026-12-28)
+adds calmer colors, a button hierarchy, icons, dialogs over a dimmed window and
+wait messages only when a wait is slow; its Windows run is open. Persisted layout
 (splitters, Resources collapsed, window placement; `src/pane_layout.rs`) landed
 as `layout-persistence`; other modes and installed-reference behavior remain
 parent follow-through.

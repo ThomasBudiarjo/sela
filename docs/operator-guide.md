@@ -55,20 +55,19 @@ Apps. The uninstaller never deletes your profile, schedules or backups.
 | **Schedule** pane | The running order, with **Up**, **Down**, **Remove** |
 | **Preview** pane | Slides of the selected item. The audience never sees it |
 | **Live** pane | What is on the audience output, with **‹ Previous**, **Next ›** |
-| Status row | **Collapse resources**, **Quit · Ctrl+Q**, **Reset layout**, output state, warnings |
-| **Resources** | Tabs **Songs**, **Scriptures**, **Media**, **Presentations**, **Themes** |
+| **Resources** | Tabs **Songs**, **Scriptures**, **Media**, **Presentations**, **Themes**. At the right of the tabs: **Quit · Ctrl+Q**, **Reset layout**, warnings, and an arrow that folds the area away |
 
 Drag the thin lines between panes to resize them. **Reset layout** restores
 the sizes. Sela remembers the layout and the window position.
 
 **Slides or text.** A small slide in Preview or Live looks like the audience
 output: same font, size, place, background and shape. Press **Text** in the
-header of the pane to read the words instead, one row per slide, and **Slides**
-to go back. Each pane keeps its own choice. Clicks and keys work the same in
+header of the pane to read the words instead: each slide has its Verse or Chorus
+label in a colored bar above its text. Press **Slides** to go back. Each pane keeps its own choice. Clicks and keys work the same in
 both. A line too long for the pane ends in "…"; the slide itself is complete.
 
 Some controls are shown but not built yet. They are grey and do nothing:
-**Web**, **Remote** and **Alerts** in the toolbar, **Collections** in Songs,
+**Web**, **Remote** and **Alerts** in the toolbar (hidden in a narrow window), **Collections** in Songs,
 and the grey sections and tabs in **Options**. There is no remote control.
 
 | Menu | Rows that work | Grey rows |
@@ -96,7 +95,7 @@ primary monitor, so with one monitor it fails.
    choose a monitor. Avoid a row marked primary: the output would cover your
    operator window.
 4. Press **OK**.
-5. Press **Live ○ Off** in the toolbar. The status row shows "Starting live
+5. Press **Live ○ Off** in the toolbar. The Live pane shows "Starting live
    output…", then "Live output" with the size. The button says **Live ● On**.
 
 The output starts empty. Nothing shows until you go live. If Live output is on
@@ -368,10 +367,9 @@ does not move the Schedule.
 
 **Trust the Live pane.** It shows what the output has confirmed:
 
-- A red border on a tile, "On screen: …" and `● Live` on the schedule row mean
-  the output confirmed it.
-- An amber border, "◌ Preparing the slide…" or "◐ Requested: waiting for the
-  renderer…" mean it is on its way.
+- A red border on a slide and `● Live` on the schedule row mean the output
+  confirmed it. The border moves when the audience sees the new slide, so while
+  a slide is on its way the border stays on the old one.
 - "✕ Failed: the slide was not applied" means the audience keeps what it had.
 
 Editing a song or theme never changes Live. The new version shows at the next
@@ -589,7 +587,7 @@ bare file name can still appear.
 | "Turn on Live output first" | Press **Live ○ Off** |
 | "Select a song to preview first" | Select a song or schedule item |
 | "… is not on screen yet; use Go Live first" | Use Go Live. **Next ›** has no slide to step from |
-| "Preparing background…", "Resolving fonts…" | Wait. The current slide stays up |
+| The red border stays on the old slide | The new one is not up yet. Wait; the current slide stays up |
 | "… output state unknown · turn Live off and on" | See runbook A. With one monitor, see "Display setup" |
 | "No logo set · Media → select an image → Use As Logo Background" | Set a logo |
 | "Video and audio unavailable: …" | See runbook B |

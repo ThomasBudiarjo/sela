@@ -1,5 +1,9 @@
 #[path = "../src/text_input.rs"]
 mod text_input;
+#[path = "../src/ui"]
+mod ui {
+    pub mod theme;
+}
 use gpui::{prelude::*, *};
 use text_input::TextInput;
 actions!(input_fixture, [Next, Previous]);

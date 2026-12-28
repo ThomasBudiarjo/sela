@@ -30,6 +30,7 @@ impl Operator {
         self.prefetch_backgrounds();
         changed |= self.sync_show(Instant::now());
         changed |= self.poll_stage();
+        changed |= self.poll_waits(Instant::now());
         if changed {
             cx.notify();
         }

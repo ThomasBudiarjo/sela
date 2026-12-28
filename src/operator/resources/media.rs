@@ -125,7 +125,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         select(this);

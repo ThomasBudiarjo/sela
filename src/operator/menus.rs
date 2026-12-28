@@ -1,3 +1,4 @@
+use super::controls::menu_surface;
 use super::*;
 
 actions!(
@@ -357,7 +358,6 @@ impl Operator {
                         })
                     })
                     .h(px(CONTROL_H))
-                    .mx(px(MENU_ITEM_MARGIN_X))
                     .px(px(MENU_ITEM_PAD_X))
                     .when(nested, |d| d.pl(px(MENU_ITEM_PAD_X + 16.)))
                     .flex()
@@ -385,7 +385,7 @@ impl Operator {
                     .position(menu.position)
                     .snap_to_window_with_margin(px(8.))
                     .child(
-                        div()
+                        menu_surface()
                             .id("song-menu")
                             .debug_selector(|| "song-menu".into())
                             .role(Role::Menu)
@@ -395,15 +395,6 @@ impl Operator {
                             .key_context("SelaSongMenu")
                             .occlude()
                             .min_w(px(220.))
-                            .py_1()
-                            .flex()
-                            .flex_col()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(rgb(BORDER))
-                            .bg(rgb(SURFACE))
-                            .shadow_md()
-                            .text_size(px(TEXT_BASE))
                             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                                 this.dismiss_song_menu(window, cx);
                             }))
@@ -1395,7 +1386,6 @@ impl Operator {
                 })
             })
             .h(px(CONTROL_H))
-            .mx_1()
             .px_2()
             .flex()
             .items_center()
@@ -1469,19 +1459,7 @@ impl Operator {
         } else {
             px(240.)
         };
-        let popup = div()
-            .w(width)
-            .py_1()
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SURFACE))
-            .shadow_md()
-            .text_size(px(TEXT_BASE))
-            .text_color(rgb(TEXT))
-            .children(rows);
+        let popup = menu_surface().w(width).children(rows);
         Some(
             deferred(
                 anchored()

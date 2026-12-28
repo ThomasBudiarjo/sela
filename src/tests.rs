@@ -723,6 +723,7 @@ fn close_step(cx: &mut VisualTestContext, operator: &Entity<Operator>, by: Durat
     !outstanding
 }
 
+#[track_caller]
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
@@ -860,7 +861,7 @@ fn go_live_defers_until_fonts_resolve_then_retries(cx: &mut TestAppContext) {
     click(&mut cx, "go-live");
     operator.read_with(&cx, |o, _| {
         assert_eq!(submitted(o), sent, "no cue is submitted before faces land");
-        assert_eq!(o.live_message.as_deref(), Some("Resolving fonts…"));
+        assert!(o.deferred_send.is_some(), "the slide waits for its faces");
         assert_eq!(o.on_screen(), None, "no scene replaces anything");
     });
     // The resolution lands: the deferred cue retries and is acknowledged.
@@ -1124,6 +1125,18 @@ fn confirmed_mask(o: &Operator) -> Option<Layer> {
 
 fn has_line(o: &Operator, text: &str) -> bool {
     o.live_lines().iter().any(|(line, _)| line == text)
+}
+
+/// The operator as it looks once the work now running has taken long enough
+/// to be named (`ui::wait`); quicker work passes without a message.
+fn after_a_long_wait(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    operator.update(cx, |o, cx| {
+        let now = Instant::now();
+        o.poll_waits(now);
+        o.poll_waits(now + crate::ui::wait::PATIENCE);
+        cx.notify();
+    });
+    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -2886,6 +2899,7 @@ mod settings_ui {
         let closed = vcx.update(|window, cx| operator.update(cx, |o, cx| o.may_close(window, cx)));
         assert!(!closed, "close waits for the pending save");
         assert!(started.elapsed() < Duration::from_millis(1000));
+        after_a_long_wait(&mut vcx, &operator);
         assert!(
             operator.read_with(&vcx, |o, _| o
                 .settings_note()
@@ -3144,6 +3158,11 @@ mod settings_ui {
         let (mut vcx, operator, slot) =
             start_loading(cx, &dir, settings::default_writer(), gate.clone());
         open_options(&mut vcx);
+        assert!(
+            vcx.debug_bounds("options-loading").is_none(),
+            "not named yet"
+        );
+        after_a_long_wait(&mut vcx, &operator);
         assert!(vcx.debug_bounds("options-loading").is_some());
         click(&mut vcx, "options-monitor-1");
         click(&mut vcx, "options-language-en");
@@ -3194,6 +3213,7 @@ mod settings_ui {
             start_loading(cx, &dir, settings::default_writer(), gate.clone());
         open_options(&mut vcx);
         click(&mut vcx, "options-tab-song");
+        after_a_long_wait(&mut vcx, &operator);
         assert!(vcx.debug_bounds("options-song-loading").is_some());
         click(&mut vcx, "options-license-info");
         vcx.simulate_input("CCLI 9");
@@ -3799,7 +3819,7 @@ fn normalize_after_a_failed_cue_clears_the_failed_indicator(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn the_cue_queue_is_bounded_and_refuses_with_a_message(cx: &mut TestAppContext) {
+fn the_cue_queue_is_bounded_and_holds_the_newest_request(cx: &mut TestAppContext) {
     use sela::preparation::cue::LIVE_DEPTH;
     let dir = tempfile::tempdir().unwrap();
     let (mut cx, operator) = live_fixture(cx, &dir);
@@ -3812,10 +3832,7 @@ fn the_cue_queue_is_bounded_and_refuses_with_a_message(cx: &mut TestAppContext) 
     }
     operator.read_with(&cx, |o, _| {
         assert_eq!(o.pending_cues.len(), LIVE_DEPTH);
-        assert_eq!(
-            o.live_message.as_deref(),
-            Some("Still preparing earlier slides; this one follows")
-        );
+        assert_eq!(o.live_message, None, "nothing was refused");
         assert!(
             o.deferred_send.is_some_and(|d| d.busy),
             "the newest is held"

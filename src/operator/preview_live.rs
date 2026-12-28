@@ -1,5 +1,6 @@
 use super::controls::chrome_button;
 use super::*;
+use crate::song_library::kind;
 use sela::preparation::cue::LIVE_DEPTH;
 
 /// Thumbnails kept for tiles at once: every slide of the largest item.
@@ -66,12 +67,13 @@ const TILE_LINE_HEIGHT: f32 = 1.3;
 const TILE_GLYPH_EM: f32 = 0.6;
 const TILE_MIN_TEXT: f32 = 2.;
 
-/// Text view: one row per slide, its lines as they are on the slide.
+/// Text view: one card per slide, its label above its lines.
 const TEXT_LINE_H: f32 = 18.;
-const TEXT_ROW_PAD: f32 = 5.;
-const TEXT_ROW_RULE: f32 = 1.;
-const TEXT_LABEL_W: f32 = 92.;
-const TEXT_MARK_W: f32 = 3.;
+const TEXT_HEAD_H: f32 = 22.;
+/// Room above and below the lines.
+const TEXT_BODY_PAD: f32 = 5.;
+/// Room around a card, where keyboard focus shows.
+const TEXT_ROW_PAD: f32 = 2.;
 
 /// Size of a tile's slide picture: the output's own shape.
 pub(crate) fn tile_picture(output: Extent) -> (f32, f32) {
@@ -169,7 +171,9 @@ impl Rows {
 }
 
 fn text_row_height(slide: &Slide) -> f32 {
-    slide.text.lines().count().max(1) as f32 * TEXT_LINE_H + 2. * TEXT_ROW_PAD + TEXT_ROW_RULE
+    slide.text.lines().count().max(1) as f32 * TEXT_LINE_H
+        + TEXT_HEAD_H
+        + 2. * (TEXT_BODY_PAD + TILE_BORDER + TEXT_ROW_PAD)
 }
 
 /// The item and slide a list last scrolled to.
@@ -302,7 +306,7 @@ pub(crate) fn tile(
                 .debug_selector(move || format!("tile-box-{index}"))
                 .text_size(px(tile_text_size(&slide.text, (width, height))))
                 .line_height(gpui::relative(TILE_LINE_HEIGHT))
-                .text_color(rgb(DARK_TEXT))
+                .text_color(rgb(SLIDE_TEXT))
                 .children(thumb.map(layer))
                 .children(picture.map(|image| {
                     div()
@@ -332,45 +336,52 @@ fn text_place(slide: &Slide) -> gpui::Div {
     div().w_full().h(px(text_row_height(slide))).flex_shrink_0()
 }
 
-/// Text view: number and label at the left, the slide's lines beside them,
-/// and `mark` for the selected slide in Preview or the slide's state in Live.
-fn text_row(
-    slide: &Slide,
-    index: usize,
-    page: Option<slides::Page>,
-    mark: Option<u32>,
-) -> gpui::Div {
+/// Text view: the slide's number and label in the color its kind has in the
+/// Song Editor, above its lines, with the border a tile would have.
+fn text_row(slide: &Slide, index: usize, page: Option<slides::Page>, border: u32) -> gpui::Div {
+    let (bar, ink) = if slide.label.trim().is_empty() {
+        (HOVER, MUTED)
+    } else {
+        let kind = kind(&slide.label);
+        // The bar tint of the editor is too pale beside this canvas.
+        (kind.border, kind.ink)
+    };
     // The caller names the row itself.
-    let row = div()
+    let card = div()
         .size_full()
         .debug_selector(move || format!("text-row-{index}"))
         .flex()
-        .gap(px(SPACE_S))
-        .py(px(TEXT_ROW_PAD))
-        .border_b(px(TEXT_ROW_RULE))
-        .border_color(rgb(CANVAS_BORDER))
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(RADIUS))
+        .border_2()
+        .border_color(rgb(border))
+        .bg(rgb(SURFACE))
         .line_height(px(TEXT_LINE_H))
-        .when(mark.is_some(), |d| d.bg(rgb(CANVAS_BORDER)))
         .child(
             div()
-                .w(px(TEXT_MARK_W))
-                .h_full()
+                .debug_selector(move || format!("text-head-{index}"))
+                .h(px(TEXT_HEAD_H))
                 .flex_shrink_0()
-                .when_some(mark, |d, color| d.bg(rgb(color))),
+                .flex()
+                .items_center()
+                .px(px(SPACE_S))
+                .bg(rgb(bar))
+                .text_size(px(TEXT_SMALL))
+                .text_color(rgb(ink))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(slide_caption(index, slide, page)),
+                ),
         )
         .child(
             div()
-                .w(px(TEXT_LABEL_W))
-                .flex_shrink_0()
-                .text_size(px(TEXT_CAPTION))
-                .truncate()
-                .child(slide_caption(index, slide, page)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(rgb(DARK_TEXT))
+                .px(px(SPACE_S))
+                .py(px(TEXT_BODY_PAD))
+                .text_color(rgb(TEXT))
                 .children(
                     slide
                         .text
@@ -378,13 +389,17 @@ fn text_row(
                         .map(|line| div().h(px(TEXT_LINE_H)).truncate().child(line.to_owned())),
                 ),
         );
-    text_place(slide).child(row)
+    text_place(slide).p(px(TEXT_ROW_PAD)).child(card)
 }
 
 /// How far down a slide list is scrolled.
 fn scrolled(handle: &gpui::ScrollHandle) -> f32 {
     -f32::from(handle.offset().y)
 }
+
+/// A line of a pane's status and its color; without one it is only read out by
+/// screen readers, because the slides already show it.
+pub(crate) type StatusLine = (String, Option<u32>);
 
 // Each argument is a distinct pane region; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
@@ -394,7 +409,7 @@ pub(crate) fn slide_pane(
     views: gpui::AnyElement,
     width: f32,
     footer: String,
-    status: Option<Vec<(String, u32)>>,
+    status: Option<Vec<StatusLine>>,
     toolbar: Option<gpui::AnyElement>,
     tiles: Option<Vec<gpui::Stateful<gpui::Div>>>,
     rows: Rows,
@@ -434,6 +449,9 @@ pub(crate) fn slide_pane(
                 .map(|(line, _)| line.as_str())
                 .collect::<Vec<_>>()
                 .join("; ");
+            let shown = lines
+                .into_iter()
+                .filter_map(|(line, color)| Some((line, color?)));
             div()
                 .id(status_id.clone())
                 .role(Role::Group)
@@ -443,15 +461,21 @@ pub(crate) fn slide_pane(
                 .flex_shrink_0()
                 .px(px(PANE_PAD_X))
                 .py_1()
-                .bg(rgb(CANVAS))
+                .bg(rgb(SURFACE))
                 .border_b_1()
-                .border_color(rgb(CANVAS_BORDER))
+                .border_color(rgb(BORDER))
                 .text_size(px(TEXT_SMALL))
-                .children(
-                    lines
-                        .into_iter()
-                        .map(|(line, color)| div().truncate().text_color(rgb(color)).child(line)),
-                )
+                .children(shown.enumerate().map(|(n, (line, color))| {
+                    div()
+                        .id(("status-line", n))
+                        .debug_selector(move || format!("{id}-status-{n}"))
+                        .truncate()
+                        .text_color(rgb(color))
+                        // What is true on the audience screen comes first.
+                        .when(color == TEXT, |d| d.font_weight(FontWeight::MEDIUM))
+                        .tooltip(StatusHint::builder(line.clone()))
+                        .child(line)
+                }))
         }))
         .child(
             div()
@@ -998,16 +1022,14 @@ impl Operator {
         self.cancel_cues();
         self.assets.drop_held();
         self.output_session += 1;
-        if self.output.take().is_some() {
-            self.live_message = Some(t!(Msg::LiveOutputOff).into());
-        } else {
+        if self.output.take().is_none() {
             let launcher = self.launcher.clone();
             self.output = Some(Supervisor::start(
                 move |epoch| launcher(epoch),
                 Instant::now(),
             ));
-            self.live_message = None;
         }
+        self.live_message = None;
         // A new session never replays earlier intent; Go Live must be repeated.
         self.output_extent = None;
         self.live_slide = None;
@@ -1152,7 +1174,7 @@ impl Operator {
         // `fonts_resolved` (M1-05g2b).
         let Some(resolved) = item.resolved.clone() else {
             self.defer(index, generation, item.version, false);
-            self.live_message = Some(t!(Msg::ResolvingFonts).into());
+            self.live_message = None;
             return;
         };
         // Image backgrounds are fitted by the image worker; until this one
@@ -1181,7 +1203,7 @@ impl Operator {
                     ),
                     None => {
                         self.defer(index, generation, item.version, false);
-                        self.live_message = Some(t!(Msg::PreparingBackground).into());
+                        self.live_message = None;
                         return;
                     }
                 }
@@ -1194,7 +1216,7 @@ impl Operator {
                     Some(prepared) => prepared,
                     None => {
                         self.defer(index, generation, item.version, false);
-                        self.live_message = Some(t!(Msg::PreparingBackground).into());
+                        self.live_message = None;
                         return;
                     }
                 }
@@ -1239,7 +1261,7 @@ impl Operator {
             Err(PrepareError::Busy) => {
                 // Kept in order: `poll_cues` resubmits it once the lane drains.
                 self.defer(index, generation, item.version, true);
-                self.live_message = Some(t!(Msg::CueBusy).into());
+                self.live_message = None;
             }
             Err(error) => {
                 self.live_message = Some(t!(Msg::CueFailed, error = error.to_string()));
@@ -1439,7 +1461,8 @@ impl Operator {
         let look = self
             .preview
             .as_ref()
-            .filter(|_| !text)
+            // Also for a Live pane that shows slides: they are ready at Go Live.
+            .filter(|_| !text || !self.settings.current.live_text)
             .and_then(|item| self.look(item));
         let look = self.want_slide_images(look, drawn.clone(), Some(self.preview_slide));
         while self.slide_rows.len() < count {
@@ -1458,7 +1481,8 @@ impl Operator {
                 count = count
             ),
             Some(item) => t!(Msg::PreviewNoSlides, title = item.title),
-            None => t!(Msg::NothingSelected).into(),
+            // The empty pane already says so.
+            None => String::new(),
         };
         let tiles = self.preview.as_ref().map(|item| {
             item.slides
@@ -1478,7 +1502,9 @@ impl Operator {
                             output,
                         ),
                         (false, false) => tile_place(output),
-                        (true, true) => text_row(slide, index, page, selected.then_some(ACCENT)),
+                        (true, true) => {
+                            text_row(slide, index, page, if selected { ACCENT } else { CANVAS })
+                        }
                         (false, true) => text_place(slide),
                     }
                     .id(("preview-slide", index))
@@ -1489,7 +1515,7 @@ impl Operator {
                     .accessibility_id(format!("preview-slide-{index}"))
                     .track_focus(&self.slide_rows[index])
                     .key_context("SelaControl SelaPreviewSlide")
-                    .focus(|d| d.bg(rgb(CANVAS_FOCUS)))
+                    .focus_visible(|d| d.bg(rgb(CANVAS_FOCUS)))
                     .cursor_pointer()
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
@@ -1516,13 +1542,18 @@ impl Operator {
         {
             notes.push((
                 t!(Msg::SlideSplitNote, number = page.number, count = page.of),
-                DARK_MUTED,
+                MUTED,
             ));
         }
-        notes.extend(self.preview_warning().map(|w| (w, DARK_ERROR)));
-        notes.extend(self.theme_label().map(|w| (w, DARK_MUTED)));
-        notes.extend(self.theme_notes().into_iter().map(|w| (w, DARK_ERROR)));
-        let warning = (!notes.is_empty()).then_some(notes);
+        notes.extend(self.preview_warning().map(|w| (w, ERROR)));
+        notes.extend(self.theme_label().map(|w| (w, MUTED)));
+        notes.extend(self.theme_notes().into_iter().map(|w| (w, ERROR)));
+        let warning = (!notes.is_empty()).then(|| {
+            notes
+                .into_iter()
+                .map(|(note, color)| (note, Some(color)))
+                .collect()
+        });
         let toolbar = self.arrangement_button(cx);
         slide_pane(
             "Preview",
@@ -1540,14 +1571,17 @@ impl Operator {
     }
 
     /// Live pane status, top to bottom. Mask lines reflect acknowledged state.
-    pub(crate) fn live_lines(&self) -> Vec<(String, u32)> {
+    /// The slide on screen and one on its way have no visible line (owner
+    /// decision): the red border names the first and moves when it changes.
+    pub(crate) fn live_lines(&self) -> Vec<StatusLine> {
         let output = self.output.as_ref();
         let connected = matches!(
             output.map(Supervisor::status),
             Some(Status::Connected { .. })
         );
         let sending = self.live_index(output.and_then(|o| o.wanted().or(o.in_flight())));
-        let mut lines = vec![(self.output_line(), DARK_MUTED)];
+        let slow = self.waits.live.slow();
+        let mut lines = vec![(self.output_line(), Some(MUTED))];
         let slide = match self.on_screen() {
             Some(label) => label.to_owned(),
             None if connected => t!(Msg::NothingConfirmed).into(),
@@ -1555,17 +1589,12 @@ impl Operator {
         };
         match output.and_then(Supervisor::mask) {
             Some(layer) if layer != Layer::None => {
-                lines.push((t!(Msg::MaskLine, layer = layer_name(layer)), DARK_TEXT));
-                lines.push((t!(Msg::UnderMask, slide = slide), DARK_MUTED));
+                lines.push((t!(Msg::MaskLine, layer = layer_name(layer)), Some(TEXT)));
+                lines.push((t!(Msg::UnderMask, slide = slide), None));
             }
-            _ => {
-                let color = if self.on_screen().is_some() {
-                    DARK_TEXT
-                } else {
-                    DARK_MUTED
-                };
-                lines.push((t!(Msg::OnScreen, slide = slide), color));
-            }
+            // Nothing can be on a screen that is off.
+            _ if output.is_none() => {}
+            _ => lines.push((t!(Msg::OnScreen, slide = slide), None)),
         }
         if self
             .live
@@ -1573,54 +1602,65 @@ impl Operator {
             .and_then(|item| item.entry)
             .is_some_and(|id| self.schedule.get(id).is_none())
         {
-            lines.push((t!(Msg::LiveItemGone).into(), DARK_MUTED));
+            lines.push((t!(Msg::LiveItemGone).into(), Some(MUTED)));
         }
-        if let Some(layer) = output.and_then(Supervisor::mask_pending) {
-            lines.push((t!(Msg::SendingMask, layer = layer_name(layer)), SENDING));
+        if let Some(layer) = output.and_then(Supervisor::mask_pending).filter(|_| slow) {
+            lines.push((
+                t!(Msg::SendingMask, layer = layer_name(layer)),
+                Some(WARNING),
+            ));
         }
         if self.masks.any() && output.is_none() {
             lines.push((
                 t!(Msg::MaskArmed, layer = layer_name(self.masks.layer())),
-                DARK_MUTED,
+                Some(MUTED),
             ));
         }
         if self.masks.is_on(Mask::Logo) {
             if let Some(error) = &self.logo_error {
-                lines.push((error.clone(), DARK_ERROR));
-            } else if connected && !self.logo_ready() {
-                lines.push((t!(Msg::PreparingLogo).into(), SENDING));
+                lines.push((error.clone(), Some(ERROR)));
+            } else if slow && connected && !self.logo_ready() {
+                lines.push((t!(Msg::PreparingLogo).into(), Some(WARNING)));
             }
         }
-        if !self.pending_cues.is_empty() || self.deferred_send.is_some() {
-            lines.push((t!(Msg::IndicatorPreparing).into(), DARK_PREPARING));
+        let preparing =
+            !self.pending_cues.is_empty() || self.deferred_send.is_some() || self.assets.is_held();
+        if slow && preparing {
+            lines.push((t!(Msg::IndicatorPreparing).into(), None));
         }
-        if sending.is_some() {
-            lines.push((t!(Msg::Sending).into(), SENDING));
+        if slow && sending.is_some() {
+            lines.push((t!(Msg::Sending).into(), None));
         }
         if self.cue_failed || output.is_some_and(|o| o.rejected().is_some()) {
-            lines.push((t!(Msg::IndicatorFailed).into(), DARK_ERROR));
+            lines.push((t!(Msg::IndicatorFailed).into(), Some(ERROR)));
         }
         if matches!(output.map(Supervisor::status), Some(Status::Lost(_))) {
             lines.insert(
                 1,
-                (t!(Msg::IndicatorDisconnected).into(), DARK_DISCONNECTED),
+                (t!(Msg::IndicatorDisconnected).into(), Some(DISCONNECTED)),
             );
         }
         if let Some((_, error)) = output.and_then(|o| o.rejected()) {
-            lines.push((t!(Msg::CueNotShown, error = error), DARK_ERROR));
+            lines.push((t!(Msg::CueNotShown, error = error), Some(ERROR)));
         }
         if let Some((layer, error)) = output.and_then(|o| o.mask_rejected()) {
             lines.push((
                 t!(Msg::MaskNotShown, layer = layer_name(layer), error = error),
-                DARK_ERROR,
+                Some(ERROR),
             ));
         }
         if let Some((_, error)) = output.and_then(|o| o.logo_rejected()) {
-            lines.push((t!(Msg::LogoNotShown, error = error), DARK_ERROR));
+            lines.push((t!(Msg::LogoNotShown, error = error), Some(ERROR)));
         }
-        lines.extend(self.stage_lines());
+        lines.extend(
+            self.stage_lines()
+                .into_iter()
+                .map(|(line, color)| (line, Some(color))),
+        );
         if let Some(message) = &self.live_message {
-            lines.push((message.clone(), DARK_ERROR));
+            // Mostly what to do next, such as turning Live on first.
+            let color = if self.cue_failed { ERROR } else { WARNING };
+            lines.push((message.clone(), Some(color)));
         }
         lines
     }
@@ -1634,8 +1674,11 @@ impl Operator {
                 index = index + 1,
                 count = item.slides.len()
             ),
+            // On its way: "not sent" would only flash by.
+            (Some(item), None) if self.live_busy() => item.title.clone(),
             (Some(item), None) => t!(Msg::LiveNotSent, title = item.title),
-            _ => t!(Msg::NothingLive).into(),
+            // The empty pane already says so.
+            _ => String::new(),
         }
     }
 
@@ -1671,7 +1714,6 @@ impl Operator {
             LiveState::Unknown => None,
         });
         let confirmed = self.live_index(confirmed);
-        let sending = self.live_index(output.and_then(|o| o.wanted().or(o.in_flight())));
         let lines = self.live_lines();
         let footer = self.live_footer();
         let tiles = self.live.as_ref().map(|item| {
@@ -1679,12 +1721,11 @@ impl Operator {
                 .iter()
                 .enumerate()
                 .map(|(index, slide)| {
-                    let mark = if Some(index) == confirmed {
-                        Some(ON_SCREEN)
-                    } else if Some(index) == sending {
-                        Some(SENDING)
+                    // It moves once the audience sees the new slide.
+                    let border = if Some(index) == confirmed {
+                        ON_SCREEN
                     } else {
-                        None
+                        CANVAS
                     };
                     let page = item.pages.get(index).copied().flatten();
                     let tile = match (drawn.contains(&index), text) {
@@ -1692,13 +1733,13 @@ impl Operator {
                             slide,
                             index,
                             page,
-                            mark.unwrap_or(CANVAS),
+                            border,
                             self.thumbnail(slide),
                             self.slide_images.get(look.as_ref(), index),
                             extent,
                         ),
                         (false, false) => tile_place(extent),
-                        (true, true) => text_row(slide, index, page, mark),
+                        (true, true) => text_row(slide, index, page, border),
                         (false, true) => text_place(slide),
                     };
                     tile.id(("live-slide", index))

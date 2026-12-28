@@ -1,5 +1,13 @@
+use super::controls::{Look, menu_surface};
 use super::*;
 use crate::song_library::{EditorPromptOpen, editor_prompt_open};
+use crate::ui::icons;
+
+/// The operator needs this width for the toolbar icons beside their labels.
+const TOOLBAR_ICONS_W: f32 = 1180.;
+/// Below this width the entries that do nothing yet leave the toolbar, so the
+/// Live button at its right end always fits.
+const TOOLBAR_INERT_W: f32 = 920.;
 
 impl Operator {
     /// The window's width without the assistant panel.
@@ -129,11 +137,6 @@ impl Render for Operator {
         let [left, middle, right, upper] =
             self.dimensions(self.shell_width(window), viewport.height.into());
         self.slide_images.begin(window.scale_factor());
-        let live_label = if self.output.is_some() {
-            t!(Msg::LiveOn)
-        } else {
-            t!(Msg::LiveOff)
-        };
         div()
             // Live shortcuts must not reach the main window behind a modal dialog.
             .key_context(if self.dialog.is_some() {
@@ -298,101 +301,10 @@ impl Render for Operator {
             .overflow_hidden()
             .bg(rgb(CHROME))
             .text_color(rgb(TEXT))
-            .font_family("DejaVu Sans")
+            .font_family(FONT)
             .text_size(px(TEXT_BASE))
             .child(self.menu_bar(cx))
-            .child(
-                div()
-                    .h(px(TOP_BAR_H))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .child(
-                        self.button(Control::NewMenu, "new-menu", t!(Msg::ToolbarNewMenu), cx)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                    this.new_button_pressed(event.position);
-                                }),
-                            ),
-                    )
-                    .child(self.button(
-                        Control::OpenSchedule,
-                        "open-schedule",
-                        t!(Msg::ToolbarOpen),
-                        cx,
-                    ))
-                    .child(self.button(
-                        Control::SaveSchedule,
-                        "save-schedule",
-                        t!(Msg::ToolbarSave),
-                        cx,
-                    ))
-                    .children(
-                        [Msg::ToolbarWeb, Msg::ToolbarRemote]
-                            .map(|msg| div().px_1().text_color(rgb(INACTIVE)).child(t!(msg))),
-                    )
-                    .child(
-                        self.button(
-                            Control::Assistant,
-                            "assistant",
-                            t!(Msg::ToolbarAssistant),
-                            cx,
-                        )
-                        .aria_toggled(if self.assistant.open {
-                            Toggled::True
-                        } else {
-                            Toggled::False
-                        })
-                        .when(self.assistant.open, |d| d.bg(rgb(SELECTED_ROW))),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        self.button(Control::GoLive, "go-live", t!(Msg::ToolbarGoLive), cx)
-                            .text_color(rgb(TEXT)),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "Alerts".into())
-                            .px_1()
-                            .text_color(rgb(INACTIVE))
-                            .child(t!(Msg::ToolbarAlerts)),
-                    )
-                    .child(self.mask_button(
-                        Control::Logo,
-                        "mask-logo",
-                        t!(Msg::MaskLogo),
-                        Mask::Logo,
-                        cx,
-                    ))
-                    .child(self.mask_button(
-                        Control::Black,
-                        "mask-black",
-                        t!(Msg::MaskBlack),
-                        Mask::Black,
-                        cx,
-                    ))
-                    .child(self.mask_button(
-                        Control::Clear,
-                        "mask-clear",
-                        t!(Msg::MaskClear),
-                        Mask::Clear,
-                        cx,
-                    ))
-                    .child(
-                        self.button(Control::LiveOutput, "live-output", live_label, cx)
-                            .aria_toggled(if self.output.is_some() {
-                                Toggled::True
-                            } else {
-                                Toggled::False
-                            })
-                            .when(self.output.is_some(), |d| d.text_color(rgb(ON_SCREEN))),
-                    ),
-            )
+            .child(self.toolbar(window, cx))
             .child(
                 div()
                     .h(px(upper))
@@ -443,61 +355,7 @@ impl Render for Operator {
                     ),
             )
             .when(!self.collapsed, |d| d.child(self.splitter(2, cx)))
-            .child(
-                div()
-                    .h(px(STATUS_BAR_H))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t!(Msg::ResourcesHeader)),
-                    )
-                    .child(self.button(
-                        Control::CollapseResources,
-                        "collapse-resources",
-                        if self.collapsed {
-                            t!(Msg::RestoreResources)
-                        } else {
-                            t!(Msg::CollapseResources)
-                        },
-                        cx,
-                    ))
-                    .child(self.button(Control::Quit, "quit", t!(Msg::ButtonQuit), cx))
-                    .child(self.button(
-                        Control::ResetLayout,
-                        "reset-layout",
-                        t!(Msg::ResetLayout),
-                        cx,
-                    ))
-                    .child({
-                        let line = self.output_line();
-                        div()
-                            .id("output-status")
-                            .debug_selector(|| "output-status".into())
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(TEXT_CAPTION))
-                            .text_color(rgb(MUTED))
-                            // Truncates at the minimum window; hover shows it whole.
-                            .tooltip(StatusHint::builder(line.clone()))
-                            .child(line)
-                    })
-                    .children(self.media_warning())
-                    .children(self.settings_note().map(|note| {
-                        div()
-                            .debug_selector(|| "settings-note".into())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(TEXT_CAPTION))
-                            .text_color(rgb(SENDING))
-                            .child(note)
-                    })),
-            )
+            .child(self.resources_bar(cx))
             .when(!self.collapsed, |d| {
                 let detail = self.resource_detail(window, cx);
                 let sidebar = match self.tab {
@@ -514,36 +372,6 @@ impl Render for Operator {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .child(
-                            div()
-                                .id("resources-tabs")
-                                .role(Role::TabList)
-                                .aria_label(t!(Msg::ResourcesHeader))
-                                .accessibility_id("resources-tabs")
-                                .h(px(TAB_BAR_H))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .px_3()
-                                .border_b_1()
-                                .border_color(rgb(BORDER))
-                                .children(TABS.iter().enumerate().map(|(index, &msg)| {
-                                    self.button(Control::TABS[index], TAB_IDS[index], t!(msg), cx)
-                                        .aria_selected(self.tab == index)
-                                        .h_full()
-                                        .rounded_none()
-                                        .border_b_2()
-                                        .border_color(rgb(if self.tab == index {
-                                            ACCENT
-                                        } else {
-                                            CHROME
-                                        }))
-                                        .bg(rgb(if self.tab == index { SURFACE } else { CHROME }))
-                                        .when(self.tab == index, |d| {
-                                            d.text_color(rgb(TEXT)).font_weight(FontWeight::MEDIUM)
-                                        })
-                                })),
-                        )
                         .child(
                             div()
                                 .flex_1()
@@ -734,7 +562,7 @@ impl Render for Operator {
             })
             .when_some(self.image_menu_shown(), |d, position| {
                 d.child(
-                    div()
+                    menu_surface()
                         .id("image-menu-popup")
                         .role(Role::Menu)
                         .aria_label(t!(Msg::A11yImageMenu))
@@ -757,14 +585,11 @@ impl Render for Operator {
                         .absolute()
                         .left(position.x)
                         .top(position.y)
-                        .bg(rgb(SURFACE))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .shadow_md()
+                        .min_w(px(180.))
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             this.dismiss_popup_menus(false, window, cx);
                         }))
-                        .child(self.button(
+                        .child(self.menu_button(
                             Control::ImageMenuLogo,
                             "image-menu-logo",
                             t!(Msg::UseAsLogo),
@@ -774,7 +599,7 @@ impl Render for Operator {
             })
             .when(self.new_menu, |d| {
                 d.child(
-                    div()
+                    menu_surface()
                         .id("new-menu-popup")
                         .role(Role::Menu)
                         .aria_label(t!(Msg::A11yNewMenu))
@@ -798,17 +623,14 @@ impl Render for Operator {
                         .absolute()
                         .top(px(MENU_BAR_H + TOP_BAR_H))
                         .left(px(8.))
-                        .bg(rgb(SURFACE))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .shadow_md()
-                        .child(self.button(
+                        .min_w(px(180.))
+                        .child(self.menu_button(
                             Control::NewSongItem,
                             "new-song-menu",
                             t!(Msg::NewSongItem),
                             cx,
                         ))
-                        .child(self.button(
+                        .child(self.menu_button(
                             Control::NewSchedule,
                             "new-schedule-menu",
                             t!(Msg::NewScheduleItem),
@@ -818,7 +640,7 @@ impl Render for Operator {
             })
             .when_some(self.item_menu, |d, (_, position)| {
                 d.child(
-                    div()
+                    menu_surface()
                         .id("item-menu-popup")
                         .role(Role::Menu)
                         .aria_label(t!(Msg::A11yScheduleItemMenu))
@@ -841,20 +663,17 @@ impl Render for Operator {
                         .absolute()
                         .left(position.x)
                         .top(position.y)
-                        .bg(rgb(SURFACE))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .shadow_md()
+                        .min_w(px(180.))
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             this.dismiss_popup_menus(false, window, cx);
                         }))
-                        .child(self.button(
+                        .child(self.menu_button(
                             Control::ItemMenuDuplicate,
                             "item-menu-duplicate",
                             t!(Msg::ScheduleDuplicate),
                             cx,
                         ))
-                        .child(self.button(
+                        .child(self.menu_button(
                             Control::ItemMenuRemove,
                             "item-menu-remove",
                             t!(Msg::RemoveFromSchedule),
@@ -875,7 +694,257 @@ impl Render for Operator {
     }
 }
 
+/// Hairline between two groups of toolbar buttons.
+fn toolbar_divider() -> gpui::Div {
+    div()
+        .w(px(1.))
+        .h(px(18.))
+        .mx_1()
+        .flex_shrink_0()
+        .bg(rgb(BORDER))
+}
+
+/// A toolbar entry EasyWorship has and Sela does not yet.
+fn toolbar_inert(msg: Msg, icon: Option<gpui::Svg>) -> gpui::Div {
+    div()
+        .px_2()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .text_color(rgb(INACTIVE))
+        .children(icon)
+        .child(t!(msg))
+}
+
 impl Operator {
+    /// Files at the left, the show at the right (D-UI-01 order). Go Live is
+    /// filled once it can do something, Live once the output is on.
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let icons = self.shell_width(window) >= TOOLBAR_ICONS_W;
+        let shown = |data: &'static [u8]| icons.then_some(data);
+        let roomy = self.shell_width(window) >= TOOLBAR_INERT_W;
+        let inert = |msg, data| {
+            roomy.then(|| toolbar_inert(msg, icons.then(|| icons::icon(data, INACTIVE))))
+        };
+        let tool = |control, id, msg: Msg, data, cx: &mut Context<Self>| {
+            self.look_button(control, id, t!(msg), Look::Plain, shown(data), cx)
+                .px_2()
+                .text_color(rgb(TEXT))
+        };
+        let on = self.output.is_some();
+        let toggled = |on| if on { Toggled::True } else { Toggled::False };
+        div()
+            .h(px(TOP_BAR_H))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                tool(
+                    Control::NewMenu,
+                    "new-menu",
+                    Msg::ToolbarNewMenu,
+                    icons::NEW,
+                    cx,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                        this.new_button_pressed(event.position);
+                    }),
+                ),
+            )
+            .child(tool(
+                Control::OpenSchedule,
+                "open-schedule",
+                Msg::ToolbarOpen,
+                icons::OPEN,
+                cx,
+            ))
+            .child(tool(
+                Control::SaveSchedule,
+                "save-schedule",
+                Msg::ToolbarSave,
+                icons::SAVE,
+                cx,
+            ))
+            .child(toolbar_divider())
+            .children(inert(Msg::ToolbarWeb, icons::WEB))
+            .children(inert(Msg::ToolbarRemote, icons::REMOTE))
+            .child(
+                tool(
+                    Control::Assistant,
+                    "assistant",
+                    Msg::ToolbarAssistant,
+                    icons::ASSISTANT,
+                    cx,
+                )
+                .aria_toggled(toggled(self.assistant.open))
+                .when(self.assistant.open, |d| d.bg(rgb(SELECTED_ROW))),
+            )
+            .child(div().flex_1())
+            .child(self.look_button(
+                Control::GoLive,
+                "go-live",
+                t!(Msg::ToolbarGoLive),
+                if on && self.preview.is_some() {
+                    Look::Primary
+                } else {
+                    Look::Secondary
+                },
+                shown(icons::GO_LIVE),
+                cx,
+            ))
+            .children(
+                inert(Msg::ToolbarAlerts, icons::ALERTS)
+                    .map(|d| d.debug_selector(|| "Alerts".into())),
+            )
+            .child(toolbar_divider())
+            .children(
+                [
+                    (
+                        Control::Logo,
+                        "mask-logo",
+                        Msg::MaskLogo,
+                        Mask::Logo,
+                        icons::LOGO,
+                    ),
+                    (
+                        Control::Black,
+                        "mask-black",
+                        Msg::MaskBlack,
+                        Mask::Black,
+                        icons::BLACK,
+                    ),
+                    (
+                        Control::Clear,
+                        "mask-clear",
+                        Msg::MaskClear,
+                        Mask::Clear,
+                        icons::CLEAR,
+                    ),
+                ]
+                .map(|(control, id, msg, mask, data)| {
+                    self.mask_button(control, id, t!(msg), mask, shown(data), cx)
+                        .px_2()
+                }),
+            )
+            .child(toolbar_divider())
+            .child(
+                self.look_button(
+                    Control::LiveOutput,
+                    "live-output",
+                    if on {
+                        t!(Msg::LiveOn)
+                    } else {
+                        t!(Msg::LiveOff)
+                    },
+                    if on { Look::OnAir } else { Look::Secondary },
+                    None,
+                    cx,
+                )
+                .aria_toggled(toggled(on)),
+            )
+    }
+
+    /// The tabs of the resource area, then the window's own controls and any
+    /// warning at the right. Collapsed, a title stands in for the tabs.
+    fn resources_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let quiet = |button: gpui::Stateful<gpui::Div>| {
+            button.px_2().flex_shrink_0().text_size(px(TEXT_SMALL))
+        };
+        div()
+            .h(px(STATUS_BAR_H))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(if self.collapsed {
+                div()
+                    .px_1()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!(Msg::ResourcesHeader))
+                    .into_any_element()
+            } else {
+                div()
+                    .id("resources-tabs")
+                    .role(Role::TabList)
+                    .aria_label(t!(Msg::ResourcesHeader))
+                    .accessibility_id("resources-tabs")
+                    .h_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .children(TABS.iter().enumerate().map(|(index, &msg)| {
+                        let selected = self.tab == index;
+                        self.button(Control::TABS[index], TAB_IDS[index], t!(msg), cx)
+                            .aria_selected(selected)
+                            .h_full()
+                            .px(px(10.))
+                            .rounded_none()
+                            .border_b_2()
+                            .border_color(rgb(if selected { ACCENT } else { CHROME }))
+                            .when(selected, |d| {
+                                d.text_color(rgb(TEXT)).font_weight(FontWeight::MEDIUM)
+                            })
+                    }))
+                    .into_any_element()
+            })
+            .child(div().flex_1())
+            .child(quiet(self.button(
+                Control::Quit,
+                "quit",
+                t!(Msg::ButtonQuit),
+                cx,
+            )))
+            .child(quiet(self.button(
+                Control::ResetLayout,
+                "reset-layout",
+                t!(Msg::ResetLayout),
+                cx,
+            )))
+            .children(self.media_warning())
+            .children(self.settings_note().map(|note| {
+                div()
+                    .id("settings-note")
+                    .debug_selector(|| "settings-note".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(TEXT_CAPTION))
+                    .text_color(rgb(WARNING))
+                    .tooltip(StatusHint::builder(note.clone()))
+                    .child(note)
+            }))
+            .child({
+                let label = if self.collapsed {
+                    t!(Msg::RestoreResources)
+                } else {
+                    t!(Msg::CollapseResources)
+                };
+                self.button(Control::CollapseResources, "collapse-resources", "", cx)
+                    .aria_label(label)
+                    .tooltip(StatusHint::builder(label))
+                    .px(px(5.))
+                    .gap_0()
+                    .flex_shrink_0()
+                    .child(icons::icon(
+                        if self.collapsed {
+                            icons::CHEVRON_UP
+                        } else {
+                            icons::CHEVRON_DOWN
+                        },
+                        MUTED,
+                    ))
+            })
+    }
+
     /// First render only: window subscriptions, detached because they last
     /// as long as the operator (the keystroke interceptor checks its window).
     fn watch_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

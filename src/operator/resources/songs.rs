@@ -58,17 +58,17 @@ impl Operator {
     /// revisions and nothing is sent to the audience.
     pub(crate) fn queue_delete(&mut self, version: Version) {
         let title = self.library_title(version).unwrap_or_default();
-        self.song_message = Some(if self.worker.is_none() {
-            (t!(Msg::NoLibraryOpen).into(), true)
+        self.song_message = if self.worker.is_none() {
+            Some((t!(Msg::NoLibraryOpen).into(), true))
         } else if self.queued.is_some() || matches!(self.request, Some(Request::DeleteSong(..))) {
-            (t!(Msg::DeleteBusy).into(), true)
+            Some((t!(Msg::DeleteBusy).into(), true))
         } else {
             self.queued = Some((
                 storage::Command::DeleteSong(version),
                 Request::DeleteSong(version, title),
             ));
-            (t!(Msg::Deleting).into(), false)
-        });
+            None
+        };
     }
 
     /// The rows Songs shows: search hits while a query of two or more
@@ -380,7 +380,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         this.select_song(index, cx);

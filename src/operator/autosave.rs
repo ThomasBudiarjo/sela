@@ -444,10 +444,15 @@ impl Operator {
             .into_any_element()
     }
 
+    /// The last autosave before the window closes is still being written.
+    pub(crate) fn autosave_closing(&self) -> bool {
+        self.autosave.closing.is_some() && !self.autosave.closed
+    }
+
     /// Schedule footer line about autosave, with whether it is a problem.
     pub(crate) fn autosave_note(&self) -> Option<(String, bool)> {
         let state = &self.autosave;
-        if state.closing.is_some() && !state.closed {
+        if self.autosave_closing() && self.waits.closing.slow() {
             return Some((t!(Msg::AutosaveClosing).into(), false));
         }
         match &state.health {
@@ -491,6 +496,7 @@ impl Operator {
                 .border_color(rgb(BORDER))
                 .text_size(px(TEXT_CAPTION))
                 .text_color(rgb(if problem { ERROR } else { MUTED }))
+                .when(!problem, |d| d.truncate())
                 .child(text)
                 .into_any_element(),
         )

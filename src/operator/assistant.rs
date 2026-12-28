@@ -835,7 +835,7 @@ impl Operator {
             .tab_index(TAB + order)
             .px_2()
             .text_size(px(TEXT_SMALL))
-            .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+            .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 run(this, window, cx);
                 cx.notify();
@@ -1068,7 +1068,7 @@ impl Operator {
                 .cursor_pointer()
                 .when(chosen, |d| d.bg(rgb(SELECTED_ROW)))
                 .hover(|d| d.bg(rgb(HOVER)))
-                .focus(|d| d.bg(rgb(FOCUS_BG)))
+                .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                 .child(div().truncate().child(label))
         };
         let current = self.assistant.settings.preset().id;
@@ -1243,7 +1243,7 @@ impl Operator {
                     .rounded(px(RADIUS))
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .child(div().truncate().child(title.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_assistant_thread(id, cx)))
             })

@@ -1,5 +1,6 @@
 // Original Sela field; GPUI input/element scaffolding adapted from Zed's Apache
 // example at a846890. See docs/text-input.md and LICENSE-GPUI-APACHE.
+use crate::ui::theme;
 use gpui::{prelude::*, *};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -775,7 +776,7 @@ impl Element for FieldElement {
                                 origin + point(a, px(0.)),
                                 size((b - a).max(px(3.)), px(ROW)),
                             ),
-                            rgba(0x4078c840),
+                            rgba(theme::TEXT_SELECTION),
                         ));
                     }
                     let _ = line.paint(origin, px(ROW), TextAlign::Left, None, window, cx);
@@ -783,7 +784,7 @@ impl Element for FieldElement {
                         let x = line.x_for_index(input.buffer.head.min(r.end) - r.start);
                         window.paint_quad(fill(
                             Bounds::new(origin + point(x, px(0.)), size(px(1.), px(ROW))),
-                            rgb(0x2b65b0),
+                            rgb(theme::ACCENT),
                         ));
                     }
                 }
@@ -816,19 +817,19 @@ impl Render for TextInput {
                     .border_1()
                     .rounded(px(3.))
                     .border_color(rgb(if self.error.is_some() {
-                        0xc33b3b
+                        theme::ERROR
                     } else if focus {
-                        0x5485ba
+                        theme::ACCENT
                     } else {
-                        0xcbd0d6
+                        theme::FIELD_BORDER
                     }))
-                    .bg(rgb(0xffffff))
+                    .bg(rgb(theme::FIELD))
             })
             .when(flow.is_some(), |d| d.px(px(2.)))
             .when(flow.is_some_and(|f| f.bold), |d| {
                 d.font_weight(FontWeight::BOLD)
             })
-            .text_color(rgb(0x242a31))
+            .text_color(rgb(theme::TEXT))
             .text_size(px(13.))
             .line_height(px(ROW))
             .on_action(cx.listener(|s, _: &Left, _, cx| s.horizontal(false, false, cx)))
@@ -982,12 +983,12 @@ impl Render for TextInput {
                     .top(px(if flow.is_some() { 0. } else { 7. }))
                     .left(px(if flow.is_some() { 2. } else { 8. }))
                     .italic()
-                    .text_color(rgb(0x9ea3ab))
+                    .text_color(rgb(theme::INACTIVE))
                     .child(text)
             }))
             .children(self.error.as_ref().map(|e| {
                 div()
-                    .text_color(rgb(0xb33232))
+                    .text_color(rgb(theme::ERROR))
                     .child(format!("Input rejected: {e:?}"))
             }))
     }

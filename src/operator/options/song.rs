@@ -5,6 +5,7 @@
 //! Verse/Chorus Label" controls of the same tab are not built yet.
 
 use super::*;
+use crate::operator::controls::check_box;
 use sela::slides::{CopyrightOptions, MAX_LICENSE_INFO};
 
 /// Tab headers sit before the page controls in the Tab order.
@@ -220,7 +221,7 @@ impl Operator {
                     .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                     .cursor_pointer()
                     .hover(|d| d.text_color(rgb(TEXT)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         if this.settings.song.tabs[tab as usize].is_focused(window) {
                             window.prevent_default();
@@ -276,7 +277,7 @@ impl Operator {
                     .rounded(px(RADIUS))
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         if this.settings.song.checks[index].is_focused(window) {
                             window.prevent_default();
@@ -292,22 +293,7 @@ impl Operator {
                             this.toggle_copyright(check, cx);
                         }),
                     )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .w(px(14.))
-                            .h(px(14.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(3.))
-                            .border_1()
-                            .border_color(rgb(if on { ACCENT } else { BORDER }))
-                            .bg(rgb(if on { ACCENT } else { SURFACE }))
-                            .text_size(px(TEXT_CAPTION))
-                            .text_color(rgb(SURFACE))
-                            .child(if on { "\u{2713}" } else { "" }),
-                    )
+                    .child(check_box(on, loaded))
                     .child(div().flex_1().truncate().child(check.label()))
             })
             .collect::<Vec<_>>();
@@ -315,7 +301,7 @@ impl Operator {
             .debug_selector(|| "options-song-page".into())
             .flex()
             .flex_col()
-            .gap(px(DIALOG_GAP))
+            .gap(px(6.))
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -327,7 +313,7 @@ impl Operator {
                     .text_color(rgb(MUTED))
                     .child(t!(Msg::OptionsCopyrightHint)),
             )
-            .children((!loaded).then(|| {
+            .children((!loaded && self.waits.options.slow()).then(|| {
                 div()
                     .debug_selector(|| "options-song-loading".into())
                     .text_size(px(TEXT_SMALL))
@@ -337,7 +323,7 @@ impl Operator {
             .child(div().flex().flex_col().gap_1().children(checks))
             .child(
                 div()
-                    .mt_2()
+                    .mt_4()
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!(Msg::OptionsLicenseInfo)),
             )

@@ -60,6 +60,7 @@ pub(super) mod song_import;
 mod stage;
 mod update_items;
 pub(crate) mod video;
+mod waiting;
 
 use assets::{Assets, PREFLIGHT_DIALOG_W};
 pub(super) use autosave::{AutosaveRefused, AutosaveSetup};
@@ -505,6 +506,8 @@ pub(super) struct Operator {
     pub(super) video: video::VideoState,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
+    /// Which background work has lasted long enough to be named.
+    pub(super) waits: waiting::Waits,
 }
 
 impl Operator {
@@ -787,6 +790,7 @@ impl Operator {
             scripture,
             stage: Default::default(),
             video: video::VideoState::start(profile_for_video),
+            waits: Default::default(),
         }
     }
 }

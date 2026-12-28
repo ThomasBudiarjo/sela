@@ -247,9 +247,9 @@ engine is the sequencing approval; M1-03, M1-09 and M0-08 remain open.
 - **Go Live** sends the selected Preview slide. **‹ Previous / Next ›** step the
   Live item and stop at its first/last slide (Sela policy, unobserved).
 - **Live** shows only what the renderer acknowledged as Applied: a red border on
-  the confirmed slide and "On screen: Song · Section". A cue still in flight is an
-  amber border plus "Sending…". At most one cue is in flight and the latest wanted
-  cue replaces any older unsent one, so rapid input cannot apply an older slide
+  the confirmed slide. "On screen: Song · Section" and a cue still in flight
+  are only read out by screen readers (M1-02e). At most one cue is in flight and
+  the latest wanted cue replaces any older unsent one, so rapid input cannot apply an older slide
   last. A rejected cue shows "Last cue not shown: …" and keeps the prior Live
   state; a lost renderer shows "output state unknown". A settled surface change
   resends the current slide at the new extent.
@@ -312,7 +312,7 @@ follows EW8-OBS-014–019; cases listed in EW8-OBS-020 are marked provisional.
   VAL-FOCUS-001; fix-sunday-focus-modality, SC-SONG-01). Unobserved in
   EasyWorship: whether a click on the main window brings such a prompt
   forward; Sela does not.
-- **Live pane**: under a mask it shows "Mask: Black" and "Under mask: Song ·
+- **Live pane**: under a mask it shows "Mask: Black" and reads out "Under mask: Song ·
   Section"; in flight "Sending mask: …"; with Live output off "Mask armed: … ·
   shown when Live output is on"; a renderer refusal "Mask … not shown: …".
   Masks persist across Go Live, Preview double-click and ‹ › (EW8-OBS-016).
@@ -793,3 +793,47 @@ name only). Unsaved-changes wording is taken from the recorded EW exit prompt.
 Not built: themes/assets inside the file (version bump; images travel in
 standalone schedules instead, M1-13), Indonesian visual pass of the new
 dialog.
+
+## M1-02e: calmer chrome, hierarchy and quiet waits
+
+Implemented-unqualified. The owner asked for a UI that stays comfortable for a
+whole service, with a clear hierarchy and without loading states nobody needs.
+Panes, their order and the EasyWorship control positions stay as they were. This
+section replaces the M1-02b statements about charcoal canvases, the interface
+font and the separate Resources header.
+
+- **Color.** The canvas behind the slides is soft gray, so the slides are the
+  only dark areas. Colors of the operator and song editor are tokens in
+  `src/ui/theme.rs` (the section kinds keep theirs in `song_library.rs`); a test holds the text colors to WCAG AA (4.5:1).
+- **Type.** The interface uses embedded Inter 4.1 (`assets/fonts/inter`, SIL
+  OFL 1.1), the same on every platform. Slides keep their own fonts.
+- **Hierarchy.** Buttons have five looks (`controls::Look`). Blue fill is the
+  likely next step: Go Live once Live output is on and Preview holds an item,
+  or a dialog's main choice. Red fill means the audience output is on, pale red
+  a mask over it. Choices that lose something are never filled.
+- **Focus.** The focus fill shows only while the keyboard is in use. In dialogs
+  the focused button also keeps a ring after a click, because Enter presses it;
+  the first focus is still the choice that changes nothing.
+- **Toolbar.** Icons (`assets/icons`, original) leave below 1180 px. Web, Remote
+  and Alerts, which do nothing yet, leave below 920 px, so Live always fits the
+  720 px minimum.
+- **Resources** has one bar: tabs left; Quit, Reset layout, warnings and the
+  fold arrow right. The output state moved out of it; the Live pane has it.
+- **Waits.** A wait is named only after 600 ms (`src/ui/wait.rs`, clocks in
+  `src/operator/waiting.rs`). An amber mask button still marks a request at
+  once. Failures, lost output and imports report as before. The song
+  editor keeps the song on screen while it loads or saves, and takes no input.
+
+- **Live pane** (owner's second look, same day). No "On screen" line and no sign
+  of a slide on its way: the red border alone says what the audience sees and
+  moves on the renderer's acknowledgment. `live_lines` keeps both as lines
+  without a color, which only the accessible name carries. Failures, a lost
+  output and masks stay visible.
+- **Text view.** One card per slide: number and label in a bar with the color
+  its kind has in the Song Editor, the lines below it, and the border a tile
+  would have. Slides without a label get a gray bar.
+
+Upstream patterns read at `a84689073d296dfd39987bc7dd478e43ef76d83a`:
+`crates/gpui/src/elements/svg.rs` (icon data and tint) and
+`crates/gpui/src/elements/div.rs` (`focus_visible`). No GPL application code or
+icons were copied.

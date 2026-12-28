@@ -106,11 +106,11 @@ fn page_down_after_a_scrollbar_scroll_pages_the_songs_and_never_goes_live(cx: &m
     });
     assert_eq!(
         selected_titles(&cx, &operator),
-        ["Song 0004"],
-        "one page of four rows"
+        ["Song 0005"],
+        "one page of five rows"
     );
-    assert!(row_shown(&cx, &operator, 4));
-    assert!(row_focused(&mut cx, &operator, 4));
+    assert!(row_shown(&cx, &operator, 5));
+    assert!(row_focused(&mut cx, &operator, 5));
 }
 
 #[gpui::test]

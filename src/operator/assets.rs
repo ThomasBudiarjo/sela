@@ -137,7 +137,6 @@ impl Assets {
         self.held_video_problems.clear();
     }
 
-    #[cfg(test)]
     pub(crate) fn is_held(&self) -> bool {
         self.held.is_some()
     }
@@ -450,7 +449,7 @@ impl Operator {
         });
         self.assets.held_problems.clear();
         self.assets.held_video_problems.clear();
-        self.live_message = Some(t!(Msg::PreflightChecking).into());
+        self.live_message = None;
         true
     }
 
@@ -525,9 +524,12 @@ impl Operator {
     pub(crate) fn preflight_body(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(report) = self.assets.report.clone() else {
             return div()
+                .h(px(CONTROL_H))
                 .text_size(px(TEXT_SMALL))
                 .text_color(rgb(MUTED))
-                .child(t!(Msg::PreflightChecking))
+                .when(self.waits.files.slow(), |d| {
+                    d.child(t!(Msg::PreflightChecking))
+                })
                 .into_any_element();
         };
         let files: usize = report
@@ -694,7 +696,7 @@ impl Operator {
                     .text_color(rgb(MUTED))
                     .hover(|d| d.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                     .active(|d| d.bg(rgb(PRESSED)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
                     .on_action(cx.listener({
                         let focus = focus.clone();
                         let run = run.clone();

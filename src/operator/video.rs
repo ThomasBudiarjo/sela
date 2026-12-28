@@ -662,6 +662,7 @@ impl Operator {
             None => status.is_none_or(|s| s.state == PlayState::Playing),
         };
         let line = transport_line(status);
+        let started = status.is_some_and(|s| s.state != PlayState::Primed);
         let rejected = output.and_then(Supervisor::media_rejected).map(|(_, e)| e);
         Some(
             div()
@@ -718,7 +719,8 @@ impl Operator {
                                 MUTED
                             },
                         ))
-                        .child(line),
+                        // The first report follows within a frame or two.
+                        .when(started, |d| d.child(line)),
                 )
                 .children(rejected.map(|error| {
                     div()
@@ -739,6 +741,7 @@ impl Operator {
             self.button(control, id, t!(msg), cx)
                 .aria_selected(active)
                 .w_full()
+                .justify_start()
                 .when(active, |d| {
                     d.bg(rgb(SURFACE))
                         .text_color(rgb(TEXT))
@@ -845,7 +848,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         select(this);

@@ -11,6 +11,10 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
+0. **M1-02e UI pass** (owner request, 2026-12-28): calmer colors, button
+   hierarchy, new toolbar and dialogs, wait messages only when a wait is slow.
+   Passes on Linux. Next: the owner looks at it on Windows, then the affected
+   Windows scripts (record below).
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5083,3 +5087,53 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   drawn every slide after 3 s; alone it passes.
 - Not run: a side by side with the real output on a second monitor, the 4:3 and
   upright shapes natively, Narrator on the text view, X11.
+
+### M1-02e — Calmer chrome, hierarchy and quiet waits (2026-12-28, Asia/Jakarta)
+
+- State: implemented-unqualified. The owner asked for a UI that is clean and
+  comfortable for a long service, with a correct hierarchy and without loading
+  states that are not needed. The EasyWorship layout stays (his words: it is
+  deliberate). Every design choice below is Sela's and open to his veto. Details
+  in [operator-shell.md](operator-shell.md), section M1-02e.
+- Look: soft gray canvas in place of charcoal, colors as tokens with a WCAG
+  AA test, embedded Inter 4.1 for the interface (release archive
+  `Inter-4.1.zip`, SHA-256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`,
+  three static faces, unmodified), original SVG icons. Slides are unchanged.
+- Structure: the Resources header and its tabs are one bar, so the list gained a
+  row (Page Up/Down moves five rows in the tests' window, not four). The output
+  state is only in the Live pane. With Live output off the pane no longer says
+  "On screen: unknown", and empty panes say so once. Toolbar entries that do
+  nothing yet leave below 920 px.
+- Dialogs: dimmed window behind, larger title, one filled button. Remove, Delete,
+  Don't Save and Go Live anyway are never filled, and the first focus is still
+  Cancel, now with a ring. A dialog never grows past the window; the Options
+  pages scroll, because a test showed that a page longer than the dialog runs
+  under the footer, where a click on OK also reaches the row behind it.
+- Waits: named after 600 ms only. Twelve messages are gone ("Resolving fonts…",
+  "Loading images…" and similar). Kept: failures, lost output, imports, backups
+  and the amber button of a mask on its way. The song editor no longer
+  blanks while it loads or saves; it takes no input meanwhile.
+- Owner's second look, same day: he does not want "On screen" or a loading state
+  in Live when the slide changes, and wants the label above the text in Text
+  view, with a colored header. Both lines and the amber slide border are gone
+  from view (screen readers and the native scripts still get the lines), and a
+  new item no longer flashes "not sent" in the footer. Consequence: a slow slide
+  shows only as a red border that has not moved. Text view had near-white words
+  on the new light canvas until this change.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 863, bins 457, all
+  other suites) passed; `third_party_notices.py`; ruff on the changed scripts.
+  All fifteen `scripts/*-x11.py` passed; in `live-output-x11.py` Black was
+  observed after 68 ms. After the owner's second look the live-output,
+  schedule, scenario-s01, scenario-s02, stage-display, themes and video scripts
+  passed again; the other eight ran before it. A 30 fps recording of slide and
+  item changes in Live shows only the red border and the footer number change.
+- Rendered states inspected: 1280x800, 1720x1000, 960x640 and 720x440, English
+  and Indonesian; Live on, off and under Black; every menu; the remove, delete,
+  unsaved, recovery, import, preflight, export and Options dialogs; the editor.
+- Not run: every Windows script, a Windows render of Inter through DirectWrite,
+  mixed DPI, Narrator, a projector, and a full service in front of it. The
+  editor toolbar is 8 px taller and Reset layout, Quit and the fold control
+  moved, so Windows scripts that click fixed points may need new ones.
+  `a11y-windows.py` has the new slide focus color but was not run.
+  `operator-shell.py` was already out of date (it predates the menu bar).

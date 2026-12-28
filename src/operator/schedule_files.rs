@@ -68,6 +68,20 @@ impl Operator {
             || matches!(self.queued, Some((_, Request::SaveSchedule(_))))
     }
 
+    /// The schedule pane's message row: the last result, or what a slow disk
+    /// is still busy with.
+    pub(crate) fn schedule_note(&self) -> Option<String> {
+        self.schedule_message.clone().or_else(|| {
+            self.waits.schedule.slow().then(|| {
+                if self.saving_file() {
+                    t!(Msg::Saving).into()
+                } else {
+                    t!(Msg::OpeningSchedule).into()
+                }
+            })
+        })
+    }
+
     pub(crate) fn report_busy(&mut self) {
         self.schedule_message = Some(t!(Msg::WaitScheduleBusy).into());
     }
@@ -193,7 +207,7 @@ impl Operator {
             Request::SaveSchedule(job),
         ) && !package
         {
-            self.schedule_message = Some(t!(Msg::Saving).into());
+            self.schedule_message = None;
         }
     }
 
@@ -246,14 +260,13 @@ impl Operator {
         if self.schedule_busy() {
             return self.report_busy();
         }
-        let name = schedule_file::display_name(&path);
         let queued = self
             .file_worker
             .as_ref()
-            .is_some_and(|worker| worker.read(path.clone()));
+            .is_some_and(|worker| worker.read(path));
         if queued {
             self.file_job = Some(FileJob::Read);
-            self.schedule_message = Some(t!(Msg::OpeningSchedule, title = name));
+            self.schedule_message = None;
         } else {
             self.schedule_message = Some(t!(Msg::WaitScheduleBusy).into());
         }

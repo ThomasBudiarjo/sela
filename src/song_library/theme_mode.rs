@@ -448,7 +448,7 @@ impl Library {
                         .py_1()
                         .cursor_pointer()
                         .rounded(px(4.))
-                        .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+                        .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                         .on_action(cx.listener(|s, _: &ActivateControl, w, cx| {
                             w.prevent_default();
@@ -473,9 +473,9 @@ impl Library {
                                 } else {
                                     theme::BORDER
                                 }))
-                                .bg(rgb(if shown { theme::ACCENT } else { 0xffffff }))
+                                .bg(rgb(if shown { theme::ACCENT } else { theme::FIELD }))
                                 .text_size(px(10.))
-                                .text_color(rgb(0xffffff))
+                                .text_color(rgb(theme::FIELD))
                                 .child(if shown { "✓" } else { "" }),
                         )
                         .child(div().text_size(px(12.)).child(t!(Msg::ThemeShowCopyright))),
@@ -522,7 +522,7 @@ impl Library {
                                         .rounded(px(4.))
                                         .border_1()
                                         .border_color(rgb(theme::BORDER))
-                                        .bg(rgb(0xffffff))
+                                        .bg(rgb(theme::FIELD))
                                         .on_action(cx.listener(
                                             move |s, _: &text_input::Enter, _, cx| {
                                                 s.commit_margin(side, cx)
@@ -560,7 +560,7 @@ impl Library {
                                     .cursor_pointer()
                                     .text_color(rgb(theme::ACCENT))
                                     .hover(|d| d.bg(rgb(theme::HOVER)))
-                                    .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+                                    .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                                     .on_action(cx.listener(|s, _: &ActivateControl, w, cx| {
                                         w.prevent_default();
                                         s.action(MARGINS_DEFAULT, w, cx);
@@ -586,7 +586,7 @@ fn heading(title: &'static str) -> Div {
         .mb_1()
         .pb_1()
         .border_b_1()
-        .border_color(rgb(0xe4e5e3))
+        .border_color(rgb(theme::BORDER))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::MUTED))

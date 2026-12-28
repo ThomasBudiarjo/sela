@@ -276,7 +276,6 @@ pub enum Msg {
     SongSearchNoResults,
     NoUserDataDir,
     DeleteBusy,
-    Deleting,
     // Other resource tabs.
     LibraryEmpty,
     LibraryNotImplemented,
@@ -321,10 +320,6 @@ pub enum Msg {
     MaskNotShown,
     LogoNotShown,
     NoLogoSet,
-    PreparingBackground,
-    ResolvingFonts,
-    CueBusy,
-    LiveOutputOff,
     LiveSelectSongFirst,
     LivePreviewNoSlides,
     LiveNothingLive,
@@ -435,7 +430,6 @@ pub enum Msg {
     AboutFiles,
     DiagnosticsHeading,
     DiagnosticsNote,
-    DiagnosticsLoading,
     DiagnosticsPreview,
     DiagnosticsSave,
     DiagnosticsSaved,
@@ -517,7 +511,6 @@ pub enum Msg {
     MasterLayoutFooter,
     NewSongNotSaved,
     NextPage,
-    OpeningLibrary,
     RefreshFirstPage,
     SaveBeforeDelete,
     SaveOrDiscardSongs,
@@ -574,7 +567,6 @@ pub enum Msg {
     UnexpectedReply,
     UnsavedChanges,
     WaitPendingClose,
-    WorkingStatus,
     // Song editor Format pane.
     AngleLabel,
     AspectMaintain,
@@ -604,8 +596,6 @@ pub enum Msg {
     ImportMenuItem,
     ImportedName,
     LayoutTabInert,
-    LoadingFonts,
-    LoadingImages,
     NoImagesYet,
     NumOutlineOpacity,
     NumOutlineSize,
@@ -759,7 +749,6 @@ pub enum Msg {
     ThemeBuiltIn,
     ThemeDefaultBadge,
     ThemeInPreview,
-    ThemeRendering,
     ThemeSavedNamed,
     ThemeDeleted,
     ThemeDefaultSet,
@@ -1023,7 +1012,6 @@ pub enum Msg {
     BgVideoChanged,
     BgVideoUnreadable,
     BgVideoUnavailable,
-    LoadingVideos,
     NoVideosYet,
     VideosHeader,
     RepeatingLabel,
@@ -1284,7 +1272,6 @@ impl Msg {
         Msg::SongSearchNoResults,
         Msg::NoUserDataDir,
         Msg::DeleteBusy,
-        Msg::Deleting,
         Msg::LibraryEmpty,
         Msg::LibraryNotImplemented,
         Msg::NoProfileImages,
@@ -1326,10 +1313,6 @@ impl Msg {
         Msg::MaskNotShown,
         Msg::LogoNotShown,
         Msg::NoLogoSet,
-        Msg::PreparingBackground,
-        Msg::ResolvingFonts,
-        Msg::CueBusy,
-        Msg::LiveOutputOff,
         Msg::LiveSelectSongFirst,
         Msg::LivePreviewNoSlides,
         Msg::LiveNothingLive,
@@ -1436,7 +1419,6 @@ impl Msg {
         Msg::AboutFiles,
         Msg::DiagnosticsHeading,
         Msg::DiagnosticsNote,
-        Msg::DiagnosticsLoading,
         Msg::DiagnosticsPreview,
         Msg::DiagnosticsSave,
         Msg::DiagnosticsSaved,
@@ -1517,7 +1499,6 @@ impl Msg {
         Msg::MasterLayoutFooter,
         Msg::NewSongNotSaved,
         Msg::NextPage,
-        Msg::OpeningLibrary,
         Msg::RefreshFirstPage,
         Msg::SaveBeforeDelete,
         Msg::SaveOrDiscardSongs,
@@ -1574,7 +1555,6 @@ impl Msg {
         Msg::UnexpectedReply,
         Msg::UnsavedChanges,
         Msg::WaitPendingClose,
-        Msg::WorkingStatus,
         Msg::AngleLabel,
         Msg::AspectMaintain,
         Msg::AspectRatioLabel,
@@ -1603,8 +1583,6 @@ impl Msg {
         Msg::ImportMenuItem,
         Msg::ImportedName,
         Msg::LayoutTabInert,
-        Msg::LoadingFonts,
-        Msg::LoadingImages,
         Msg::NoImagesYet,
         Msg::NumOutlineOpacity,
         Msg::NumOutlineSize,
@@ -1755,7 +1733,6 @@ impl Msg {
         Msg::ThemeBuiltIn,
         Msg::ThemeDefaultBadge,
         Msg::ThemeInPreview,
-        Msg::ThemeRendering,
         Msg::ThemeSavedNamed,
         Msg::ThemeDeleted,
         Msg::ThemeDefaultSet,
@@ -2017,7 +1994,6 @@ impl Msg {
         Msg::BgVideoChanged,
         Msg::BgVideoUnreadable,
         Msg::BgVideoUnavailable,
-        Msg::LoadingVideos,
         Msg::NoVideosYet,
         Msg::VideosHeader,
         Msg::RepeatingLabel,
@@ -2268,7 +2244,7 @@ impl Msg {
             Self::Saving => "Saving…",
             Self::WaitScheduleBusy => "Wait for the schedule to finish saving or opening",
             Self::NoLibraryOpen => "No song library open",
-            Self::OpeningSchedule => "Opening “{title}”…",
+            Self::OpeningSchedule => "Opening the schedule…",
             Self::SavingWaitDone => "Saving the schedule… try again when it is saved",
             Self::SavedSchedule => "Saved “{title}”",
             Self::OpenedSchedule => "Opened “{title}”",
@@ -2296,7 +2272,6 @@ impl Msg {
             Self::SongSearchNoResults => "No songs found",
             Self::NoUserDataDir => "No user data directory. Launch with --library DATABASE_PATH.",
             Self::DeleteBusy => "Not deleted: wait for the library to finish the previous change",
-            Self::Deleting => "Deleting…",
             Self::LibraryEmpty => "{tab} library is empty",
             Self::LibraryNotImplemented => "This resource library is not implemented.",
             Self::NoProfileImages => "No profile folder; images are unavailable",
@@ -2340,10 +2315,6 @@ impl Msg {
             Self::MaskNotShown => "Mask {layer} not shown: {error}",
             Self::LogoNotShown => "Logo not shown: {error}",
             Self::NoLogoSet => "No logo set · Media → select an image → Use As Logo Background",
-            Self::PreparingBackground => "Preparing background…",
-            Self::ResolvingFonts => "Resolving fonts…",
-            Self::CueBusy => "Still preparing earlier slides; this one follows",
-            Self::LiveOutputOff => "Live output is off",
             Self::LiveSelectSongFirst => "Select a song to preview first",
             Self::LivePreviewNoSlides => "The previewed song has no slides",
             Self::LiveNothingLive => "Nothing is live",
@@ -2477,7 +2448,6 @@ impl Msg {
                 "This is everything the report holds. Lyrics, notes, file paths and your account \
                  name are left out, and nothing leaves this computer unless you send the file."
             }
-            Self::DiagnosticsLoading => "Reading the logs…",
             Self::DiagnosticsPreview => "Report preview",
             Self::DiagnosticsSave => "Save Report…",
             Self::DiagnosticsSaved => "Saved “{name}”",
@@ -2571,7 +2541,6 @@ impl Msg {
             Self::MasterLayoutFooter => "Master layout · audience layout preview",
             Self::NewSongNotSaved => "New song · not saved",
             Self::NextPage => "Next page",
-            Self::OpeningLibrary => "Opening library…",
             Self::RefreshFirstPage => "Refresh / first page",
             Self::SaveBeforeDelete => "Save or discard edits before deleting a saved song.",
             Self::SaveOrDiscardSongs => "Save or discard your edits before changing songs.",
@@ -2660,7 +2629,6 @@ impl Msg {
             Self::UnexpectedReply => "Unexpected storage reply. Close and reopen the library.",
             Self::UnsavedChanges => "Unsaved changes. Save, discard, or keep editing.",
             Self::WaitPendingClose => "Wait for the pending operation before closing.",
-            Self::WorkingStatus => "Working…",
             Self::AngleLabel => "Angle",
             Self::AspectMaintain => "Maintain",
             Self::AspectRatioLabel => "Aspect Ratio",
@@ -2689,8 +2657,6 @@ impl Msg {
             Self::ImportMenuItem => "Import…",
             Self::ImportedName => "Imported ‘{name}’",
             Self::LayoutTabInert => "Layout",
-            Self::LoadingFonts => "Loading fonts…",
-            Self::LoadingImages => "Loading images…",
             Self::NoImagesYet => "No images yet. Import one.",
             Self::NumOutlineOpacity => "Outline opacity",
             Self::NumOutlineSize => "Outline size",
@@ -2885,7 +2851,6 @@ impl Msg {
             Self::ThemeBuiltIn => "Default (built-in)",
             Self::ThemeDefaultBadge => "Default",
             Self::ThemeInPreview => "In Preview",
-            Self::ThemeRendering => "Rendering…",
             Self::ThemeSavedNamed => "Saved theme “{name}”.",
             Self::ThemeDeleted => {
                 "Deleted theme “{name}”. Songs using it now show the default theme."
@@ -3258,7 +3223,6 @@ impl Msg {
             Self::BgVideoUnavailable => {
                 "Background video ‘{name}’ cannot play because video is unavailable; showing black"
             }
-            Self::LoadingVideos => "Loading videos…",
             Self::NoVideosYet => "No videos yet. Import one.",
             Self::VideosHeader => "Videos",
             Self::RepeatingLabel => "Repeating",
@@ -3540,7 +3504,7 @@ impl Msg {
             Self::Saving => "Menyimpan…",
             Self::WaitScheduleBusy => "Tunggu jadwal selesai disimpan atau dibuka",
             Self::NoLibraryOpen => "Tidak ada pustaka lagu yang terbuka",
-            Self::OpeningSchedule => "Membuka “{title}”…",
+            Self::OpeningSchedule => "Membuka jadwal…",
             Self::SavingWaitDone => "Menyimpan jadwal… coba lagi setelah tersimpan",
             Self::SavedSchedule => "“{title}” tersimpan",
             Self::OpenedSchedule => "“{title}” dibuka",
@@ -3570,7 +3534,6 @@ impl Msg {
                 "Tidak ada folder data pengguna. Jalankan dengan --library DATABASE_PATH."
             }
             Self::DeleteBusy => "Tidak dihapus: tunggu pustaka menyelesaikan perubahan sebelumnya",
-            Self::Deleting => "Menghapus…",
             Self::LibraryEmpty => "Pustaka {tab} kosong",
             Self::LibraryNotImplemented => "Pustaka sumber daya ini belum diimplementasikan.",
             Self::NoProfileImages => "Tidak ada folder profil; gambar tidak tersedia",
@@ -3616,14 +3579,10 @@ impl Msg {
             Self::MaskNotShown => "Masker {layer} tidak tampil: {error}",
             Self::LogoNotShown => "Logo tidak tampil: {error}",
             Self::NoLogoSet => "Belum ada logo · Media → pilih gambar → Jadikan Latar Logo",
-            Self::PreparingBackground => "Menyiapkan latar…",
-            Self::ResolvingFonts => "Menyiapkan fon…",
-            Self::CueBusy => "Masih menyiapkan slide sebelumnya; yang ini menyusul",
-            Self::LiveOutputOff => "Output Live mati",
             Self::LiveSelectSongFirst => "Pilih lagu untuk dipratinjau dulu",
             Self::LivePreviewNoSlides => "Lagu yang dipratinjau tidak punya slide",
             Self::LiveNothingLive => "Tidak ada yang tayang",
-            Self::TurnOnLiveFirst => "Nyalakan output Live dulu",
+            Self::TurnOnLiveFirst => "Nyalakan output Langsung dulu",
             Self::LiveStillStarting => "Output Live masih dimulai",
             Self::OutputStateUnknown => {
                 "Status output tidak diketahui · matikan lalu nyalakan Live"
@@ -3765,7 +3724,6 @@ impl Msg {
                  tidak disertakan, dan tidak ada yang keluar dari komputer ini kecuali Anda \
                  mengirim berkasnya."
             }
-            Self::DiagnosticsLoading => "Membaca log…",
             Self::DiagnosticsPreview => "Pratinjau laporan",
             Self::DiagnosticsSave => "Simpan Laporan…",
             Self::DiagnosticsSaved => "Tersimpan “{name}”",
@@ -3863,7 +3821,6 @@ impl Msg {
             Self::MasterLayoutFooter => "Tata letak master · pratinjau tata letak audiens",
             Self::NewSongNotSaved => "Lagu baru · belum disimpan",
             Self::NextPage => "Halaman berikutnya",
-            Self::OpeningLibrary => "Membuka pustaka…",
             Self::RefreshFirstPage => "Segarkan / halaman pertama",
             Self::SaveBeforeDelete => {
                 "Simpan atau buang perubahan sebelum menghapus lagu tersimpan."
@@ -3956,7 +3913,6 @@ impl Msg {
                 "Ada perubahan yang belum disimpan. Simpan, buang, atau lanjutkan mengedit."
             }
             Self::WaitPendingClose => "Tunggu operasi yang berjalan selesai sebelum menutup.",
-            Self::WorkingStatus => "Memproses…",
             Self::AngleLabel => "Sudut",
             Self::AspectMaintain => "Pertahankan",
             Self::AspectRatioLabel => "Rasio Aspek",
@@ -3985,8 +3941,6 @@ impl Msg {
             Self::ImportMenuItem => "Impor…",
             Self::ImportedName => "‘{name}’ diimpor",
             Self::LayoutTabInert => "Tata Letak",
-            Self::LoadingFonts => "Memuat fon…",
-            Self::LoadingImages => "Memuat gambar…",
             Self::NoImagesYet => "Belum ada gambar. Impor satu.",
             Self::NumOutlineOpacity => "Kelegapan garis luar",
             Self::NumOutlineSize => "Ukuran garis luar",
@@ -4189,7 +4143,6 @@ impl Msg {
             Self::ThemeBuiltIn => "Bawaan Sela",
             Self::ThemeDefaultBadge => "Utama",
             Self::ThemeInPreview => "Di Pratinjau",
-            Self::ThemeRendering => "Merender…",
             Self::ThemeSavedNamed => "Tema “{name}” disimpan.",
             Self::ThemeDeleted => {
                 "Tema “{name}” dihapus. Lagu yang memakainya kini menampilkan tema utama."
@@ -4580,7 +4533,6 @@ impl Msg {
             Self::BgVideoUnavailable => {
                 "Video latar ‘{name}’ tidak dapat diputar karena video tidak tersedia; menampilkan hitam"
             }
-            Self::LoadingVideos => "Memuat video…",
             Self::NoVideosYet => "Belum ada video. Impor satu.",
             Self::VideosHeader => "Video",
             Self::RepeatingLabel => "Berulang",
@@ -4757,7 +4709,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 990);
+        assert_eq!(Msg::ALL.len(), 978);
     }
 
     #[test]

@@ -700,10 +700,8 @@ pub(super) fn font_label(
     catalog: Option<&sela::fonts::Catalog>,
     f: &SlideFormat,
 ) -> (String, bool) {
-    match catalog {
-        None => (t!(Msg::LoadingFonts).into(), false),
-        Some(_) => (f.font.clone().unwrap_or_else(|| BUNDLED.into()), true),
-    }
+    let name = f.font.clone().unwrap_or_else(|| BUNDLED.into());
+    (name, catalog.is_some())
 }
 
 fn label(text: &'static str) -> Div {
@@ -719,7 +717,7 @@ fn section(title: &'static str) -> Div {
         .mb_1()
         .pb_1()
         .border_b_1()
-        .border_color(rgb(0xe4e5e3))
+        .border_color(rgb(theme::BORDER))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::MUTED))
@@ -737,7 +735,7 @@ fn inert_box(content: impl IntoElement) -> Div {
         .justify_center()
         .rounded(px(4.))
         .border_1()
-        .border_color(rgb(0xe1e3e5))
+        .border_color(rgb(theme::BORDER))
         .text_size(px(12.))
         .text_color(rgb(FAINT))
         .child(content)
@@ -745,7 +743,7 @@ fn inert_box(content: impl IntoElement) -> Div {
 
 /// Three bars aligned like the text they set.
 fn align_icon(align: Align) -> Div {
-    let bar = |w: f32| div().w(px(w)).h(px(2.)).bg(rgb(0x4a4f57));
+    let bar = |w: f32| div().w(px(w)).h(px(2.)).bg(rgb(theme::MUTED));
     div()
         .w(px(14.))
         .flex()
@@ -763,11 +761,11 @@ fn align_icon(align: Align) -> Div {
 
 /// Two bars inside a frame, at its top, middle or bottom.
 fn valign_icon(valign: VAlign) -> Div {
-    let bar = |w: f32| div().w(px(w)).h(px(2.)).bg(rgb(0x4a4f57));
+    let bar = |w: f32| div().w(px(w)).h(px(2.)).bg(rgb(theme::MUTED));
     div()
         .size(px(14.))
         .border_1()
-        .border_color(rgb(0x9a9ea5))
+        .border_color(rgb(theme::INACTIVE))
         .flex()
         .flex_col()
         .items_center()
@@ -1759,7 +1757,7 @@ impl Library {
             .text_size(px(12.));
         if !enabled {
             return base
-                .border_color(rgb(0xe1e3e5))
+                .border_color(rgb(theme::BORDER))
                 .text_color(rgb(FAINT))
                 .opacity(0.6)
                 .child(content);
@@ -1773,11 +1771,19 @@ impl Library {
         )
         .key_context("SelaControl")
         .cursor_pointer()
-        .border_color(rgb(if pressed { 0x8fa1e0 } else { BORDER }))
-        .bg(rgb(if pressed { 0xdce3fa } else { 0xffffff }))
-        .text_color(rgb(if pressed { 0x2f4f99 } else { 0x292c30 }))
-        .hover(|d| d.border_color(rgb(0x8fa1e0)))
-        .focus(|d| d.border_color(rgb(ACCENT)))
+        .border_color(rgb(if pressed { theme::ACCENT } else { BORDER }))
+        .bg(rgb(if pressed {
+            theme::FOCUS_BG
+        } else {
+            theme::FIELD
+        }))
+        .text_color(rgb(if pressed {
+            theme::FOCUS_TEXT
+        } else {
+            theme::TEXT
+        }))
+        .hover(|d| d.border_color(rgb(theme::ACCENT)))
+        .focus_visible(|d| d.border_color(rgb(ACCENT)))
         // Keep the caret (and a whole-song selection) in Words.
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
@@ -1821,7 +1827,7 @@ impl Library {
                         .whitespace_nowrap()
                         .child(content),
                 )
-                .child(div().text_color(rgb(0x7a7f86)).child("▾")),
+                .child(div().text_color(rgb(theme::MUTED)).child("▾")),
             false,
             enabled,
             cx,
@@ -1875,10 +1881,10 @@ impl Library {
                                 }
                             }))
                             .p_1()
-                            .rounded(px(6.))
+                            .rounded(px(theme::RADIUS_PANEL))
                             .border_1()
-                            .border_color(rgb(0xd5d8dc))
-                            .bg(rgb(0xffffff))
+                            .border_color(rgb(theme::FIELD_BORDER))
+                            .bg(rgb(theme::FIELD))
                             .shadow_md()
                             .text_size(px(12.))
                             .child(content),
@@ -1903,13 +1909,13 @@ impl Library {
                 .items_center()
                 .gap_2()
                 .rounded(px(4.))
-                .when(i == highlight && enabled, |d| d.bg(rgb(0xe8ecfb)))
-                .text_color(rgb(if enabled { 0x292c30 } else { FAINT }))
+                .when(i == highlight && enabled, |d| d.bg(rgb(theme::FOCUS_BG)))
+                .text_color(rgb(if enabled { theme::TEXT } else { FAINT }))
                 .child(div().w(px(10.)).child(if checked { "●" } else { "" }))
                 .child(text)
                 .when(enabled, |d| {
                     d.cursor_pointer()
-                        .hover(|d| d.bg(rgb(0xeef0f3)))
+                        .hover(|d| d.bg(rgb(theme::HOVER)))
                         .on_click(cx.listener(move |s, _, w, cx| s.choose(menu, i, w, cx)))
                 })
         };
@@ -1950,9 +1956,9 @@ impl Library {
                                             .gap_2()
                                             .rounded(px(4.))
                                             .cursor_pointer()
-                                            .when(i == highlight, |d| d.bg(rgb(0xe8ecfb)))
+                                            .when(i == highlight, |d| d.bg(rgb(theme::FOCUS_BG)))
                                             .when(checked, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                            .hover(|d| d.bg(rgb(0xeef0f3)))
+                                            .hover(|d| d.bg(rgb(theme::HOVER)))
                                             .on_click(cx.listener(move |s, _, w, cx| {
                                                 s.choose(Menu::Font, i, w, cx)
                                             }))
@@ -2009,7 +2015,10 @@ impl Library {
                 let separator = menu == Menu::Size && i == 2;
                 div()
                     .when(separator, |d| {
-                        d.mt_1().pt_1().border_t_1().border_color(rgb(0xe4e5e3))
+                        d.mt_1()
+                            .pt_1()
+                            .border_t_1()
+                            .border_color(rgb(theme::BORDER))
                     })
                     .child(row(i, r, cx))
             }))
@@ -2049,7 +2058,11 @@ impl Library {
                             .size(px(18.))
                             .rounded(px(3.))
                             .border_1()
-                            .border_color(rgb(if color == current { ACCENT } else { 0xd5d8dc }))
+                            .border_color(rgb(if color == current {
+                                ACCENT
+                            } else {
+                                theme::FIELD_BORDER
+                            }))
                             .when(color == current, |d| d.border_2())
                             .bg(rgb_of(color))
                             .cursor_pointer()
@@ -2074,7 +2087,7 @@ impl Library {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(rgb(BORDER))
-                            .bg(rgb(0xffffff))
+                            .bg(rgb(theme::FIELD))
                             .on_action(cx.listener(move |s, _: &text_input::Enter, w, cx| {
                                 s.commit_hex(pick, w, cx)
                             }))
@@ -2116,7 +2129,7 @@ impl Library {
                         .h(px(14.))
                         .rounded(px(2.))
                         .border_1()
-                        .border_color(rgb(0x9a9ea5))
+                        .border_color(rgb(theme::INACTIVE))
                         .bg(rgb_of(color)),
                     enabled,
                     cx,
@@ -2136,7 +2149,7 @@ impl Library {
                 .items_center()
                 .justify_center()
                 .text_size(px(8.))
-                .text_color(rgb(0x7a7f86))
+                .text_color(rgb(theme::MUTED))
                 .child(if up { "▲" } else { "▼" })
                 .when(enabled, |d| {
                     d.cursor_pointer()
@@ -2155,7 +2168,7 @@ impl Library {
             .rounded(px(4.))
             .border_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(0xffffff))
+            .bg(rgb(theme::FIELD))
             .when(!enabled, |d| d.opacity(0.5))
             .on_action(cx.listener(move |s, _: &text_input::Enter, _, cx| s.commit_num(num, cx)))
             .on_action(cx.listener(move |s, _: &text_input::Up, _, cx| {
@@ -2196,7 +2209,7 @@ impl Library {
         let (lo, hi) = num.range();
         let value = num.get(&self.pane_format(), FALLBACK_SIZE);
         let fraction = f32::from(value - lo) / f32::from(hi - lo);
-        let fill = if enabled { ACCENT } else { 0xc4c8ce };
+        let fill = if enabled { ACCENT } else { theme::DISABLED };
         div()
             .id(("format-slider", num.index()))
             .debug_selector(move || format!("format-slider-{num:?}"))
@@ -2210,7 +2223,7 @@ impl Library {
                 d.track_focus(&self.pane.sliders[num.index()])
                     .key_context("SelaSlider")
                     .cursor_pointer()
-                    .focus(|d| d.bg(rgb(0xeef1fb)))
+                    .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |s, e: &MouseDownEvent, w, cx| {
@@ -2229,7 +2242,7 @@ impl Library {
                     .w_full()
                     .h(px(4.))
                     .rounded_full()
-                    .bg(rgb(0xdfe2e6))
+                    .bg(rgb(theme::BORDER))
                     .child(
                         div()
                             .h_full()
@@ -2247,14 +2260,14 @@ impl Library {
                     .rounded_full()
                     .border_2()
                     .border_color(rgb(fill))
-                    .bg(rgb(0xffffff)),
+                    .bg(rgb(theme::FIELD)),
             )
     }
 
     fn dial(&self, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let angle = Num::Angle.get(&self.pane_format(), 0);
         let (dx, dy) = dial_point(angle, 8.);
-        let ink = if enabled { ACCENT } else { 0xc4c8ce };
+        let ink = if enabled { ACCENT } else { theme::DISABLED };
         div()
             .id("format-dial")
             .debug_selector(|| "format-dial".into())
@@ -2264,12 +2277,12 @@ impl Library {
             .rounded_full()
             .border_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(0xf6f7f8))
+            .bg(rgb(theme::CHROME))
             .when(enabled, |d| {
                 d.track_focus(&self.pane.sliders[Num::Angle.index()])
                     .key_context("SelaSlider")
                     .cursor_pointer()
-                    .focus(|d| d.border_color(rgb(ACCENT)))
+                    .focus_visible(|d| d.border_color(rgb(ACCENT)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|s, e: &MouseDownEvent, w, cx| {
@@ -2338,7 +2351,7 @@ impl Library {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(0xfbfbfa))
+            .bg(rgb(theme::SURFACE))
             .border_l_1()
             .border_color(rgb(theme::BORDER))
             // EW8-OBS-027: the Slide pane with a Text tab beside it; the
@@ -2407,10 +2420,18 @@ impl Library {
             .py_1()
             .cursor_pointer()
             .border_b_2()
-            .border_color(rgb(if value == active { ACCENT } else { 0xfbfbfa }))
-            .text_color(rgb(if value == active { 0x292c30 } else { 0x7a7f86 }))
+            .border_color(rgb(if value == active {
+                ACCENT
+            } else {
+                theme::SURFACE
+            }))
+            .text_color(rgb(if value == active {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            }))
             .hover(|d| d.text_color(rgb(theme::TEXT)))
-            .focus(|d| d.bg(rgb(0xeef1fb)))
+            .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
             .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                 w.prevent_default();
@@ -2478,7 +2499,7 @@ impl Library {
                             .h(px(27.))
                             .rounded(px(2.))
                             .border_1()
-                            .border_color(rgb(0x9a9ea5))
+                            .border_color(rgb(theme::INACTIVE))
                             .bg(rgb_of(match plan(self.draft.master.as_ref()) {
                                 Plan::Color(rgb) => rgb,
                                 Plan::Image(..) | Plan::Video(..) => [0x30, 0x34, 0x3a],
@@ -2537,8 +2558,8 @@ impl Library {
                                 .rounded(px(2.))
                                 .overflow_hidden()
                                 .border_1()
-                                .border_color(rgb(0x9a9ea5))
-                                .bg(rgb(0x000000))
+                                .border_color(rgb(theme::INACTIVE))
+                                .bg(rgb(theme::BLACK))
                                 .children(thumb.map(|t| img(t).size_full())),
                         )
                         .child(
@@ -2641,9 +2662,8 @@ impl Library {
         };
         let videos = self.pane.media.kind == MediaKind::Videos;
         let body = match &self.pane.media.names {
-            None if videos => status(t!(Msg::LoadingVideos).into(), FAINT),
-            None => status(t!(Msg::LoadingImages).into(), FAINT),
-            Some(Err(e)) => status(e.clone(), 0xb36b00),
+            None => Empty.into_any_element(),
+            Some(Err(e)) => status(e.clone(), theme::WARNING),
             Some(Ok(_)) if count == 0 && videos => status(t!(Msg::NoVideosYet).into(), FAINT),
             Some(Ok(_)) if count == 0 => status(t!(Msg::NoImagesYet).into(), FAINT),
             Some(Ok(_)) => div()
@@ -2686,11 +2706,13 @@ impl Library {
                                                     .border_color(rgb(if checked {
                                                         ACCENT
                                                     } else {
-                                                        0xffffff
+                                                        theme::FIELD
                                                     }))
-                                                    .when(i == highlight, |d| d.bg(rgb(0xe8ecfb)))
+                                                    .when(i == highlight, |d| {
+                                                        d.bg(rgb(theme::FOCUS_BG))
+                                                    })
                                                     .cursor_pointer()
-                                                    .hover(|d| d.bg(rgb(0xeef0f3)))
+                                                    .hover(|d| d.bg(rgb(theme::HOVER)))
                                                     .on_click(cx.listener(move |s, _, w, cx| {
                                                         s.choose(Menu::Media, i, w, cx)
                                                     }))
@@ -2698,7 +2720,7 @@ impl Library {
                                                         div()
                                                             .w(px(90.))
                                                             .h(px(50.))
-                                                            .bg(rgb(0x000000))
+                                                            .bg(rgb(theme::BLACK))
                                                             .children(
                                                                 thumb.map(|t| img(t).size_full()),
                                                             ),
@@ -2747,10 +2769,10 @@ impl Library {
                             .rounded(px(4.))
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if active { 0x292c30 } else { theme::MUTED }))
-                            .when(active, |d| d.bg(rgb(0xeef0f3)))
+                            .text_color(rgb(if active { theme::TEXT } else { theme::MUTED }))
+                            .when(active, |d| d.bg(rgb(theme::HOVER)))
                             .cursor_pointer()
-                            .hover(|d| d.bg(rgb(0xeef0f3)))
+                            .hover(|d| d.bg(rgb(theme::HOVER)))
                             .on_click(cx.listener(move |s, _, _, cx| s.media_category(kind, cx)))
                             .child(t!(msg))
                     }),
@@ -2772,16 +2794,18 @@ impl Library {
                     .items_center()
                     .rounded(px(4.))
                     .border_t_1()
-                    .border_color(rgb(0xe4e5e3))
+                    .border_color(rgb(theme::BORDER))
                     .when(highlight == count && import_enabled, |d| {
-                        d.bg(rgb(0xe8ecfb))
+                        d.bg(rgb(theme::FOCUS_BG))
                     })
-                    .text_color(rgb(if import_enabled { 0x292c30 } else { FAINT }))
+                    .text_color(rgb(if import_enabled { theme::TEXT } else { FAINT }))
                     .child(import_label)
                     .when(import_enabled, |d| {
-                        d.cursor_pointer().hover(|d| d.bg(rgb(0xeef0f3))).on_click(
-                            cx.listener(move |s, _, w, cx| s.choose(Menu::Media, count, w, cx)),
-                        )
+                        d.cursor_pointer()
+                            .hover(|d| d.bg(rgb(theme::HOVER)))
+                            .on_click(
+                                cx.listener(move |s, _, w, cx| s.choose(Menu::Media, count, w, cx)),
+                            )
                     }),
             )
             .into_any_element()
@@ -2880,7 +2904,7 @@ impl Library {
                             .flex()
                             .justify_center()
                             .bg(rgb(theme::FOCUS_BG))
-                            .text_color(rgb(0x2f4f99))
+                            .text_color(rgb(theme::FOCUS_TEXT))
                             .child(t!(Msg::StyleTab)),
                     )
                     .child(
@@ -3124,7 +3148,7 @@ mod tests {
             font: Some("Arial".into()),
             ..Default::default()
         };
-        assert_eq!(font_label(None, &format), ("Loading fonts…".into(), false));
+        assert_eq!(font_label(None, &format), ("Arial".into(), false));
         let catalog = sela::fonts::Catalog::scan_with(Vec::<PathBuf>::new(), 0);
         assert_eq!(font_label(Some(&catalog), &format), ("Arial".into(), true));
         assert_eq!(

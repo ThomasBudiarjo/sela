@@ -173,10 +173,7 @@ impl Operator {
             .text_color(rgb(MUTED))
             .child(t!(Msg::DiagnosticsNote));
         let preview = if view.text.is_none() {
-            div()
-                .text_color(rgb(MUTED))
-                .child(t!(Msg::DiagnosticsLoading))
-                .into_any_element()
+            Empty.into_any_element()
         } else {
             uniform_list(
                 "diagnostics-lines",

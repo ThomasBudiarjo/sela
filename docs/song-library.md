@@ -183,8 +183,8 @@ EW8-OBS-033 (RUN-W06G); code in `src/song_library/format_pane.rs`.
   disabled.
 - **Font**: the bundled DejaVu Sans first, then every installed family from
   the shared catalog, each row with a sample in that family. The list is
-  virtualized, so only visible rows load faces. It reads "Loading fonts…"
-  and cannot open until the background scan has landed.
+  virtualized, so only visible rows load faces. It cannot open until the
+  background scan has landed.
 - **Size**: Auto, or the number field after "Do not auto size text". That
   choice starts from the size the preview laid out (in 1080-reference px,
   EW8-OBS-028). "Resize text to fit element" returns to Auto and "Reset
@@ -324,8 +324,8 @@ EW behavior in EW8-OBS-037–043.
   when Live output is on, else at 1920×1080 so Preview can warn early.
   Prefetching stops at what the cache holds for that size, so it never
   evicts its own work. A Go Live, Next or Previous whose image is not ready
-  shows "Preparing background…", keeps the current scene, and is sent when
-  the decode lands (the same deferral as the font gate). A substituted image
+  keeps the current scene and is sent when the decode lands; until then
+  the red border stays on the old slide (M1-02e) (the same deferral as the font gate). A substituted image
   goes live as **black** with the warning in the Live status, and the
   Preview pane shows the same warning for the previewed slide, for example
   "Background image ‘x.png’ is missing; showing black". Substitutes are

@@ -485,8 +485,9 @@ fn a_full_preparation_lane_holds_the_newest_press_instead_of_dropping_it(cx: &mu
             Some(6),
             "every press counted, the newest is held"
         );
-        assert!(has_line(o, "◌ Preparing the slide…"));
     });
+    after_a_long_wait(&mut cx, &operator);
+    assert!(operator.read_with(&cx, |o, _| has_line(o, "◌ Preparing the slide…")));
     for _ in 0..8 {
         let _ = open.send(());
     }
@@ -517,6 +518,11 @@ fn indicators_for_preparing_failed_and_disconnected_are_separate(cx: &mut TestAp
     let (open, preparer) = gated_preparer(Default::default());
     operator.update(&mut cx, |o, _| o.cue_preparer = Some(preparer));
     cx.simulate_keystrokes("right");
+    assert!(
+        operator.read_with(&cx, |o, _| !has_line(o, "◌ Preparing the slide…")),
+        "a quick step stays quiet"
+    );
+    after_a_long_wait(&mut cx, &operator);
     operator.read_with(&cx, |o, _| {
         assert!(has_line(o, "◌ Preparing the slide…"));
         assert!(has_line(o, "On screen: Signal Hymn · Verse 1"));

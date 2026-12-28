@@ -12,6 +12,7 @@
 //! docs/reference-observations.md and docs/parity-pending.md. An EasyWorship
 //! library is read from private copies of its `Songs.db` and `SongWords.db`
 //! (`sela::import::ew_library`), one preview row per song.
+use super::controls::{Look, dialog_surface, dialog_title};
 use super::*;
 use sela::import::{
     Rejected, Warning,
@@ -977,7 +978,7 @@ impl Operator {
             .bg(rgb(CHROME))
             .border_1()
             .border_color(rgb(CHROME))
-            .focus(|d| d.border_color(rgb(ACCENT)))
+            .focus_visible(|d| d.border_color(rgb(ACCENT)))
             .children(segments)
             .into_any_element()
     }
@@ -1212,45 +1213,34 @@ impl Operator {
                 ))
         });
         let confirm = self
-            .button(
+            .dialog_button(
                 Control::DialogConfirm,
                 "import-confirm",
                 t!(Msg::ImportConfirm, count = writes),
+                if can_import {
+                    Look::Primary
+                } else {
+                    Look::Secondary
+                },
                 cx,
             )
-            .when(can_import, |d| {
-                d.text_color(rgb(FOCUS_TEXT))
-                    .font_weight(FontWeight::MEDIUM)
-            })
             .when(!can_import, |d| mark_disabled(d).text_color(rgb(DISABLED)));
-        let panel = div()
+        let panel = dialog_surface()
             .id("import-dialog")
             .debug_selector(|| "import-dialog".into())
             .role(Role::Dialog)
             .aria_label(t!(Msg::ImportHeading))
             .accessibility_id("import-dialog")
-            .max_w_full()
             .w(px(IMPORT_DIALOG_W))
             .p(px(DIALOG_PAD))
-            .flex()
-            .flex_col()
             .gap(px(DIALOG_GAP))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SURFACE))
-            .shadow_md()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t!(Msg::ImportHeading)),
-                    )
+                    .child(dialog_title(t!(Msg::ImportHeading)))
                     .child(
                         div()
                             .id("import-summary")
@@ -1342,13 +1332,15 @@ impl Operator {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .justify_end()
-                    .gap_1()
+                    .gap_2()
                     .child(confirm)
-                    .child(self.button(
+                    .child(self.dialog_button(
                         Control::DialogCancel,
                         "import-cancel",
                         t!(Msg::ButtonCancel),
+                        Look::Secondary,
                         cx,
                     )),
             )

@@ -1166,7 +1166,7 @@ impl Operator {
             .accessibility_id(id)
             .track_focus(focus)
             .key_context("SelaControl")
-            .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+            .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
             .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                 if handle.is_focused(window) {
                     window.prevent_default();
@@ -1415,9 +1415,14 @@ impl Operator {
 
     fn verse_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let tab = &self.scripture;
+        let installing = if self.waits.scripture.slow() {
+            t!(Msg::ScriptureLoading)
+        } else {
+            ""
+        };
         let empty = if tab.rows.is_empty() {
             Some(if tab.translations.is_empty() && tab.catalog_pending {
-                (t!(Msg::ScriptureLoading), "")
+                (installing, "")
             } else if tab.hits
                 && tab.input.read(cx).text().trim().chars().count() >= MIN_QUERY_CHARS
             {
@@ -1600,7 +1605,8 @@ impl Operator {
                         .text_size(px(TEXT_SMALL))
                         .text_color(rgb(MUTED))
                         .child(if tab.catalog_pending {
-                            t!(Msg::ScriptureLoading)
+                            // The empty list beside it names a long wait.
+                            ""
                         } else {
                             t!(Msg::ScriptureNoTranslations)
                         }),
@@ -1645,7 +1651,7 @@ impl Operator {
                         d.bg(rgb(SELECTED_ROW)).font_weight(FontWeight::MEDIUM)
                     })
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         this.choose_translation(keyboard.clone(), cx);

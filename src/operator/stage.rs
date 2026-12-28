@@ -17,6 +17,7 @@
 //!   lacks instead of refusing the panel (`stage::covered`).
 //! - The stage message is typed in a dialog and only sent on OK (EW alerts
 //!   are M3-04; this is the stage-only line).
+use super::controls::{Look, check_box, dialog_surface, dialog_title};
 use super::*;
 use sela::{
     scene::PreparedCue,
@@ -347,11 +348,11 @@ impl Operator {
         let mut lines = Vec::new();
         match self.stage.output.as_ref() {
             None if self.stage_enabled() => {
-                lines.push((t!(Msg::StageOutputOff).into(), DARK_MUTED));
+                lines.push((t!(Msg::StageOutputOff).into(), MUTED));
             }
             None => {}
             Some(output) => match output.status() {
-                Status::Starting => lines.push((t!(Msg::StageStarting).into(), DARK_MUTED)),
+                Status::Starting => lines.push((t!(Msg::StageStarting).into(), MUTED)),
                 Status::Connected { extent, .. } => {
                     let slide = match output.live() {
                         LiveState::Confirmed(version) => self
@@ -370,7 +371,7 @@ impl Operator {
                             height = extent.height,
                             slide = slide
                         ),
-                        DARK_TEXT,
+                        TEXT,
                     ));
                 }
                 Status::Lost(loss) => {
@@ -383,20 +384,20 @@ impl Operator {
                         sela::output::Loss::Protocol => t!(Msg::StageLossProtocol).to_string(),
                         sela::output::Loss::Delivery(error) => error.to_string(),
                     };
-                    lines.push((t!(Msg::StageLost, reason = reason), DARK_DISCONNECTED));
+                    lines.push((t!(Msg::StageLost, reason = reason), DISCONNECTED));
                 }
             },
         }
         if let Some((_, error)) = self.stage.output.as_ref().and_then(Supervisor::rejected) {
-            lines.push((t!(Msg::StageNotShown, error = error), DARK_ERROR));
+            lines.push((t!(Msg::StageNotShown, error = error), ERROR));
         }
         if let Some(note) = &self.stage.note {
-            lines.push((note.clone(), DARK_ERROR));
+            lines.push((note.clone(), ERROR));
         }
         if !self.stage.message.is_empty() && (self.stage_enabled() || self.stage.output.is_some()) {
             lines.push((
                 t!(Msg::StageMessageLine, message = self.stage.message.clone()),
-                DARK_MUTED,
+                MUTED,
             ));
         }
         lines
@@ -445,75 +446,45 @@ impl Operator {
             return None;
         }
         let input = self.stage.message_input.clone()?;
-        let dialog = div()
+        let dialog = dialog_surface()
             .debug_selector(|| "stage-message-dialog".into())
             .w(px(460.))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SURFACE))
-            .shadow_md()
-            .text_size(px(TEXT_BASE))
-            .text_color(rgb(TEXT))
+            .p(px(DIALOG_PAD))
+            .gap(px(DIALOG_GAP))
+            .child(dialog_title(t!(Msg::StageMessageHeading)))
             .child(
                 div()
-                    .h(px(PANE_HEADER_H))
-                    .px(px(PANE_PAD_X))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(CHROME))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t!(Msg::StageMessageHeading)),
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(MUTED))
+                    .child(t!(Msg::StageMessageHint)),
             )
+            .child(input)
             .child(
                 div()
-                    .p(px(DIALOG_PAD))
                     .flex()
-                    .flex_col()
-                    .gap(px(DIALOG_GAP))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_SMALL))
-                            .text_color(rgb(MUTED))
-                            .child(t!(Msg::StageMessageHint)),
-                    )
-                    .child(input),
-            )
-            .child(
-                div()
-                    .h(px(PANE_HEADER_H + 8.))
-                    .px(px(PANE_PAD_X))
-                    .flex()
-                    .items_center()
+                    .flex_shrink_0()
+                    .mt_1()
                     .justify_end()
-                    .gap_1()
-                    .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .child(
-                        self.button(
-                            Control::DialogConfirm,
-                            "dialog-confirm",
-                            t!(Msg::StageMessageShow),
-                            cx,
-                        )
-                        .text_color(rgb(TEXT)),
-                    )
-                    .child(self.button(
+                    .gap_2()
+                    .child(self.dialog_button(
+                        Control::DialogConfirm,
+                        "dialog-confirm",
+                        t!(Msg::StageMessageShow),
+                        Look::Primary,
+                        cx,
+                    ))
+                    .child(self.dialog_button(
                         Control::DialogSave,
                         "stage-message-clear",
                         t!(Msg::StageMessageClear),
+                        Look::Secondary,
                         cx,
                     ))
-                    .child(self.button(
+                    .child(self.dialog_button(
                         Control::DialogCancel,
                         "dialog-cancel",
                         t!(Msg::ButtonCancel),
+                        Look::Secondary,
                         cx,
                     )),
             )
@@ -637,7 +608,7 @@ impl Operator {
                 .when(enabled, |d| {
                     d.cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
-                        .focus(|d| d.bg(rgb(FOCUS_BG)))
+                        .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                 })
                 .when(!enabled, |d| d.text_color(rgb(DISABLED)))
                 .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
@@ -661,7 +632,7 @@ impl Operator {
                         cx.notify();
                     }),
                 )
-                .child(div().w(px(14.)).child(if on { "☑" } else { "☐" }))
+                .child(check_box(on, enabled))
                 .child(div().flex_1().truncate().child(label));
             if enabled { row } else { mark_disabled(row) }
         };
@@ -690,7 +661,7 @@ impl Operator {
                 .child(t!(Msg::FoldbackMonitorHeading))
                 .into_any_element(),
         ];
-        if monitors.is_none() {
+        if monitors.is_none() && self.waits.options.slow() {
             page.push(
                 div()
                     .text_size(px(TEXT_SMALL))
@@ -736,7 +707,7 @@ impl Operator {
                     .when(enabled, |d| {
                         d.cursor_pointer()
                             .hover(|d| d.bg(rgb(HOVER)))
-                            .focus(|d| d.bg(rgb(FOCUS_BG)))
+                            .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     })
                     .when(!enabled, |d| d.text_color(rgb(DISABLED)))
                     .on_action({
@@ -783,7 +754,7 @@ impl Operator {
                 div()
                     .debug_selector(|| "options-stage-missing".into())
                     .text_size(px(TEXT_SMALL))
-                    .text_color(rgb(SENDING))
+                    .text_color(rgb(WARNING))
                     .child(t!(
                         Msg::StageMonitorMissing,
                         name = draft

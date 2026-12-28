@@ -125,7 +125,7 @@ impl Operator {
                 .items_center()
                 .gap_1()
                 .text_size(px(TEXT_CAPTION))
-                .text_color(rgb(SENDING))
+                .text_color(rgb(WARNING))
                 .child(
                     div()
                         .flex_shrink_0()

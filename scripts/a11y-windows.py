@@ -56,9 +56,9 @@ UIA_SCRIPT = ROOT / "scripts" / "uia-names-windows.ps1"
 USER32 = ctypes.windll.user32
 
 # Operator focus fills (src/ui/theme.rs): buttons/rows FOCUS_BG 0xdce3fa,
-# slide tiles CANVAS_FOCUS 0x2c3550, as BGR capture triples.
+# slide tiles CANVAS_FOCUS 0xc6d1f5, as BGR capture triples.
 FOCUS_BGR = (0xFA, 0xE3, 0xDC)
-TILE_FOCUS_BGR = (0x50, 0x35, 0x2C)
+TILE_FOCUS_BGR = (0xF5, 0xD1, 0xC6)
 
 # (AutomationId, UIA control type, English name, Indonesian name).
 EXPECTED = [

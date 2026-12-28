@@ -141,8 +141,8 @@ text.
   never read. No locator change was needed. Checked with the installed
   `sela.exe --media-check` (it reports `found in the install folder`).
 - **Scripture, fonts, translations:** the bundled KJV and WEB texts
-  (`assets/scripture/*.selabible.z`), the DejaVu Sans fonts and the English
-  and Indonesian UI strings are compiled into `sela.exe` (`include_bytes!` and
+  (`assets/scripture/*.selabible.z`), the DejaVu Sans fonts (slides),
+  the Inter fonts (interface) and the English and Indonesian UI strings are compiled into `sela.exe` (`include_bytes!` and
   `src/i18n.rs`), so nothing else is installed for them. The Scripture folder
   in the profile is built from them on first use.
 - **Audience and stage outputs** are `sela.exe --audience` and `--stage`

@@ -349,8 +349,8 @@ impl Operator {
                 .px(px(PANE_PAD_X))
                 .py_1()
                 .border_b_1()
-                .border_color(rgb(CANVAS_BORDER))
-                .bg(rgb(CANVAS))
+                .border_color(rgb(BORDER))
+                .bg(rgb(SURFACE))
                 .child(self.button(Control::Arrangement, "preview-arrangement", label, cx))
                 .into_any_element(),
         )
@@ -467,7 +467,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
                     .drag_over::<EntryDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
@@ -632,7 +632,7 @@ impl Operator {
                     })
                     .children(rows),
             )
-            .children(self.schedule_message.clone().map(|message| {
+            .children(self.schedule_note().map(|message| {
                 div()
                     .debug_selector(|| "schedule-message".into())
                     .flex_shrink_0()
@@ -668,7 +668,6 @@ impl Operator {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_1()
                     .px_1()
                     .border_t_1()
                     .border_color(rgb(BORDER))
@@ -685,6 +684,7 @@ impl Operator {
                         ]
                         .map(|(index, id, label)| {
                             self.button(index, id, label, cx)
+                                .px_2()
                                 .when(idle, |d| d.text_color(rgb(DISABLED)))
                         }),
                     ),

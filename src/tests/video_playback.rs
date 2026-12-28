@@ -326,10 +326,6 @@ fn a_video_cue_waits_for_the_ffmpeg_lookup_and_never_replaces_the_scene_meanwhil
     operator.read_with(&cx, |o, _| {
         assert_eq!(live_version(o), still, "nothing replaced the live scene");
         assert!(o.deferred_send.is_some(), "the video cue is deferred");
-        assert_eq!(
-            o.live_message.as_deref(),
-            Some(sela::t!(sela::i18n::Msg::PreparingBackground))
-        );
     });
     sender.send(Ok(located())).unwrap();
     settle(&mut cx, &operator, "video live", |o| {

@@ -185,7 +185,7 @@ fn only_visible_rows_are_built_and_home_end_reach_the_first_and_last_row(cx: &mu
     cx.run_until_parked();
     operator.read_with(&cx, |o, _| {
         let cursor = o.song_cursor().unwrap();
-        assert_eq!(cursor, 8, "two pages of four rows");
+        assert_eq!(cursor, 10, "two pages of five rows");
         assert!(o.song_visible.contains(&cursor), "{:?}", o.song_visible);
     });
 }

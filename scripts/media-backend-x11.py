@@ -31,8 +31,8 @@ Three operator launches on the same seeded library with a private profile:
    ("Video dan audio tidak tersedia: ...") must stay inside the window and
    right of the Resources header controls, which keep their wide-window
    width (it truncates instead of squeezing them). Hovering the truncated
-   warning, then the truncated output line, shows a hint wider than the
-   item with dark text in it (the full text for a sighted operator).
+   warning shows a hint wider than the item with dark text in it (the full
+   text for a sighted operator).
 
 The warning must appear within 20 s of the window (the probe bound) while
 the window already responds; Ctrl+Q then exits cleanly each time.
@@ -145,8 +145,8 @@ def hover_hint(
 ) -> list[int]:
     """Hovers `at` and returns the hint's changed box; fails without a hint.
 
-    The pointer first rests on the static Resources label in the same row,
-    so the only change is the hint itself (no menu or button hover)."""
+    The pointer first rests left of the resource tabs in the same row, so
+    the only change is the hint itself (no menu or button hover)."""
     nx.mouse_move(operator, 6, at[1])
     time.sleep(0.8)
     before = nx.capture_stable(operator)
@@ -324,18 +324,9 @@ def narrow_indonesian(session: nx.Session, library: Path) -> None:
     summary["narrow_id_amber_samples"] = amber
     if amber < 5:
         raise nx.Failure(f"narrow-id: the truncated warning is not drawn ({amber})")
-    # The full text on hover (review round 2): the warning, then the output
-    # line between Reset layout and the warning.
+    # The full text on hover (review round 2).
     summary["narrow_id_warning_hint"] = hover_hint(
         session, operator, "warning", warn.center, warn.width
-    )
-    gap = warn.x - (reset.x + reset.width)
-    summary["narrow_id_output_hint"] = hover_hint(
-        session,
-        operator,
-        "output",
-        (reset.x + reset.width + gap // 2, warn.y + warn.height // 2),
-        gap,
     )
     nx.mouse_move(operator, 6, warn.y + warn.height // 2)
     quit_cleanly(session, app, operator, "narrow-id")
@@ -355,7 +346,7 @@ def body(session: nx.Session) -> str:
         "missing FFmpeg each show the media-unavailable status while Live output, "
         "Go Live and Black keep working; the Indonesian warning truncates at the "
         "minimum window without squeezing the header controls and hover shows "
-        "the full warning and output text"
+        "the full warning"
     )
 
 

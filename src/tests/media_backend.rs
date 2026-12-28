@@ -267,7 +267,7 @@ fn hovering_truncated_status_items_shows_their_full_text(cx: &mut TestAppContext
     operator.update(&mut cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let mut hints = Vec::new();
-    for item in ["media-unavailable", "output-status"] {
+    for item in ["media-unavailable", "Live-status-0"] {
         let bounds = cx.debug_bounds(item).expect(item);
         cx.simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
         cx.run_until_parked();
@@ -284,10 +284,12 @@ fn hovering_truncated_status_items_shows_their_full_text(cx: &mut TestAppContext
     sela::i18n::set_language(sela::i18n::Language::English);
     for (item, bounds, hint) in hints {
         let hint = hint.unwrap_or_else(|| panic!("hovering {item} shows a hint"));
-        assert!(
-            hint.size.width > bounds.size.width,
-            "the {item} hint is wider than the truncated item: {hint:?} {bounds:?}"
-        );
+        if item == "media-unavailable" {
+            assert!(
+                hint.size.width > bounds.size.width,
+                "the hint is wider than the truncated warning: {hint:?} {bounds:?}"
+            );
+        }
         assert!(
             hint.left() >= px(0.) && hint.right() <= px(width as f32),
             "{hint:?}"

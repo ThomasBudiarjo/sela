@@ -38,6 +38,7 @@ impl Render for AlreadyRunning {
             .flex()
             .flex_col()
             .gap(px(12.))
+            .font_family(FONT)
             .text_size(px(TEXT_BASE))
             .text_color(rgb(TEXT))
             .child(
@@ -70,10 +71,13 @@ impl Render for AlreadyRunning {
                         .items_center()
                         .rounded(px(RADIUS))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(ACCENT))
+                        .bg(rgb(ACCENT))
+                        .text_color(rgb(ON_FILL))
+                        .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
-                        .hover(|d| d.bg(rgb(HOVER)))
-                        .active(|d| d.bg(rgb(PRESSED)))
+                        .hover(|d| d.bg(rgb(ACCENT_HOVER)))
+                        .active(|d| d.bg(rgb(ACCENT_PRESSED)))
                         .child(t!(Msg::ButtonOk))
                         .on_click(move |_, _, cx| click(cx)),
                 ),

@@ -2,6 +2,7 @@
 //! focus handles and activation all key off `Control`, never bare integers.
 
 use super::*;
+use crate::ui::icons;
 use std::ops::Index;
 
 /// Every focusable operator control. Declaration order is the keyboard order
@@ -250,23 +251,160 @@ impl Index<Control> for ControlSet {
     }
 }
 
+/// How much a button stands out. One `Primary` per window area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Text only until hovered: bars, lists and menus.
+    Plain,
+    /// Outlined: the other choices beside a primary button.
+    Secondary,
+    /// Filled: what the operator most likely wants next.
+    Primary,
+    /// Filled red: the audience output is on.
+    OnAir,
+    /// Pale red: a mask covers the audience output.
+    Lit,
+}
+
+impl Look {
+    fn icon_color(self) -> u32 {
+        match self {
+            Look::Plain | Look::Secondary => MUTED,
+            Look::Primary | Look::OnAir => ON_FILL,
+            Look::Lit => ON_SCREEN,
+        }
+    }
+}
+
 pub(crate) fn chrome_button(
     id: &'static str,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    styled_button(id, label, Look::Plain, None)
+}
+
+/// A chrome button in one of the four looks. Keyboard focus shows as a fill,
+/// or as a pale ring inside a filled button, and only while the keyboard is in
+/// use: a clicked button does not stay lit (zed a846890
+/// `gpui/src/elements/div.rs` `focus_visible`).
+fn styled_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    look: Look,
+    icon: Option<gpui::Svg>,
+) -> gpui::Stateful<gpui::Div> {
+    let button = div()
         .id(id)
         .debug_selector(|| id.into())
         .px_3()
         .h(px(CONTROL_H))
         .flex()
         .items_center()
+        .justify_center()
+        .gap(px(6.))
         .rounded(px(RADIUS))
-        .cursor_pointer()
-        .text_color(rgb(MUTED))
-        .hover(|d| d.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-        .active(|d| d.bg(rgb(PRESSED)))
-        .child(label.into())
+        .cursor_pointer();
+    let filled = |fill: u32, hover: u32, pressed: u32| {
+        move |d: gpui::Stateful<gpui::Div>| {
+            d.bg(rgb(fill))
+                .border_2()
+                .border_color(rgb(fill))
+                .text_color(rgb(ON_FILL))
+                .font_weight(FontWeight::MEDIUM)
+                .hover(move |d| d.bg(rgb(hover)).border_color(rgb(hover)))
+                .active(move |d| d.bg(rgb(pressed)))
+                .focus_visible(|d| d.border_color(rgb(FOCUS_BG)))
+        }
+    };
+    let focused = |d: gpui::StyleRefinement| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT));
+    match look {
+        Look::Plain => button
+            .text_color(rgb(MUTED))
+            .hover(|d| d.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+            .active(|d| d.bg(rgb(PRESSED)))
+            .focus_visible(focused),
+        Look::Secondary => button
+            .border_1()
+            .border_color(rgb(FIELD_BORDER))
+            .bg(rgb(FIELD))
+            .text_color(rgb(TEXT))
+            .hover(|d| d.bg(rgb(HOVER)))
+            .active(|d| d.bg(rgb(PRESSED)))
+            .focus_visible(focused),
+        Look::Primary => button.map(filled(ACCENT, ACCENT_HOVER, ACCENT_PRESSED)),
+        Look::OnAir => button.map(filled(ON_SCREEN, ON_SCREEN_HOVER, ERROR)),
+        // No hover fill: the pointer rests here right after the click.
+        Look::Lit => button
+            .bg(rgb(MASK_ON))
+            .text_color(rgb(ON_SCREEN))
+            .font_weight(FontWeight::MEDIUM)
+            .focus_visible(focused),
+    }
+    .children(icon)
+    .child(label.into())
+}
+
+/// The box of a check row.
+pub(crate) fn check_box(on: bool, enabled: bool) -> gpui::Div {
+    let fill = match (on, enabled) {
+        (true, true) => ACCENT,
+        (true, false) => DISABLED,
+        (false, _) => FIELD,
+    };
+    div()
+        .flex_shrink_0()
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_SMALL))
+        .border_1()
+        .border_color(rgb(if on { fill } else { FIELD_BORDER }))
+        .bg(rgb(fill))
+        .text_size(px(TEXT_CAPTION))
+        .text_color(rgb(ON_FILL))
+        .child(if on { "\u{2713}" } else { "" })
+}
+
+/// The surface of a popup menu.
+pub(crate) fn menu_surface() -> gpui::Div {
+    div()
+        .p(px(MENU_ITEM_MARGIN_X))
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(FIELD))
+        .shadow_md()
+        .text_size(px(TEXT_BASE))
+        .text_color(rgb(TEXT))
+}
+
+/// The surface of a modal dialog, never larger than its window.
+pub(crate) fn dialog_surface() -> gpui::Div {
+    div()
+        .max_w_full()
+        .max_h_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(RADIUS_PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(SURFACE))
+        .shadow_md()
+        .text_size(px(TEXT_BASE))
+        .text_color(rgb(TEXT))
+}
+
+/// The title of a modal dialog.
+pub(crate) fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .text_size(px(TEXT_TITLE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title.into())
 }
 
 impl Operator {
@@ -508,15 +646,61 @@ impl Operator {
         label: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.look_button(control, id, label, Look::Plain, None, cx)
+    }
+
+    /// An item of a popup menu.
+    pub(crate) fn menu_button(
+        &self,
+        control: Control,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        self.button(control, id, label, cx)
+            .justify_start()
+            .text_color(rgb(TEXT))
+    }
+
+    /// A choice at the foot of a dialog. The focused one keeps a ring even
+    /// after a click, because Enter presses it and it is rarely the filled one.
+    pub(crate) fn dialog_button(
+        &self,
+        control: Control,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let ring = if look == Look::Primary {
+            FOCUS_TEXT
+        } else {
+            ACCENT
+        };
+        self.look_button(control, id, label, look, None, cx)
+            .flex_shrink_0()
+            .min_w(px(76.))
+            .focus(move |d| d.border_color(rgb(ring)))
+    }
+
+    /// `button` in another look, with the icon data before its label.
+    pub(crate) fn look_button(
+        &self,
+        control: Control,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        look: Look,
+        icon: Option<&'static [u8]>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let label = label.into();
-        chrome_button(id, label.clone())
+        let icon = icon.map(|data| icons::icon(data, look.icon_color()));
+        styled_button(id, label.clone(), look, icon)
             .role(control.role())
             .aria_label(label)
             .accessibility_id(id)
             .track_focus(&self.controls[control])
             .key_context("SelaControl")
-            // Background distinguishes keyboard focus from the selected-tab underline.
-            .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
             .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                 if this.controls[control].is_focused(window) {
                     // GPUI also synthesizes keyboard clicks for on_click; use only
@@ -544,11 +728,18 @@ impl Operator {
         id: &'static str,
         label: &'static str,
         mask: Mask,
+        icon: Option<&'static [u8]>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let state = self.indicator(mask);
         let disabled = mask == Mask::Logo && self.logo.is_none() && !self.masks.is_on(mask);
-        self.button(control, id, label, cx)
+        let look = if state == Indicator::On {
+            Look::Lit
+        } else {
+            Look::Plain
+        };
+        self.look_button(control, id, label, look, icon, cx)
+            .when(look == Look::Plain, |d| d.text_color(rgb(TEXT)))
             .aria_toggled(mask_toggled(state))
             .border_1()
             .border_color(rgb(if state == Indicator::Pending {
@@ -556,11 +747,6 @@ impl Operator {
             } else {
                 CHROME
             }))
-            .when(state == Indicator::On, |d| {
-                d.bg(rgb(MASK_ON))
-                    .text_color(rgb(ON_SCREEN))
-                    .font_weight(FontWeight::MEDIUM)
-            })
             .when(disabled, |d| mark_disabled(d).text_color(rgb(DISABLED)))
     }
 }

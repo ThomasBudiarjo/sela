@@ -45,6 +45,12 @@ EMBEDDED = [
         "https://dejavu-fonts.github.io/ (see tests/fixtures/README.md)",
         "tests/fixtures/DejaVuSans.LICENSE",
     ),
+    (
+        "Inter Regular, Medium and SemiBold 4.1 (embedded interface fonts, assets/fonts/inter)",
+        "SIL Open Font License 1.1",
+        "https://github.com/rsms/inter/releases/tag/v4.1",
+        "assets/fonts/inter/LICENSE.txt",
+    ),
 ]
 BUNDLED_PROGRAMS = """\
 FFmpeg 8.1 (ffmpeg.exe, ffprobe.exe and their DLLs, in the ffmpeg folder of

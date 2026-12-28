@@ -1,3 +1,4 @@
+use super::controls::{Look, dialog_surface, dialog_title};
 use super::*;
 
 actions!(operator, [DismissDialog, ScrollDialogUp, ScrollDialogDown]);
@@ -166,9 +167,11 @@ impl Operator {
             .occlude()
             .absolute()
             .size_full()
+            .p(px(SPACE_L))
             .flex()
             .items_center()
             .justify_center()
+            .bg(gpui::rgba(SCRIM))
             .track_focus(&self.dialog_scope)
             .key_context("SelaDialog")
             .on_action(cx.listener(|this, _: &DismissDialog, window, cx| {
@@ -316,14 +319,13 @@ impl Operator {
             Dialog::FileError => self.file_error.clone(),
             _ => None,
         };
-        let panel = div()
+        let panel = dialog_surface()
             .id("schedule-dialog")
             .debug_selector(|| "schedule-dialog".into())
             .role(Role::Dialog)
             .aria_label(heading.clone())
             .when_some(description, |d, text| d.aria_description(text))
             .accessibility_id("schedule-dialog")
-            .max_w_full()
             .w(px(
                 if matches!(
                     dialog,
@@ -340,15 +342,8 @@ impl Operator {
                 },
             ))
             .p(px(DIALOG_PAD))
-            .flex()
-            .flex_col()
             .gap(px(DIALOG_GAP))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SURFACE))
-            .shadow_md()
-            .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(dialog_title(heading))
             .children(body)
             .children(self.dialog_message.clone().map(|message| {
                 div()
@@ -359,24 +354,38 @@ impl Operator {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
+                    .mt_1()
                     .justify_end()
-                    .gap_1()
+                    .gap_2()
                     .when(matches!(dialog, Dialog::Unsaved(_)), |d| {
-                        d.child(
-                            self.button(
-                                Control::DialogSave,
-                                "dialog-save",
-                                t!(Msg::ConfirmSave),
-                                cx,
-                            )
-                            .text_color(rgb(TEXT)),
-                        )
+                        d.child(self.dialog_button(
+                            Control::DialogSave,
+                            "dialog-save",
+                            t!(Msg::ConfirmSave),
+                            Look::Primary,
+                            cx,
+                        ))
                     })
                     .children(confirm.map(|label| {
-                        self.button(Control::DialogConfirm, "dialog-confirm", label, cx)
-                            .text_color(rgb(TEXT))
+                        // Filled only when it loses nothing and holds no risk.
+                        let removes = matches!(dialog, Dialog::Remove(_) | Dialog::DeleteSong(_));
+                        let risky =
+                            removes || matches!(dialog, Dialog::Unsaved(_) | Dialog::GoLiveMissing);
+                        self.dialog_button(
+                            Control::DialogConfirm,
+                            "dialog-confirm",
+                            label,
+                            if risky {
+                                Look::Secondary
+                            } else {
+                                Look::Primary
+                            },
+                            cx,
+                        )
+                        .when(removes, |d| d.text_color(rgb(ERROR)))
                     }))
-                    .child(self.button(
+                    .child(self.dialog_button(
                         Control::DialogCancel,
                         "dialog-cancel",
                         if matches!(dialog, Dialog::DeleteSong(_)) {
@@ -404,6 +413,7 @@ impl Operator {
                         } else {
                             t!(Msg::ButtonCancel)
                         },
+                        Look::Secondary,
                         cx,
                     )),
             )

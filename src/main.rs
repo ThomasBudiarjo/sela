@@ -404,6 +404,9 @@ fn main() {
     zlog::init();
     zlog::init_output_stderr();
     gpui_platform::application().run(move |cx: &mut App| {
+        if let Err(error) = ui::theme::load_fonts(cx) {
+            eprintln!("sela: interface font not loaded: {error}");
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

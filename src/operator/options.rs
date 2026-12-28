@@ -4,6 +4,7 @@
 //! `song.rs`) and Foldback › General (stage output, M3-01/02, drawn by
 //! `stage::foldback_page`) exist so far, the rest are marked unavailable.
 
+use super::controls::{Look, dialog_surface, dialog_title};
 use super::stage::OptionsSection;
 use super::*;
 use sela::settings::{self, MonitorInfo, Settings};
@@ -364,6 +365,11 @@ impl Operator {
         self.stage_inputs_landed();
     }
 
+    /// The Options dialog cannot show every saved choice yet.
+    pub(crate) fn options_loading(&self) -> bool {
+        !self.settings.loaded || self.settings.monitors.is_none()
+    }
+
     /// The initial settings load replied; Options edits wait for it.
     pub(crate) fn settings_loaded_for_options(&self) -> bool {
         self.settings.loaded
@@ -384,7 +390,7 @@ impl Operator {
     pub(crate) fn settings_note(&self) -> Option<String> {
         let mut notes = Vec::new();
         notes.extend(self.settings.load_note.clone());
-        if self.settings.closing.is_some() {
+        if self.close_pending() && self.waits.closing.slow() {
             notes.push(t!(Msg::SavingSettings).into());
         }
         if self.settings.monitor_missing() {
@@ -621,7 +627,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         if this.settings.language_rows[index].is_focused(window) {
                             window.prevent_default();
@@ -679,7 +685,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         if this.settings.rows[index].is_focused(window) {
                             window.prevent_default();
@@ -739,7 +745,7 @@ impl Operator {
                         .key_context("SelaControl")
                         .cursor_pointer()
                         .hover(|d| d.bg(rgb(HOVER)))
-                        .focus(|d| d.bg(rgb(FOCUS_BG)))
+                        .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                         .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                             if focus.is_focused(window) {
                                 window.prevent_default();
@@ -758,7 +764,11 @@ impl Operator {
                 .when(!available, |d| d.text_color(rgb(DISABLED)))
                 .child(div().child(t!(msg)))
                 .when(!available, |d| {
-                    d.child(div().text_size(px(TEXT_TILE)).child(t!(Msg::NotAvailable)))
+                    d.child(
+                        div()
+                            .text_size(px(TEXT_CAPTION))
+                            .child(t!(Msg::NotAvailable)),
+                    )
                 })
         });
         let tabs: Vec<gpui::AnyElement> = if foldback {
@@ -788,41 +798,27 @@ impl Operator {
         // The Song tab belongs to Main Output; Foldback shows its own page.
         let song_tab = !foldback && self.settings.song.tab == OptionsTab::Song;
         let song_page = song_tab.then(|| self.song_options_page(cx));
-        let loading = monitors.is_none();
-        let settings_loaded = self.settings.loaded;
+        let slow = self.waits.options.slow();
+        let loading = slow && monitors.is_none();
+        let settings_loading = slow && !self.settings.loaded;
         let foldback_page = foldback.then(|| self.foldback_page(cx));
         let dialog = {
-            div()
+            dialog_surface()
                 .id("options-dialog")
                 .debug_selector(|| "options-dialog".into())
                 .role(Role::Dialog)
                 .aria_label(t!(Msg::OptionsTitle))
                 .accessibility_id("options-dialog")
                 .w(px(720.))
-                .max_w_full()
-                .h(px(500.))
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(SURFACE))
-                .shadow_md()
-                .text_size(px(TEXT_BASE))
-                .text_color(rgb(TEXT))
+                .h(px(520.))
                 .child(
-                    div()
-                        .h(px(PANE_HEADER_H))
-                        .flex_shrink_0()
-                        .px(px(PANE_PAD_X))
+                    dialog_title(t!(Msg::OptionsTitle))
+                        .h(px(44.))
+                        .px(px(DIALOG_PAD))
                         .flex()
                         .items_center()
                         .border_b_1()
-                        .border_color(rgb(BORDER))
-                        .bg(rgb(CHROME))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t!(Msg::OptionsTitle)),
+                        .border_color(rgb(BORDER)),
                 )
                 .child(
                     div()
@@ -858,28 +854,38 @@ impl Operator {
                                         .children(tabs),
                                 )
                                 .children(song_page.map(|page| {
-                                    div().flex_1().min_h_0().p(px(DIALOG_PAD)).child(page)
+                                    div()
+                                        .id("options-song")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
                                 }))
                                 .children(foldback_page.map(|page| {
                                     div()
+                                        .id("options-foldback")
                                         .debug_selector(|| "options-foldback-page".into())
                                         .flex_1()
                                         .min_h_0()
+                                        .overflow_y_scroll()
                                         .p(px(DIALOG_PAD))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(DIALOG_GAP))
+                                        .gap(px(6.))
                                         .children(page)
                                 }))
                                 .when(!foldback && !song_tab, |d| {
                                     d.child(
                                         div()
+                                            .id("options-general")
                                             .flex_1()
                                             .min_h_0()
+                                            .overflow_y_scroll()
                                             .p(px(DIALOG_PAD))
                                             .flex()
                                             .flex_col()
-                                            .gap(px(DIALOG_GAP))
+                                            .gap(px(6.))
                                             .child(
                                                 div()
                                                     .font_weight(FontWeight::MEDIUM)
@@ -900,7 +906,7 @@ impl Operator {
                                             )
                                             .child(
                                                 div()
-                                                    .mt_2()
+                                                    .mt_4()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .child(t!(Msg::MonitorHeading)),
                                             )
@@ -910,7 +916,7 @@ impl Operator {
                                                     .text_color(rgb(MUTED))
                                                     .child(t!(Msg::MonitorHint)),
                                             )
-                                            .children((!settings_loaded).then(|| {
+                                            .children(settings_loading.then(|| {
                                                 div()
                                                     .debug_selector(|| "options-loading".into())
                                                     .text_size(px(TEXT_SMALL))
@@ -928,7 +934,7 @@ impl Operator {
                                                 div()
                                                     .debug_selector(|| "options-missing".into())
                                                     .text_size(px(TEXT_SMALL))
-                                                    .text_color(rgb(SENDING))
+                                                    .text_color(rgb(WARNING))
                                                     .child(t!(
                                                         Msg::MonitorMissingDialog,
                                                         name = draft
@@ -943,28 +949,27 @@ impl Operator {
                 )
                 .child(
                     div()
-                        .h(px(PANE_HEADER_H + 8.))
+                        .h(px(48.))
                         .flex_shrink_0()
-                        .px(px(PANE_PAD_X))
+                        .px(px(DIALOG_PAD))
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap_1()
+                        .gap_2()
                         .border_t_1()
                         .border_color(rgb(BORDER))
-                        .child(
-                            self.button(
-                                Control::DialogConfirm,
-                                "dialog-confirm",
-                                t!(Msg::ButtonOk),
-                                cx,
-                            )
-                            .text_color(rgb(TEXT)),
-                        )
-                        .child(self.button(
+                        .child(self.dialog_button(
+                            Control::DialogConfirm,
+                            "dialog-confirm",
+                            t!(Msg::ButtonOk),
+                            Look::Primary,
+                            cx,
+                        ))
+                        .child(self.dialog_button(
                             Control::DialogCancel,
                             "dialog-cancel",
                             t!(Msg::ButtonCancel),
+                            Look::Secondary,
                             cx,
                         )),
                 )

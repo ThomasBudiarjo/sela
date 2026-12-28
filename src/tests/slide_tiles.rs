@@ -324,10 +324,11 @@ fn a_pane_can_list_its_slides_as_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let first = bounds(&mut cx, "text-row", 0).expect("a row of text");
     let second = bounds(&mut cx, "text-row", 1).unwrap();
-    assert_eq!(first.bottom(), second.top(), "rows follow each other");
+    assert_eq!(second.top() - first.bottom(), px(4.), "cards stay apart");
+    let head = bounds(&mut cx, "text-head", 0).expect("the label above the text");
     assert!(
-        first.size.height >= px(3. * 18.),
-        "every line has its place"
+        first.bottom() - head.bottom() >= px(3. * 18.),
+        "every line has its place below the label"
     );
     assert!(
         bounds(&mut cx, "tile-box", 0).is_some(),
@@ -368,6 +369,18 @@ fn a_pane_can_list_its_slides_as_text(cx: &mut TestAppContext) {
     settle(&mut cx, &operator, "slide 2 on screen", |o| {
         o.on_screen() == Some("Long Hymn · Verse 2")
     });
+}
+
+/// The red border says which slide is on screen, so the Live pane has no line
+/// for it or for a slide on its way; screen readers still get both.
+#[gpui::test]
+fn the_live_pane_reads_out_the_slide_without_showing_a_line(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_live(cx, &dir, 3, 2);
+    cx.run_until_parked();
+    assert!(operator.read_with(&cx, |o, _| has_line(o, "On screen: Long Hymn · Verse 1")));
+    assert!(cx.debug_bounds("Live-status-0").is_some(), "the output");
+    assert!(cx.debug_bounds("Live-status-1").is_none(), "nothing else");
 }
 
 /// The View menu does the same for the keyboard.

@@ -1,6 +1,6 @@
 //! Provisional native authoring window. All durable I/O belongs to storage::Worker.
 //! Layout and Words behavior follow EW8-OBS-021..026; see docs/song-library.md.
-use crate::ui::theme;
+use crate::ui::{theme, wait::Wait};
 use crate::{
     ActivateControl, FocusNext, FocusPrevious, Quit,
     text_input::{self, Redo, TextInput, Undo},
@@ -19,7 +19,7 @@ use std::{
     ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod format_pane;
@@ -313,17 +313,17 @@ impl History {
 /// Label-kind palette: EW8-OBS-024 hues as the ink, with light tints for
 /// Sela's light finish. Unknown labels use the Verse hue, as observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Kind {
-    ink: u32,
+pub(crate) struct Kind {
+    pub(crate) ink: u32,
     bar: u32,
-    border: u32,
+    pub(crate) border: u32,
 }
 const VERSE: Kind = Kind {
     ink: 0x314686,
     bar: 0xe3e8f5,
     border: 0xb7c2e3,
 };
-fn kind(label: &str) -> Kind {
+pub(crate) fn kind(label: &str) -> Kind {
     let label = label.trim().to_lowercase();
     let starts = |words: &[&str]| words.iter().any(|w| label.starts_with(w));
     if starts(&["chorus", "pre-chorus", "pre chorus", "prechorus"]) {
@@ -678,6 +678,8 @@ pub(crate) struct Library {
     /// True while `status` is a draft rejection that the next edit replaces
     /// (`clear_rejection`); survives translation because it is not a string.
     status_is_rejection: bool,
+    /// Names a load or save that takes long.
+    wait: Wait,
     /// Written only by `set_confirm_close`, which keeps `EditorPromptOpen`.
     confirm_close: bool,
     /// The editor's own window, set by `open_song`; `None` in tests that
@@ -768,12 +770,7 @@ impl Library {
             .filter(|p| !p.as_os_str().is_empty())
             .map(PathBuf::from);
         let (worker, pending, status, status_is_rejection) = match Worker::open(path) {
-            Ok(worker) => (
-                Some(worker),
-                Some(Pending::Open),
-                t!(Msg::OpeningLibrary).into(),
-                false,
-            ),
+            Ok(worker) => (Some(worker), Some(Pending::Open), String::new(), false),
             Err(e) => (
                 None,
                 None,
@@ -810,6 +807,7 @@ impl Library {
             section: 0,
             status,
             status_is_rejection,
+            wait: Wait::default(),
             confirm_close: false,
             window: None,
             prompt_scope: cx.focus_handle(),
@@ -1229,7 +1227,7 @@ impl Library {
         match result {
             Ok(_) => {
                 self.pending = Some(pending);
-                self.set_status(t!(Msg::WorkingStatus));
+                self.set_status("");
             }
             Err(e) => self.storage_error(e),
         }
@@ -1245,6 +1243,9 @@ impl Library {
         }
     }
     fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.wait.follow(self.pending.is_some(), Instant::now()) {
+            cx.notify();
+        }
         let Some(reply) = self.worker.as_mut().and_then(Worker::poll) else {
             return;
         };
@@ -2085,7 +2086,7 @@ impl Library {
                     .child(
                         div()
                             .h(px(THUMBNAIL_WIDTH * 9. / 16.))
-                            .bg(rgb(0x000000))
+                            .bg(rgb(theme::BLACK))
                             .children(thumbnail.map(|t| img(t).size_full())),
                     )
                     .child(
@@ -2096,7 +2097,7 @@ impl Library {
                             .items_center()
                             .text_size(px(12.))
                             .bg(rgb(theme::FOCUS_BG))
-                            .text_color(rgb(0x2f4f99))
+                            .text_color(rgb(theme::FOCUS_TEXT))
                             .child(t!(Msg::SongMaster)),
                     ),
             )
@@ -2120,10 +2121,14 @@ impl Library {
             .gap_1()
             .p_1()
             .border_2()
-            .rounded(px(6.))
-            .border_color(rgb(if selected { 0x536aca } else { 0xfbfbfa }))
+            .rounded(px(theme::RADIUS_PANEL))
+            .border_color(rgb(if selected {
+                theme::ACCENT
+            } else {
+                theme::SURFACE
+            }))
             .when(selected, |d| d.bg(rgb(theme::SELECTED_ROW)))
-            .focus(|d| d.border_color(rgb(0x8fa1e0)))
+            .focus_visible(|d| d.border_color(rgb(theme::ACCENT)))
             .cursor_pointer()
             .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                 w.prevent_default();
@@ -2143,7 +2148,11 @@ impl Library {
                     .flex()
                     .justify_end()
                     .text_size(px(12.))
-                    .text_color(rgb(if selected { 0x2f4f99 } else { 0x7a7f86 }))
+                    .text_color(rgb(if selected {
+                        theme::FOCUS_TEXT
+                    } else {
+                        theme::MUTED
+                    }))
                     .child((index + 1).to_string()),
             )
             .child(
@@ -2153,12 +2162,12 @@ impl Library {
                     .rounded(px(4.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(if labeled { kind.border } else { 0xdcdedc }))
+                    .border_color(rgb(if labeled { kind.border } else { theme::BORDER }))
                     .child(
                         div()
                             .relative()
                             .h(px(THUMBNAIL_WIDTH * 9. / 16.))
-                            .bg(rgb(0x000000))
+                            .bg(rgb(theme::BLACK))
                             .children(
                                 thumbnail
                                     .and_then(|t| t.clone())
@@ -2174,7 +2183,7 @@ impl Library {
                                         .items_center()
                                         .justify_center()
                                         .text_size(px(11.))
-                                        .text_color(rgb(0x9a9ea5))
+                                        .text_color(rgb(theme::INACTIVE))
                                         .child(t!(Msg::CannotBeShown)),
                                 )
                             }),
@@ -2196,8 +2205,8 @@ impl Library {
                                         .text_color(rgb(kind.ink))
                                         .child(section.label.clone())
                                 } else {
-                                    d.bg(rgb(0xeeeeec))
-                                        .text_color(rgb(0x8a8f96))
+                                    d.bg(rgb(theme::HOVER))
+                                        .text_color(rgb(theme::MUTED))
                                         .italic()
                                         .child(t!(Msg::SlideN, index = index + 1))
                                 }
@@ -2275,7 +2284,7 @@ impl Library {
                     .overflow_y_scroll()
                     .border_1()
                     .border_color(rgb(theme::BORDER))
-                    .bg(rgb(0xffffff))
+                    .bg(rgb(theme::FIELD))
                     .children(names.iter().enumerate().map(|(i, name)| {
                         let selected = self.entry == Some(i);
                         div()
@@ -2287,7 +2296,7 @@ impl Library {
                             .py_1()
                             .cursor_pointer()
                             .when(selected, |d| d.bg(rgb(theme::SELECTED_ROW)))
-                            .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+                            .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                             .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                                 w.prevent_default();
                                 s.entry = Some(i);
@@ -2325,7 +2334,7 @@ impl Library {
                     .overflow_y_scroll()
                     .border_1()
                     .border_color(rgb(theme::BORDER))
-                    .bg(rgb(0xffffff))
+                    .bg(rgb(theme::FIELD))
                     .children(self.draft.sections.iter().enumerate().map(|(i, s)| {
                         div()
                             .id(("arrangement-slide", i))
@@ -2335,7 +2344,7 @@ impl Library {
                             .py_1()
                             .cursor_pointer()
                             .when(i == self.section, |d| d.bg(rgb(theme::SELECTED_ROW)))
-                            .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+                            .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                             .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                                 w.prevent_default();
                                 s.select_section(i, w, cx);
@@ -2361,6 +2370,7 @@ impl Library {
         index: usize,
         label: &str,
         enabled: bool,
+        filled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !enabled {
@@ -2380,8 +2390,21 @@ impl Library {
             .rounded(px(4.))
             .text_size(px(12.))
             .cursor_pointer()
-            .hover(|d| d.bg(rgb(theme::HOVER)))
-            .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+            .map(|d| {
+                if filled {
+                    // The row's wrapper gives the fill; the ring is inside it.
+                    d.w_full()
+                        .flex()
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgb(theme::ACCENT))
+                        .hover(|d| d.bg(rgb(theme::ACCENT_HOVER)))
+                        .focus_visible(|d| d.border_color(rgb(theme::FOCUS_BG)))
+                } else {
+                    d.hover(|d| d.bg(rgb(theme::HOVER)))
+                        .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
+                }
+            })
             .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                 w.prevent_default();
                 s.action(index, w, cx);
@@ -2397,7 +2420,7 @@ impl Library {
             .into_any_element()
     }
     fn button(&self, index: usize, label: &str, cx: &mut Context<Self>) -> AnyElement {
-        self.control(index, label, true, cx)
+        self.control(index, label, true, false, cx)
     }
     fn framed(&self, index: usize, label: &str, enabled: bool, cx: &mut Context<Self>) -> Div {
         div()
@@ -2405,11 +2428,29 @@ impl Library {
             .min_w(px(76.))
             .border_1()
             .rounded(px(4.))
-            .border_color(rgb(if enabled { 0xcbd0d6 } else { 0xe1e3e5 }))
-            .bg(rgb(0xffffff))
+            .border_color(rgb(if enabled {
+                theme::FIELD_BORDER
+            } else {
+                theme::BORDER
+            }))
+            .bg(rgb(theme::FIELD))
             .flex()
             .justify_center()
-            .child(self.control(index, label, enabled, cx))
+            .child(self.control(index, label, enabled, false, cx))
+    }
+
+    /// The one filled button of a row: what finishes the work.
+    fn primary(&self, index: usize, label: &str, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_shrink_0()
+            .min_w(px(76.))
+            .flex()
+            .justify_center()
+            .rounded(px(theme::RADIUS))
+            .bg(rgb(theme::ACCENT))
+            .text_color(rgb(theme::ON_FILL))
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.control(index, label, true, true, cx))
     }
 
     /// During a whole-song selection, cell edit keys act on the song (they
@@ -2476,11 +2517,15 @@ impl Library {
                     .flex()
                     .justify_end()
                     .text_size(px(12.))
-                    .text_color(rgb(if selected { 0x2f4f99 } else { 0x7a7f86 }))
+                    .text_color(rgb(if selected {
+                        theme::FOCUS_TEXT
+                    } else {
+                        theme::MUTED
+                    }))
                     .bg(rgb(if selected {
                         theme::SELECTED_ROW
                     } else {
-                        0xf1f1ef
+                        theme::CHROME
                     }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |s, _, w, cx| s.select_section(index, w, cx)))
@@ -2626,10 +2671,10 @@ impl Render for Library {
         } else {
             ((width - catalog_width) * 0.34).max(330.)
         };
-        let show_format = self.format && !busy && !self.show_catalog;
+        let show_format = self.format && !self.show_catalog;
         let format_width = if show_format { format_pane::WIDTH } else { 0. };
         let pane = (width - catalog_width - words_width - format_width - 48.).max(160.);
-        let slide_width = pane.min((height - 230.).max(90.) * 16. / 9.);
+        let slide_width = pane.min((height - 238.).max(90.) * 16. / 9.);
         let labels: Vec<String> = self
             .cells
             .iter()
@@ -2673,7 +2718,7 @@ impl Render for Library {
             .flex_col()
             .bg(rgb(theme::CHROME))
             .text_color(rgb(theme::TEXT))
-            .font_family("DejaVu Sans")
+            .font_family(theme::FONT)
             .text_size(px(13.))
             // EW8-OBS-021 toolbar: Title and document tools at left, insert
             // groups, then Format/Animate/Presentation at right.
@@ -2681,7 +2726,7 @@ impl Render for Library {
                 div()
                     .id("editor-toolbar")
                     .overflow_x_scroll()
-                    .h(px(68.))
+                    .h(px(76.))
                     .flex_shrink_0()
                     .px_3()
                     .flex()
@@ -2695,13 +2740,17 @@ impl Render for Library {
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap_1()
                             .child(self.fields[0].clone())
-                            .child(div().flex().when(!busy, |d| {
-                                d.when(!themed, |d| d.child(self.button(0, t!(Msg::EditorNew), cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .when(!themed, |d| {
+                                        d.child(self.button(0, t!(Msg::EditorNew), cx))
+                                    })
                                     .child(self.button(5, t!(Msg::EditorUndo), cx))
-                                    .child(self.button(6, t!(Msg::EditorRedo), cx))
-                            })),
+                                    .child(self.button(6, t!(Msg::EditorRedo), cx)),
+                            ),
                     )
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
                     .children(
@@ -2714,18 +2763,19 @@ impl Render for Library {
                         .map(inert),
                     )
                     .child(div().flex_1())
-                    .child(if busy {
-                        inert(t!(Msg::EditorFormat)).into_any_element()
-                    } else {
+                    .child({
                         div()
                             .border_b_2()
-                            .border_color(rgb(if self.format { 0x536aca } else { 0xf4f4f3 }))
+                            .border_color(rgb(if self.format {
+                                theme::ACCENT
+                            } else {
+                                theme::CHROME
+                            }))
                             .child(self.button(18, t!(Msg::EditorFormat), cx))
-                            .into_any_element()
                     })
                     .children([t!(Msg::EditorAnimate), t!(Msg::EditorPresentation)].map(inert))
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
-                    .when(!busy && !themed, |d| {
+                    .when(!themed, |d| {
                         d.child(self.button(13, t!(Msg::EditorLibrary), cx))
                             .child(self.button(12, t!(Msg::EditorInspector), cx))
                     }),
@@ -2736,15 +2786,23 @@ impl Render for Library {
                     .py_1()
                     .text_size(px(12.))
                     .text_color(rgb(theme::MUTED))
-                    .child(t!(
-                        Msg::StatusLine,
-                        dirty = if dirty {
+                    .child({
+                        let saved = if dirty {
                             t!(Msg::EditorUnsaved)
                         } else {
                             t!(Msg::UnchangedStatus)
-                        },
-                        status = &self.status
-                    )),
+                        };
+                        let status = if self.wait.slow() {
+                            t!(Msg::LoadingOrSaving)
+                        } else {
+                            self.status.as_str()
+                        };
+                        if status.is_empty() {
+                            saved.to_owned()
+                        } else {
+                            t!(Msg::StatusLine, dirty = saved, status = status)
+                        }
+                    }),
             )
             .child(
                 div()
@@ -2768,25 +2826,23 @@ impl Render for Library {
                                         .text_color(rgb(theme::MUTED))
                                         .child(t!(Msg::SavedSongsHeader)),
                                 )
-                                .when(!busy, |d| {
-                                    d.child(
-                                        div()
-                                            .px_2()
-                                            .flex()
-                                            .flex_wrap()
-                                            .child(self.button(2, t!(Msg::EditorDuplicate), cx))
-                                            .child(self.button(
-                                                3,
-                                                if self.confirm_delete {
-                                                    t!(Msg::EditorConfirmDelete)
-                                                } else {
-                                                    t!(Msg::EditorDelete)
-                                                },
-                                                cx,
-                                            ))
-                                            .child(self.button(4, t!(Msg::DiscardEdits), cx)),
-                                    )
-                                })
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .flex()
+                                        .flex_wrap()
+                                        .child(self.button(2, t!(Msg::EditorDuplicate), cx))
+                                        .child(self.button(
+                                            3,
+                                            if self.confirm_delete {
+                                                t!(Msg::EditorConfirmDelete)
+                                            } else {
+                                                t!(Msg::EditorDelete)
+                                            },
+                                            cx,
+                                        ))
+                                        .child(self.button(4, t!(Msg::DiscardEdits), cx)),
+                                )
                                 .child(
                                     div()
                                         .id("library-list")
@@ -2804,12 +2860,12 @@ impl Render for Library {
                                                     .py_2()
                                                     .cursor_pointer()
                                                     .bg(rgb(if self.version == Some(version) {
-                                                        0xe3e7f3
+                                                        theme::SELECTED_ROW
                                                     } else {
-                                                        0xf4f4f3
+                                                        theme::CHROME
                                                     }))
                                                     .hover(|d| d.bg(rgb(theme::HOVER)))
-                                                    .focus(|d| d.bg(rgb(theme::FOCUS_BG)))
+                                                    .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                                                     .on_action(cx.listener(
                                                         move |s, _: &ActivateControl, w, cx| {
                                                             w.prevent_default();
@@ -2832,17 +2888,15 @@ impl Render for Library {
                                             },
                                         )),
                                 )
-                                .when(!busy, |d| {
-                                    d.child(self.button(
-                                        9,
-                                        if self.catalog.len() == 128 {
-                                            t!(Msg::NextPage)
-                                        } else {
-                                            t!(Msg::RefreshFirstPage)
-                                        },
-                                        cx,
-                                    ))
-                                }),
+                                .child(self.button(
+                                    9,
+                                    if self.catalog.len() == 128 {
+                                        t!(Msg::NextPage)
+                                    } else {
+                                        t!(Msg::RefreshFirstPage)
+                                    },
+                                    cx,
+                                )),
                         )
                     })
                     .child(
@@ -2852,7 +2906,7 @@ impl Render for Library {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .bg(rgb(0xfbfbfa))
+                            .bg(rgb(theme::SURFACE))
                             .child(
                                 div()
                                     .flex()
@@ -2887,9 +2941,9 @@ impl Render for Library {
                                                 div()
                                                     .border_b_2()
                                                     .border_color(rgb(if active {
-                                                        0x536aca
+                                                        theme::ACCENT
                                                     } else {
-                                                        0xfbfbfa
+                                                        theme::SURFACE
                                                     }))
                                                     .child(self.button(index, label, cx))
                                             },
@@ -2913,13 +2967,7 @@ impl Render for Library {
                                         )
                                     }),
                             )
-                            .child(if busy {
-                                div()
-                                    .flex_1()
-                                    .p_6()
-                                    .child(t!(Msg::LoadingOrSaving))
-                                    .into_any_element()
-                            } else if self.layouts {
+                            .child(if self.layouts {
                                 self.layout_list().into_any_element()
                             } else if self.arrangement {
                                 self.arrangement_panel(cx).into_any_element()
@@ -2957,9 +3005,9 @@ impl Render for Library {
                                             .border_1()
                                             .rounded(px(4.))
                                             .overflow_hidden()
-                                            .bg(rgb(0xffffff))
+                                            .bg(rgb(theme::FIELD))
                                             .border_color(rgb(if label.is_empty() {
-                                                0xdcdedc
+                                                theme::BORDER
                                             } else {
                                                 kind.border
                                             }))
@@ -2978,7 +3026,7 @@ impl Render for Library {
                                     .items_center()
                                     .border_t_1()
                                     .border_color(rgb(theme::BORDER))
-                                    .when(!busy && !themed, |d| {
+                                    .when(!themed, |d| {
                                         d.child(self.button(7, "+", cx))
                                             .child(self.button(8, "−", cx))
                                     })
@@ -2992,7 +3040,7 @@ impl Render for Library {
                                     }),
                             ),
                     )
-                    .when(!busy && !self.show_catalog, |d| {
+                    .when(!self.show_catalog, |d| {
                         d.child(
                             div()
                                 .id("draft-preview")
@@ -3000,7 +3048,7 @@ impl Render for Library {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .bg(rgb(0xebebe9))
+                                .bg(rgb(theme::CANVAS))
                                 .border_l_1()
                                 .border_color(rgb(theme::BORDER))
                                 .when(!self.inspector, |d| {
@@ -3017,9 +3065,7 @@ impl Render for Library {
                                                     .relative()
                                                     .w(px(slide_width))
                                                     .h(px(slide_width * 9. / 16.))
-                                                    .bg(rgb(0x000000))
-                                                    .border_1()
-                                                    .border_color(rgb(0xc9ccd0))
+                                                    .bg(rgb(theme::BLACK))
                                                     .on_click(cx.listener(
                                                         |s, e: &ClickEvent, w, cx| {
                                                             if e.click_count() == 2 {
@@ -3049,7 +3095,7 @@ impl Render for Library {
                                                                 .items_center()
                                                                 .justify_center()
                                                                 .p_4()
-                                                                .text_color(rgb(0x9a9ea5))
+                                                                .text_color(rgb(theme::INACTIVE))
                                                                 .child(if rejected {
                                                                     t!(Msg::SlideRejectedNote)
                                                                 } else {
@@ -3084,7 +3130,7 @@ impl Render for Library {
                                                 div()
                                                     .id("split-badge")
                                                     .debug_selector(|| "split-badge".into())
-                                                    .text_color(rgb(0xb36b00))
+                                                    .text_color(rgb(theme::WARNING))
                                                     .child(t!(Msg::SlideSplitBadge, count = pages))
                                             }))
                                             // A named family that fell back to
@@ -3095,7 +3141,7 @@ impl Render for Library {
                                                     .and_then(|p| p.warning.clone())
                                                     .map(|warning| {
                                                         div()
-                                                            .text_color(rgb(0xb36b00))
+                                                            .text_color(rgb(theme::WARNING))
                                                             .child(warning)
                                                     }),
                                             ),
@@ -3129,59 +3175,60 @@ impl Render for Library {
                     .children(format_pane),
             )
             // EW8-OBS-021 footer.
-            .when(!busy, |d| {
-                d.child(
-                    div()
-                        .h(px(46.))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .border_t_1()
-                        .border_color(rgb(theme::BORDER))
-                        .when(!themed, |d| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(theme::FAINT))
-                                    .child(
-                                        div()
-                                            .size(px(13.))
-                                            .border_1()
-                                            .rounded(px(2.))
-                                            .border_color(rgb(theme::BORDER)),
-                                    )
-                                    .child(t!(Msg::ApplyToSchedule)),
-                            )
-                        })
-                        .when(themed, |d| {
-                            let warnings = self
-                                .theme
-                                .as_ref()
-                                .map(|t| t.warnings.join(" · "))
-                                .unwrap_or_default();
-                            d.child(self.framed(theme_mode::RESET, t!(Msg::ThemeReset), true, cx))
+            .child(
+                div()
+                    .h(px(46.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .border_t_1()
+                    .border_color(rgb(theme::BORDER))
+                    .when(!themed, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(12.))
+                                .text_color(rgb(theme::FAINT))
                                 .child(
                                     div()
-                                        .id("theme-warnings")
-                                        .debug_selector(|| "theme-warnings".into())
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(0xb36b00))
-                                        .child(warnings),
+                                        .size(px(13.))
+                                        .border_1()
+                                        .rounded(px(2.))
+                                        .border_color(rgb(theme::BORDER)),
                                 )
-                        })
-                        .child(div().flex_1())
-                        .child(self.framed(1, t!(Msg::EditorApply), dirty, cx))
-                        .child(self.framed(15, t!(Msg::EditorOk), true, cx))
-                        .child(self.framed(16, t!(Msg::EditorCancel), true, cx)),
-                )
-            })
+                                .child(t!(Msg::ApplyToSchedule)),
+                        )
+                    })
+                    .when(themed, |d| {
+                        let warnings = self
+                            .theme
+                            .as_ref()
+                            .map(|t| t.warnings.join(" · "))
+                            .unwrap_or_default();
+                        d.child(self.framed(theme_mode::RESET, t!(Msg::ThemeReset), true, cx))
+                            .child(
+                                div()
+                                    .id("theme-warnings")
+                                    .debug_selector(|| "theme-warnings".into())
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(theme::WARNING))
+                                    .child(warnings),
+                            )
+                    })
+                    .child(div().flex_1())
+                    .child(self.framed(1, t!(Msg::EditorApply), dirty, cx))
+                    .child(self.primary(15, t!(Msg::EditorOk), cx))
+                    .child(self.framed(16, t!(Msg::EditorCancel), true, cx)),
+            )
+            // The document stays in view while it loads or saves; until then
+            // nothing in it takes input (`locked`).
+            .when(busy, |d| d.child(div().occlude().absolute().size_full()))
             .when(self.confirm_close && !busy, |d| {
                 d.child(self.close_prompt(cx))
             })
@@ -3200,13 +3247,17 @@ impl Library {
     /// among its three buttons and Esc acting as Cancel.
     fn close_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
         let button = |index: usize, id: &'static str, label: &str, cx: &mut Context<Self>| {
-            div()
-                .debug_selector(move || id.into())
-                .child(self.button(index, label, cx))
+            if index == YES {
+                self.primary(index, label, cx)
+            } else {
+                self.framed(index, label, true, cx)
+            }
+            .debug_selector(move || id.into())
         };
         div()
             .debug_selector(|| "close-prompt".into())
             .occlude()
+            .bg(rgba(theme::SCRIM))
             .absolute()
             .size_full()
             .flex()
@@ -3241,18 +3292,19 @@ impl Library {
                     .accessibility_id("close-prompt")
                     .w(px(380.))
                     .max_w_full()
-                    .p(px(theme::DIALOG_PAD))
+                    .p(px(theme::SPACE_L))
                     .flex()
                     .flex_col()
                     .gap(px(theme::DIALOG_GAP))
-                    .rounded(px(6.))
+                    .rounded(px(theme::RADIUS_PANEL))
                     .border_1()
                     .border_color(rgb(theme::BORDER))
                     .bg(rgb(theme::SURFACE))
                     .shadow_md()
                     .child(
                         div()
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(theme::TEXT_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(t!(CLOSE_PROMPT_QUESTION)),
                     )
                     .child(
@@ -3263,9 +3315,10 @@ impl Library {
                     )
                     .child(
                         div()
+                            .mt_2()
                             .flex()
                             .justify_end()
-                            .gap_1()
+                            .gap_2()
                             .child(button(YES, "close-prompt-yes", t!(Msg::ConfirmYes), cx))
                             .child(button(10, "close-prompt-no", t!(Msg::ButtonNo), cx))
                             .child(button(11, "close-prompt-cancel", t!(Msg::ButtonCancel), cx)),

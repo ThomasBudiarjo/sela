@@ -735,7 +735,7 @@ impl Operator {
                     .cursor_pointer()
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.bg(rgb(FOCUS_BG)))
+                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         select(this);
@@ -768,11 +768,11 @@ impl Operator {
                             .items_center()
                             .justify_center()
                             .text_size(px(TEXT_TILE))
-                            .text_color(rgb(CANVAS_TEXT))
+                            .text_color(rgb(SLIDE_TEXT))
                             .map(|d| match thumb.and_then(|t| t.image.clone()) {
                                 Some(image) => d.child(gpui::img(image).size_full()),
                                 None if thumb.is_some() => d.child(t!(Msg::SlideRejectedNote)),
-                                None => d.child(t!(Msg::ThemeRendering)),
+                                None => d,
                             }),
                     )
                     .child(
@@ -803,7 +803,7 @@ impl Operator {
                                 div()
                                     .truncate()
                                     .text_size(px(TEXT_CAPTION))
-                                    .text_color(rgb(SENDING))
+                                    .text_color(rgb(WARNING))
                                     .child(warning)
                             })),
                     )
@@ -826,7 +826,7 @@ impl Operator {
             .accessibility_id(action.id())
             .track_focus(&self.themes.buttons[index])
             .key_context("SelaControl")
-            .focus(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+            .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
             .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                 if this.themes.buttons[index].is_focused(window) {
                     window.prevent_default();
