@@ -345,7 +345,7 @@ impl Operator {
         }
     }
 
-    fn save_settings_now(&mut self) {
+    pub(crate) fn save_settings_now(&mut self) {
         let Some(worker) = &self.settings.worker else {
             return;
         };

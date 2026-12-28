@@ -5053,3 +5053,33 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   which it failed on Windows.
 - Not run: any paid provider, the panel with a real keyboard or Narrator, a
   release build, Linux and macOS builds, X11 scripts.
+
+### M1-10 — Slides as the output shows them, and a text view (2026-12-28, Asia/Jakarta)
+
+- State: implemented-unqualified. The owner reported that the small slides did
+  not match the screen, and missed EasyWorship's text view.
+- Cause: a tile set the words in the UI font, at most 9 px, in the middle of a
+  fixed 160x94 box, whatever the slide's format or the output's shape.
+- Tiles now draw the cue itself: `CueJob::build` and `audience::text::layers`
+  at the output size (the open output, else the chosen monitor), averaged down
+  to the tile's physical pixels and laid over the background picture. This
+  includes margins, effects, the copyright strip and the normalized size. One
+  slide at a time off the UI thread, those in view first, 128 kept per item;
+  plain text until a picture lands or when the cue cannot be built. Background
+  thumbnails are fitted to the output's shape too.
+- Text view per pane: `Rows` holds the place of every row, so lists of uneven
+  rows are still only drawn near the viewport and follow the current slide.
+  Settings keys `preview_text` and `live_text`. The two header buttons are not
+  Tab stops (the View menu is the keyboard way), so counted Tab presses stay.
+- What EasyWorship's view-mode menus hold is unobserved; its public help pages
+  do not say. The rows here follow the owner's description: PP-VIEW-01.
+- Drawing one picture (release, developer PC, p50): 9 ms at 1920x1080, 16 ms at
+  2560x1600, 31 ms at 3840x2160 (`slide_picture_cost`).
+- Verification (Windows 11): fmt, clippy `-D warnings`, `cargo test --locked`:
+  lib 853 passed, bins 454 passed, examples and integration suites; ruff.
+- Native, hidden desktop: new `scripts/slide-views-windows.py` passes for the
+  heavy, formatted, background and arranged songs; captures inspected. With
+  four copies at once the heavy song failed once, because a debug build had not
+  drawn every slide after 3 s; alone it passes.
+- Not run: a side by side with the real output on a second monitor, the 4:3 and
+  upright shapes natively, Narrator on the text view, X11.

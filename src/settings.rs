@@ -51,6 +51,10 @@ pub struct Settings {
     /// `stage_*` were added within version 1 and are written only when not
     /// the default, so older builds ignore them.
     pub stage: StageSettings,
+    /// Preview and Live list their slides as text instead of pictures
+    /// (`preview_text`, `live_text`; written only when on).
+    pub preview_text: bool,
+    pub live_text: bool,
 }
 
 /// Options › Foldback › General (EW8-OBS-056: "Enable support for Foldback
@@ -178,6 +182,10 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.copyright.first_slide_only = value == "1";
         } else if key == "license_info" {
             settings.copyright.license_info = CopyrightOptions::clean_license(value);
+        } else if key == "preview_text" {
+            settings.preview_text = value == "1";
+        } else if key == "live_text" {
+            settings.live_text = value == "1";
         } else if key == "stage_enabled" {
             settings.stage.enabled = value == "1";
         } else if key == "stage_monitor" && usable {
@@ -226,6 +234,12 @@ pub fn render(settings: &Settings) -> String {
     let license = CopyrightOptions::clean_license(&settings.copyright.license_info);
     if !license.is_empty() {
         text.push_str(&format!("license_info={license}\n"));
+    }
+    if settings.preview_text {
+        text.push_str("preview_text=1\n");
+    }
+    if settings.live_text {
+        text.push_str("live_text=1\n");
     }
     if settings.stage.enabled {
         text.push_str("stage_enabled=1\n");
@@ -1037,5 +1051,15 @@ mod tests {
         assert!(peek_layout(&path).is_some());
         assert_eq!(peek(&path).unwrap().language, Language::Indonesian);
         assert_eq!(load(&path).settings.language, Language::Indonesian);
+    }
+
+    #[test]
+    fn text_views_round_trip_and_default_to_slides() {
+        let mut settings = Settings::default();
+        assert!(!render(&settings).contains("_text"));
+        settings.live_text = true;
+        let text = render(&settings);
+        assert!(text.contains("live_text=1\n") && !text.contains("preview_text"));
+        assert_eq!(parse(&text), Ok(settings));
     }
 }

@@ -944,6 +944,12 @@ Images and picture logo) are **implemented-unqualified**; see
   2026-12-28: focus, auto-follow, the schedule advance and combined masks
   follow RUN-W08. Open: layout modes, and the Options › Advanced switch
   "Advance Schedule after Go Live is pressed", which Sela always applies.)
+- [x] Slide tiles show the slide as the output does (owner report, 2026-12-28):
+  drawn by the live cue's own builder at the output size, in the output's
+  shape. `operator::slide_images`.
+- [x] Slides or Text per pane, in the pane header and the View menu, saved in
+  the settings. EW's own view-mode menus on Schedule, Preview, Live and Songs
+  (EW8-OBS-010) were never opened: PP-VIEW-01. Tile size is not adjustable yet.
 - [ ] Bound preview work and give audience rendering priority under overload.
 - [ ] Test delayed/rejected apply, repeated Go Live, rapid navigation, live item
   removal and masked Go Live; inspect audience and operator state together.

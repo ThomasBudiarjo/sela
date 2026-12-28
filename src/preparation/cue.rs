@@ -314,7 +314,7 @@ fn run(shared: Arc<Shared>, mut builder: Builder) {
 /// (the footer, whose height the text area gives up) changes. Holding the
 /// resolution `Arc` keeps its address from being reused while cached.
 #[derive(Default)]
-struct CapCache(Option<CapEntry>);
+pub struct CapCache(Option<CapEntry>);
 
 type CapEntry = (
     Version,
@@ -354,7 +354,9 @@ impl CapCache {
 }
 
 impl CueJob {
-    fn build(self, cache: &mut CapCache, cancel: &AtomicBool) -> Result<Built, PrepareError> {
+    /// The cue the output shows for this job. The operator's slide tiles draw
+    /// the same one, so they cannot differ from it.
+    pub fn build(self, cache: &mut CapCache, cancel: &AtomicBool) -> Result<Built, PrepareError> {
         let size_cap = cache.cap(&self);
         if cancel.load(Ordering::Acquire) {
             return Err(PrepareError::Cancelled);

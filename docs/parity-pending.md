@@ -154,6 +154,14 @@ Common Windows prerequisites are listed once in
   Steps: Schedule focused, Page Down; record which pane has focus. Sela now:
   Go Live focuses the Live pane. Re-run: `navigation-windows.py`.
   **RUN-W08, 2026-12-28**: the Live pane (EW8-OBS-081). Sela matches.
+- [ ] **PP-VIEW-01 View-mode menus** (EW8-OBS-010; M1-10). Steps: open the ▾ in
+  the headers of Schedule, Preview and Live and at the right of the Songs
+  footer; record the rows, then choose each and capture the pane with a labelled
+  song of several lines: columns, label colors, long lines, what a click, the
+  arrows and Home/End do, a thumbnail size control, and whether the choice
+  survives a restart. The public help pages do not describe them. Sela now:
+  **Slides** and **Text** on Preview and Live, each on its own; text rows have
+  number, label and the slide's lines. Re-run: `slide-views-windows.py`.
 - [ ] **PP-KEY-05 Label jump keys** (EW8-OBS-052; M0-02 "label jump keys").
   Steps: with a saved song whose labels are Verse 1/Chorus, Live focused,
   press V 1 Enter, C Enter, B 1 Enter (and Shift+B), with Preview focused too.
@@ -1469,6 +1477,8 @@ timing):
 | 34 | `diagnostics-windows.py` | seed; secondary monitor; native Save dialog; kills the operator on purpose (PP-DIAG-02) |
 | 35 | `presentation-windows.py` | seed; secondary monitor; Microsoft PowerPoint installed and closed; native Open dialog (PP-PRES-02) |
 | 36 | `go-live-order-windows.py` | seed (`--second-song`, `--heavy-song`); secondary monitor (RUN-W08 rules) |
+| 37 | `assistant-windows.py` | seed; hidden desktop, no use of the screen (M6-01) |
+| 38 | `slide-views-windows.py` | seed (`--song` picks it); hidden desktop, no use of the screen; run it alone (PP-VIEW-01) |
 
 Linux counterparts, where they exist, are named `scripts/<feature>-x11.py`
 (see [e2e-linux.md](e2e-linux.md)); a Linux pass does not replace these runs.

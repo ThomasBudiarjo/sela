@@ -236,6 +236,10 @@ pub enum Msg {
     ScheduleReadCorrupt,
     PanePreview,
     PaneLive,
+    ViewSlides,
+    ViewText,
+    BarPreviewText,
+    BarLiveText,
     NothingLive,
     NothingSelected,
     SlideN,
@@ -1242,6 +1246,10 @@ impl Msg {
         Msg::ScheduleReadCorrupt,
         Msg::PanePreview,
         Msg::PaneLive,
+        Msg::ViewSlides,
+        Msg::ViewText,
+        Msg::BarPreviewText,
+        Msg::BarLiveText,
         Msg::NothingLive,
         Msg::NothingSelected,
         Msg::SlideN,
@@ -2246,6 +2254,10 @@ impl Msg {
             Self::ScheduleReadCorrupt => "“{name}” is damaged or is not a Sela schedule file.",
             Self::PanePreview => "Preview",
             Self::PaneLive => "Live",
+            Self::ViewSlides => "Slides",
+            Self::ViewText => "Text",
+            Self::BarPreviewText => "Preview as Text",
+            Self::BarLiveText => "Live as Text",
             Self::NothingLive => "Nothing live",
             Self::NothingSelected => "Nothing selected",
             Self::SlideN => "Slide {index}",
@@ -3514,6 +3526,10 @@ impl Msg {
             Self::ScheduleReadCorrupt => "“{name}” rusak atau bukan berkas jadwal Sela.",
             Self::PanePreview => "Pratinjau",
             Self::PaneLive => "Langsung",
+            Self::ViewSlides => "Slide",
+            Self::ViewText => "Teks",
+            Self::BarPreviewText => "Pratinjau sebagai Teks",
+            Self::BarLiveText => "Langsung sebagai Teks",
             Self::NothingLive => "Tidak ada yang tayang",
             Self::NothingSelected => "Tidak ada yang dipilih",
             Self::SlideN => "Slide {index}",
@@ -4741,7 +4757,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 986);
+        assert_eq!(Msg::ALL.len(), 990);
     }
 
     #[test]

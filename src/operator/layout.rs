@@ -128,6 +128,7 @@ impl Render for Operator {
         let viewport = window.viewport_size();
         let [left, middle, right, upper] =
             self.dimensions(self.shell_width(window), viewport.height.into());
+        self.slide_images.begin(window.scale_factor());
         let live_label = if self.output.is_some() {
             t!(Msg::LiveOn)
         } else {

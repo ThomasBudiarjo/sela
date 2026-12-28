@@ -55,6 +55,7 @@ mod preview_live;
 mod resources;
 mod schedule;
 mod schedule_files;
+mod slide_images;
 pub(super) mod song_import;
 mod stage;
 mod update_items;
@@ -484,6 +485,8 @@ pub(super) struct Operator {
     /// finds a free slot in its two-job queue.
     pub(super) background_job: Option<images::BackgroundKey>,
     /// Decoded tile thumbnails by key; `None` marks one that failed to load.
+    /// The slides' text as the output draws it, for the tiles.
+    pub(super) slide_images: slide_images::SlideImages,
     pub(super) tile_images: Vec<(images::BackgroundKey, Option<Arc<gpui::RenderImage>>)>,
     /// One background catalog scan feeding the shared font store.
     _font_scan: Option<Task<()>>,
@@ -772,6 +775,7 @@ impl Operator {
             cue_failed: false,
             backgrounds: images::BackgroundCache::new(images::BACKGROUND_BUDGET),
             background_job: None,
+            slide_images: Default::default(),
             tile_images: Vec::new(),
             _font_scan: font_scan,
             _library_changed: library_changed,

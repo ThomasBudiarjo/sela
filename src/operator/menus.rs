@@ -767,6 +767,9 @@ pub(crate) enum BarItem {
     ViewPreviewLive,
     ViewCombined,
     ViewResourcePreview,
+    /// Sela rows (EW has a view button on each pane): slides as text.
+    PreviewText,
+    LiveText,
     InterfaceColor,
     HelpContents,
     GettingStarted,
@@ -817,6 +820,8 @@ impl BarItem {
             BarItem::ViewPreviewLive => Msg::BarPreviewLive,
             BarItem::ViewCombined => Msg::BarLiveCombined,
             BarItem::ViewResourcePreview => Msg::BarLiveResourcePreview,
+            BarItem::PreviewText => Msg::BarPreviewText,
+            BarItem::LiveText => Msg::BarLiveText,
             BarItem::InterfaceColor => Msg::BarInterfaceColor,
             BarItem::HelpContents => Msg::BarHelpContents,
             BarItem::GettingStarted => Msg::BarGettingStarted,
@@ -882,6 +887,8 @@ impl BarItem {
             BarItem::ViewPreviewLive => "bar-view-preview-live",
             BarItem::ViewCombined => "bar-view-combined",
             BarItem::ViewResourcePreview => "bar-view-resource",
+            BarItem::PreviewText => "bar-view-preview-text",
+            BarItem::LiveText => "bar-view-live-text",
             BarItem::InterfaceColor => "bar-view-interface-color",
             BarItem::HelpContents => "bar-help-contents",
             BarItem::GettingStarted => "bar-help-getting-started",
@@ -908,6 +915,8 @@ impl BarItem {
             | BarItem::BlackOnLive
             | BarItem::ClearOnLive
             | BarItem::ShowLiveOutput
+            | BarItem::PreviewText
+            | BarItem::LiveText
             | BarItem::TroubleshootingLogs
             | BarItem::About => true,
             // Mirrors the toolbar Logo button: usable only when a logo is
@@ -940,6 +949,8 @@ impl BarItem {
         match self {
             BarItem::ShowLiveOutput => operator.output.is_some(),
             BarItem::ShowStageOutput => operator.stage.output.is_some(),
+            BarItem::PreviewText => operator.settings.current.preview_text,
+            BarItem::LiveText => operator.settings.current.live_text,
             BarItem::ProfileDefault | BarItem::ViewPreviewLive => true,
             _ => false,
         }
@@ -956,6 +967,8 @@ impl BarItem {
                 | BarItem::ViewPreviewLive
                 | BarItem::ViewCombined
                 | BarItem::ViewResourcePreview
+                | BarItem::PreviewText
+                | BarItem::LiveText
         )
     }
 
@@ -1056,6 +1069,9 @@ const VIEW_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::ViewPreviewLive),
     BarEntry::Item(BarItem::ViewCombined),
     BarEntry::Item(BarItem::ViewResourcePreview),
+    BarEntry::Separator,
+    BarEntry::Item(BarItem::PreviewText),
+    BarEntry::Item(BarItem::LiveText),
     BarEntry::Separator,
     BarEntry::Item(BarItem::InterfaceColor),
 ];
@@ -1260,6 +1276,8 @@ impl Operator {
             BarItem::ImportFolder => self.begin_song_import(true, cx),
             BarItem::ImportEasyWorship => self.begin_ew_library_import(cx),
             BarItem::ShowStageOutput => self.toggle_stage_output(),
+            BarItem::PreviewText => self.set_text_view(false, !self.settings.current.preview_text),
+            BarItem::LiveText => self.set_text_view(true, !self.settings.current.live_text),
             BarItem::StageMessage => self.open_stage_message(window, cx),
             _ => unreachable!("enabled() gates unbuilt items"),
         }

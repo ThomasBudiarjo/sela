@@ -138,6 +138,30 @@ fn blend_with(coverage: &[u8], blend: &Blend, base: impl Fn(usize) -> [f32; 3]) 
     pixels
 }
 
+/// The text layers alone, over nothing: straight alpha, BGRA like
+/// `blend_pixels`, for a caller that draws the background itself.
+#[allow(dead_code)] // Used by the operator; offscreen examples share this module.
+pub fn blend_clear(coverage: &[u8], blend: &Blend) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(coverage.len());
+    for pixel in coverage.as_chunks::<4>().0 {
+        let (mut rgb, mut total) = ([0f32; 3], 0f32);
+        for (mask, layer) in [
+            (pixel[2], &blend.shadow),
+            (pixel[1], &blend.outline),
+            (pixel[0], &blend.fill),
+        ] {
+            let alpha = f32::from(mask) / 255. * layer.opacity;
+            for (channel, color) in rgb.iter_mut().zip(layer.rgb) {
+                *channel = *channel * (1. - alpha) + color * alpha;
+            }
+            total = total * (1. - alpha) + alpha;
+        }
+        let [r, g, b] = rgb.map(|channel| srgb(channel / total.max(f32::EPSILON)));
+        pixels.extend([b, g, r, (total * 255.).round() as u8]);
+    }
+    pixels
+}
+
 pub struct Image<'a> {
     pub width: u32,
     pub height: u32,

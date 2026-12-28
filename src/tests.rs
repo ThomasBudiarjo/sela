@@ -3351,6 +3351,8 @@ mod menu_bar {
                     "bar-view-preview-live",
                     "bar-view-combined",
                     "bar-view-resource",
+                    "bar-view-preview-text",
+                    "bar-view-live-text",
                     "bar-view-interface-color",
                 ],
             ),
@@ -3434,14 +3436,14 @@ mod menu_bar {
                 .focus(window, cx)
         });
         // First enabled row per menu: File skips the New group header, Edit
-        // skips the clipboard rows, Live starts at Go Live; the menus whose
-        // features are not built yet have nothing selectable.
+        // skips the clipboard rows, Live starts at Go Live, View at its text
+        // rows; Profiles has no built feature here, so nothing selectable.
         let cases = [
             ("alt-f", TopMenu::File, Some(1)),
             ("alt-e", TopMenu::Edit, Some(6)),
             ("alt-l", TopMenu::Live, Some(0)),
             ("alt-p", TopMenu::Profiles, None),
-            ("alt-v", TopMenu::View, None),
+            ("alt-v", TopMenu::View, Some(4)),
             ("alt-h", TopMenu::Help, Some(3)),
         ];
         for (key, top, highlight) in cases {
@@ -3488,7 +3490,7 @@ mod menu_bar {
         cx.simulate_keystrokes("right");
         assert_eq!(state(&cx, &operator), Some((TopMenu::Profiles, None)));
         cx.simulate_keystrokes("right");
-        assert_eq!(state(&cx, &operator), Some((TopMenu::View, None)));
+        assert_eq!(state(&cx, &operator), Some((TopMenu::View, Some(4))));
         cx.simulate_keystrokes("left");
         assert_eq!(state(&cx, &operator), Some((TopMenu::Profiles, None)));
         cx.simulate_keystrokes("left");

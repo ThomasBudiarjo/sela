@@ -61,6 +61,12 @@ Apps. The uninstaller never deletes your profile, schedules or backups.
 Drag the thin lines between panes to resize them. **Reset layout** restores
 the sizes. Sela remembers the layout and the window position.
 
+**Slides or text.** A small slide in Preview or Live looks like the audience
+output: same font, size, place, background and shape. Press **Text** in the
+header of the pane to read the words instead, one row per slide, and **Slides**
+to go back. Each pane keeps its own choice. Clicks and keys work the same in
+both. A line too long for the pane ends in "…"; the slide itself is complete.
+
 Some controls are shown but not built yet. They are grey and do nothing:
 **Web**, **Remote** and **Alerts** in the toolbar, **Collections** in Songs,
 and the grey sections and tabs in **Options**. There is no remote control.
@@ -71,7 +77,7 @@ and the grey sections and tabs in **Options**. There is no remote control.
 | **Edit** | **Options...** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All** |
 | **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
 | **Profiles** | **Back Up Profile...**, **Restore Profile...** | **Default**, **Profiles Manager...**, **Add/Remove Demo Data...**, **Utilities ▸** |
-| **View** | None | Every row |
+| **View** | **Preview as Text**, **Live as Text** | Every other row |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
 Some rows depend on the moment. **Show Logo on Live Output** needs a logo.

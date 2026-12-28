@@ -66,7 +66,7 @@ impl Operator {
                     if self.background_job.as_ref() == Some(&key) {
                         self.background_job = None;
                     }
-                    if key.2 == images::TILE {
+                    if key.2.width == images::TILE.width {
                         self.store_thumbnail(key, fitted);
                     } else {
                         self.backgrounds.insert(key, fitted);

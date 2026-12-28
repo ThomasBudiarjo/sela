@@ -279,3 +279,109 @@ fn slide_lists_follow_the_current_slide(cx: &mut TestAppContext) {
         assert!(in_view(&mut cx, "Live", "live-slide", index), "{label}");
     }
 }
+
+/// Tiles show the text as drawn for the output, in the output's shape.
+#[gpui::test]
+fn tiles_show_the_slide_as_the_output_draws_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_live(cx, &dir, 3, 4);
+    assert!(bounds(&mut cx, "tile-text", 0).is_some(), "plain at first");
+    operator.update(&mut cx, |o, cx| {
+        o.slide_images.enabled = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let pane = cx.debug_bounds("Preview").unwrap();
+    for index in 0..3 {
+        let picture = bounds(&mut cx, "tile-picture", index).expect("drawn");
+        assert!(bounds(&mut cx, "tile-text", index).is_none());
+        let shape = f32::from(picture.size.width) / f32::from(picture.size.height);
+        let output = FAKE_EXTENT.width as f32 / FAKE_EXTENT.height as f32;
+        assert!((shape - output).abs() < 0.02, "{shape} for {output}");
+        assert!(picture.size.width < pane.size.width);
+    }
+
+    // Another text size for the whole song is another picture.
+    let before = operator.read_with(&cx, |o, _| o.look(o.preview.as_ref().unwrap()));
+    operator.update(&mut cx, |o, cx| {
+        o.sizing = sela::slides::Sizing::Normalized;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    operator.read_with(&cx, |o, _| {
+        let now = o.look(o.preview.as_ref().unwrap());
+        assert!(now != before);
+        assert!(o.slide_images.get(now.as_ref(), 0).is_some());
+        assert!(o.slide_images.get(before.as_ref(), 0).is_none(), "released");
+    });
+}
+
+#[gpui::test]
+fn a_pane_can_list_its_slides_as_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_live(cx, &dir, 60, 3);
+    click(&mut cx, "preview-view-text");
+    cx.run_until_parked();
+    let first = bounds(&mut cx, "text-row", 0).expect("a row of text");
+    let second = bounds(&mut cx, "text-row", 1).unwrap();
+    assert_eq!(first.bottom(), second.top(), "rows follow each other");
+    assert!(
+        first.size.height >= px(3. * 18.),
+        "every line has its place"
+    );
+    assert!(
+        bounds(&mut cx, "tile-box", 0).is_some(),
+        "Live keeps slides"
+    );
+    assert!(bounds(&mut cx, "text-row", 59).is_none(), "out of view");
+
+    // It works like the tiles: one click selects, keys move, the list follows.
+    click(&mut cx, "preview-slide-2");
+    operator.read_with(&cx, |o, _| assert_eq!(o.preview_slide, 2));
+    cx.simulate_keystrokes("end");
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 59));
+    assert!(bounds(&mut cx, "text-row", 59).is_some());
+    for step in [90., 1000., -333.] {
+        scroll(&mut cx, step);
+        let pane = cx.debug_bounds("Preview").unwrap();
+        for n in 0..60 {
+            let place = bounds(&mut cx, "preview-slide", n).unwrap();
+            assert!(
+                bounds(&mut cx, "text-row", n).is_some() || !place.intersects(&pane),
+                "row {n} shows but is not drawn"
+            );
+        }
+    }
+
+    // Back to slides: the current one is brought into view there.
+    click(&mut cx, "preview-view-slides");
+    cx.run_until_parked();
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 59));
+
+    // Live has its own choice, and a click there sends the slide.
+    click(&mut cx, "live-view-text");
+    cx.run_until_parked();
+    operator.read_with(&cx, |o, _| {
+        assert!(o.settings.current.live_text && !o.settings.current.preview_text);
+    });
+    click(&mut cx, "live-slide-1");
+    settle(&mut cx, &operator, "slide 2 on screen", |o| {
+        o.on_screen() == Some("Long Hymn · Verse 2")
+    });
+}
+
+/// The View menu does the same for the keyboard.
+#[gpui::test]
+fn the_view_menu_switches_to_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_previewed(cx, &dir, 6);
+    for text in [true, false] {
+        click(&mut cx, "bar-view");
+        click(&mut cx, "bar-view-preview-text");
+        cx.run_until_parked();
+        operator.read_with(&cx, |o, _| {
+            assert_eq!(o.settings.current.preview_text, text)
+        });
+        assert_eq!(bounds(&mut cx, "text-row", 0).is_some(), text);
+    }
+}

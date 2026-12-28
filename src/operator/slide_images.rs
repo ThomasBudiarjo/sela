@@ -1,0 +1,415 @@
+//! Slide pictures for the Preview and Live tiles. The text of a tile is the
+//! text of the cue the audience would get: same builder (`CueJob`), same
+//! raster and same effects at the real output size, only then scaled down. So
+//! font, size, line breaks, margins, copyright strip and the item's normalized
+//! size are the output's, not an imitation.
+//!
+//! One slide at a time is drawn off the UI thread, those in view first. Until
+//! one lands, or when its text cannot be drawn, the tile keeps plain text.
+use super::preview_live::{copyright_footer, cue_footer, tile_picture};
+use super::*;
+use crate::audience::{compositor, text};
+use sela::preparation::cue::CapCache;
+use sela::scene::RendererCapabilities;
+use std::sync::{Mutex, atomic::AtomicBool};
+
+/// Pictures kept per item: far more than any pane shows at once.
+const KEPT: usize = 128;
+
+/// Everything the pictures of one item depend on. Two panes with equal looks
+/// share their pictures.
+#[derive(Clone)]
+pub(crate) struct Look {
+    item: Version,
+    slides: Arc<[Slide]>,
+    resolved: Arc<[fonts::Resolved]>,
+    footers: Option<Arc<[Arc<str>]>>,
+    strip: Option<Arc<str>>,
+    options: slides::CopyrightOptions,
+    sizing: Sizing,
+    /// The output, or the monitor it will open on.
+    output: Extent,
+    /// The picture, in physical pixels.
+    size: Extent,
+}
+
+impl PartialEq for Look {
+    fn eq(&self, other: &Self) -> bool {
+        // Holding the `Arc`s keeps their addresses from being reused.
+        Arc::ptr_eq(&self.slides, &other.slides)
+            && Arc::ptr_eq(&self.resolved, &other.resolved)
+            && self.footers.as_ref().map(Arc::as_ptr) == other.footers.as_ref().map(Arc::as_ptr)
+            && (self.item, self.sizing, self.output, self.size)
+                == (other.item, other.sizing, other.output, other.size)
+            && self.strip == other.strip
+            && self.options == other.options
+    }
+}
+
+impl Look {
+    fn job(&self, index: usize) -> Option<CueJob> {
+        let (footer, footer_shown) = cue_footer(
+            self.footers.as_ref(),
+            self.strip.clone(),
+            &self.options,
+            index,
+        );
+        Some(CueJob {
+            item: self.item,
+            index,
+            version: slides::slide_version(self.item, index)?,
+            slides: self.slides.clone(),
+            resolved: self.resolved.clone(),
+            extent: self.output,
+            caps: RendererCapabilities {
+                max_texture_dimension: 8192,
+            },
+            sizing: self.sizing,
+            // The tile draws the background itself, under this picture.
+            background: slides::color_background(background::BLACK),
+            footer,
+            footer_shown,
+        })
+    }
+}
+
+type Picture = Option<Arc<gpui::RenderImage>>;
+
+pub(crate) struct SlideImages {
+    /// Drawn pictures by look, at most Preview's and Live's; `None` marks a
+    /// slide whose text cannot be drawn.
+    drawn: Vec<(Look, HashMap<usize, Picture>)>,
+    /// What the panes showed in the last frame, most urgent first per pane.
+    wanted: Vec<(Look, Vec<usize>)>,
+    task: Option<gpui::Task<()>>,
+    cap: Arc<Mutex<CapCache>>,
+    scale: f32,
+    /// Off in tests that do not look at pictures: an unoptimized build takes
+    /// long to draw a full-size slide.
+    pub(crate) enabled: bool,
+}
+
+impl Default for SlideImages {
+    fn default() -> Self {
+        Self {
+            drawn: Vec::new(),
+            wanted: Vec::new(),
+            task: None,
+            cap: Default::default(),
+            scale: 1.,
+            enabled: !cfg!(test),
+        }
+    }
+}
+
+impl SlideImages {
+    /// Starts a frame: `scale` is the window's physical pixels per point.
+    pub(crate) fn begin(&mut self, scale: f32) {
+        self.scale = scale;
+        self.wanted.clear();
+    }
+
+    pub(crate) fn get(&self, look: Option<&Look>, index: usize) -> Picture {
+        let (_, pictures) = self.drawn.iter().find(|(l, _)| Some(l) == look)?;
+        pictures.get(&index)?.clone()
+    }
+
+    /// Asks for the slides `shown` of a look, `current` first.
+    fn want(&mut self, look: Look, shown: Range<usize>, current: Option<usize>) {
+        let mut order: Vec<usize> = current.into_iter().filter(|i| shown.contains(i)).collect();
+        order.extend(shown.filter(|index| Some(*index) != current));
+        self.wanted.push((look, order));
+    }
+
+    /// The most urgent slide not drawn yet.
+    fn next(&self) -> Option<(Look, usize)> {
+        self.wanted.iter().find_map(|(look, order)| {
+            let done = self.drawn.iter().find(|(l, _)| l == look).map(|(_, p)| p);
+            order
+                .iter()
+                .find(|index| done.is_none_or(|p| !p.contains_key(index)))
+                .map(|index| (look.clone(), *index))
+        })
+    }
+
+    /// Drops pictures no pane needs any more and returns them.
+    fn prune(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        let mut dropped = Vec::new();
+        let wanted = &self.wanted;
+        self.drawn.retain_mut(|(look, pictures)| {
+            let keep = wanted.iter().any(|(l, _)| l == look);
+            if !keep {
+                dropped.extend(pictures.drain().filter_map(|(_, picture)| picture));
+            } else if pictures.len() > KEPT {
+                pictures.retain(|index, picture| {
+                    let shown = wanted.iter().any(|(l, o)| l == look && o.contains(index));
+                    if !shown {
+                        dropped.extend(picture.take());
+                    }
+                    shown
+                });
+            }
+            keep
+        });
+        dropped
+    }
+
+    fn store(&mut self, look: Look, index: usize, picture: Picture) {
+        match self.drawn.iter_mut().find(|(l, _)| *l == look) {
+            Some((_, pictures)) => {
+                pictures.insert(index, picture);
+            }
+            None => self.drawn.push((look, HashMap::from([(index, picture)]))),
+        }
+    }
+}
+
+/// Average of each `to` pixel's area; `coverage` holds four bytes per pixel.
+fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
+    // Source pixels and weights of each target pixel along one axis.
+    let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
+        let step = from as f32 / to as f32;
+        (0..to)
+            .map(|n| {
+                let (start, end) = (n as f32 * step, ((n + 1) as f32 * step).min(from as f32));
+                (start as u32..end.ceil() as u32)
+                    .map(|p| {
+                        let part = (end.min((p + 1) as f32) - start.max(p as f32)).max(0.);
+                        (p as usize, part / (end - start))
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let columns = spans(from.width, to.width);
+    let row_bytes = from.width as usize * 4;
+    let mut out = Vec::with_capacity(to.width as usize * to.height as usize * 4);
+    let mut sums = vec![[0f32; 4]; to.width as usize];
+    for rows in spans(from.height, to.height) {
+        sums.fill([0.; 4]);
+        for (y, weight) in rows {
+            let row = coverage[y * row_bytes..][..row_bytes].as_chunks::<4>().0;
+            for (sum, column) in sums.iter_mut().zip(&columns) {
+                for &(x, part) in column {
+                    for (sum, value) in sum.iter_mut().zip(row[x]) {
+                        *sum += f32::from(value) * part * weight;
+                    }
+                }
+            }
+        }
+        out.extend(sums.iter().flatten().map(|value| value.round() as u8));
+    }
+    out
+}
+
+/// A slide's text as it goes to the output, `size` large on nothing.
+fn picture(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Picture {
+    let output = job.extent;
+    let cue = {
+        let mut cap = cap.lock().unwrap_or_else(|e| e.into_inner());
+        job.build(&mut cap, &AtomicBool::new(false)).ok()?.cue
+    };
+    let coverage = shrink(&text::layers(&cue).ok()?.coverage(), output, size);
+    let blend = cue.text().map_or(compositor::Blend::plain(), |text| {
+        compositor::Blend::from_style(&text.style())
+    });
+    let pixels = compositor::blend_clear(&coverage, &blend);
+    let buffer = image::RgbaImage::from_raw(size.width, size.height, pixels)?;
+    Some(Arc::new(gpui::RenderImage::new([image::Frame::new(
+        buffer,
+    )])))
+}
+
+impl Operator {
+    /// The surface slides are drawn for: the open output, else the monitor
+    /// chosen for it.
+    pub(crate) fn slide_extent(&self) -> Extent {
+        self.import_extent()
+    }
+
+    /// The look of an item's tiles now; `None` until its fonts are resolved.
+    pub(crate) fn look(&self, item: &Item) -> Option<Look> {
+        let (width, height) = tile_picture(self.slide_extent());
+        let pixels = |points: f32| (points * self.slide_images.scale).round().max(1.) as u32;
+        Some(Look {
+            item: item.version,
+            slides: item.slides.clone(),
+            resolved: item.resolved.clone()?,
+            footers: item.footers.clone(),
+            strip: copyright_footer(item, &self.settings.current.copyright),
+            options: self.settings.current.copyright.clone(),
+            sizing: self.sizing,
+            output: self.slide_extent(),
+            size: Extent {
+                width: pixels(width),
+                height: pixels(height),
+            },
+        })
+    }
+
+    /// Asks for the pictures of a pane's tiles in view and returns their look.
+    pub(crate) fn want_slide_images(
+        &mut self,
+        look: Option<Look>,
+        shown: Range<usize>,
+        current: Option<usize>,
+    ) -> Option<Look> {
+        if self.slide_images.enabled {
+            self.slide_images.want(look.clone()?, shown, current);
+        }
+        look
+    }
+
+    /// Draws the next missing picture. Called once both panes were built, and
+    /// again when one lands.
+    pub(crate) fn draw_slide_images(&mut self, cx: &mut Context<Self>) {
+        if self.slide_images.task.is_some() {
+            return;
+        }
+        let Some((look, index)) = self.slide_images.next() else {
+            return;
+        };
+        let cap = self.slide_images.cap.clone();
+        let job = look.job(index);
+        let size = look.size;
+        let drawing = cx
+            .background_executor()
+            .spawn(async move { job.and_then(|job| picture(job, &cap, size)) });
+        self.slide_images.task = Some(cx.spawn(async move |this, cx| {
+            let picture = drawing.await;
+            let _ = this.update(cx, |this, cx| {
+                let images = &mut this.slide_images;
+                images.task = None;
+                images.store(look, index, picture);
+                // Outside any window update: `None` reaches every window.
+                for old in this.slide_images.prune() {
+                    cx.drop_image(old, None);
+                }
+                this.draw_slide_images(cx);
+                cx.notify();
+            });
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrinking_averages_areas() {
+        let extent = |width, height| Extent { width, height };
+        let row = [[0u8; 4], [200; 4], [100; 4], [100; 4], [40; 4], [0; 4]];
+        let two: Vec<u8> = row.iter().chain(&row).flatten().copied().collect();
+        assert_eq!(
+            shrink(&two, extent(6, 2), extent(3, 1)),
+            [[100u8; 4], [100; 4], [20; 4]].as_flattened()
+        );
+        // A step of 1.5 pixels splits the middle ones.
+        let four = shrink(&two, extent(6, 2), extent(4, 1));
+        assert_eq!(four[0], 67);
+        assert_eq!(four.len(), 16);
+    }
+
+    fn job(lines: usize, output: Extent) -> CueJob {
+        let slide = Slide {
+            label: "Verse 1".into(),
+            text: vec!["A heavy lyric line to draw"; lines].join("\n"),
+            format: Default::default(),
+            background: None,
+        };
+        let resolved = fonts::Resolved::bundled(&slide.format);
+        CueJob {
+            item: Version {
+                id: sela::storage::Id([1; 16]),
+                revision: 1,
+            },
+            index: 0,
+            version: ContentVersion { id: 1, revision: 1 },
+            slides: [slide].into(),
+            resolved: [resolved].into(),
+            extent: output,
+            caps: RendererCapabilities {
+                max_texture_dimension: 8192,
+            },
+            sizing: Sizing::PerSlide,
+            background: slides::color_background(background::BLACK),
+            footer: None,
+            footer_shown: false,
+        }
+    }
+
+    /// Edges of the ink, as shares of the frame.
+    fn ink(alpha: impl Fn(u32, u32) -> u8, extent: Extent) -> [f32; 4] {
+        let (mut left, mut top, mut right, mut bottom) = (extent.width, extent.height, 0, 0);
+        for y in 0..extent.height {
+            for x in 0..extent.width {
+                if alpha(x, y) > 24 {
+                    (left, top) = (left.min(x), top.min(y));
+                    (right, bottom) = (right.max(x + 1), bottom.max(y + 1));
+                }
+            }
+        }
+        let share = |edge: u32, whole: u32| edge as f32 / whole as f32;
+        [
+            share(left, extent.width),
+            share(top, extent.height),
+            share(right, extent.width),
+            share(bottom, extent.height),
+        ]
+    }
+
+    /// The point of the picture: text sits where the output has it, at the
+    /// output's size, whatever the output's shape.
+    #[test]
+    fn a_picture_places_text_like_the_output() {
+        for (width, height, lines) in [(640, 360, 2), (640, 480, 4), (1280, 800, 1)] {
+            let output = Extent { width, height };
+            let size = Extent {
+                width: 200,
+                height: 200 * height / width,
+            };
+            let cue = job(lines, output)
+                .build(&mut CapCache::default(), &AtomicBool::new(false))
+                .unwrap()
+                .cue;
+            let coverage = text::layers(&cue).unwrap().coverage();
+            let shown = ink(|x, y| coverage[((y * width + x) * 4) as usize], output);
+            let picture = picture(job(lines, output), &Default::default(), size).unwrap();
+            let pixels = picture.as_bytes(0).unwrap();
+            let drawn = ink(|x, y| pixels[((y * size.width + x) * 4 + 3) as usize], size);
+            for (a, b) in shown.into_iter().zip(drawn) {
+                assert!(
+                    (a - b).abs() < 0.02,
+                    "{width}x{height}: {shown:?} {drawn:?}"
+                );
+            }
+        }
+    }
+
+    /// `cargo test --locked --release --bin sela slide_picture_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement: run in a release build on an idle machine"]
+    fn slide_picture_cost() {
+        for (width, height) in [(1920, 1080), (2560, 1600), (3840, 2160)] {
+            let output = Extent { width, height };
+            let size = Extent {
+                width: 195,
+                height: 195 * height / width,
+            };
+            let mut costs: Vec<f64> = (0..20)
+                .map(|_| {
+                    let job = job(4, output);
+                    let started = Instant::now();
+                    assert!(picture(job, &Default::default(), size).is_some());
+                    started.elapsed().as_secs_f64() * 1000.
+                })
+                .collect();
+            costs.sort_by(f64::total_cmp);
+            println!(
+                "{width}x{height}: p50 {:.1} ms, max {:.1} ms",
+                costs[10], costs[19]
+            );
+        }
+    }
+}
