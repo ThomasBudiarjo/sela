@@ -16,7 +16,9 @@
 //! `scripts/themes-x11.py`): "Evening Navy" (gold bold left text on navy with
 //! margins, copyright hidden), "Low Contrast" (white on near white), "Missing
 //! Face" (a family no system has) and "Wide Picture" (a 4:1 image, Stretch);
-//! --heavy-song seeds one 100-slide song of\n//! 28-line slides (scripts/prep-windows.py); `--portable-song` seeds
+//! `--heavy-song` seeds one 100-slide song of 28-line slides
+//! (`scripts/prep-windows.py`), and with `--second-song` those two songs too
+//! (`scripts/go-live-order-windows.py`); `--portable-song` seeds
 //! "Harbor Light" for `scripts/bundle-x11.py` (M1-13): slide 1 shows the
 //! profile image `harbor.png`, slide 2 the image `lantern.png`, whose
 //! original is written to `<database folder>/originals/lantern.png` but
@@ -267,7 +269,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
-        return Ok(());
+        if !second {
+            return Ok(());
+        }
     }
     if arranged {
         let sections = vec![

@@ -16,16 +16,16 @@ history. Later results supersede their "next" and "not run" notes.
    (`search-windows.py --latency-library`, needs the owner's go-ahead), then
    GPU memory and the audience process.
 1. **M1-10 / M1-03**: RUN-W08 (2026-12-28) settled PP-W02-04, PP-MASK-01/02,
-   PP-KEY-02/03/04/08/09 and auto-follow, and Sela follows them. Next: a native
-   run of the affected scripts (rows 6, 10–13, 24, 25, 29; needs the owner's
-   go-ahead), then the "Advance Schedule after Go Live" option.
+   PP-KEY-02/03/04/08/09 and auto-follow, and Sela follows them. The
+   affected native scripts pass (`winrun-1228`). Next: the "Advance Schedule
+   after Go Live" option, then handover with audio (PP-OUT-01).
 2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
    Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
 3. **Without the reference**, M0-09 recovery measurements and the M1-15
    named-theme round trip are actionable. M0-10 and M1-15 remain open.
    The [Windows results](parity-pending.md#recorded-windows-results)
-   cover 35 distinct Sela scripts across three revisions. They do not
+   cover 36 distinct Sela scripts across four builds. They do not
    qualify a release build, a projector rehearsal or EW compatibility.
 
 ## Previous session summaries (historical)
@@ -314,7 +314,7 @@ of the acceptance criteria. Row numbers refer to the
 | M1-07 | active | Schema 7 added label search. Windows row 20a passed. Verify ranking, Narrator and 20k timings on the reference laptop (PP-SB-04/10). |
 | M1-08 | implemented-unqualified | Themes, inheritance, editor and snapshots, rows 17 and 27. Open EW rules, R checks, M1-08a/b and named-theme S01. |
 | M1-09 | active | Drag, selection, duplicate, Update items and save/reopen exercised (rows 12, 13, 14, 24). Files support themes, scripture and video. Verify identity, assets and fonts on transfer and EW drag rules. |
-| M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Go Live order, schedule advance and auto-follow follow RUN-W08; native run open. Then handover with audio (PP-OUT-01) and hardware timing. |
+| M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Go Live order, schedule advance and auto-follow follow RUN-W08, native scripts passed 2026-12-28. Then handover with audio (PP-OUT-01) and hardware timing. |
 | M1-11 | active | PNG/JPEG, downscale, preflight and relink, including video pins. Windows rows 16 and 32 cover missing images and repair. Verify video Locate…, import limits, hints and lazy thumbnails. |
 | M1-12 | implemented-unqualified | Revision recovery, rotation, close flush and profile lock, including Windows S03 (row 26). Real disk/ACL faults, power loss, older hardware and EW behavior remain. |
 | M1-12b | planned | EW behavior observed (RUN-W08). Preserve locks, unsaved work and recovery across failed switches; keep Live output on. |
@@ -4985,3 +4985,35 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: the native Windows and X11 scripts. Those that go live from the
   Schedule were read against the new advance and need no edit as far as can be
   told from the code.
+
+### M1-10 — Native run of the RUN-W08 rules (2026-12-28, Asia/Jakarta)
+
+- State: M1-10 stays active. The owner gave the go-ahead for this native run.
+  Debug build of `ca9f0a2`, three monitors, audience on the secondary. Logs and
+  captures in `.amp/in/artifacts/winrun-1228/` (ignored, local).
+- **Passed**: a11y, menu-bar, navigation, live-output, schedule,
+  schedule-remainder, arrangement, search (no latency library), scenario-s01,
+  scenario-s02, themes, scripture and stage-display. No script needed an edit.
+- **New** `scripts/go-live-order-windows.py` (row 36) passes: schedule advance,
+  quick Page Downs, Page Up, plain keys in Live and Preview, the three
+  double-clicks and their focus, Alt+L from the Songs box, a Live click while
+  the library is locked, and auto-follow over 200 slides. The lock makes the
+  song load fail after 100 ms, so there either rule can end the Go Live; the
+  GPUI test `a_newer_live_click_ends_a_library_go_live_that_is_still_loading`
+  covers the click alone. `seed_library --heavy-song --second-song` now seeds
+  all three songs.
+- **Fixed, found by it**: "Song library unavailable (Locked)" stayed on screen
+  after the library answered again. The next song that loads now clears a
+  message left by a song load; other library errors still wait for the list.
+  The GPUI test fails without the fix, and the native check looks for it.
+- **Failed once, not from these changes**: a11y stopped at "could not seed
+  keyboard focus" and passed on the rerun. The build before RUN-W08 shows the
+  same state in one of two launches. Recorded as PP-WIN-05.
+- Other early failures were in the checks: a log written in cp1252 (navigation
+  had passed; set `PYTHONIOENCODING=utf-8` when redirecting), and wrong
+  fixture assumptions in the new script.
+- Verification on the final code: fmt, clippy `-D warnings`, ruff on the new
+  script, and `cargo test --locked` over lib (828 passed, 7 ignored), bins
+  (440, 5 ignored), examples and the four integration suites pass; rows 10, 25
+  and 36 were rerun natively.
+- Not run: the other native scripts, X11 scripts, a release build, a projector.

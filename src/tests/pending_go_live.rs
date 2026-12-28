@@ -73,6 +73,7 @@ fn a_failed_library_go_live_never_goes_live_once_the_library_recovers(cx: &mut T
     );
     poll_for(&mut cx, &operator, 40);
     operator.read_with(&cx, |o, _| {
+        assert_eq!(o.library_error, None, "the message ends with the load");
         assert_eq!(o.live.as_ref().unwrap().title, "Signal Hymn");
         assert_eq!(o.on_screen(), Some("Signal Hymn · Chorus"));
     });

@@ -221,6 +221,11 @@ impl Operator {
         let mut import_reply = None;
         if let Some(reply) = self.worker.as_mut().and_then(Worker::poll) {
             changed = true;
+            if matches!((&self.request, &reply), (Some(Request::Song(_)), Ok(_)))
+                && std::mem::take(&mut self.song_load_failed)
+            {
+                self.library_error = None;
+            }
             match (self.request.take(), reply) {
                 (Some(Request::Open), Ok(Reply::Opened)) => self.catalog_stale = true,
                 (Some(Request::Catalog), Ok(Reply::Catalog(catalog))) => {
@@ -343,9 +348,14 @@ impl Operator {
                 (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
                 (Some(Request::Song(version)), Err(error)) => {
                     self.drop_waiting_go_live(version);
+                    // An earlier error of another kind still needs the list.
+                    self.song_load_failed |= self.library_error.is_none();
                     self.library_error = Some(storage_message(error));
                 }
-                (_, Err(error)) => self.library_error = Some(storage_message(error)),
+                (_, Err(error)) => {
+                    self.song_load_failed = false;
+                    self.library_error = Some(storage_message(error));
+                }
                 _ => {}
             }
         }
@@ -443,6 +453,7 @@ impl Operator {
                         changed = true;
                     }
                     Err(error) => {
+                        self.song_load_failed = false;
                         self.library_error = Some(storage_message(error));
                         changed = true;
                     }

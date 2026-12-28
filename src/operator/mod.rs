@@ -301,6 +301,9 @@ pub(super) struct Operator {
     drag: Option<(usize, Point<gpui::Pixels>, f32)>,
     activation: Option<Subscription>,
     pub(super) library_error: Option<String>,
+    /// `library_error` came from loading a song, so the next song that loads
+    /// ends it. Any other error waits for the song list.
+    song_load_failed: bool,
     pub(super) new_menu: bool,
     library: Option<PathBuf>,
     pub(super) worker: Option<Worker>,
@@ -657,6 +660,7 @@ impl Operator {
             drag: None,
             activation: None,
             library_error,
+            song_load_failed: false,
             new_menu: false,
             library,
             worker,

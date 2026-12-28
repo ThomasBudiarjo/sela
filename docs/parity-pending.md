@@ -78,8 +78,8 @@ Common Windows prerequisites are listed once in
   double-click Live slide 2; repeat with Logo+Clear; record indicators and
   audience. Sela now: one double-click clears both cover and Clear
   (provisional). Re-run: `live-output-windows.py`.
-  **RUN-W08, 2026-12-28**: both masks clear (EW8-OBS-079). Sela matches; native Sela
-  re-run open.
+  **RUN-W08, 2026-12-28**: both masks clear (EW8-OBS-079). Sela matches; row 11 passed
+  2026-12-28 but has no combined-mask double-click.
 - [x] **PP-MASK-02 Single-click on a Live slide under a mask** (EW8-OBS-020).
   Steps: under each single mask single-click Live slide 3. Sela now: applies
   the slide and keeps the mask (provisional). Re-run: `live-output-windows.py`.
@@ -336,6 +336,14 @@ Common Windows prerequisites are listed once in
   names and toggle states heard. Sela now: UIA tree verified by
   `a11y-windows.py` and `uia-names-windows.ps1`, not with a screen reader.
   Re-run: `a11y-windows.py`.
+- [ ] **PP-WIN-05 UIA focus stuck on the window for a whole session** (M5-03).
+  Found 2026-12-28: in some launches UIA reports the window, never the focused
+  control, for the rest of the run, so a screen reader would not follow the
+  focus. Clicking a song and then the Songs tab four times per launch gave the
+  window every time in one of two launches of `dcb566f`, and the tab every time
+  in the other and in two of `ca9f0a2`. Row 4 failed on it once ("could not
+  seed keyboard focus") and passed when rerun. Cause unknown; look at how
+  AccessKit is activated at startup. Re-run: `a11y-windows.py`, several times.
 - [ ] **PP-WIN-02 Indonesian visual pass** (schedule-files, preflight,
   schedule-remainder records). Steps: switch to Bahasa Indonesia and inspect
   the schedule file dialogs, the preflight report and Update items for
@@ -1403,6 +1411,7 @@ changes. Attach the date, revision, result and evidence path here.
 | `winrun-1029` | `1cd16bd` | 2026-10-29/30 | 01, 03–12, 16–20, 24, 26, 27, 30 |
 | `winrun-1107-final` | `1606275` | 2026-11-07 | 02, 13, 15, 20a, 23, 28, 29, 31–35 |
 | `winrun-1107-tile` | `12f54c7` | 2026-11-07 | 14, 21, 25 |
+| `winrun-1228` | `ca9f0a2` | 2026-12-28 | 04, 06, 10–14, 19, 24, 25, 27, 29, 30, 36 (10, 25 and 36 also on the commit after it) |
 
 Row 21 failed on `1606275` before the tile fix. The last run repeated
 rows 14 and 25 alongside it. A pass covers only the tested options.
@@ -1459,6 +1468,7 @@ timing):
 | 33 | `video-windows.py` | `scripts\fetch-ffmpeg.ps1` first (it makes its clip with the pinned FFmpeg); seed (`--video-song`, done by the script); secondary monitor (PP-VP-12) |
 | 34 | `diagnostics-windows.py` | seed; secondary monitor; native Save dialog; kills the operator on purpose (PP-DIAG-02) |
 | 35 | `presentation-windows.py` | seed; secondary monitor; Microsoft PowerPoint installed and closed; native Open dialog (PP-PRES-02) |
+| 36 | `go-live-order-windows.py` | seed (`--second-song`, `--heavy-song`); secondary monitor (RUN-W08 rules) |
 
 Linux counterparts, where they exist, are named `scripts/<feature>-x11.py`
 (see [e2e-linux.md](e2e-linux.md)); a Linux pass does not replace these runs.

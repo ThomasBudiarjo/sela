@@ -533,7 +533,9 @@ its toolbar/keyboard equivalent.
   against EW focus rules. Include PP-KEY-08/09 and PP-SC2-01.
   2026-12-28 (RUN-W08): slide keys, focus after each way of going live, Alt
   menus from text fields and the Songs row menu match EW (EW8-OBS-080 to -085).
-  Open: label keys on labelled songs, dialogs, the other menus, a native run.
+  Native scripts
+  passed the same day. Open: label keys on labelled songs, dialogs, the other
+  menus.
 - [ ] Test typing in search/editor, open modal, unfocused panes, repeat keys and
   boundary slides so navigation cannot accidentally fire while entering text.
   scrutiny-r2 (2026-10-22): an open Songs row menu now keeps every show key
