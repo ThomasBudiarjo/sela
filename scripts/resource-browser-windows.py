@@ -469,7 +469,7 @@ def large_run(args, summary: dict, check) -> None:
         return
     frames = []
     for line in log.read_text().splitlines():
-        unix, gap, rows = (float(v) for v in line.split())
+        unix, gap, rows = (float(v) for v in line.split()[:3])
         frames.append((unix, gap, rows))
     stats = {}
     for name, (start, end) in windows.items():

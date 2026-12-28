@@ -78,7 +78,7 @@ def cpu_ms(process: subprocess.Popen) -> float:
 
 def pacing(log: pathlib.Path, window: tuple[float, float]) -> dict:
     frames = [tuple(map(float, line.split())) for line in log.read_text().splitlines()]
-    gaps = sorted(gap for at, gap, _ in frames if window[0] + 50 <= at <= window[1])
+    gaps = sorted(gap for at, gap, *_ in frames if window[0] + 50 <= at <= window[1])
     if len(gaps) < 10:
         raise nw.Failure(f"only {len(gaps)} renders while scrolling")
     pick = lambda p: round(gaps[min(len(gaps) - 1, int(len(gaps) * p))], 1)

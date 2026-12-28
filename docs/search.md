@@ -91,10 +91,12 @@ Tokenizer: `unicode61 remove_diacritics 2`.
   ranking tests pass unchanged.
 - Ties break deterministically by title ignoring ASCII case (SQLite `NOCASE`
   folds ASCII only), then exact title, then the stable song id. Duplicate
-  titles therefore keep a fixed order. Since M1-07b the ranking and `LIMIT`
-  run inside the FTS scan (a subquery that returns the kept rows' `rowid`)
-  and only those rows are joined to `songs`; the cut at the 200-hit limit
-  breaks a last tie by FTS rowid, the final order by song id.
+  titles therefore keep a fixed order. Since M5-01 every match is scored
+  first and only the rows up to the score of the last kept one, ties
+  included, are read for their title and joined to `songs`; the cut at the
+  200-hit limit breaks a last tie by FTS rowid, the final order by song id.
+  The order is that of a full sort
+  (`search_returns_the_first_rows_of_a_full_sort_of_every_match`).
 
 ## Worker API and stale results
 
@@ -265,6 +267,29 @@ the new SQL:
 Queries that match many songs cost about 2-4 ms more at p50 (5-10%); rare
 and title queries are unchanged within noise. All stay under the 100 ms p95
 ceiling on this VM. Not a qualification (PP-SB-10).
+
+### Titles read only for kept rows (M5-01, 2026-12-28)
+
+Reading the title of every match from the FTS content row, for a sort that
+keeps 200, was about half of a broad query. Same Windows machine and corpus as
+the first table, schema 9, release build, old and new query alternating, two
+runs each (`search_bench -- --reuse PATH`), p50 / p95 in ms:
+
+| Query | Before | After |
+| --- | ---: | ---: |
+| most common word | 35.4-36.0 / 37.1-44.5 | 18.6-18.8 / 20.9-23.3 |
+| two common words | 32.1-32.6 / 34.2-39.8 | 16.1-17.0 / 17.2-19.8 |
+| two-letter prefix | 32.8-33.2 / 40.6-41.2 | 17.2 / 18.6-19.5 |
+| one-letter prefix (not sent by the UI) | 59.9-60.1 / 65.0-65.9 | 43.0-44.3 / 51.8-53.3 |
+| section label `verse` | 37.3-37.4 / 48.4-61.3 | 18.7-19.0 / 19.5-23.1 |
+| rare word (181 hits) | 2.4 / 2.7-2.9 | 2.6 / 2.8-2.9 |
+| all 1,600 samples | 20.2-20.3 / 59.1-59.5 | 8.2-8.3 / 42.4-43.0 |
+
+Queries with few hits cost about 0.1 ms more. This is the database query only;
+the keystroke-to-painted-list figures below predate it and were not repeated.
+What is left of a broad query is mostly the two bm25 passes over its matches.
+Restricting the label key to rows found by a second, labels-only match was
+tried and was no faster.
 
 ## Operator search box (M1-07b)
 

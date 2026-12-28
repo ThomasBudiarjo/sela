@@ -338,9 +338,22 @@ const SEARCH_SHAPE: i64 = 7;
 // rows always follow the rows with a title, lyric or metadata hit, and bm25
 // with labels at 0.5 orders within each group. A query that matches no label
 // puts every row in the first group.
-/// Ranks and limits inside the FTS scan, so only the kept rows are joined to
-/// song heads (about 20% faster on 20k songs than joining every match first).
-const SEARCH_SQL: &str = "SELECT m.song,s.head,t.title FROM (SELECT f.rowid AS row,f.title AS title,bm25(song_search,10.0,1.0,2.0,0.0)=0 AS l,bm25(song_search,10.0,1.0,2.0,0.5) AS r FROM song_search f WHERE song_search MATCH ?1 AND f.rowid NOT IN (SELECT p.row FROM search_rows p JOIN songs k ON k.id=p.song WHERE k.kind<>0) ORDER BY l,r,f.title COLLATE NOCASE,f.title,f.rowid LIMIT ?2) t JOIN search_rows m ON m.row=t.row JOIN songs s ON s.id=m.song WHERE s.deleted=0 ORDER BY t.l,t.r,t.title COLLATE NOCASE,t.title,m.song";
+/// Scores every match first and reads titles only for the rows that can be
+/// shown: a title comes from the FTS content row, and reading it for each of
+/// thousands of matches cost half the query. `last` is the score of the final
+/// kept row, so `kept` holds every row tied with it and the title and row
+/// order still decide between ties exactly as a full sort would.
+const SEARCH_SQL: &str = "WITH scored AS MATERIALIZED (\
+ SELECT f.rowid AS row,bm25(song_search,10.0,1.0,2.0,0.0)=0 AS l,bm25(song_search,10.0,1.0,2.0,0.5) AS r \
+ FROM song_search f WHERE song_search MATCH ?1 \
+ AND f.rowid NOT IN (SELECT p.row FROM search_rows p JOIN songs k ON k.id=p.song WHERE k.kind<>0)),\
+ last AS MATERIALIZED (SELECT l,r FROM scored ORDER BY l,r LIMIT 1 OFFSET ?2-1),\
+ kept AS (SELECT row,l,r FROM scored WHERE NOT EXISTS(SELECT 1 FROM last) OR (l,r)<=(SELECT l,r FROM last)) \
+SELECT m.song,s.head,t.title FROM (\
+ SELECT c.row,c.l,c.r,f.title FROM kept c JOIN song_search f ON f.rowid=c.row \
+ ORDER BY c.l,c.r,f.title COLLATE NOCASE,f.title,c.row LIMIT ?2) t \
+JOIN search_rows m ON m.row=t.row JOIN songs s ON s.id=m.song WHERE s.deleted=0 \
+ORDER BY t.l,t.r,t.title COLLATE NOCASE,t.title,m.song";
 
 impl SectionId {
     /// CPU-only allocation with a process-local counter; no random-device I/O.
@@ -4038,6 +4051,66 @@ mod tests {
             expected
         );
         assert!(!repo.search("common 7", 3).unwrap().truncated);
+    }
+    #[test]
+    fn search_returns_the_first_rows_of_a_full_sort_of_every_match() {
+        // Every match with its title, sorted whole: the order `SEARCH_SQL`
+        // must keep while it reads only the titles near the bound.
+        const FULL: &str = "SELECT m.song,f.title FROM song_search f JOIN search_rows m ON m.row=f.rowid JOIN songs s ON s.id=m.song WHERE song_search MATCH ?1 AND s.kind=0 AND s.deleted=0 ORDER BY bm25(song_search,10.0,1.0,2.0,0.0)=0,bm25(song_search,10.0,1.0,2.0,0.5),f.title COLLATE NOCASE,f.title,m.row";
+        let (_d, _p, mut repo) = fixture();
+        // One row per song in few score groups, so ties cross the bound; the
+        // titles run against the row order.
+        for i in 0..search::MAX_HITS * 2 {
+            let n = 997 - i;
+            let title = match i % 3 {
+                0 => format!("river {n}"),
+                1 => format!("Stone {n}"),
+                _ => format!("STONE {n}"),
+            };
+            let mut song = lyric_song(&title, ["river stone", "stone", "river river"][i % 3]);
+            if i % 4 == 0 {
+                song.sections[0].label = "River".into();
+            }
+            if i % 50 == 0 {
+                repo.save_presentation(song).unwrap();
+            } else {
+                let saved = repo.save_song(None, song).unwrap();
+                if i % 51 == 0 {
+                    repo.delete_song(saved).unwrap();
+                }
+            }
+        }
+        let mut truncated = 0;
+        for query in [
+            "river",
+            "stone",
+            "ri",
+            "river stone",
+            "verse",
+            "stone 99",
+            "none",
+        ] {
+            let full: Vec<(Vec<u8>, String)> = repo
+                .db
+                .prepare(FULL)
+                .unwrap()
+                .query_map([search::expression(query).unwrap()], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let results = repo.search(query, 1).unwrap();
+            assert_eq!(results.truncated, full.len() > search::MAX_HITS, "{query}");
+            truncated += usize::from(results.truncated);
+            let shown: Vec<_> = results
+                .hits
+                .into_iter()
+                .map(|hit| (hit.version.id.0.to_vec(), hit.title))
+                .collect();
+            assert_eq!(shown, full[..full.len().min(search::MAX_HITS)], "{query}");
+        }
+        assert!(truncated >= 4, "the bound cuts through ties");
     }
     #[test]
     fn search_index_follows_save_edit_delete_in_the_same_transaction() {

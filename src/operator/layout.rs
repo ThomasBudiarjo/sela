@@ -102,7 +102,7 @@ impl Operator {
 impl Render for Operator {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(log) = &mut self.frame_log {
-            log.tick();
+            log.tick(self.catalog.len());
         }
         self.focus_pending_dialog(window, cx);
         self.focus_live_if_pending(window, cx);

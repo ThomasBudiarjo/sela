@@ -3,6 +3,8 @@
 //! times `Repository::search` over a fixed query set. No UI or rendering is
 //! measured. Run in release mode:
 //! `cargo run --locked --release --example search_bench [-- --songs N]`.
+//! Building the corpus takes minutes: `--keep PATH` keeps it and
+//! `--reuse PATH` measures a kept one again (same `--songs`).
 use sela::{
     arrangement::SectionId,
     song_order::{SongOrder, SongSort},
@@ -136,14 +138,20 @@ fn ms(d: Duration) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    const USAGE: &str = "usage: search_bench [--songs N] [--keep NEW-DATABASE-PATH]";
+    const USAGE: &str =
+        "usage: search_bench [--songs N] [--keep NEW-DATABASE-PATH | --reuse KEPT-DATABASE-PATH]";
     let mut songs = 20_000usize;
     let mut keep = None;
+    let mut reuse = false;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--songs") => songs = args.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?,
             Some("--keep") => keep = Some(std::path::PathBuf::from(args.next().ok_or(USAGE)?)),
+            Some("--reuse") => {
+                keep = Some(std::path::PathBuf::from(args.next().ok_or(USAGE)?));
+                reuse = true;
+            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -152,7 +160,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let directory = tempfile::tempdir()?;
     let path = match keep {
-        Some(path) if path.exists() => return Err(format!("{} exists", path.display()).into()),
+        Some(path) if reuse && !path.is_file() => {
+            return Err(format!("{} is not a file", path.display()).into());
+        }
+        Some(path) if !reuse && path.exists() => {
+            return Err(format!("{} exists", path.display()).into());
+        }
         Some(path) => path,
         None => directory.path().join("library.sqlite"),
     };
@@ -169,6 +182,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if index % 1000 == 0 {
             lyric_lines.push(song.sections[0].lyrics.lines().next().unwrap().to_string());
         }
+        if reuse {
+            continue;
+        }
         let start = Instant::now();
         repository
             .save_song(None, song)
@@ -182,13 +198,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         words.len(),
         std::fs::metadata(&path)?.len() as f64 / (1024.0 * 1024.0)
     );
-    println!(
-        "save_song (with index): total {:.1} s, p50 {} ms, p95 {} ms, max {} ms",
-        build.as_secs_f64(),
-        ms(percentile(&saves, 50.0)),
-        ms(percentile(&saves, 95.0)),
-        ms(*saves.last().unwrap())
-    );
+    if !reuse {
+        println!(
+            "save_song (with index): total {:.1} s, p50 {} ms, p95 {} ms, max {} ms",
+            build.as_secs_f64(),
+            ms(percentile(&saves, 50.0)),
+            ms(percentile(&saves, 95.0)),
+            ms(*saves.last().unwrap())
+        );
+    }
     drop(repository);
 
     let start = Instant::now();

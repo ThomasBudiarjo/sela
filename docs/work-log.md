@@ -11,8 +11,10 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-0. **M5-01**: slide tiles done and checked natively (2026-12-28). Next
-   measure startup, idle RAM and the 20k search in a release build.
+0. **M5-01**: slide tiles, 20k search query, warm startup and idle memory
+   measured (2026-12-28). Next: keystroke-to-list latency with the new query
+   (`search-windows.py --latency-library`, needs the owner's go-ahead), then
+   GPU memory and the audience process.
 1. **M1-10 pending load** has deterministic coverage for late success and
    failure, and a failed load no longer goes live later. The rest needs
    EW8-OBS-066b / PP-W02-04 before changing selection or mask behavior.
@@ -4888,3 +4890,54 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: the other native scripts, a short item's row spacing on screen
   (GPUI test only), Narrator, and older hardware, where 17 ms per render on
   this CPU would have missed frames.
+
+### M5-01 — 20k search, startup and idle memory (2026-12-28, Asia/Jakarta)
+
+- State: M5-01 stays active. Developer laptop (i7-14650HX, Intel UHD and RTX
+  4060), release builds. The desktop was not used.
+- **Search**: `SEARCH_SQL` scored every match and read each one's title before
+  keeping 200. It now reads titles only up to the score of the last kept row.
+  Broad queries take about half the time: two-letter prefix p50 33 to 17 ms,
+  all samples p50 20 to 8 ms and p95 59 to 43 ms. Table in
+  [search.md](search.md#titles-read-only-for-kept-rows-m5-01-2026-12-28).
+- Same results: the new storage test compares seven queries with a full sort
+  over ties, labels, presentations and deleted songs; it and the hit bound
+  test fail when ties at the bound are dropped. On the 20k corpus, 250 random
+  queries gave the same rows and order as the old SQL.
+- **Startup**: new `scripts/startup-windows.py` runs Sela on a private Win32
+  desktop: no window on screen, no input, no foreground change. Four runs
+  each, warm file cache, medians from process creation:
+
+  | Library | First render | Render with songs | Working set / private | Idle CPU |
+  | --- | --- | --- | --- | --- |
+  | empty | 442 ms | - | 73 / 105 MB | 1.8% of one core |
+  | 20,000 songs | 495 ms | 1,172 ms | 76 / 109 MB | 1.3% of one core |
+
+- Where it goes (temporary markers, not committed, empty profile): about
+  120 ms creating GPUI's platform, 245 ms until its run callback, 35 ms for
+  the window and the operator. Sela's own share is a few ms. With 20k songs
+  the library's integrity check then takes about 450 ms on the worker and the
+  list about 100 ms.
+- **Tried and dropped**: opening the library before GPUI starts. Eight
+  interleaved runs: songs 1,087 to 839 ms, but first render 409 to 524 ms.
+  Another process checking a library at the same time slows the first render
+  by the same 90 ms, so it is the machine and not a lock in Sela. Opening it
+  just before the window gave 1,003 ms, within the spread of the old runs,
+  for at most the 35 ms the window takes.
+- `SELA_FRAME_LOG` lines gained a fourth column, the number of listed songs;
+  both scripts that read it accept it. `search_bench` gained `--reuse PATH`,
+  so a rerun skips the three-minute corpus build.
+- Verification (Windows 11): `cargo fmt --all -- --check`,
+  `cargo clippy --locked --all-targets -- -D warnings`, `python -m ruff
+  check` on the three changed scripts, and `cargo test --locked` over lib
+  (828 passed, 7 ignored), bins (434, 5 ignored), examples and the four
+  integration suites pass.
+- One lib test failed in a first run beside the other suites and passed in the
+  rerun alone, and 25 of 25 times on its own:
+  `the_thumbnailer_serves_the_latest_wanted_list_in_order_off_the_caller`
+  gives its worker thread a fixed 50 ms to start. Not changed here; it should
+  wait for the worker instead.
+- Not run: `search-windows.py`, `slide-tiles-windows.py` and
+  `resource-browser-windows.py` (they take the desktop; the last two only had
+  their log parsing widened), a cold start after a reboot, GPU memory, the
+  audience process, older hardware.

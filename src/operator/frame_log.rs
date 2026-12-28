@@ -1,6 +1,7 @@
 //! Opt-in frame pacing log for native performance checks. With
 //! `SELA_FRAME_LOG=<path>` set, every operator render appends
-//! `<ms since start> <ms since the previous render>` to that file. Lines are
+//! `<Unix ms> <ms since the previous render> <ms building song rows since
+//! then> <songs in the loaded list>` to that file. Lines are
 //! buffered and written in batches, so the file is only a diagnostic and
 //! never read by the app.
 
@@ -33,7 +34,7 @@ impl FrameLog {
         })
     }
 
-    pub(crate) fn tick(&mut self) {
+    pub(crate) fn tick(&mut self, songs: usize) {
         let now = Instant::now();
         let gap = self
             .last
@@ -44,7 +45,7 @@ impl FrameLog {
             .map_or(0., |d| d.as_secs_f64() * 1000.);
         let _ = writeln!(
             self.lines,
-            "{unix:.3} {:.3} {:.3}",
+            "{unix:.3} {:.3} {:.3} {songs}",
             gap.as_secs_f64() * 1000.,
             std::mem::take(&mut self.rows).as_secs_f64() * 1000.
         );

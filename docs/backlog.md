@@ -1966,6 +1966,13 @@ viewport. With a 200-slide item in both panes the operator's CPU time per
 render while scrolling went from about 17 ms to about 7 ms on Windows
 (`scripts/slide-tiles-windows.py`). Both versions keep 60 Hz on the developer
 laptop, so the gain is headroom there; older hardware is not measured.
+Broad song searches in a 20k library take about half the database time
+([search.md](search.md#titles-read-only-for-kept-rows-m5-01-2026-12-28)).
+Warm startup on the same laptop reaches the first render in about 0.44-0.49 s,
+above the 350 ms target and below the 800 ms ceiling, nearly all of it in GPUI's
+own start; the idle operator uses about 76 MB working set and 109 MB private
+(`scripts/startup-windows.py`, which does not take the desktop). Cold start,
+GPU memory and the audience process are not measured.
 
 - [ ] Specify baseline machines, OS/drivers, release build settings, cold/warm
   definitions, dataset, sample count and percentile methodology.
