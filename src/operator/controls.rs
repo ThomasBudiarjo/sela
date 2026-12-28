@@ -60,6 +60,8 @@ pub(crate) enum Control {
     /// focus after a click below the rows or once the focused row is no
     /// longer rendered.
     SongList,
+    /// Shows or hides the assistant panel (M6-01).
+    Assistant,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -71,7 +73,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 46] = [
+    pub(crate) const ALL: [Control; 47] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -118,6 +120,7 @@ impl Control {
         Self::VideoPlayPause,
         Self::VideoRestart,
         Self::SongList,
+        Self::Assistant,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -177,6 +180,8 @@ impl Control {
             Self::DialogConfirm => DIALOG_TAB_INDEX + 2,
             Self::DialogCancel => DIALOG_TAB_INDEX + 3,
             Self::SongList => SONG_TAB_INDEX,
+            // Last, right before the panel it opens.
+            Self::Assistant => super::assistant::TAB,
             _ => 2 * (self.index() as isize + 1),
         }
     }
@@ -302,6 +307,7 @@ impl Operator {
                 self.open_editor(None, cx);
             }
             Control::LiveOutput => self.toggle_output(),
+            Control::Assistant => self.toggle_assistant(window, cx),
             Control::GoLive => self.go_live_requested(),
             Control::Previous => self.step_live(false),
             Control::Next => self.step_live(true),

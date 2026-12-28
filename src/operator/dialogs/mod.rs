@@ -207,15 +207,17 @@ impl Operator {
         }
     }
 
+    pub(crate) fn clear_schedule(&mut self) {
+        self.schedule.clear();
+        self.clear_entry_selection();
+        self.schedule_message = None;
+    }
+
     pub(crate) fn proceed(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         match then {
             Then::Open => self.prompt_open(cx),
             Then::Recent(path) => self.open_recent(path),
-            Then::New => {
-                self.schedule.clear();
-                self.clear_entry_selection();
-                self.schedule_message = None;
-            }
+            Then::New => self.clear_schedule(),
             // A Save-then-Quit resumes after the write; an import preview
             // opened meanwhile still holds the close back (PP-IMPF-09).
             Then::Quit if self.song_import.holds_dialog() => {

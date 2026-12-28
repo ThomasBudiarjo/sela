@@ -81,7 +81,7 @@ def cargo_metadata(target: str) -> dict:
         "--manifest-path",
         str(ROOT / "Cargo.toml"),
     ]
-    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    result = subprocess.run(command, check=True, capture_output=True, encoding="utf-8")
     return json.loads(result.stdout)
 
 

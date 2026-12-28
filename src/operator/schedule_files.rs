@@ -149,7 +149,7 @@ impl Operator {
             || matches!(&self.queued, Some((_, Request::SaveSchedule(job))) if quits(job))
     }
 
-    fn begin_save(&mut self, path: PathBuf, then: Option<Then>) {
+    pub(crate) fn begin_save(&mut self, path: PathBuf, then: Option<Then>) {
         self.begin_save_to(path, then, false);
     }
 

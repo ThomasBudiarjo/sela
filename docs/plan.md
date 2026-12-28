@@ -140,7 +140,8 @@ parts), recorded from its approved proposal:
 - Scripture: bundled public-domain KJV and WEB; user OSIS, Zefania or USFX
   import.
 - Languages: English and Indonesian.
-- No network listeners.
+- No network listeners. Since 2026-12-28 there is one network client, used only
+  by the [assistant](assistant.md), which the owner added to the scope (M6).
 - Library search starts at 2 characters; typing never triggers live shortcuts.
 - Large photos are downscaled at import.
 - Release artifact: an unsigned, per-user Inno Setup installer built locally;

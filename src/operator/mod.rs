@@ -38,6 +38,7 @@ use std::{
 };
 
 mod assets;
+pub(crate) mod assistant;
 mod autosave;
 mod bundles;
 mod controls;
@@ -499,6 +500,8 @@ pub(super) struct Operator {
     pub(super) stage: stage::StageState,
     /// Profile videos, thumbnails, pin checks and the Live transport (M2).
     pub(super) video: video::VideoState,
+    /// The assistant panel and its running turn (M6-01).
+    pub(super) assistant: assistant::AssistantState,
 }
 
 impl Operator {
@@ -646,6 +649,8 @@ impl Operator {
             }
         });
         resources::bind_scripture_keys(cx);
+        assistant::bind_keys(cx);
+        let assistant = assistant::AssistantState::new(profile.as_deref(), cx);
         let scripture = resources::ScriptureTab::new(cx);
         let schedule_writer = config.schedule_writer.clone();
         let layout = config.initial_layout.unwrap_or_default();
@@ -661,6 +666,7 @@ impl Operator {
             activation: None,
             library_error,
             song_load_failed: false,
+            assistant,
             new_menu: false,
             library,
             worker,

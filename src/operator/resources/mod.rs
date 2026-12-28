@@ -13,7 +13,7 @@ mod themes;
 pub(crate) use presentations::PresentationsTab;
 #[cfg(test)]
 pub(crate) use scriptures::translation_label;
-pub(crate) use scriptures::{ScriptureTab, bind_scripture_keys};
+pub(crate) use scriptures::{Mode as ScriptureMode, ScriptureTab, bind_scripture_keys};
 pub(super) use song_search::SongSearch;
 pub(super) use song_select::{SONG_ROW_H, SongSelection};
 pub(super) use songs::{

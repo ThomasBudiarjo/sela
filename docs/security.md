@@ -34,11 +34,12 @@ update that adds a vulnerable, unmaintained or incompatibly licensed crate.
 Out of scope: an attacker who already runs code as the operator's user, and
 physical access to the machine.
 
-Sela has **no network listener and no network client** (plan.md, Mission
-2026-10 plan). GPUI carries an `http_client` trait and `url`, but Sela never
-installs an HTTP client, so GPUI cannot fetch anything. `deny.toml` bans
-`openssl-sys`, `native-tls`, `reqwest` and `hyper`, so a TLS or HTTP stack
-cannot arrive silently through an update.
+Sela has **no network listener**. It has one network client, `ureq` with
+`rustls` and the system's certificates (`src/assistant/http.rs`), used only by
+the [assistant](assistant.md) and only after the operator set up a provider.
+GPUI carries an `http_client` trait and `url`, but Sela never installs an HTTP
+client for it, so GPUI cannot fetch anything. `deny.toml` bans `openssl-sys`,
+`native-tls`, `reqwest` and `hyper`, so a second stack cannot arrive silently.
 
 ## Entry points
 
@@ -55,6 +56,7 @@ Every place untrusted bytes enter Sela, with its controls and tests.
 | Scripture modules (OSIS, Zefania, USFX) | `scripture::import::parse` (on the scripture worker) | 48 MiB cap read with `take` before parsing; UTF-8 only; DTDs refused (`Entities`), linear depth scan (64), 3,000,000-node limit; 40,000 verses, 4 KiB per verse (cut at a character, trimmed), 64 warnings, 4 KiB metadata; only the 66-book canon | Module tests; fuzz `bibles` (mutated modules, token soups, generated USFX read back exactly, accepted files installed and read back, 8 MiB worst cases) |
 | Bundled translations (KJV, WEB) | `scripture::bundled::decode` | Compiled into the binary; SHA-256 checked before inflate; inflate capped at 16 MiB (miniz_oxide); strict line format; the store's verse and metadata checks | Module tests; fuzz `bibles` (edited bundle text and deflate streams with a matching hash) |
 | Installed translation files | `scripture::store::open` (`<profile>/Scripture/*.selabible`) | Hardened SQLite connection; triggers and views refused; application id and version, `quick_check`, metadata, verse count and a SHA-256 over every verse before use; only the FTS index is ever rebuilt; 1 MiB value limit | Module tests incl. `foreign_schema_objects_are_refused_and_connections_hardened`; fuzz `bibles` (byte-damaged files open exactly as written or not at all) |
+| AI provider, web pages, lyrics and search answers | `assistant::{wire,web,http}` (the `sela-assistant` thread) | TLS by the system's certificates; no redirects with a key, none over plain http to a public host; 16 MiB per stream line, 4 MiB per page, 60 kB per tool result; `fetch_url` refuses local addresses; songs from it pass `Song::validate`. The model may use every tool without asking (owner decision), so hostile text could steer it: see docs/assistant.md "Safety without prompts" | Module tests, a real socket, `tests::assistant` |
 | Autosave revisions and session (`<profile>/Recovery/`) | `autosave::decode_revision`, `decode_session` | 512 KiB cap; a SHA-256 line over the body; format and version checks; item caps; every theme and scripture snapshot validated, verses must match their pin | Module tests; fuzz `recovery` (committed revisions read back, edits with a recomputed checksum, worst cases) |
 | `.selaschedule` files | `schedule_file::decode` | 8 MiB cap before parsing; serde_json recursion limit (128); version, item (32) and title (1 KiB) caps; every embedded song passes `Song::validate`, every theme snapshot `Theme::is_valid` and every scripture item `Snapshot::valid` (version 5); strict hex and binary codecs | Module tests; fuzz `schedule` (generated files with themes and scripture items round trip, mutated files reopen identically, worst cases) |
 | Slide format, background, theme and song payload codecs (schedule files, autosave revisions and the library) | `format::SlideFormat::decode`, `background::Background::decode`, `theme::Theme::decode`, `storage::Song::decode` | Size caps checked first; strict decoding (no trailing bytes, no unknown tags) | Fuzz `codecs` (anything that decodes re-encodes to the same bytes) |

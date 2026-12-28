@@ -11,7 +11,8 @@ impl Operator {
             | self.poll_bundles()
             | self.poll_presentation()
             | self.poll_media_backend()
-            | self.poll_scripture(cx);
+            | self.poll_scripture(cx)
+            | self.poll_assistant(cx);
         changed |= self.poll_autosave(cx);
         changed |= self.poll_videos(cx);
         changed |= self.poll_cues();

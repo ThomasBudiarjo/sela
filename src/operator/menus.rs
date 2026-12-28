@@ -973,6 +973,31 @@ impl BarItem {
     }
 }
 
+/// A menu row as the assistant's `run_command` sees it.
+pub(crate) struct Command {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) enabled: bool,
+    pub(crate) item: BarItem,
+}
+
+/// Every command of the six menus.
+pub(crate) fn commands(operator: &Operator) -> Vec<Command> {
+    TOP_MENUS
+        .into_iter()
+        .flat_map(|top| top.entries(operator))
+        .filter_map(|entry| match entry {
+            BarEntry::Item(item) if !item.is_header() => Some(Command {
+                id: item.id(),
+                label: item.label(),
+                enabled: item.selectable(operator),
+                item,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 // EW8-OBS-053 (File/Edit/Live) and the menu-p/v/h.png captures; separators
 // are read from the menuF-full.png capture (EW shows none in the ledger text).
 const FILE_MENU: &[BarEntry] = &[

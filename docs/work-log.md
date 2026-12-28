@@ -11,6 +11,9 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
+0. **M6-01 assistant** (owner request): agent, tools and panel are built and
+   pass with a local stand-in provider. Next: a session with the owner's own
+   key on a real provider, then the instructions and tool texts.
 0. **M5-01**: slide tiles, 20k search query, warm startup and idle memory
    measured (2026-12-28). Next: keystroke-to-list latency with the new query
    (`search-windows.py --latency-library`, needs the owner's go-ahead), then
@@ -5017,3 +5020,36 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   (440, 5 ignored), examples and the four integration suites pass; rows 10, 25
   and 36 were rerun natively.
 - Not run: the other native scripts, X11 scripts, a release build, a projector.
+
+### M6-01 — Assistant: agent, tools and panel (2026-12-28, Asia/Jakarta)
+
+- State: implemented-unqualified. The six commits up to `ad824de` were pushed
+  to `main` on the owner's request before this work.
+- Built as described in [assistant.md](assistant.md), with the owner's
+  decisions and the Zed files studied. New dependencies: `ureq` 3.6.1 and
+  `rustls` 0.23.49 with `aws-lc-rs`, as Zed uses; no JSON derive, no async
+  runtime. The official Anthropic Rust SDK (0.5.0) was looked at and not used:
+  it serves one provider and brings tokio, reqwest and hyper.
+- One HTTP client, one agent thread per turn, a second library connection.
+  `seed`, storage and Live code are unchanged; `proceed(Then::New)` became
+  `clear_schedule` so that a tool can use it.
+- The panel takes its width from the shell, so the four panes keep their
+  proportions. Its button is last in the Tab order, which keeps the counted
+  Tab presses of the native scripts.
+- Verification (Windows 11): fmt, clippy `-D warnings`, `cargo test --locked`
+  over lib (852 passed, 8 ignored), bins (448, 5 ignored), examples and the
+  four integration suites; ruff on the changed scripts;
+  `third_party_notices.py --check`. The ignored `live_services` test passes:
+  TLS to LRCLIB and example.com, and Anthropic and OpenAI refusing a wrong key.
+- Native: new `scripts/assistant-windows.py` runs the debug build on a hidden
+  Win32 desktop against a local stand-in provider: message typed, song saved,
+  scheduled and previewed, reply shown, chat saved; captures inspected. Posted
+  virtual keys do not reach GPUI there, so Send is clicked.
+- `scripts/audit.sh`: licenses, bans and sources pass with the new crates. It
+  fails on advisories for crates Sela already had, published since October:
+  `chrono` unmaintained (RUSTSEC-2026-0543) and `heapless` 0.9.3 unsound
+  (RUSTSEC-2026-0574 to -0576, through GPUI; 0.9.4 fixes them). Not changed
+  here. `third_party_notices.py` now reads Cargo's output as UTF-8, without
+  which it failed on Windows.
+- Not run: any paid provider, the panel with a real keyboard or Narrator, a
+  release build, Linux and macOS builds, X11 scripts.

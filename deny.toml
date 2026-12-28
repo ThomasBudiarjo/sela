@@ -87,14 +87,15 @@ multiple-versions = "warn"
 # dependency names a `rev`.
 wildcards = "allow"
 highlight = "all"
-# Sela is offline-first with no network listener (plan.md, Mission 2026-10).
+# Sela is offline-first with no network listener (plan.md, Mission 2026-10). Its
+# one HTTP client is ureq with rustls, for the assistant (docs/assistant.md).
 # A TLS or HTTP client stack arriving through a dependency update must be a
 # reviewed decision, not a side effect.
 deny = [
     { crate = "openssl-sys", reason = "no network stack in Sela; review before adding" },
     { crate = "native-tls", reason = "no network stack in Sela; review before adding" },
-    { crate = "reqwest", reason = "no network client in Sela; review before adding" },
-    { crate = "hyper", reason = "no network listener or client in Sela; review before adding" },
+    { crate = "reqwest", reason = "Sela's HTTP client is ureq; review before adding another" },
+    { crate = "hyper", reason = "no network listener in Sela; its client is ureq" },
 ]
 
 [sources]

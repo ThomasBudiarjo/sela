@@ -131,6 +131,13 @@ impl Operator {
         self.live_entry_on_load = None;
     }
 
+    /// This song alone, also when a search hides it from the list.
+    pub(crate) fn select_song_version(&mut self, version: Version, cx: &mut Context<Self>) {
+        self.song_selection.only(version.id);
+        self.focus_song(version);
+        cx.notify();
+    }
+
     /// Plain click or keyboard move: this song alone.
     pub(crate) fn select_song(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some((version, _)) = self.songs().get(index).cloned() {

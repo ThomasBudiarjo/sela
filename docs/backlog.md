@@ -74,6 +74,7 @@ Counts include separately headed children (M1-12b), excluding inline slices.
 | [M3: Production outputs](#m3--production-outputs-messages-and-timing) | 8 | M3-07: multi-output soak |
 | [M4: Authoring and interoperability](#m4--complete-authoring-interchange-and-control-coverage) | 12 | M5-06 audits complete workflow coverage |
 | [M5: Qualification and release](#m5--optimization-platform-qualification-and-release) | 9 | M5-09: qualified candidate and authorized publication |
+| [M6: Assistant](#m6--assistant-owner-request-2026-12-28) | 3 | M6-01: a song added and formatted by asking, on a real provider |
 
 ### Status and closure
 
@@ -2207,6 +2208,41 @@ Tests: U, I, R, N, E where viable, H, P; S01–S08.
 
 Acceptance: a traceable qualified release, with actual delivery state recorded.
 "Done locally", "published" and "installed successfully" are distinct outcomes.
+
+## M6 — Assistant (owner request, 2026-12-28)
+
+Not an EasyWorship feature. Design, tools and limits: [assistant](assistant.md).
+
+### M6-01 — Chat agent with the operator's own key
+
+Depends on: M1-04, M1-08, M1-09, M1-10. Tests: U, I, N.
+
+- [x] Any provider over two protocols; keys in the credential store.
+- [x] Agent loop after Zed's: tools, retries, continue, stop, queue, summary.
+- [x] Song, format, theme, lyrics and web tools; Schedule, Preview, Live,
+  scripture and every menu command, without permission prompts.
+- [x] Docked panel in Sela's style, EN/ID, settings, saved chats.
+- [ ] A real session with a paid provider for each protocol: add, format and
+  schedule a song, then Live. Check the instructions and tool descriptions.
+- [ ] Keyboard and Narrator pass of the panel; Enter on the real keyboard.
+- [ ] Bring back a deleted song, so that a wrong delete is not final.
+
+Acceptance: a volunteer adds and formats a song by asking, on a real provider.
+
+### M6-02 — Agents and tools from outside
+
+Depends on: M6-01. Planned.
+
+- [ ] External agents over ACP, as in Zed (Claude Code, Codex, Gemini CLI),
+  with Sela's tools offered to them.
+- [ ] MCP servers as extra tools.
+
+### M6-03 — Richer input and media
+
+Depends on: M6-01. Planned.
+
+- [ ] Pictures in messages (a photographed song sheet).
+- [ ] Choose, import and generate image backgrounds by a tool.
 
 ## Completion means evidence, not a checkbox sweep
 

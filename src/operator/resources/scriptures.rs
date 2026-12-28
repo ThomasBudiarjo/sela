@@ -233,6 +233,11 @@ impl ScriptureTab {
     }
 
     /// The entry of the shown translation.
+    /// A typed reference is still being looked up.
+    pub(crate) fn passage_loading(&self) -> bool {
+        self.pending.is_some() || self.queued.is_some()
+    }
+
     pub(crate) fn current_entry(&self) -> Option<&Entry> {
         let id = self.current.as_deref()?;
         self.translations.iter().find(|e| e.info.id == id)

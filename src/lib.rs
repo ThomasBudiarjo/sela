@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 pub mod arrangement;
 pub mod arrangement_edit;
+pub mod assistant;
 pub mod autosave;
 pub mod background;
 pub mod bundle;

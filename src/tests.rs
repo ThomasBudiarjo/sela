@@ -19,6 +19,7 @@ use std::{
 };
 
 mod arrangement_rendering;
+mod assistant;
 mod autosave_health;
 mod autosave_recovery;
 mod bundle_transfer;
@@ -527,6 +528,7 @@ fn keyboard_traversal_and_activation(cx: &mut TestAppContext) {
         Control::MoveUp,
         Control::MoveDown,
         Control::RemoveItem,
+        Control::Assistant,
     ];
     for index in order.iter().copied() {
         cx.simulate_keystrokes("tab");
@@ -621,8 +623,9 @@ fn collapsed_traversal_reset_and_rejection(cx: &mut TestAppContext) {
     cx.simulate_click(b.center(), Default::default());
     assert_control(&mut cx, &operator, Control::CollapseResources);
     // 2 → 9 → Live output, Go Live, Previous, Next → Logo, Black, Clear →
-    // Open, Save → schedule Up, Down, Remove → 0 (Options lives in Edit › now).
-    cx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter");
+    // Open, Save → schedule Up, Down, Remove → Assistant → 0 (Options lives in
+    // Edit › now).
+    cx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter");
     assert_control(&mut cx, &operator, Control::ResetLayout);
     assert!(!operator.read_with(&cx, |o, _| o.collapsed));
     assert!(operator.read_with(&cx, |o, _| o.output.is_none()));

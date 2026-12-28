@@ -15,7 +15,7 @@ holds the recovery runbooks.
 On Debian Linux, run `.agents/setup`, `cargo build --locked`, then
 `cargo run --locked` in a graphical session. `target/debug/sela --version` also
 works without a display. The preview opens a native GPUI window; Ctrl+Q or closing
-the window closes it, with an unsaved-song guard. It opens no network listeners.
+the window closes it, with an unsaved-song guard. It opens no network listeners. Only the optional [assistant](docs/assistant.md) uses the network.
 Choose **New → New Song** or **Songs → + New Song** to create original songs;
 the editor follows EasyWorship's Song Editor: Title in the toolbar, slides with
 inline labels in **Words** (Ctrl+Enter starts a new slide), rendered thumbnails

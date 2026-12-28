@@ -445,6 +445,7 @@ its way, or waiting for Live output. Pale red means the output confirmed it.
 | `Tab`, `Shift+Tab` | Next or previous control | Main window, and inside a dialog |
 | `Enter`, `Space` | Press the focused button | Main window, dialogs |
 | `Esc` | Cancel a dialog, close a menu, cancel a row drag | Main window |
+| `Ctrl+Shift+A` | Show or hide the assistant | Main window |
 | `Alt+F`, `E`, `L`, `P`, `V`, `H` | Open a menu | Main window, also in a text field |
 | `Up`, `Down`, `Tab`, `Shift+Tab` | Move in a menu | Open menu |
 | `Left`, `Right` | Next menu. In the song menu, open or close **Sort by ▸** | Open menu |
@@ -499,6 +500,30 @@ audience never sees it.
 **Live › Show Stage Output** stops or starts only the stage, while Live output
 is on. If the Live pane says "Stage output lost", choose it once to restart the
 stage. A lost stage does not affect the audience output.
+
+## Assistant
+
+The assistant does things in Sela when you ask in your own words: "add this
+hymn, four lines a slide", "make every song's text yellow", "put Psalm 23 after
+the second song". It needs the internet and your own key from an AI provider,
+which bills you for its use. A local server such as Ollama needs neither.
+
+1. Press **Assistant** in the toolbar, or `Ctrl+Shift+A`.
+2. Choose a provider. Copy your key on its website, then press **Paste key**.
+3. Press **List models** and choose one. Press **Done**.
+4. Write what you want and press `Enter`. `Shift+Enter` starts a new line.
+
+> **Careful:** the assistant acts at once and does not ask first. It can also
+> change Live, and a song it deletes is gone. Watch what it lists, press
+> **Stop** or `Esc` to end it, and try it before the service, not during it.
+
+- Messages you send while it works wait. **Send now** lets the next one in
+  sooner. **History** has your last chats.
+- What you write and what it reads in Sela goes to the provider you chose.
+- Lyrics search needs no key. For web search, Claude needs nothing more; for
+  other providers paste a Brave Search key.
+- Check the words of a song it found. You still need the right to show it (see
+  "Rights and licensing").
 
 ## Backup, restore and portable bundles
 

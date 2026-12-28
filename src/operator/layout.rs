@@ -2,6 +2,11 @@ use super::*;
 use crate::song_library::{EditorPromptOpen, editor_prompt_open};
 
 impl Operator {
+    /// The window's width without the assistant panel.
+    pub(crate) fn shell_width(&self, window: &Window) -> f32 {
+        f32::from(window.viewport_size().width) - self.assistant_width(window)
+    }
+
     pub(crate) fn dimensions(&self, width: f32, height: f32) -> [f32; 4] {
         let available = (width - 12.).max(0.);
         let minimum = 150_f32.min(available / 3.);
@@ -73,7 +78,7 @@ impl Operator {
                         let extent = if horizontal {
                             f32::from(viewport.height) - 76. - MENU_BAR_H
                         } else {
-                            f32::from(viewport.width) - 12.
+                            this.shell_width(window) - 12.
                         };
                         let delta = if horizontal {
                             event.event.position.y - start.y
@@ -84,7 +89,7 @@ impl Operator {
                             this.ratios[axis] = (ratio + f32::from(delta) / extent).clamp(0., 1.);
                             // Normalize stored proportions to the actual bounded geometry.
                             let d = this
-                                .dimensions(f32::from(viewport.width), f32::from(viewport.height));
+                                .dimensions(this.shell_width(window), f32::from(viewport.height));
                             if horizontal {
                                 this.ratios[2] = d[3] / extent;
                             } else {
@@ -122,7 +127,7 @@ impl Render for Operator {
         }
         let viewport = window.viewport_size();
         let [left, middle, right, upper] =
-            self.dimensions(viewport.width.into(), viewport.height.into());
+            self.dimensions(self.shell_width(window), viewport.height.into());
         let live_label = if self.output.is_some() {
             t!(Msg::LiveOn)
         } else {
@@ -277,7 +282,15 @@ impl Render for Operator {
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .capture_any_mouse_up(cx.listener(|this, _, _, _| this.drag = None))
+            .on_action(
+                cx.listener(|this, _: &assistant::ToggleAssistant, window, cx| {
+                    if this.dialog.is_none() {
+                        this.toggle_assistant(window, cx);
+                    }
+                }),
+            )
             .size_full()
+            .pr(px(self.assistant_width(window)))
             .relative()
             .flex()
             .flex_col()
@@ -321,6 +334,20 @@ impl Render for Operator {
                     .children(
                         [Msg::ToolbarWeb, Msg::ToolbarRemote]
                             .map(|msg| div().px_1().text_color(rgb(INACTIVE)).child(t!(msg))),
+                    )
+                    .child(
+                        self.button(
+                            Control::Assistant,
+                            "assistant",
+                            t!(Msg::ToolbarAssistant),
+                            cx,
+                        )
+                        .aria_toggled(if self.assistant.open {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .when(self.assistant.open, |d| d.bg(rgb(SELECTED_ROW))),
                     )
                     .child(div().flex_1())
                     .child(
@@ -834,6 +861,7 @@ impl Render for Operator {
                         )),
                 )
             })
+            .children(self.assistant_panel(window, cx))
             .children(self.song_menu_overlay(cx))
             .children(self.bar_menu_overlay(cx))
             .children(self.dialog_overlay(cx))
