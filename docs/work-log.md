@@ -24,8 +24,9 @@ history. Later results supersede their "next" and "not run" notes.
    GPU memory and the audience process.
 1. **M1-10 / M1-03**: RUN-W08 (2026-12-28) settled PP-W02-04, PP-MASK-01/02,
    PP-KEY-02/03/04/08/09 and auto-follow, and Sela follows them. The
-   affected native scripts pass (`winrun-1228`). Next: the "Advance Schedule
-   after Go Live" option, then handover with audio (PP-OUT-01).
+   affected native scripts pass (`winrun-1228`). The "Advance Schedule after
+   Go Live" option is built (record at the end). Next: handover with audio
+   (PP-OUT-01), which needs Windows with real displays and sound.
 2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
    Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
@@ -5137,3 +5138,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   moved, so Windows scripts that click fixed points may need new ones.
   `a11y-windows.py` has the new slide focus color but was not run.
   `operator-shell.py` was already out of date (it predates the menu bar).
+
+### M1-10 — Advance Schedule after Go Live option (2026-12-28)
+
+- State: M1-10 stays active. This slice is implemented-unqualified.
+- Built: Options › Advanced, "Live Options" group, with "Advance Schedule after
+  Go Live is pressed" (EW8-OBS-056), on by default as in EW. Saved as
+  `advance_schedule=0` only when off, so an older build ignores it.
+- Decisions: off covers the button, Page Down and a double-click in the
+  Schedule. Only the label and the on state were observed, so this is a best
+  guess (PP-KEY-10). OK never moves the current selection; the choice applies
+  from the next Go Live. The other Advanced options of EW are not shown.
+- The check box rows of the Song tab and of Advanced share `option_check`.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 864, bins 458, all
+  other suites) passed. `schedule`, `songs-browser`, `stage-display` and
+  `scenario-s02` `-x11.py` passed. New tests: `settings::tests::
+  advance_schedule_is_on_unless_the_file_says_0` and `tests::navigation::
+  the_schedule_stays_put_while_its_advance_is_turned_off`.
+- Native run on Xvfb, English and Indonesian: the box toggles by mouse and by
+  Space, OK writes the file, and after Go Live the Schedule and Preview stay on
+  the live item. Captures at 1280x800 and 720x440 were inspected.
+- Not run: every Windows script, Narrator, and EW with the option off.
+- Next: M0-08, the logo fills the output as in EW (EW8-OBS-019). Handover with
+  audio (PP-OUT-01) needs Windows with real displays and sound.

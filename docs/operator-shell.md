@@ -442,8 +442,9 @@ no longer written by the operator.
   and "Unsaved" while it differs from what was last saved or opened. Rows show
   a number and the song title. Selecting a row previews its slides; Page Down
   (Go Live) sends the preview slide as before, then selects the next item
-  (EW8-OBS-082, always on: the EW option is not built). A selection of several
-  items is left alone. A double-click on a row is Go Live. Down/Up select the next/previous
+  (EW8-OBS-082). Options › Advanced › "Advance Schedule after Go Live is
+  pressed" turns that off (`advance_schedule=0`): the Schedule and Preview then
+  stay on the item that went live. A selection of several items is left alone. A double-click on a row is Go Live. Down/Up select the next/previous
   item and stop at the ends.
 - **Reorder and remove**: drag a row onto another row to move it there, footer
   **Up / Down** buttons, or right-click → Remove From Schedule. The footer

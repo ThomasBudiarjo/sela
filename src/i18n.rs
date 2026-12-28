@@ -360,6 +360,9 @@ pub enum Msg {
     SectionServiceIntervals,
     SectionSlideLabels,
     SectionAdvanced,
+    OptionsLiveHeading,
+    OptionsAdvanceSchedule,
+    OptionsAdvanceScheduleHint,
     OptionsTabGeneral,
     OptionsTabSong,
     OptionsTabScripture,
@@ -1351,6 +1354,9 @@ impl Msg {
         Msg::SectionServiceIntervals,
         Msg::SectionSlideLabels,
         Msg::SectionAdvanced,
+        Msg::OptionsLiveHeading,
+        Msg::OptionsAdvanceSchedule,
+        Msg::OptionsAdvanceScheduleHint,
         Msg::OptionsTabGeneral,
         Msg::OptionsTabSong,
         Msg::OptionsTabScripture,
@@ -2357,6 +2363,11 @@ impl Msg {
             Self::SectionServiceIntervals => "Service Intervals",
             Self::SectionSlideLabels => "Slide Labels",
             Self::SectionAdvanced => "Advanced",
+            Self::OptionsLiveHeading => "Live Options",
+            Self::OptionsAdvanceSchedule => "Advance Schedule after Go Live is pressed",
+            Self::OptionsAdvanceScheduleHint => {
+                "Off: the Schedule and Preview stay on the item that went live."
+            }
             Self::OptionsTabGeneral => "General",
             Self::OptionsTabSong => "Song",
             Self::OptionsTabScripture => "Scripture",
@@ -3623,6 +3634,11 @@ impl Msg {
             Self::SectionServiceIntervals => "Interval Ibadah",
             Self::SectionSlideLabels => "Label Slide",
             Self::SectionAdvanced => "Lanjutan",
+            Self::OptionsLiveHeading => "Opsi Live",
+            Self::OptionsAdvanceSchedule => "Majukan Jadwal setelah Tayangkan ditekan",
+            Self::OptionsAdvanceScheduleHint => {
+                "Mati: Jadwal dan Pratinjau tetap di item yang baru tayang."
+            }
             Self::OptionsTabGeneral => "Umum",
             Self::OptionsTabSong => "Lagu",
             Self::OptionsTabScripture => "Ayat",
@@ -4709,7 +4725,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 978);
+        assert_eq!(Msg::ALL.len(), 981);
     }
 
     #[test]

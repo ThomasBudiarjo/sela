@@ -351,13 +351,17 @@ one is selected and shown in Preview, so `Page Down` again sends it. The last
 item stays selected. Sending a library song or double-clicking a Preview slide
 does not move the Schedule.
 
+To keep the Schedule on the item you sent, open **Edit › Options...**, choose
+**Advanced** and clear **Advance Schedule after Go Live is pressed**. `Page Down`
+then sends the same item again until you pick another one.
+
 | Do this | To |
 | --- | --- |
 | **Next ›**, **‹ Previous**, `Right`, `Left` | Step one slide. They stop at the ends of the item |
 | Click a Live slide | Send that slide |
 | `Home`, `End` | Send the first or last slide of the live item |
 | `N` or `Space`, `P` or `Backspace` with focus in the Live pane | Step one slide forward, or back |
-| `Page Down` | Send what Preview shows: the next schedule item, unless you picked something else |
+| `Page Down` | Send what Preview shows: the next schedule item, unless you picked something else or turned the advance off |
 | `Page Up` with focus in the Live pane | Send the schedule item before the live one, from its first slide |
 | A label key, such as `V` `2` `Enter` | Jump to that slide (see "Keyboard reference") |
 | `Down`, `Up` | Pick the next item for Preview. Live does not change |

@@ -5,7 +5,6 @@
 //! Verse/Chorus Label" controls of the same tab are not built yet.
 
 use super::*;
-use crate::operator::controls::check_box;
 use sela::slides::{CopyrightOptions, MAX_LICENSE_INFO};
 
 /// Tab headers sit before the page controls in the Tab order.
@@ -164,13 +163,11 @@ impl Operator {
         cx.notify();
     }
 
-    fn toggle_copyright(&mut self, check: Check, cx: &mut Context<Self>) {
-        if !self.settings.loaded {
-            return;
-        }
-        if let Some(draft) = &mut self.settings.song.draft {
+    fn toggle_copyright(&mut self, check: Check) {
+        if self.settings.loaded
+            && let Some(draft) = &mut self.settings.song.draft
+        {
             check.flip(draft);
-            cx.notify();
         }
     }
 
@@ -259,42 +256,14 @@ impl Operator {
             .into_iter()
             .enumerate()
             .map(|(index, check)| {
-                let on = check.get(&draft);
-                div()
-                    .id(("options-copyright", index))
-                    .debug_selector(move || check.id().into())
-                    .role(Role::CheckBox)
-                    .aria_label(check.label())
-                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                    .accessibility_id(check.id())
-                    .track_focus(&self.settings.song.checks[index])
-                    .key_context("SelaControl")
-                    .h(px(CONTROL_H + 2.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(px(RADIUS))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(HOVER)))
-                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
-                    .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                        if this.settings.song.checks[index].is_focused(window) {
-                            window.prevent_default();
-                            this.toggle_copyright(check, cx);
-                        }
-                    }))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                                return;
-                            }
-                            this.settings.song.checks[index].focus(window, cx);
-                            this.toggle_copyright(check, cx);
-                        }),
-                    )
-                    .child(check_box(on, loaded))
-                    .child(div().flex_1().truncate().child(check.label()))
+                self.option_check(
+                    check.id(),
+                    check.label(),
+                    check.get(&draft),
+                    &self.settings.song.checks[index],
+                    move |this| this.toggle_copyright(check),
+                    cx,
+                )
             })
             .collect::<Vec<_>>();
         div()

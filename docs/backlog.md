@@ -944,8 +944,9 @@ Images and picture logo) are **implemented-unqualified**; see
   contiguous/combined mode behavior using reference observations.
   (Arrow navigation, Preview/Live double-click and end stops exist.
   2026-12-28: focus, auto-follow, the schedule advance and combined masks
-  follow RUN-W08. Open: layout modes, and the Options › Advanced switch
-  "Advance Schedule after Go Live is pressed", which Sela always applies.)
+  follow RUN-W08. Options › Advanced › "Advance Schedule after Go Live is
+  pressed" turns the advance off; what EW does with it off is a best guess,
+  PP-KEY-10. Open: layout modes.)
 - [x] Slide tiles show the slide as the output does (owner report, 2026-12-28):
   drawn by the live cue's own builder at the output size, in the output's
   shape. `operator::slide_images`.

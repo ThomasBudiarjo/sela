@@ -154,6 +154,12 @@ Common Windows prerequisites are listed once in
   Steps: Schedule focused, Page Down; record which pane has focus. Sela now:
   Go Live focuses the Live pane. Re-run: `navigation-windows.py`.
   **RUN-W08, 2026-12-28**: the Live pane (EW8-OBS-081). Sela matches.
+- [ ] **PP-KEY-10 Go Live with the Schedule advance off** (EW8-OBS-056, -082;
+  M1-10). Steps: clear Options › Advanced › "Advance Schedule after Go Live is
+  pressed"; with three schedule items go live by the button, Page Down and a
+  double-click in the Schedule; record the selected item, Preview and the focus
+  after each, then press Page Down again. Sela now (best guess): off, none of
+  them moves the Schedule or Preview, and Page Down sends the same item again.
 - [ ] **PP-VIEW-01 View-mode menus** (EW8-OBS-010; M1-10). Steps: open the ▾ in
   the headers of Schedule, Preview and Live and at the right of the Songs
   footer; record the rows, then choose each and capture the pane with a labelled

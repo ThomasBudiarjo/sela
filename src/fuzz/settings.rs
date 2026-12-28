@@ -53,6 +53,7 @@ const TOKENS: &[&str] = &[
     "stage_enabled=1\n",
     "stage_monitor=",
     "\\\\.\\DISPLAY2",
+    "advance_schedule=0\n",
     "stage_clock=0\n",
     "stage_next=0\n",
     "recent=",

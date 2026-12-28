@@ -1,10 +1,11 @@
 //! Options dialog and the operator's view of the settings store. The sections
 //! follow the observed EW Options inventory (EW8-OBS-054); Main Output ›
 //! General (language, output monitor), Main Output › Song (Copyright Info,
-//! `song.rs`) and Foldback › General (stage output, M3-01/02, drawn by
-//! `stage::foldback_page`) exist so far, the rest are marked unavailable.
+//! `song.rs`), Foldback › General (stage output, M3-01/02, drawn by
+//! `stage::foldback_page`) and Advanced (Schedule advance) exist so far, the
+//! rest are marked unavailable.
 
-use super::controls::{Look, dialog_surface, dialog_title};
+use super::controls::{Look, check_box, dialog_surface, dialog_title};
 use super::stage::OptionsSection;
 use super::*;
 use sela::settings::{self, MonitorInfo, Settings};
@@ -114,6 +115,9 @@ pub(crate) struct SettingsState {
     pub(crate) language_draft: Option<Language>,
     rows: Vec<FocusHandle>,
     language_rows: Vec<FocusHandle>,
+    /// `Settings::hold_schedule` being edited while Options is open.
+    hold_draft: Option<bool>,
+    advance_row: FocusHandle,
     _monitor_scan: Option<Task<()>>,
     /// Main Output tab choice and the Song tab's copyright drafts.
     pub(crate) song: song::SongOptions,
@@ -162,6 +166,11 @@ impl SettingsState {
             language_draft: None,
             rows: Vec::new(),
             language_rows: Vec::new(),
+            hold_draft: None,
+            advance_row: cx
+                .focus_handle()
+                .tab_index(ADVANCE_TAB_INDEX)
+                .tab_stop(true),
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
         };
@@ -215,7 +224,7 @@ const SECTIONS: [(Msg, &str, bool); 6] = [
     (Msg::SectionFoldback, "foldback", true),
     (Msg::SectionServiceIntervals, "service-intervals", false),
     (Msg::SectionSlideLabels, "slide-labels", false),
-    (Msg::SectionAdvanced, "advanced", false),
+    (Msg::SectionAdvanced, "advanced", true),
 ];
 
 const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
@@ -240,6 +249,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const CLOSE_POLL: Duration = Duration::from_millis(25);
 const MONITOR_TAB_INDEX: isize = 800;
 const LANGUAGE_TAB_INDEX: isize = 780;
+const ADVANCE_TAB_INDEX: isize = 850;
 
 impl Operator {
     pub(crate) fn poll_settings(&mut self, cx: &mut Context<Self>) -> bool {
@@ -267,6 +277,7 @@ impl Operator {
                             self.settings.draft =
                                 Some(self.settings.current.output_monitor.clone());
                             self.settings.language_draft = Some(self.settings.current.language);
+                            self.settings.hold_draft = Some(self.settings.current.hold_schedule);
                             let copyright = self.settings.current.copyright.clone();
                             self.reset_song_options(copyright, cx);
                             self.stage.draft = Some(self.settings.current.stage.clone());
@@ -415,6 +426,7 @@ impl Operator {
         }
         self.settings.draft = Some(self.settings.current.output_monitor.clone());
         self.settings.language_draft = Some(self.settings.current.language);
+        self.settings.hold_draft = Some(self.settings.current.hold_schedule);
         self.begin_song_options(cx);
         self.open_stage_options();
         self.open_dialog(Dialog::Options, window, cx);
@@ -431,6 +443,7 @@ impl Operator {
         self.settings.song.draft = None;
         if !self.settings.loaded {
             self.settings.language_draft = None;
+            self.settings.hold_draft = None;
             self.stage.draft = None;
             return;
         }
@@ -444,14 +457,27 @@ impl Operator {
         let language_changed = language != self.settings.current.language;
         // Reaches the next cue built for Live; the live scene is not redrawn.
         let copyright_changed = copyright != self.settings.current.copyright;
+        let hold = self
+            .settings
+            .hold_draft
+            .take()
+            .unwrap_or(self.settings.current.hold_schedule);
+        // Reaches the next Go Live; the Schedule selection stays as it is.
+        let hold_changed = hold != self.settings.current.hold_schedule;
         let stage_changed = self.apply_stage_options();
-        if !monitor_changed && !language_changed && !copyright_changed && !stage_changed {
+        if !monitor_changed
+            && !language_changed
+            && !copyright_changed
+            && !hold_changed
+            && !stage_changed
+        {
             return;
         }
         self.settings.applied = true;
         self.settings.current.output_monitor = draft;
         self.settings.current.language = language;
         self.settings.current.copyright = copyright;
+        self.settings.current.hold_schedule = hold;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
             if worker.save(self.settings.current.clone()) {
@@ -582,6 +608,95 @@ impl Operator {
         }
     }
 
+    fn toggle_advance_schedule(&mut self) {
+        if self.settings.loaded
+            && let Some(hold) = &mut self.settings.hold_draft
+        {
+            *hold = !*hold;
+        }
+    }
+
+    /// One check box row of an Options page, inert until the settings load.
+    fn option_check(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        on: bool,
+        focus: &FocusHandle,
+        toggle: impl Fn(&mut Self) + Copy + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let (key_focus, click_focus) = (focus.clone(), focus.clone());
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::CheckBox)
+            .aria_label(label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
+            .accessibility_id(id)
+            .track_focus(focus)
+            .key_context("SelaControl")
+            .h(px(CONTROL_H + 2.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(HOVER)))
+            .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
+            .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+                if key_focus.is_focused(window) {
+                    window.prevent_default();
+                    toggle(this);
+                    cx.notify();
+                }
+            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        return;
+                    }
+                    click_focus.focus(window, cx);
+                    toggle(this);
+                    cx.notify();
+                }),
+            )
+            .child(check_box(on, self.settings.loaded))
+            .child(div().flex_1().truncate().child(label))
+            .into_any_element()
+    }
+
+    /// Options › Advanced: the "Live Options" group (EW8-OBS-056). Its other
+    /// option, "Show live screen on startup", and the other groups are not
+    /// built yet.
+    fn advanced_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .debug_selector(|| "options-advanced-page".into())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!(Msg::OptionsLiveHeading)),
+            )
+            .child(self.option_check(
+                "options-advance-schedule",
+                t!(Msg::OptionsAdvanceSchedule),
+                !self.settings.hold_draft.unwrap_or_default(),
+                &self.settings.advance_row,
+                Self::toggle_advance_schedule,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(MUTED))
+                    .child(t!(Msg::OptionsAdvanceScheduleHint)),
+            )
+    }
+
     pub(crate) fn options_overlay(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let draft = self
             .settings
@@ -708,19 +823,22 @@ impl Operator {
             })
             .collect::<Vec<_>>();
         let foldback = self.stage.section == OptionsSection::Foldback;
-        let shown = if foldback {
-            Msg::SectionFoldback
-        } else {
-            Msg::SectionMainOutput
+        let advanced = self.stage.section == OptionsSection::Advanced;
+        let shown = match self.stage.section {
+            OptionsSection::MainOutput => Msg::SectionMainOutput,
+            OptionsSection::Foldback => Msg::SectionFoldback,
+            OptionsSection::Advanced => Msg::SectionAdvanced,
         };
         let section_focus = [
             self.options_section_focus(OptionsSection::MainOutput, cx),
             self.options_section_focus(OptionsSection::Foldback, cx),
+            self.options_section_focus(OptionsSection::Advanced, cx),
         ];
         let sections = SECTIONS.map(|(msg, slug, available)| {
             let section = match msg {
                 Msg::SectionMainOutput => Some(OptionsSection::MainOutput),
                 Msg::SectionFoldback => Some(OptionsSection::Foldback),
+                Msg::SectionAdvanced => Some(OptionsSection::Advanced),
                 _ => None,
             };
             div()
@@ -795,13 +913,16 @@ impl Operator {
         } else {
             self.options_tabs(&MAIN_OUTPUT_TABS, cx)
         };
-        // The Song tab belongs to Main Output; Foldback shows its own page.
-        let song_tab = !foldback && self.settings.song.tab == OptionsTab::Song;
+        // The Song tab belongs to Main Output; the other sections show their
+        // own page.
+        let main_output = !foldback && !advanced;
+        let song_tab = main_output && self.settings.song.tab == OptionsTab::Song;
         let song_page = song_tab.then(|| self.song_options_page(cx));
         let slow = self.waits.options.slow();
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
         let foldback_page = foldback.then(|| self.foldback_page(cx));
+        let advanced_page = advanced.then(|| self.advanced_page(cx));
         let dialog = {
             dialog_surface()
                 .id("options-dialog")
@@ -843,16 +964,28 @@ impl Operator {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(
+                                // Advanced has groups instead of tabs.
+                                .when(!advanced, |d| {
+                                    d.child(
+                                        div()
+                                            .h(px(TAB_BAR_H))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .px_2()
+                                            .border_b_1()
+                                            .border_color(rgb(BORDER))
+                                            .children(tabs),
+                                    )
+                                })
+                                .children(advanced_page.map(|page| {
                                     div()
-                                        .h(px(TAB_BAR_H))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .px_2()
-                                        .border_b_1()
-                                        .border_color(rgb(BORDER))
-                                        .children(tabs),
-                                )
+                                        .id("options-advanced")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
                                 .children(song_page.map(|page| {
                                     div()
                                         .id("options-song")
@@ -875,7 +1008,7 @@ impl Operator {
                                         .gap(px(6.))
                                         .children(page)
                                 }))
-                                .when(!foldback && !song_tab, |d| {
+                                .when(main_output && !song_tab, |d| {
                                     d.child(
                                         div()
                                             .id("options-general")

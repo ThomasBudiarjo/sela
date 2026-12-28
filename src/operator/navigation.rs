@@ -90,8 +90,13 @@ impl Operator {
 
     /// After a schedule item went live the Schedule selects the next one and
     /// Preview shows it; the last item stays selected (EW8-OBS-082). A
-    /// selection of several items is left as it is (unobserved).
+    /// selection of several items is left as it is (unobserved). Options ›
+    /// Advanced turns this off for every way of going live (best guess: only
+    /// the option's label and its on state were observed).
     pub(crate) fn advance_schedule(&mut self, from: EntryId) {
+        if self.settings.current.hold_schedule {
+            return;
+        }
         if self.selected_entry != Some(from) || self.selected_ids().len() > 1 {
             return;
         }

@@ -287,6 +287,70 @@ fn only_a_schedule_go_live_moves_the_schedule_on(cx: &mut TestAppContext) {
     assert!(cx.update(|window, cx| operator.read(cx).live_focus.is_focused(window)));
 }
 
+/// Options › Advanced › "Advance Schedule after Go Live is pressed"
+/// (EW8-OBS-056). Off, no way of going live moves the Schedule or Preview.
+#[gpui::test]
+fn the_schedule_stays_put_while_its_advance_is_turned_off(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    settle(&mut cx, &operator, "settings", |o| o.settings_loaded());
+    let ids: Vec<_> = operator.read_with(&cx, |o, _| {
+        o.schedule.entries().iter().map(|e| e.id).collect()
+    });
+    let flip = |cx: &mut VisualTestContext, close: &'static str| {
+        cx.simulate_keystrokes("alt-e enter");
+        click(cx, "options-section-advanced");
+        assert!(cx.debug_bounds("options-advanced-page").is_some());
+        assert!(cx.debug_bounds("options-tab-general").is_none());
+        click(cx, "options-advance-schedule");
+        click(cx, close);
+        cx.run_until_parked();
+    };
+    let stored =
+        || std::fs::read_to_string(sela::settings::path_in(dir.path())).unwrap_or_default();
+    let stays = |o: &Operator| {
+        o.selected_entry == Some(ids[0]) && o.preview.as_ref().and_then(|p| p.entry) == Some(ids[0])
+    };
+
+    flip(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "choice written", |_| {
+        stored().contains("advance_schedule=0\n")
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "by the button", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+    });
+    cx.run_until_parked();
+    assert!(operator.read_with(&cx, |o, _| stays(o)));
+    click(&mut cx, "preview-slide-1");
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "by Page Down", |o| {
+        on_screen(o, "Signal Hymn · Chorus")
+    });
+    cx.run_until_parked();
+    assert!(operator.read_with(&cx, |o, _| stays(o)));
+    click(&mut cx, "preview-slide-2");
+    double_click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "by a double-click", |o| {
+        on_screen(o, "Signal Hymn · Bridge")
+    });
+    cx.run_until_parked();
+    assert!(operator.read_with(&cx, |o, _| stays(o)));
+
+    // Cancel drops the edit; OK turns the advance on again for the next one.
+    flip(&mut cx, "dialog-cancel");
+    assert!(operator.read_with(&cx, |o, _| o.settings.current.hold_schedule));
+    flip(&mut cx, "dialog-confirm");
+    assert!(operator.read_with(&cx, |o, _| stays(o)), "OK moves nothing");
+    settle(&mut cx, &operator, "default is not written", |_| {
+        !stored().contains("advance_schedule")
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the Schedule moves on again", |o| {
+        o.selected_entry == Some(ids[1])
+    });
+}
+
 #[gpui::test]
 fn the_go_live_button_hands_the_page_keys_to_live(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

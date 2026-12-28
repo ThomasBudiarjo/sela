@@ -55,6 +55,9 @@ pub struct Settings {
     /// (`preview_text`, `live_text`; written only when on).
     pub preview_text: bool,
     pub live_text: bool,
+    /// Options › Advanced › "Advance Schedule after Go Live is pressed" is
+    /// off (`advance_schedule=0`, written only then; EW default: on).
+    pub hold_schedule: bool,
 }
 
 /// Options › Foldback › General (EW8-OBS-056: "Enable support for Foldback
@@ -186,6 +189,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.preview_text = value == "1";
         } else if key == "live_text" {
             settings.live_text = value == "1";
+        } else if key == "advance_schedule" {
+            settings.hold_schedule = value == "0";
         } else if key == "stage_enabled" {
             settings.stage.enabled = value == "1";
         } else if key == "stage_monitor" && usable {
@@ -240,6 +245,9 @@ pub fn render(settings: &Settings) -> String {
     }
     if settings.live_text {
         text.push_str("live_text=1\n");
+    }
+    if settings.hold_schedule {
+        text.push_str("advance_schedule=0\n");
     }
     if settings.stage.enabled {
         text.push_str("stage_enabled=1\n");
@@ -1061,5 +1069,19 @@ mod tests {
         let text = render(&settings);
         assert!(text.contains("live_text=1\n") && !text.contains("preview_text"));
         assert_eq!(parse(&text), Ok(settings));
+    }
+
+    #[test]
+    fn advance_schedule_is_on_unless_the_file_says_0() {
+        assert!(!render(&Settings::default()).contains("advance_schedule"));
+        let held = Settings {
+            hold_schedule: true,
+            ..Default::default()
+        };
+        let text = render(&held);
+        assert!(text.contains("advance_schedule=0\n"));
+        assert_eq!(parse(&text), Ok(held));
+        let odd = parse("sela-settings 1\nadvance_schedule=maybe\n").unwrap();
+        assert!(!odd.hold_schedule);
     }
 }

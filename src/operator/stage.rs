@@ -42,6 +42,7 @@ pub(crate) enum OptionsSection {
     #[default]
     MainOutput,
     Foldback,
+    Advanced,
 }
 
 pub(crate) struct StageState {
@@ -527,13 +528,13 @@ impl Operator {
         }
     }
 
-    /// The selectable Options section rows (Main Output, Foldback).
+    /// The selectable Options section rows (Main Output, Foldback, Advanced).
     pub(crate) fn options_section_focus(
         &mut self,
         section: OptionsSection,
         cx: &mut Context<Self>,
     ) -> FocusHandle {
-        while self.stage.sections.len() < 2 {
+        while self.stage.sections.len() <= section as usize {
             let index = self.stage.sections.len() as isize;
             self.stage.sections.push(
                 cx.focus_handle()
