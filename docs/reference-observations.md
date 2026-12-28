@@ -85,7 +85,7 @@ action. A thumbnail is not proof of physical audience output.
 | EW8-OBS-017 | observed (RUN-W03-2026-10-06) | Live off with a mask on: Live indicator goes off, the mask indicator stays lit and the audience panel shows the Windows desktop; Live on returns the masked output. | W03; M0-08, M0-09, M1-10 |
 | EW8-OBS-018 | observed (RUN-W03-2026-10-06) | With the main window foreground and focus in the Preview list, Ctrl+B, Ctrl+L and Ctrl+C toggle Black, Logo and Clear exactly like the buttons, and Page Down is Go Live. Behavior with focus in search, editor or dialogs is not observed (W04 stays open). | W03/W04; M1-03, M1-10 |
 | EW8-OBS-019 | observed (RUN-W03-2026-10-06) | Logo source: Media → Images → + opens "Import Image Resource Item"; right-click → "Use As Logo Background" makes Logo show that image filling the output. The image menu matches SRC-09 (Media Usage Automatic ✓/Background/Foreground). Copy to Theme ▸ Song Theme creates a song theme; its "Set As Default Song Theme" re-renders the song preview with that background. With an image item (Automatic usage) live, Clear and Ctrl+C change nothing and the Clear indicator stays off. | W03/W06; M1-10, M2-03, M4-01 |
-| EW8-OBS-020 | unverified | Not run: Live double-click with Black+Clear or Logo+Clear; single-click on a Live slide under a mask; profile close/reopen with a mask; masks with motion/audio, multi-output, alerts, multi-item schedules; transition durations (only coarse settle times exist). | W03; M0-08, M2-03, M3-01 |
+| EW8-OBS-020 | partly observed (RUN-W08-2026-12-28) | Combined-mask Live double-click and single-click under a mask: see EW8-OBS-079. Still not run: profile close/reopen with a mask; masks with motion/audio, multi-output, alerts, multi-item schedules; transition durations (only coarse settle times exist). | W03; M0-08, M2-03, M3-01 |
 | EW8-OBS-044 | observed (RUN-W07A) | Songs search box shows previewed title then an empty "Search" state | W04/W07; M1-03, M1-04, M1-07b |
 | EW8-OBS-045 | observed (RUN-W07A) | Live filtering, clear button, Esc, no-results state; plus B/C/L-in-search rule (UNOBSERVED, best guess) | W04/W07; M1-03, M1-04, M1-07b, M1-10 |
 | EW8-OBS-046 | observed (RUN-W07A) | Word-prefix match over title, labels and lyric words | W04/W07; M1-04, M1-07b |
@@ -615,7 +615,7 @@ captures; do not claim a field that is not in `mA/mB/mC/mD.png`.
 | ID | Status | Observation |
 | --- | --- | --- |
 | EW8-OBS-066 | observed (RUN-W07A) | With Black on (Ctrl+B), selecting Preview slide 2 and Live › Go Live moves Live to slide 2 and Black stays on; Ctrl+B again turns it off. Same with Logo (Ctrl+L): Go Live to slide 3 kept Logo until Ctrl+L. This repeats and agrees with the W03 masked-apply rows. Toolbar button clicks were ignored by synthetic input and are not part of this observation. |
-| EW8-OBS-066b | unverified | **Pending library Go Live versus a newer Live selection.** In Sela a Songs-tab Go Live of a song that is still loading stays pending (`live_on_load`); a later Live click or step on the current item does not clear it, so the older Songs Go Live replaces the newer Live selection once the song loads. A newer Songs Go Live, a refused Go Live and a mask toggle do end an armed double-click unmask. EW ordering for the pending-load case has not been observed; behavior is left unchanged and tracked as an unknown (M1-10). |
+| EW8-OBS-066b | observed (RUN-W08-2026-12-28) | **Go Live versus a newer Live selection: the newest command wins.** A Songs double-click, or Go Live, followed in the same input burst by a click on Live slide 2 ended on slide 2 in 6 of 6 trials; the reverse order ended on the double-clicked slide. Limits: one short song, so EW had no load to hold, and both items had the same slides, so the click may have landed on the new item. Sela rule: a click on a Live slide ends a Go Live that is still loading or being checked. |
 
 Implementation implications: Go Live and navigation keep masks; the Delete
 confirmation defaults to No and ignores Esc (Sela should still allow Esc =
@@ -682,8 +682,70 @@ session (observe only; never save in EW; cancelling a Save dialog is fine).
 
 - Note (preview-live-navigation, 2026-10-15): EW8-OBS-052 label jump keys remain UNOBSERVED; Sela implements C/E/I/M/R/T/V + number + Enter on the Live pane as a best guess, with Bridge on Shift+B because bare B/period are Black for presenter remotes.
 
+## RUN-W08-2026-12-28 — Masks, keys, Go Live order, schedule advance, profiles
+
+- Date/observer: 2026-12-28 19:07-19:45 +07:00, Claude Code on the owner's
+  machine with the owner's go-ahead for this session. About shows "Version 8.0
+  Build 8.0.49", Free Edition ("no projection (watermarked)"). EW offered
+  8.1.120; Remind Me Later was chosen and the executable is still 8.0.49.0.
+- Setup: main window maximized on the 120 DPI primary, output on DISPLAY6
+  (1920x1080). Fixture: the placeholder song "waeqwe" (four slides) and three
+  schedule entries of it, never saved. All entries being the same song, items
+  were told apart by the Schedule selection and by the slide each one showed.
+- Method: `scripts/reference_win.py` and `reference-w03-windows.py` helpers
+  under a local driver. Each step captures the output until it is stable and
+  reads the toolbar and the row colours. Evidence (ignored, local) in
+  `.amp/in/artifacts/reference/ew8-w08/`: `keys.jsonl`,
+  `RUN-W08-masks-*.jsonl` and PNG captures.
+- State: the profile and settings folders were copied before the run. A test
+  profile was made and deleted. Afterwards the changed files were restored and
+  every file matched its copy.
+
+| ID | Status | Observation |
+| --- | --- | --- |
+| EW8-OBS-079 | observed (RUN-W08) | **Masks and Live clicks.** With Black+Clear, Clear+Black, Logo+Clear or Clear+Logo on, a double-click on Live slide 2 turns both off and shows slide 2. A single click on Live slide 3 under Black, Clear or Logo keeps the mask; slide 3 shows once it is turned off. Both match Sela. |
+| EW8-OBS-080 | observed (RUN-W08) | **Plain keys in Live.** With the Live pane focused, N and Space go to the next slide, P and Backspace to the previous. Plain B, C, L, period, S, E and V did nothing there (the song has none of the standard labels), and neither did S, a number and Enter. N, P, Space and Backspace did nothing with Preview focused. `Settings\HotKeys.2.ini` lists the same defaults: `SlideNextKeys=78, 39, 32`, `SlidePrevKeys=80, 37, 8`, `GoLiveNextKeys=34`, `GoLivePrevKeys=33`, and jump keys B, C, E, I, R, S, T, V. |
+| EW8-OBS-081 | observed (RUN-W08) | **Focus after going live.** The Go Live button, Page Down and a double-click on a Songs row or schedule item give the Live pane the focus: Right then steps the slide. A double-click on a Preview slide leaves the focus in Preview, where Right does nothing. A double-click on a song or item already in Preview sends the slide selected there, not the first. |
+| EW8-OBS-082 | observed (RUN-W08) | **Page Down and the Schedule.** Page Down sends what Preview shows from any pane, also with Live focused: a library song in Preview goes live, not the item after the live one (this corrects EW8-OBS-050). After a schedule item goes live by the button, Page Down or a double-click in the Schedule, the Schedule selects the next item and Preview shows it. The last item stays selected, and Page Down sends it again. A library Go Live and a Preview double-click do not move the Schedule. The option is "Advance Schedule after Go Live is pressed", on by default (EW8-OBS-056). Page Up did nothing with Live focused, and Live > Go Back was disabled every time. With the Schedule focused, Page Up moved the selection *down* one item (1 to 2, 2 to 3). |
+| EW8-OBS-083 | observed (RUN-W08) | **Songs box.** It has two modes, switched by the icon at its left. The list icon jumps to titles: it shows the selected title, completes what is typed and ignores letters no title starts with, which explains the echo in EW8-OBS-044. The magnifier is the search. In the search, b, c, l and period are typed; Ctrl+B, Ctrl+L and Page Down do nothing; Down stays in the box. In the title mode Ctrl+B, Ctrl+L and Ctrl+C change no mask, and Ctrl+C copies the text. Alt+L opens the Live menu from the search and types nothing. |
+| EW8-OBS-084 | observed (RUN-W08) | **Auto-follow.** In a window too low for four slides, Live and Preview scroll just enough to show the whole current slide after each step (keys and the arrow buttons). A list scrolled away by hand comes back at the next step. |
+| EW8-OBS-085 | observed (RUN-W08) | **Songs row menu open.** Ctrl+B, Page Down and B do nothing and the menu stays; Esc closes it. Matches SC2-FOCUS-01. |
+| EW8-OBS-086 | observed (RUN-W08) | **Preview list.** Home and End select the first and last slide without touching Live. Up, Down, Left, Right, N, P, Space and Backspace did nothing, which leaves the one Up step in EW8-OBS-049 unexplained. A click anywhere on slide 4, the only slide of the second labelled group, selected slide 2, and so did Live slide 4: an apparent EW defect, not to be copied. |
+
+### Profiles (PP-AUTO-10)
+
+- The Profiles menu lists the profiles (check mark on the current one), then
+  Profiles Manager…, Add/Remove Demo Data… and Utilities > Reset Songs to
+  Default Theme, Rebuild Search Keys, Clear Thumbnail Cache. No backup or
+  restore entry (EW8-OBS-075, EW8-OBS-BUN-5).
+- The manager is titled "Profile Editor": a list with + and −, then Profile
+  Name, Instance Location (a link), Options Name, and New, Switch To (disabled
+  for the current profile), Edit… and Close.
+- New opens "Add Profile" with three tabs. General: name ("New Profile").
+  Advanced: Instance Location Type (New), Where, Browse, and an Options set.
+  Sort Order: a language. "Start using this profile when finished" is on. The
+  folder follows the name and is only created at the first switch.
+- Switching (the menu row or Switch To) asks "The current Schedule is not
+  saved. Would you like to save it now?" Yes / No / Cancel. Cancel stays in
+  the profile and closes the manager. No empties the Schedule and swaps the
+  library within about two seconds. **Live output is not interrupted, and
+  Preview and Live keep the old song.** A new profile then offers demo data.
+- Edit… renames. A taken name gives "This profile name already exists. Please
+  try a different name." The current profile can be renamed; its folder keeps
+  the old name and the window title changes only at the next switch.
+- − asks "Are you sure you want to delete this profile?" Yes / No, without
+  naming it, also for the current profile (answered No). Deleting another
+  profile keeps its data folder. With one profile left, − does nothing.
+- Per profile: databases, resources, thumbnails and output options under the
+  instance folder. Shared: `Settings\` (hot keys, monitors, labels) and Bibles.
+- Unobserved: deleting the current profile, a shared or missing folder, a
+  profile in use elsewhere, masks across a switch.
+
 ## Owner-approved deviations from observations
 
+- **EW8-OBS-080, plain B and period:** EW ignores them in Live; Sela keeps them as Black because presenter remotes send them (2026-10-15 rule).
+- **EW8-OBS-082, Page Up in Live:** EW did nothing; Sela sends the schedule item before the live one, so a remote can go back.
+- **EW8-OBS-086, Preview Up/Down:** EW did nothing; Sela moves the Preview selection, for keyboard access.
 - **EW8-OBS-045, search minimum length:** EW filters from one character; Sela starts at two (owner decision, bounds the one-letter p95 of 109 ms measured in M1-07a). One character shows the full list and issues no query.
 - **EW8-OBS-045, label matching:** resolved by songs-browser (2026-10-22): schema 7 indexes the distinct section labels of each song, so a label-only query finds the song (word prefix like the other columns). Until then Sela did not index labels.
 - **EW8-OBS-064, Sort by:** Sela offers EW's Title, Author, Copyright, Administrator and Song Number (songs-browser, 2026-10-22) plus its own Date modified (last in the list), with Ascending/Descending. The checked direction in EW was unconfirmed, Sela defaults to Ascending. The choices open in place under Sort by instead of a flyout.
@@ -730,13 +792,13 @@ session; the steps are PP-EWL-01..08 in parity-pending.md.
 |---|---|---|
 | EW8-OBS-PRES-1 | UNOBSERVED | EW's Presentations tab: how a PowerPoint file is imported, whether it needs PowerPoint, and what plays. Sela imports through the installed PowerPoint as still pictures, with **Import…**, **Add to Schedule** and **Delete** in the tab footer, and hidden slides left out. Observation steps: PP-PRES-01. |
 | EW8-OBS-EWL-1 | UNOBSERVED | Where an operator imports an EasyWorship library into another program, and whether EW offers its own export. Sela adds File › Import ▸ EasyWorship Library… after Song Folder…, opening a folder chooser. |
-| EW8-OBS-EWL-2 | UNOBSERVED | Where EW 8.0.49 keeps `Songs.db` and `SongWords.db` (EW 6/7 per public sources: `...\EasyWorship\Default\v6.1\Databases\Data`), and whether EW keeps them in WAL or rollback-journal mode. Sela accepts the profile folder or any folder down to `Data` and copies a `-wal`/`-journal` beside a database. |
+| EW8-OBS-EWL-2 | observed (RUN-W08-2026-12-28) | `Songs.db` and `SongWords.db` are in `C:\Users\Public\Documents\Softouch\Easyworship\Default\v6.1\Databases\Data`; `journal_mode` is `delete`, with no `-wal` or `-shm` beside them while EW ran or after it closed. Sela accepts the profile folder or any folder down to `Data`. |
 | EW8-OBS-EWL-3 | UNOBSERVED | The `UTF8_U_CI` collation's exact rules (case folding, accents, Indonesian/Unicode text). Sela: Unicode lower case, then code point order; it only sorts the preview. |
-| EW8-OBS-EWL-4 | UNOBSERVED | `song` table columns and meanings: `title`, `author`, `copyright`, `administrator`, `vendor_id` (CCLI number), `description`, `tags`, `song_uid`; `word` table `song_id` (the song's rowid) and `words`. Which EW editor field each column is, and whether several authors share one field. |
-| EW8-OBS-EWL-5 | UNOBSERVED | Whether one song can have several `word` rows (revisions) and which one EW shows; whether a song can have none. Sela uses the highest rowid and reports older rows; a song without words is a failed row. |
+| EW8-OBS-EWL-4 | partly observed (RUN-W08-2026-12-28) | `song` columns: `song_item_uid` (unique), `song_rev_uid`, `song_uid`, `title`, `author`, `copyright`, `administrator`, `description`, `tags`, `reference_number` (text), `provider_id`, `vendor_id` (integer), `presentation_id`, `layout_revision`, `revision`; `word` has `song_id` and `words`. Unobserved: which editor field each column holds (the only song has them empty). Sela reads the CCLI number from `vendor_id` and does not read `reference_number`, which may be the Song Number field. |
+| EW8-OBS-EWL-5 | partly observed (RUN-W08-2026-12-28) | `word_song_id` is a UNIQUE index on `word.song_id`, so a song has at most one `word` row in this schema. Whether a song can have none is unobserved. Sela uses the highest rowid and reports older rows; a song without words is a failed row. |
 | EW8-OBS-EWL-6 | UNOBSERVED | Whether two song rows can share a `song_uid` (copied or duplicated songs) and what EW does on a repeated import. Sela treats a repeated `song_uid` as the same song inside one import (Skip) and matches the library by title and words. |
 | EW8-OBS-EWL-7 | UNOBSERVED | How EW 8.0.49 stores non-ASCII lyrics and metadata (Indonesian text, `\uN` or code pages in words; UTF-8 in metadata columns). Sela decodes the words per docs/import.md and reports invalid UTF-8 in metadata. |
-| EW8-OBS-EWL-8 | UNOBSERVED | How many songs a real library holds and in which order EW lists them, and whether EW's `SongWords.db` has an index on `word.song_id`. Sela stages at most 500 songs per import: songs whose titles are not yet in Sela's library first, then songs it already has, listed by title, so importing a larger library again continues with the rest; word rows are read in one pass, needing no index. |
+| EW8-OBS-EWL-8 | UNOBSERVED | How many songs a real library holds and in which order EW lists them, (`word.song_id` has a unique index, EW8-OBS-EWL-5). Sela stages at most 500 songs per import: songs whose titles are not yet in Sela's library first, then songs it already has, listed by title, so importing a larger library again continues with the rest; word rows are read in one pass, needing no index. |
 
 ## Scrutiny round 2 — UNOBSERVED best guesses (2026-10-22, scrutiny-r2)
 
@@ -775,7 +837,7 @@ IDs may be renumbered when parallel streams merge.
 | EW8-OBS-074 | UNOBSERVED | EW's behaviour on a second launch while running (focus the running window, a message, or a second window). Sela shows "Sela is already running" naming the profile and exits without touching it. |
 | EW8-OBS-075 | UNOBSERVED | EW schedule/profile backups and their retention (Profiles menu, backup folders). Sela keeps the newest 20 autosave revisions within 4 MiB, across sessions; declined copies stay. |
 | EW8-OBS-076 | UNOBSERVED | EW closed while its recovery prompt (if any) is unanswered, or before it appears: whether the next launch asks again and with what wording. Sela commits and acknowledges nothing, records the run as `offered`, and the next prompt starts "Sela was closed last time before this recovery question was answered." (PP-AUTO-09). |
-| EW8-OBS-077 | UNOBSERVED | EW Profiles menu and Profiles Manager… (create, switch, rename, delete; per-profile data; behaviour on switch). Sela has one implicit profile per library folder and renders the Profiles items inert; profile management is ticket M1-12b (PP-AUTO-10). |
+| EW8-OBS-077 | observed (RUN-W08-2026-12-28) | EW Profiles menu and Profiles Manager…: see "Profiles" in that run. Sela has one implicit profile per library folder and renders the Profiles items inert; profile management is ticket M1-12b. |
 | EW8-OBS-078 | UNOBSERVED | EW recovery after the schedule file was saved later than its newest autosave (crash between a Save and the next autosave): whether EW offers the older autosave, prefers or compares the file, or warns. Sela offers the older revision and replaces "never saved to the schedule file" with "Its schedule file was saved again {ago}, after this autosave, so the file may hold newer work …" when the file's modification time is newer than the revision (PP-AUTO-11). |
 
 ## Songs browser — UNOBSERVED best guesses (songs-browser, 2026-10-22)

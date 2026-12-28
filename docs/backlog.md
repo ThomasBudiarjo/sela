@@ -45,7 +45,7 @@ scheduling a repeat. A recorded pass applies to the named build and options.
 
 | Priority | Owner | Next evidence or decision |
 | --- | --- | --- |
-| 1. Prevent unexpected live changes | M1-10, M0-08 | Reproduce a delayed Songs Go Live followed by a newer Live action. Observe PP-W02-04 and mask restoration before choosing behavior. |
+| 1. Prevent unexpected live changes | M1-10, M0-08 | The rules follow RUN-W08 (PP-W02-04, PP-MASK-01). Run the affected native scripts, then handover with audio (PP-OUT-01). |
 | 2. Keep output predictable during failures | M0-09 → M0-10, M5-05 | Exercise loss and reconnect, record the selected monitor and frame timing, then verify handover with video and sound (PP-OUT-01). |
 | 3. Rehearse a recoverable service | M1-09, M1-12, M1-13, M1-15, M1-16 | Extend S01 with a named theme, repeat S04 on a second machine, exercise a clean install and Narrator, then run the 90-minute projector rehearsal. |
 | 4. Close feature gaps | M1-12b, M2-01–05, M3-01–02, M4-03–04, M4-06–07 | Use the EW session for Profiles and remaining rules. Test A/V sync, stage readability, scripture layout, PowerPoint edge cases and real library copies separately. |
@@ -531,6 +531,9 @@ its toolbar/keyboard equivalent.
   anchors for single, range and multi-selection where observed (Songs list done: Shift/Ctrl click, Shift+arrows/Home/End, Ctrl+A).
 - [ ] Verify the existing Next/Previous, Go Live and safety action contexts
   against EW focus rules. Include PP-KEY-08/09 and PP-SC2-01.
+  2026-12-28 (RUN-W08): slide keys, focus after each way of going live, Alt
+  menus from text fields and the Songs row menu match EW (EW8-OBS-080 to -085).
+  Open: label keys on labelled songs, dialogs, the other menus, a native run.
 - [ ] Test typing in search/editor, open modal, unfocused panes, repeat keys and
   boundary slides so navigation cannot accidentally fire while entering text.
   scrutiny-r2 (2026-10-22): an open Songs row menu now keeps every show key
@@ -928,12 +931,16 @@ Images and picture logo) are **implemented-unqualified**; see
 
 - [x] Connect preview preparation, slide selection, Go Live, next/previous and
   safety controls. `CuePreparer` handles live preparation off the UI thread.
-  `navigation::step_live_item` handles Page Down/Up from Live (rows 10–12, 25).
+  Page Down from Live is Go Live (EW8-OBS-082);
+  `navigation::previous_live_item` handles Page Up. Rows 10–12 and 25 passed
+  before that change.
 - [ ] Show preparing/failed/disconnected/requested states separately from Live.
 - [ ] Implement observed double-click, boundary navigation, auto-follow and
   contiguous/combined mode behavior using reference observations.
   (Arrow navigation, Preview/Live double-click and end stops exist.
-  Verify focus, auto-follow, layout modes and reference boundaries.)
+  2026-12-28: focus, auto-follow, the schedule advance and combined masks
+  follow RUN-W08. Open: layout modes, and the Options › Advanced switch
+  "Advance Schedule after Go Live is pressed", which Sela always applies.)
 - [ ] Bound preview work and give audience rendering priority under overload.
 - [ ] Test delayed/rejected apply, repeated Go Live, rapid navigation, live item
   removal and masked Go Live; inspect audience and operator state together.
@@ -958,7 +965,7 @@ Images and picture logo) are **implemented-unqualified**; see
   example `_NET_WM_USER_TIME` 0 or a non-focus input hint) and drop
   `--tolerate-audience-focus` from the dual run.
 
-- [ ] **Pending library Go Live** (EW8-OBS-066b, PP-W02-04). Hold the load
+- [x] **Pending library Go Live** (EW8-OBS-066b, PP-W02-04). Hold the load
   reply for B while A is live, click or step A and then release B. Trace
   `live_on_load` in `src/operator/preview_live.rs` and `polling.rs`.
   The older request can replace a newer Live selection. Add deterministic
@@ -968,8 +975,9 @@ Images and picture logo) are **implemented-unqualified**; see
   2026-12-28: `src/tests/pending_go_live.rs` covers late success under Black
   (today's order, not a parity claim) and failure. Fixed: a Songs Go Live or
   Live Page Down whose load failed went live by itself once a retry
-  succeeded; the failure now ends the request. Open: the EW observation, then
-  the rule for which newer actions supersede a load that is still pending.
+  succeeded; the failure now ends the request. Observed later that day: the
+  newest command wins, so a click on a Live slide ends a pending Go Live, also
+  one held for a file check. Step keys do not: in EW they act on the new item.
 
 Acceptance: Live reflects renderer acknowledgment. Selection alone cannot
 reach the audience. Rapid input cannot apply an older scene last. Reference
@@ -1048,17 +1056,18 @@ Acceptance: S03 passes and live rendering shows no autosave-induced sustained hi
 ### M1-12b — Local profile management (Profiles menu)
 
 Depends on: M1-12, M0-02 (PP-AUTO-10). Tests: U, I, N.
-**Blocked** on observing EW8-OBS-077. `src/profile.rs` provides per-folder
+**Planned**: EW8-OBS-077 was observed on 2026-12-28 (RUN-W08, "Profiles"). `src/profile.rs` provides per-folder
 locking. In `src/operator/menus.rs` only Default and Profiles Manager are
 relevant to this split. Backup and Restore already have handlers.
 
-- [ ] Observe EW 8.0.49's Profiles menu and Profiles Manager… (create,
+- [x] Observe EW 8.0.49's Profiles menu and Profiles Manager… (create,
   rename, delete, switch, what is per profile: songs, media, schedules,
   settings, backups) on a disposable install (EW8-OBS-077, PP-AUTO-10).
 - [ ] Profile list and chooser behind Profiles > Default / Profiles Manager…
   (currently rendered inert, docs/operator-shell.md), with the existing
   per-folder lock, `Recovery/` and settings reused per profile.
-- [ ] Follow observed switch behavior for unsaved work and Live output.
+- [ ] Follow observed switch behavior for unsaved work and Live output: ask to
+  save, empty the Schedule, swap the library, keep Live and Preview as they are.
   Preserve the current profile and schedule if opening the target fails.
   Verify autosave flush and lock ownership during switching. Show the
   M1-12 locked-profile notice when the target is busy.

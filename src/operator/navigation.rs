@@ -1,7 +1,7 @@
 //! Keyboard navigation of Live and Preview (EW8-OBS-014, 048-052): arrows and
-//! Home/End move slides, PageDown/PageUp in the Live pane move between
-//! schedule items, label shortcuts jump to a labelled slide. Slide steps stop
-//! at the ends of an item (EW8-OBS-051).
+//! Home/End move slides, PageUp in the Live pane goes back one schedule
+//! item, Go Live moves the Schedule on (EW8-OBS-082), label shortcuts jump to
+//! a labelled slide. Slide steps stop at the ends of an item (EW8-OBS-051).
 use super::*;
 use sela::labels;
 
@@ -21,10 +21,10 @@ impl Operator {
         }
     }
 
-    /// PageDown/PageUp with the Live pane focused: the next or previous
-    /// schedule item goes live at its first slide (EW8-OBS-050; the PageUp
-    /// target is Sela's rule). The ends of the schedule stop.
-    pub(crate) fn step_live_item(&mut self, forward: bool) {
+    /// PageUp with the Live pane focused: the schedule item before the live
+    /// one goes live at its first slide, and the Schedule moves on from there.
+    /// Sela's rule: EasyWorship 8.0.49 did nothing (EW8-OBS-082).
+    pub(crate) fn previous_live_item(&mut self) {
         if self.live.is_none() {
             self.live_message = Some(t!(Msg::LiveNothingLive).into());
             return;
@@ -38,22 +38,66 @@ impl Operator {
                     .filter(|id| self.schedule.get(*id).is_some())
             })
             .or(self.selected_entry);
-        let Some(id) = from.and_then(|from| self.schedule.neighbor(Some(from), forward)) else {
+        let Some(id) = from.and_then(|from| self.schedule.neighbor(Some(from), false)) else {
             return;
         };
         self.select_entry(id);
-        let Some(version) = self.schedule.get(id).map(|entry| entry.version) else {
-            return;
-        };
-        if self
-            .preview
-            .as_ref()
-            .is_some_and(|p| (p.version, p.entry) == (version, Some(id)))
-        {
+        if self.entry_previewed(id) {
             self.preview_slide = 0;
-            self.go_live();
-        } else {
+        }
+        self.entry_to_live(id);
+    }
+
+    /// Preview shows this schedule entry, as the entry is now.
+    fn entry_previewed(&self, id: EntryId) -> bool {
+        self.schedule
+            .get(id)
+            .zip(self.preview.as_ref())
+            .is_some_and(|(entry, shown)| (shown.version, shown.entry) == (entry.version, Some(id)))
+    }
+
+    /// Goes live with the selected entry, once it is in Preview.
+    pub(crate) fn entry_to_live(&mut self, id: EntryId) {
+        if self.entry_previewed(id) {
+            self.live_entry_on_load = None;
+            self.go_live_requested();
+        } else if self.ready_for_cue() {
             self.live_entry_on_load = Some(id);
+        }
+    }
+
+    /// Go Live pressed again before Preview shows the item the Schedule moved
+    /// on to: that item is meant, not the one still shown. True when handled.
+    pub(crate) fn go_live_advanced(&mut self) -> bool {
+        let Some(id) = self
+            .advanced
+            .filter(|id| self.selected_entry == Some(*id) && !self.entry_previewed(*id))
+        else {
+            return false;
+        };
+        // A further press while that one still loads means the item after it.
+        let next = self
+            .schedule
+            .neighbor(Some(id), true)
+            .filter(|_| self.live_entry_on_load == Some(id));
+        if let Some(next) = next {
+            self.select_entry(next);
+            self.advanced = Some(next);
+        }
+        self.entry_to_live(next.unwrap_or(id));
+        true
+    }
+
+    /// After a schedule item went live the Schedule selects the next one and
+    /// Preview shows it; the last item stays selected (EW8-OBS-082). A
+    /// selection of several items is left as it is (unobserved).
+    pub(crate) fn advance_schedule(&mut self, from: EntryId) {
+        if self.selected_entry != Some(from) || self.selected_ids().len() > 1 {
+            return;
+        }
+        if let Some(next) = self.schedule.neighbor(Some(from), true) {
+            self.select_entry(next);
+            self.advanced = Some(next);
         }
     }
 
@@ -85,6 +129,14 @@ impl Operator {
             self.preview_slide = target;
             target
         })
+    }
+
+    /// Home/End with a Preview slide focused: the first or last slide of the
+    /// previewed item; Live does not move (EW8-OBS-049). Returns that slide.
+    pub(crate) fn preview_edge(&mut self, last: bool) -> Option<usize> {
+        let end = self.preview.as_ref()?.slides.len().checked_sub(1)?;
+        self.preview_slide = if last { end } else { 0 };
+        Some(self.preview_slide)
     }
 
     /// Home/End with the Schedule focused select the first or last item.

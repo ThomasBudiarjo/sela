@@ -194,8 +194,9 @@ impl Render for Operator {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &GoLive, _, cx| {
-                // Later PageDown/PageUp, arrows and label keys then drive
-                // Live, which is how a presenter remote advances.
+                // The arrows and label keys then drive Live, and Page Down
+                // again sends the next schedule item (EW8-OBS-082), which is
+                // how a presenter remote advances.
                 this.go_live_requested();
                 cx.notify();
             }))
@@ -215,12 +216,8 @@ impl Render for Operator {
                 this.live_edge(true);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &LiveNextItem, _, cx| {
-                this.step_live_item(true);
-                cx.notify();
-            }))
             .on_action(cx.listener(|this, _: &LivePreviousItem, _, cx| {
-                this.step_live_item(false);
+                this.previous_live_item();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, jump: &LabelJump, _, cx| {
@@ -243,6 +240,18 @@ impl Render for Operator {
             }))
             .on_action(cx.listener(|this, _: &PreviewNextSlide, window, cx| {
                 if let Some(index) = this.step_preview(true) {
+                    this.slide_rows[index].focus(window, cx);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PreviewFirstSlide, window, cx| {
+                if let Some(index) = this.preview_edge(false) {
+                    this.slide_rows[index].focus(window, cx);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PreviewLastSlide, window, cx| {
+                if let Some(index) = this.preview_edge(true) {
                     this.slide_rows[index].focus(window, cx);
                 }
                 cx.notify();

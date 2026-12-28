@@ -28,12 +28,13 @@ actions!(
         LivePreviousSlide,
         LiveFirstSlide,
         LiveLastSlide,
-        LiveNextItem,
         LivePreviousItem,
         ScheduleFirstItem,
         ScheduleLastItem,
         PreviewPreviousSlide,
-        PreviewNextSlide
+        PreviewNextSlide,
+        PreviewFirstSlide,
+        PreviewLastSlide
     ]
 );
 
@@ -60,6 +61,13 @@ const EXTEND: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMen
 /// Home/End and the arrows for their own selection (EW8-OBS-048).
 const NAVIGATE: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMenu \
      && !SelaSongRow && !SelaScheduleRow";
+
+/// Slide steps: a focused Preview slide keeps Home/End for the Preview
+/// selection, and Left/Right do nothing there (EW8-OBS-049, RUN-W08).
+const STEP: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMenu \
+     && !SelaSongRow && !SelaScheduleRow && !SelaPreviewSlide";
+/// Plain-key steps need the Live pane itself (EW8-OBS-080).
+const LIVE_PANE: &str = "SelaLivePane && !SelaTextInput";
 
 /// Label shortcuts as GPUI multi-keystroke bindings ("v 1 enter"): a pending
 /// prefix times out by itself, an unknown sequence replays as ordinary keys
@@ -99,15 +107,16 @@ fn bind_operator_keys(cx: &mut App) {
     song_library::bind_keys(cx);
     cx.bind_keys(label_bindings());
     cx.bind_keys([
-        KeyBinding::new("right", LiveNextSlide, Some(NAVIGATE)),
-        KeyBinding::new("left", LivePreviousSlide, Some(NAVIGATE)),
-        KeyBinding::new("home", LiveFirstSlide, Some(NAVIGATE)),
-        KeyBinding::new("end", LiveLastSlide, Some(NAVIGATE)),
-        KeyBinding::new(
-            "pagedown",
-            LiveNextItem,
-            Some("SelaLivePane && !SelaTextInput"),
-        ),
+        KeyBinding::new("right", LiveNextSlide, Some(STEP)),
+        KeyBinding::new("left", LivePreviousSlide, Some(STEP)),
+        KeyBinding::new("home", LiveFirstSlide, Some(STEP)),
+        KeyBinding::new("end", LiveLastSlide, Some(STEP)),
+        KeyBinding::new("n", LiveNextSlide, Some(LIVE_PANE)),
+        KeyBinding::new("space", LiveNextSlide, Some(LIVE_PANE)),
+        KeyBinding::new("p", LivePreviousSlide, Some(LIVE_PANE)),
+        KeyBinding::new("backspace", LivePreviousSlide, Some(LIVE_PANE)),
+        KeyBinding::new("home", PreviewFirstSlide, Some("SelaPreviewSlide")),
+        KeyBinding::new("end", PreviewLastSlide, Some("SelaPreviewSlide")),
         KeyBinding::new(
             "pageup",
             LivePreviousItem,

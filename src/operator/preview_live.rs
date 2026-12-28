@@ -92,12 +92,16 @@ pub(crate) struct TileView {
     drawn: std::ops::Range<usize>,
 }
 
+fn tile_columns(width: f32) -> usize {
+    ((width - 2. * SPACE_S + ROW_GAP) / (TILE_W + ROW_GAP)).max(1.) as usize
+}
+
 /// The tiles of `count` that can show in a pane `width` wide and at most
 /// `height` tall, scrolled down by `scrolled`, plus one row on each side.
 /// `height` may exceed the real viewport (it is known before layout); that
 /// only draws a few more tiles, while too small a value would leave gaps.
 fn tile_view(count: usize, width: f32, height: f32, scrolled: f32) -> TileView {
-    let columns = ((width - 2. * SPACE_S + ROW_GAP) / (TILE_W + ROW_GAP)).max(1.) as usize;
+    let columns = tile_columns(width);
     let pitch = TILE_H + ROW_GAP;
     let rows = count.div_ceil(columns);
     // The same clamp GPUI applies in layout, for an item that got shorter.
@@ -108,6 +112,39 @@ fn tile_view(count: usize, width: f32, height: f32, scrolled: f32) -> TileView {
     TileView {
         columns,
         drawn: (first * columns).min(count)..(last * columns).min(count),
+    }
+}
+
+/// The item and slide a list last scrolled to.
+pub(crate) type Followed = (Version, Option<EntryId>, usize);
+
+/// Scrolls a slide list just far enough to show the whole tile of its current
+/// slide, once per change of slide or item: scrolling by hand is left alone
+/// until the next step (EW8-OBS-084). Waits for the first layout.
+fn follow_slide(
+    handle: &gpui::ScrollHandle,
+    followed: &mut Option<Followed>,
+    current: Option<Followed>,
+    count: usize,
+    columns: usize,
+) {
+    let height = f32::from(handle.bounds().size.height);
+    if *followed == current || (current.is_some() && height <= 0.) {
+        return;
+    }
+    *followed = current;
+    let Some((_, _, index)) = current else {
+        return;
+    };
+    let pitch = TILE_H + ROW_GAP;
+    let top = (index / columns) as f32 * pitch;
+    let bottom = top + TILE_H + 2. * SPACE_S;
+    let end = (count.div_ceil(columns) as f32 * pitch - ROW_GAP + 2. * SPACE_S - height).max(0.);
+    let shown = scrolled(handle).clamp(0., end);
+    // The top wins when the pane is lower than one tile.
+    let wanted = shown.max(bottom - height).min(top).clamp(0., end);
+    if wanted != scrolled(handle) {
+        handle.set_offset(gpui::point(handle.offset().x, px(-wanted)));
     }
 }
 
@@ -332,15 +369,16 @@ pub(crate) fn slide_pane(
 }
 
 impl Operator {
-    /// Double-click in Songs goes straight to Live (documented), from the
-    /// first slide (provisional).
+    /// Double-click in Songs goes straight to Live (documented) and gives the
+    /// Live pane the focus (EW8-OBS-081): from the slide chosen in Preview
+    /// when the song is already there, else from the first.
     pub(crate) fn song_to_live(&mut self, index: usize) {
         if let Some((version, _)) = self.songs().get(index).cloned() {
             self.version_to_live(version);
         }
     }
 
-    /// Goes live with a library document from its first slide.
+    /// Goes live with a library document, once it is in Preview.
     pub(crate) fn version_to_live(&mut self, version: Version) {
         // A library Go Live is a newer explicit request even while its song is
         // still loading; an older double-click must not unmask the previous item.
@@ -353,8 +391,7 @@ impl Operator {
             .is_some_and(|p| p.version == version && p.entry.is_none())
         {
             self.live_on_load = None;
-            self.preview_slide = 0;
-            self.go_live();
+            self.go_live_requested();
         } else {
             self.live_on_load = Some(version);
         }
@@ -517,6 +554,11 @@ impl Operator {
     /// double-click also turns a single mask off; clearing combined masks is
     /// provisional (EW8-OBS-020), as is keeping a mask on a single click.
     pub(crate) fn click_live(&mut self, index: usize, double: bool) {
+        // The newest command wins (EW8-OBS-066b): a Go Live still loading its
+        // song or checking its file must not replace this slide later.
+        self.live_on_load = None;
+        self.live_entry_on_load = None;
+        self.assets.drop_held();
         // The first click of a double-click already sent this slide.
         let latest = self
             .deferred_send
@@ -763,7 +805,13 @@ impl Operator {
         self.follow_live_output();
     }
 
+    /// The previewed slide goes live and nothing else moves: a double-click in
+    /// Preview.
     pub(crate) fn go_live(&mut self) {
+        self.start_go_live(false);
+    }
+
+    pub(crate) fn start_go_live(&mut self, advance: bool) {
         // Refused or not, this is the newest explicit request.
         self.unmask.cancel();
         self.assets.drop_held();
@@ -782,14 +830,14 @@ impl Operator {
         // A slide with an image or a video waits for its check; a missing
         // or damaged file asks before anything goes live, so the audience never gets a
         // black slide the operator did not choose.
-        if self.hold_go_live_for_check(&item, index) {
+        if self.hold_go_live_for_check(&item, index, advance) {
             return;
         }
-        self.go_live_item(item, index);
+        self.go_live_item(item, index, advance);
     }
 
     /// The Go Live cue itself, once any file check has passed or been waived.
-    pub(crate) fn go_live_item(&mut self, item: Item, index: usize) {
+    pub(crate) fn go_live_item(&mut self, item: Item, index: usize, advance: bool) {
         if self.ready_for_cue() {
             // Another item, including another schedule entry of the same
             // revision (SC2-LIVE-02): cues still being prepared for the old
@@ -803,8 +851,12 @@ impl Operator {
                 self.cancel_cues();
                 self.live_slide = None;
             }
+            let entry = item.entry.filter(|_| advance);
             self.live = Some(item);
             self.send(index);
+            if let Some(entry) = entry {
+                self.advance_schedule(entry);
+            }
         }
     }
 
@@ -1155,6 +1207,18 @@ impl Operator {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let count = self.preview.as_ref().map_or(0, |item| item.slides.len());
+        let current = self
+            .preview
+            .as_ref()
+            .filter(|_| count > 0)
+            .map(|item| (item.version, item.entry, self.preview_slide.min(count - 1)));
+        follow_slide(
+            &self.preview_scroll,
+            &mut self.preview_followed,
+            current,
+            count,
+            tile_columns(width),
+        );
         let view = tile_view(count, width, height, scrolled(&self.preview_scroll));
         while self.slide_rows.len() < count {
             let index = self.slide_rows.len() as isize;
@@ -1357,6 +1421,18 @@ impl Operator {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let count = self.live.as_ref().map_or(0, |item| item.slides.len());
+        let current = self
+            .live
+            .as_ref()
+            .zip(self.requested_slide().filter(|index| *index < count))
+            .map(|(item, index)| (item.version, item.entry, index));
+        follow_slide(
+            &self.live_scroll,
+            &mut self.live_followed,
+            current,
+            count,
+            tile_columns(width),
+        );
         let view = tile_view(count, width, height, scrolled(&self.live_scroll));
         let output = self.output.as_ref();
         let confirmed = output.and_then(|o| match o.live() {

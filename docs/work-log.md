@@ -15,12 +15,13 @@ history. Later results supersede their "next" and "not run" notes.
    measured (2026-12-28). Next: keystroke-to-list latency with the new query
    (`search-windows.py --latency-library`, needs the owner's go-ahead), then
    GPU memory and the audience process.
-1. **M1-10 pending load** has deterministic coverage for late success and
-   failure, and a failed load no longer goes live later. The rest needs
-   EW8-OBS-066b / PP-W02-04 before changing selection or mask behavior.
-2. **With reference access**, use a disposable EW 8.0.49 profile for
-   PP-W02-04, PP-MASK-01 and PP-AUTO-10. M1-12b is blocked by that last
-   observation. Backup and restore already work independently of it.
+1. **M1-10 / M1-03**: RUN-W08 (2026-12-28) settled PP-W02-04, PP-MASK-01/02,
+   PP-KEY-02/03/04/08/09 and auto-follow, and Sela follows them. Next: a native
+   run of the affected scripts (rows 6, 10–13, 24, 25, 29; needs the owner's
+   go-ahead), then the "Advance Schedule after Go Live" option.
+2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
+   Still open with the reference: label keys on a labelled song (PP-KEY-05),
+   autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
 3. **Without the reference**, M0-09 recovery measurements and the M1-15
    named-theme round trip are actionable. M0-10 and M1-15 remain open.
    The [Windows results](parity-pending.md#recorded-windows-results)
@@ -313,10 +314,10 @@ of the acceptance criteria. Row numbers refer to the
 | M1-07 | active | Schema 7 added label search. Windows row 20a passed. Verify ranking, Narrator and 20k timings on the reference laptop (PP-SB-04/10). |
 | M1-08 | implemented-unqualified | Themes, inheritance, editor and snapshots, rows 17 and 27. Open EW rules, R checks, M1-08a/b and named-theme S01. |
 | M1-09 | active | Drag, selection, duplicate, Update items and save/reopen exercised (rows 12, 13, 14, 24). Files support themes, scripture and video. Verify identity, assets and fonts on transfer and EW drag rules. |
-| M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Prioritize delayed library intent (PP-W02-04), then handover with audio (PP-OUT-01) and hardware timing. |
+| M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Go Live order, schedule advance and auto-follow follow RUN-W08; native run open. Then handover with audio (PP-OUT-01) and hardware timing. |
 | M1-11 | active | PNG/JPEG, downscale, preflight and relink, including video pins. Windows rows 16 and 32 cover missing images and repair. Verify video Locate…, import limits, hints and lazy thumbnails. |
 | M1-12 | implemented-unqualified | Revision recovery, rotation, close flush and profile lock, including Windows S03 (row 26). Real disk/ACL faults, power loss, older hardware and EW behavior remain. |
-| M1-12b | blocked | Observe PP-AUTO-10 / EW8-OBS-077 before implementing profile management. Preserve locks, unsaved work and recovery across failed switches. |
+| M1-12b | planned | EW behavior observed (RUN-W08). Preserve locks, unsaved work and recovery across failed switches; keep Live output on. |
 | M1-13 | implemented-unqualified | Package and backup manifests v1/v2, including videos. Row 32 passed on local profiles. Test a second machine, real write failures and EW export options. |
 | M1-14 | implemented-unqualified | OpenLyrics, staged duplicates, transactional import and cancellation. Row 23 and PP-IMPF-07 passed. EW comparison, Indonesian and Narrator checks remain. |
 | M1-15 | active | Windows script subsets of S01–S04 passed. Extend named-theme persistence, test safety controls under load, transfer between physical machines and rehearse 90 minutes on the older iGPU laptop with a projector. |
@@ -4941,3 +4942,46 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   `resource-browser-windows.py` (they take the desktop; the last two only had
   their log parsing widened), a cold start after a reboot, GPU memory, the
   audience process, older hardware.
+
+### M1-10 / M1-03 — RUN-W08: EasyWorship observation and the rules it settled (2026-12-28, Asia/Jakarta)
+
+- State: M1-10 stays active, M1-03 implemented-unqualified, M1-12b now planned.
+  The owner gave the go-ahead for this EasyWorship session only. No native Sela
+  script was run.
+- **Observed** on 8.0.49, evidence and limits in
+  [RUN-W08](reference-observations.md#run-w08-2026-12-28--masks-keys-go-live-order-schedule-advance-profiles).
+  A leftover "held" Space key on the machine was cleared first: Space steps
+  slides in EW. One Ctrl+C in the Songs box replaced the owner's clipboard with
+  the fixture's title. EW's profile and settings were restored and compared
+  equal to the copy made before the run; the test profile and its folder are
+  gone, and EW was not updated.
+- **Changed in Sela**:
+  - A click on a Live slide ends a Go Live that is still loading its song or
+    checking its file. Step keys do not end it: in EW they act on the new item.
+  - Go Live on a schedule item selects and previews the next one; Page Down in
+    Live is plain Go Live. A second Page Down before Preview has caught up
+    means the item the Schedule moved on to, a third the one after it. A
+    multi-item selection is left alone (unobserved).
+  - A double-click on a schedule item is Go Live. Double-clicks in Songs and
+    Schedule and Live › Go Live focus the Live pane, and send the slide chosen
+    in Preview when the item is already there.
+  - N and Space, P and Backspace step slides in the Live pane. With a Preview
+    slide focused, Home and End select there, and Left and Right do nothing.
+  - Alt+letter opens a menu from a text field too.
+  - Preview and Live scroll to the current slide when it changes.
+- **Kept, recorded as deviations**: plain B and period are Black, Page Up in
+  Live goes back one item, Up and Down move the Preview selection.
+- Not built: the Options switch for the schedule advance, the Songs box's title
+  mode, the Profiles manager. The EasyWorship import does not read the
+  `reference_number` column, which may hold the Song Number (EW8-OBS-EWL-4);
+  check with a song that has one before changing it.
+- Nine existing GPUI tests encoded the old rules and were changed. New tests
+  cover each rule. With `go_live_advanced` disabled,
+  `quick_page_downs_count_even_before_preview_catches_up` fails.
+- Verification (Windows 11): `cargo fmt --all -- --check`, `cargo clippy
+  --locked --all-targets -- -D warnings`, and `cargo test --locked` over lib
+  (828 passed, 7 ignored), bins (440, 5 ignored), examples and the four
+  integration suites pass.
+- Not run: the native Windows and X11 scripts. Those that go live from the
+  Schedule were read against the new advance and need no edit as far as can be
+  told from the code.

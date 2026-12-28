@@ -484,7 +484,7 @@ impl Operator {
             self.start_schedule_check(songs);
         }
         if live_now {
-            self.go_live();
+            self.go_live_requested();
         }
         if resolve_now {
             self.resolve_fonts(cx);

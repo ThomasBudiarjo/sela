@@ -201,8 +201,8 @@ fn go_live_on_a_duplicate_entry_drops_the_previous_entrys_pending_cue(cx: &mut T
 }
 
 /// SC2-LIVE-03: a Live-pane Page Down waiting for the next entry's preview
-/// kept its target after the operator picked a library song instead, so the
-/// next Page Down started from an entry that never went live and skipped one.
+/// kept its target after the operator picked a library song instead. Page Down
+/// then sends what Preview shows, that song (EW8-OBS-082).
 #[gpui::test]
 fn picking_a_song_drops_a_waiting_page_down_target(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -219,6 +219,8 @@ fn picking_a_song_drops_a_waiting_page_down_target(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|p| p.entry == Some(ids[0]) && p.resolved.is_some())
     });
+    // Held replies: the entry the Schedule moves on to stays out of Preview.
+    let parked = operator.update(&mut cx, |o, _| o.worker.take());
     click(&mut cx, "go-live");
     settle(&mut cx, &operator, "first entry on screen", |o| {
         o.on_screen() == Some("Signal Hymn · Verse 1")
@@ -233,8 +235,10 @@ fn picking_a_song_drops_a_waiting_page_down_target(cx: &mut TestAppContext) {
             .unwrap()
     });
     operator.update(&mut cx, |o, cx| {
-        o.step_live_item(true);
+        o.go_live_requested();
+        assert_eq!(o.live_entry_on_load, Some(ids[1]), "Page Down waits");
         o.select_song(hymn, cx);
+        o.worker = parked;
     });
     idle(&mut cx, &operator);
     assert_eq!(
@@ -243,15 +247,15 @@ fn picking_a_song_drops_a_waiting_page_down_target(cx: &mut TestAppContext) {
         "the library pick cancelled the Page Down"
     );
 
-    // The next Page Down goes from the live entry to entry 2, not entry 3.
-    operator.update(&mut cx, |o, _| o.step_live_item(true));
-    settle(&mut cx, &operator, "second entry on screen", |o| {
-        o.on_screen() == Some("Quiet Canticle · Verse 1")
+    settle(&mut cx, &operator, "the song in Preview", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.entry.is_none() && p.resolved.is_some())
     });
-    assert_eq!(
-        operator.read_with(&cx, |o, _| o.live.as_ref().unwrap().entry),
-        Some(ids[1])
-    );
+    operator.update(&mut cx, |o, _| o.go_live_requested());
+    settle(&mut cx, &operator, "the picked song live", |o| {
+        o.live.as_ref().unwrap().entry.is_none() && o.on_screen() == Some("Signal Hymn · Verse 1")
+    });
 }
 
 /// SC2-I18N-01: the operator window title was English in every language.

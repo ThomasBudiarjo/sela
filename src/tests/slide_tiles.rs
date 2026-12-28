@@ -2,6 +2,7 @@
 //! frame, and that tiles scrolled out of view keep their place, focus and
 //! accessibility while they are not drawn in full.
 use super::*;
+use crate::ui::theme::{PANE_FOOTER_H, PANE_HEADER_H};
 use gpui::Pixels;
 
 fn long_song(sections: usize, lines: usize) -> Song {
@@ -225,5 +226,56 @@ fn slide_tile_frame_cost() {
         );
         drop((visual, operator));
         cx.quit();
+    }
+}
+
+/// The slide's whole tile is inside its pane's list.
+fn in_view(cx: &mut VisualTestContext, pane: &'static str, kind: &str, index: usize) -> bool {
+    cx.run_until_parked();
+    let pane = cx.debug_bounds(pane).unwrap();
+    let tile = bounds(cx, kind, index).unwrap();
+    tile.top() >= pane.top() + px(PANE_HEADER_H)
+        && tile.bottom() <= pane.bottom() - px(PANE_FOOTER_H)
+}
+
+/// EW8-OBS-084: each list scrolls just enough to show its current slide when
+/// the slide changes, and leaves scrolling by hand alone until then.
+#[gpui::test]
+fn slide_lists_follow_the_current_slide(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_live(cx, &dir, 60, 2);
+    cx.run_until_parked();
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 0));
+    assert!(!in_view(&mut cx, "Preview", "preview-slide", 59));
+
+    click(&mut cx, "preview-slide-0");
+    cx.simulate_keystrokes("end");
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 59));
+    cx.simulate_keystrokes("up");
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 58));
+
+    // By hand to the top: it stays there until the slide changes again.
+    scroll(&mut cx, 100_000.);
+    cx.run_until_parked();
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 0));
+    cx.simulate_keystrokes("up");
+    assert!(in_view(&mut cx, "Preview", "preview-slide", 57));
+    assert!(
+        !in_view(&mut cx, "Live", "live-slide", 59),
+        "the other list does not move"
+    );
+
+    // The status lines above the list come and go while a cue is prepared, so
+    // look once the slide is on screen.
+    for (last, index, label) in [
+        (true, 59, "Long Hymn · Verse 60"),
+        (false, 0, "Long Hymn · Verse 1"),
+    ] {
+        operator.update(&mut cx, |o, cx| {
+            o.live_edge(last);
+            cx.notify();
+        });
+        settle(&mut cx, &operator, label, |o| o.on_screen() == Some(label));
+        assert!(in_view(&mut cx, "Live", "live-slide", index), "{label}");
     }
 }

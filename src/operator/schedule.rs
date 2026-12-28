@@ -490,6 +490,9 @@ impl Operator {
                                 this.toggle_entry(id);
                             } else {
                                 this.select_entry(id);
+                                if event.click_count() >= 2 {
+                                    this.entry_to_live(id);
+                                }
                             }
                             cx.notify();
                         }),

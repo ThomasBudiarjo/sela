@@ -26,6 +26,16 @@ fn live_hymn(
     (cx, operator)
 }
 
+/// Go Live moved the Schedule on (EW8-OBS-082): the first item again.
+fn back_to_the_hymn(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    click(cx, "schedule-item-0");
+    settle(cx, operator, "the hymn previewed again", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.slides.len() == 3 && p.resolved.is_some())
+    });
+}
+
 #[gpui::test]
 fn arrows_home_end_move_live_and_stop_at_the_ends(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -44,10 +54,7 @@ fn arrows_home_end_move_live_and_stop_at_the_ends(cx: &mut TestAppContext) {
     cx.run_until_parked();
     operator.read_with(&cx, |o, _| {
         assert_eq!(submitted(o), sent, "Right stops at the last slide");
-        assert_eq!(
-            o.live.as_ref().and_then(|l| l.entry),
-            o.preview.as_ref().and_then(|p| p.entry)
-        );
+        assert_eq!(o.live.as_ref().unwrap().title, "Signal Hymn");
     });
     cx.simulate_keystrokes("left");
     settle(&mut cx, &operator, "chorus again", |o| {
@@ -67,45 +74,217 @@ fn arrows_home_end_move_live_and_stop_at_the_ends(cx: &mut TestAppContext) {
     assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), sent);
     assert_eq!(
         operator.read_with(&cx, |o, _| o.preview_slide),
-        1,
+        0,
         "Live keys never move the Preview selection"
     );
 }
 
+/// EW8-OBS-080: N and Space step forward, P and Backspace back, only while the
+/// Live pane has the focus.
 #[gpui::test]
-fn page_keys_in_live_move_between_schedule_items_and_stop(cx: &mut TestAppContext) {
+fn plain_keys_step_slides_in_the_live_pane_only(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (mut cx, operator) = live_hymn(cx, &dir);
+    click(&mut cx, "preview-slide-0");
     cx.simulate_keystrokes("pagedown");
-    settle(&mut cx, &operator, "hymn verse", |o| {
+    settle(&mut cx, &operator, "verse", |o| {
         on_screen(o, "Signal Hymn · Verse 1")
+    });
+    cx.run_until_parked();
+    for (key, label) in [
+        ("n", "Signal Hymn · Chorus"),
+        ("space", "Signal Hymn · Bridge"),
+        ("p", "Signal Hymn · Chorus"),
+        ("backspace", "Signal Hymn · Verse 1"),
+    ] {
+        cx.simulate_keystrokes(key);
+        settle(&mut cx, &operator, key, |o| on_screen(o, label));
+    }
+
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    click(&mut cx, "preview-slide-0");
+    cx.simulate_keystrokes("n space right left");
+    let input = operator.read_with(&cx, |o, _| o.search_input.clone());
+    cx.update(|window, cx| input.read(cx).focus_handle(cx).focus(window, cx));
+    cx.simulate_keystrokes("n p backspace p space n");
+    cx.run_until_parked();
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), sent);
+    cx.update(|_, cx| assert_eq!(input.read(cx).text(), "np n"));
+}
+
+/// EW8-OBS-049: Home/End with a Preview slide focused select there and leave
+/// the audience alone.
+#[gpui::test]
+fn home_and_end_in_preview_select_there_and_never_move_live(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    click(&mut cx, "preview-slide-1");
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "chorus", |o| {
+        on_screen(o, "Signal Hymn · Chorus")
+    });
+    cx.run_until_parked();
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    back_to_the_hymn(&mut cx, &operator);
+    click(&mut cx, "preview-slide-1");
+    cx.simulate_keystrokes("end");
+    assert_eq!(operator.read_with(&cx, |o, _| o.preview_slide), 2);
+    cx.simulate_keystrokes("home");
+    assert_eq!(operator.read_with(&cx, |o, _| o.preview_slide), 0);
+    cx.run_until_parked();
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), sent);
+}
+
+/// EW8-OBS-081: a double-click in Songs hands the keys to Live and starts from
+/// the slide chosen in Preview; one in Preview keeps the focus there.
+#[gpui::test]
+fn double_clicks_go_live_with_the_observed_focus(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    let focused = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| operator.read(cx).live_focus.is_focused(window))
+    };
+    let row = song_row(&mut cx, &operator, "Signal Hymn");
+    click(&mut cx, row);
+    settle(&mut cx, &operator, "library song previewed", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.entry.is_none() && p.resolved.is_some())
+    });
+    click(&mut cx, "preview-slide-1");
+    double_click(&mut cx, row);
+    settle(&mut cx, &operator, "the chosen slide", |o| {
+        on_screen(o, "Signal Hymn · Chorus")
+    });
+    assert!(focused(&mut cx));
+
+    double_click(&mut cx, "preview-slide-2");
+    settle(&mut cx, &operator, "bridge", |o| {
+        on_screen(o, "Signal Hymn · Bridge")
+    });
+    assert!(!focused(&mut cx));
+}
+
+/// EW8-OBS-082: Go Live selects and previews the next schedule item, so Page
+/// Down walks the schedule; the last item stays selected and goes live again.
+/// Page Up goes back one item (Sela's rule) and Page Down continues from there.
+#[gpui::test]
+fn go_live_walks_the_schedule_and_page_up_goes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    let ids: Vec<_> = operator.read_with(&cx, |o, _| {
+        o.schedule.entries().iter().map(|e| e.id).collect()
+    });
+    let at = |o: &Operator, live: usize, selected: usize| {
+        o.live.as_ref().and_then(|l| l.entry) == Some(ids[live])
+            && o.selected_entry == Some(ids[selected])
+    };
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "hymn, canticle next", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+            && at(o, 0, 1)
+            && o.preview.as_ref().and_then(|p| p.entry) == Some(ids[1])
     });
     cx.simulate_keystrokes("right right");
     settle(&mut cx, &operator, "hymn bridge", |o| {
         on_screen(o, "Signal Hymn · Bridge")
     });
-    // The Live pane has focus after Go Live: PageDown goes to the next item.
     cx.simulate_keystrokes("pagedown");
-    settle(&mut cx, &operator, "canticle", |o| on_screen(o, QUIET));
-    operator.read_with(&cx, |o, _| {
-        assert_eq!(o.selected_entry, o.live.as_ref().and_then(|l| l.entry));
-        assert_eq!(o.live_slide, Some(0));
+    settle(&mut cx, &operator, "canticle, the last", |o| {
+        on_screen(o, QUIET) && at(o, 1, 1)
     });
-    let sent = operator.read_with(&cx, |o, _| submitted(o));
     cx.simulate_keystrokes("pagedown");
     cx.run_until_parked();
-    assert_eq!(
-        operator.read_with(&cx, |o, _| submitted(o)),
-        sent,
-        "the end of the schedule stops"
-    );
+    assert!(operator.read_with(&cx, |o, _| on_screen(o, QUIET) && at(o, 1, 1)));
+
     cx.simulate_keystrokes("pageup");
     settle(&mut cx, &operator, "back to the hymn", |o| {
-        on_screen(o, "Signal Hymn · Verse 1")
+        on_screen(o, "Signal Hymn · Verse 1") && at(o, 0, 1)
     });
     cx.simulate_keystrokes("pageup");
     cx.run_until_parked();
-    assert!(operator.read_with(&cx, |o, _| on_screen(o, "Signal Hymn · Verse 1")));
+    assert!(
+        operator.read_with(&cx, |o, _| on_screen(o, "Signal Hymn · Verse 1")
+            && at(o, 0, 1))
+    );
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "canticle again", |o| {
+        on_screen(o, QUIET)
+    });
+}
+
+/// Page Down again before Preview has the next item means that item, never the
+/// one still shown; a third press means the one after it.
+#[gpui::test]
+fn quick_page_downs_count_even_before_preview_catches_up(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    add_song(&mut cx, &operator, "Signal Hymn");
+    let ids: Vec<_> = operator.read_with(&cx, |o, _| {
+        o.schedule.entries().iter().map(|e| e.id).collect()
+    });
+    click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "hymn ready", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.entry == Some(ids[0]) && p.resolved.is_some())
+    });
+    let parked = operator.update(&mut cx, |o, _| o.worker.take());
+    cx.simulate_keystrokes("pagedown pagedown");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.live.as_ref().unwrap().entry, Some(ids[0]));
+        assert_eq!(o.live_entry_on_load, Some(ids[1]));
+    });
+    operator.update(&mut cx, |o, _| o.worker = parked);
+    settle(&mut cx, &operator, "the second item", |o| {
+        on_screen(o, QUIET) && o.selected_entry == Some(ids[2])
+    });
+
+    back_to_the_hymn(&mut cx, &operator);
+    let parked = operator.update(&mut cx, |o, _| o.worker.take());
+    cx.simulate_keystrokes("pagedown pagedown pagedown");
+    operator.update(&mut cx, |o, _| o.worker = parked);
+    settle(&mut cx, &operator, "the third item", |o| {
+        o.live.as_ref().unwrap().entry == Some(ids[2])
+    });
+}
+
+/// EW8-OBS-082: a double-click on a schedule item is Go Live. One on a Preview
+/// slide, or a library song, leaves the Schedule where it is.
+#[gpui::test]
+fn only_a_schedule_go_live_moves_the_schedule_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    let ids: Vec<_> = operator.read_with(&cx, |o, _| {
+        o.schedule.entries().iter().map(|e| e.id).collect()
+    });
+    double_click(&mut cx, "preview-slide-1");
+    settle(&mut cx, &operator, "chorus", |o| {
+        on_screen(o, "Signal Hymn · Chorus")
+    });
+    assert_eq!(
+        operator.read_with(&cx, |o, _| o.selected_entry),
+        Some(ids[0])
+    );
+
+    // The slide chosen in Preview is the one that goes live.
+    click(&mut cx, "preview-slide-2");
+    double_click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "bridge", |o| {
+        on_screen(o, "Signal Hymn · Bridge") && o.selected_entry == Some(ids[1])
+    });
+
+    // Not in Preview yet: it goes live as soon as it is.
+    settle(&mut cx, &operator, "canticle previewed", |o| {
+        o.preview.as_ref().and_then(|p| p.entry) == Some(ids[1])
+    });
+    double_click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "the hymn from its start", |o| {
+        on_screen(o, "Signal Hymn · Verse 1") && o.selected_entry == Some(ids[1])
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| operator.read(cx).live_focus.is_focused(window)));
 }
 
 #[gpui::test]
@@ -200,6 +379,7 @@ fn go_live_under_a_mask_keeps_the_mask_until_it_is_turned_off(cx: &mut TestAppCo
     settle(&mut cx, &operator, "Black", |o| {
         confirmed_mask(o) == Some(Layer::Black)
     });
+    back_to_the_hymn(&mut cx, &operator);
     click(&mut cx, "preview-slide-2");
     click(&mut cx, "go-live");
     settle(&mut cx, &operator, "bridge under Black", |o| {

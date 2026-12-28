@@ -318,9 +318,9 @@ follows EW8-OBS-014–019; cases listed in EW8-OBS-020 are marked provisional.
   Masks persist across Go Live, Preview double-click and ‹ › (EW8-OBS-016).
 - **Live slides**: single-click applies the clicked slide (EW8-OBS-014).
   Double-click also clears the mask once that slide's cue has left the slot
-  (EW8-OBS-016 for a single mask). Clearing Black+Clear or Logo+Clear with one
-  double-click, and keeping the mask on a single click, are provisional
-  (EW8-OBS-020).
+  (EW8-OBS-016 for a single mask). One double-click clears Black+Clear or
+  Logo+Clear, and a single click keeps the mask (EW8-OBS-079). A click also
+  ends a Go Live that is still loading or being checked (EW8-OBS-066b).
 - **Media → Images** lists PNG/JPEG files in the profile's
   `Resources/Images/` folder (next to the library). **Import image…** opens the
   native file picker; the copy is written under a free name ("Logo (2).png").
@@ -441,7 +441,9 @@ no longer written by the operator.
 - **Schedule pane**: header "Schedule · file name" (or "Schedule" when untitled)
   and "Unsaved" while it differs from what was last saved or opened. Rows show
   a number and the song title. Selecting a row previews its slides; Page Down
-  (Go Live) sends the preview slide as before. Down/Up select the next/previous
+  (Go Live) sends the preview slide as before, then selects the next item
+  (EW8-OBS-082, always on: the EW option is not built). A selection of several
+  items is left alone. A double-click on a row is Go Live. Down/Up select the next/previous
   item and stop at the ends.
 - **Reorder and remove**: drag a row onto another row to move it there, footer
   **Up / Down** buttons, or right-click → Remove From Schedule. The footer
@@ -478,8 +480,9 @@ no longer written by the operator.
   saved. Would you like to save it now?" with **Save** (writes the file, Save As
   first when untitled, then continues), **Don't Save** and **Cancel** (default)
   when the schedule is unsaved. Quit waits while a file save is in progress.
-- **Library double-click** goes straight to Live from the song's first slide
-  (EasyWorship documents this); single-click still previews.
+- **Library double-click** goes straight to Live and focuses the Live pane,
+  from the slide chosen in Preview when the song is already there, else from
+  the first (EW8-OBS-081); single-click still previews.
 - The save, open, remove dialogs and the item and New menus block clicks to the
   panes behind them. The same fix applies to the Media image menu.
 - Tab order adds Open, Save, Add to Schedule, Up, Down, Remove and New
@@ -489,7 +492,7 @@ no longer written by the operator.
 
 Provisional (not observed in EasyWorship 8.0.49): the Up/Down move buttons,
 Ctrl+Delete without confirmation, Down/Up stopping at the ends, drop-on-row inserting before the
-row, double-click starting at the first slide, and the dialog wording. Not yet
+row, and the dialog wording. Not yet
 implemented: duplicate/copy item, multi-item select and move, autoscroll while
 dragging, themes and media items, schedule-level next/previous from Live, an
 explicit library refresh for pinned items, and persistent item IDs (reopening
@@ -629,8 +632,8 @@ equivalent; Options is Edit › Options).
   placement, EW8-OBS-BUN-5; [bundle.md](bundle.md)).
 
 Interaction: Alt+F/E/L/P/V/H opens a menu with its first enabled item
-highlighted (only Alt+L is observed, EW8-OBS-053 tooling note; the rest are
-first-letter best guesses, reversible policy). Clicking a label opens its
+highlighted, also from a text field, where nothing is typed (Alt+L and Alt+P
+observed, EW8-OBS-083; the rest are first-letter best guesses). Clicking a label opens its
 menu; while a menu is open, hovering another label switches to it and a
 click anywhere else is swallowed, closing the menu, like a Windows menu.
 Down/Up (and Tab/Shift+Tab) move the highlight past separators, headers and

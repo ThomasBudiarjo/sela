@@ -43,8 +43,8 @@ and `Schedule::baseline` in `src/schedule.rs`.
 
 Each library folder is one implicit profile. In Sela's Profiles menu,
 Default and Profiles Manager… are inert. Backup and restore are available
-through M1-13. M1-12b is blocked on observing EW profile creation,
-switching, renaming, deletion and data ownership (EW8-OBS-077 / PP-AUTO-10).
+through M1-13. EW profile creation, switching,
+renaming and deletion are observed (EW8-OBS-077); building them is M1-12b.
 The lock, `Recovery/` and settings already belong to the profile folder.
 
 ## Committed, dirty, uncommitted

@@ -108,8 +108,9 @@ from the next slide sent to Live.
 
 Click a song in **Songs** to see it in **Preview**.
 
-> **Careful:** a double-click on a Songs row sends its first slide straight to
-> Live when Live output is on.
+> **Careful:** a double-click on a Songs row sends the song straight to Live
+> when Live output is on: the slide chosen in Preview if the song is already
+> there, else the first one.
 
 | Task | How |
 | --- | --- |
@@ -334,23 +335,30 @@ deck is not possible: change it in PowerPoint and import it again.
 2. Select an item. Click a Preview slide to choose where to start.
 3. Press **Go Live** or `Page Down`.
 
-You can also double-click a Preview slide, double-click a Songs row (first
-slide), or choose **Live › Go Live**. If Live output is off, Sela says "Turn on
+You can also double-click a Preview slide, a Songs row or a schedule item, or
+choose **Live › Go Live**. If Live output is off, Sela says "Turn on
 Live output first". `Page Down` in the Songs list moves in the list and does
-not go live. After the **Go Live** button or `Page Down`, keyboard focus moves
-to the Live pane. The other ways leave focus where it was.
+not go live. Keyboard focus then moves to the Live pane, except after a
+double-click on a Preview slide.
+
+**The Schedule moves on by itself.** When a schedule item goes live, the next
+one is selected and shown in Preview, so `Page Down` again sends it. The last
+item stays selected. Sending a library song or double-clicking a Preview slide
+does not move the Schedule.
 
 | Do this | To |
 | --- | --- |
 | **Next ›**, **‹ Previous**, `Right`, `Left` | Step one slide. They stop at the ends of the item |
 | Click a Live slide | Send that slide |
 | `Home`, `End` | Send the first or last slide of the live item |
-| `Page Down`, `Page Up` with focus in the Live pane | Send the next or previous schedule item, from its first slide |
+| `N` or `Space`, `P` or `Backspace` with focus in the Live pane | Step one slide forward, or back |
+| `Page Down` | Send what Preview shows: the next schedule item, unless you picked something else |
+| `Page Up` with focus in the Live pane | Send the schedule item before the live one, from its first slide |
 | A label key, such as `V` `2` `Enter` | Jump to that slide (see "Keyboard reference") |
 | `Down`, `Up` | Pick the next item for Preview. Live does not change |
 
 > **Watch your focus.** `Left`, `Right`, `Home` and `End` do not move Live while
-> focus is on a Songs or Schedule row. Press **Next ›** or click a Live slide.
+> focus is on a Songs or Schedule row or a Preview slide. Press **Next ›** or click a Live slide.
 
 **Trust the Live pane.** It shows what the output has confirmed:
 
@@ -425,16 +433,19 @@ its way, or waiting for Live output. Pale red means the output confirmed it.
 | `Shift+Down`, `Shift+Up` | Extend the Schedule selection | Show keys, not in the Songs or verse list |
 | `Ctrl+Delete` | Remove the selected item, no question | Show keys |
 | `Ctrl+Q` | Quit (asks if unsaved) | Main window. In the Song Editor it closes that window |
-| `Right`, `Left` | Next or previous Live slide | Not on a Songs or Schedule row |
-| `Home`, `End` | First or last Live slide | Not on a Songs or Schedule row |
-| `Page Down`, `Page Up` | Next or previous item goes live | Live pane |
+| `Right`, `Left` | Next or previous Live slide | Not on a Songs or Schedule row or a Preview slide |
+| `N`, `Space` | Next Live slide | Live pane |
+| `P`, `Backspace` | Previous Live slide | Live pane |
+| `Home`, `End` | First or last Live slide | Not on a Songs or Schedule row or a Preview slide |
+| `Home`, `End` | First or last slide in Preview | Preview slide |
+| `Page Up` | The schedule item before the live one goes live | Live pane |
 | `Home`, `End` | First or last item | Schedule row |
 | `Up`, `Down` | Move the Preview selection | Preview slide |
 | `Enter`, `Space` | Select the row or slide | Schedule row, Preview slide, Songs row |
 | `Tab`, `Shift+Tab` | Next or previous control | Main window, and inside a dialog |
 | `Enter`, `Space` | Press the focused button | Main window, dialogs |
 | `Esc` | Cancel a dialog, close a menu, cancel a row drag | Main window |
-| `Alt+F`, `E`, `L`, `P`, `V`, `H` | Open a menu | Not in a text field |
+| `Alt+F`, `E`, `L`, `P`, `V`, `H` | Open a menu | Main window, also in a text field |
 | `Up`, `Down`, `Tab`, `Shift+Tab` | Move in a menu | Open menu |
 | `Left`, `Right` | Next menu. In the song menu, open or close **Sort by ▸** | Open menu |
 | `Left`, `Right`, `Up`, `Down` | Change a row's choice | **Import Songs** |

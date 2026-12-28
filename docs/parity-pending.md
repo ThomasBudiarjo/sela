@@ -25,11 +25,13 @@ Common Windows prerequisites are listed once in
 
 ## Reference access and fixtures (W01)
 
-- [ ] **PP-REF-01 About build and license limits** (EW8-OBS-001, -010).
+- [x] **PP-REF-01 About build and license limits** (EW8-OBS-001, -010).
   Steps: open Help › About in the installed EasyWorship, capture the build
   string (menus do not render through PrintWindow: use a screen grab); record
   what the unlicensed edition blocks. Sela now: the pin is FileVersion
   8.0.49.0 read from the executable only. Re-run: none (record only).
+  **RUN-W08, 2026-12-28**: "Version 8.0 Build 8.0.49", Free Edition; output is
+  watermarked, nothing else was refused.
 - [ ] **PP-REF-02 Original A/B fixtures and capture setup** (W01 steps 2–4).
   Steps: create songs A and B with three slides each by hand (synthetic input
   did not reach the editor's fields in RUN-W01), an original logo and a
@@ -59,24 +61,29 @@ Common Windows prerequisites are listed once in
   marker and the audience. Sela now: the live item keeps its identity across
   reorder/removal and no cue is sent (M1-09a). Re-run: `schedule-windows.py`,
   `schedule-remainder-windows.py`.
-- [ ] **PP-W02-04 Pending library Go Live against a newer Live selection**
+- [x] **PP-W02-04 Pending library Go Live against a newer Live selection**
   (EW8-OBS-066b). Steps: start a Songs-tab Go Live on a large song and, while
   it loads, click another Live slide; record which wins. Sela now: the older
   pending Songs Go Live still replaces the newer Live selection when it loads
   (UNOBSERVED, held load in `src/tests/pending_go_live.rs`). A load that fails
   ends the request. The existing `live-output-windows.py` smoke alone cannot
   decide this race.
+  **RUN-W08, 2026-12-28**: the newest command wins (EW8-OBS-066b). Sela changed: a
+  Live click ends a pending Go Live. EW had no slow load to hold.
 
 ## Masks and logo (W03)
 
-- [ ] **PP-MASK-01 Live double-click with combined masks** (EW8-OBS-020,
+- [x] **PP-MASK-01 Live double-click with combined masks** (EW8-OBS-020,
   M0-02 "combined-mask double-click"). Steps: from A1 live set Black+Clear,
   double-click Live slide 2; repeat with Logo+Clear; record indicators and
   audience. Sela now: one double-click clears both cover and Clear
   (provisional). Re-run: `live-output-windows.py`.
-- [ ] **PP-MASK-02 Single-click on a Live slide under a mask** (EW8-OBS-020).
+  **RUN-W08, 2026-12-28**: both masks clear (EW8-OBS-079). Sela matches; native Sela
+  re-run open.
+- [x] **PP-MASK-02 Single-click on a Live slide under a mask** (EW8-OBS-020).
   Steps: under each single mask single-click Live slide 3. Sela now: applies
   the slide and keeps the mask (provisional). Re-run: `live-output-windows.py`.
+  **RUN-W08, 2026-12-28**: slide applied, mask kept (EW8-OBS-079). Sela matches.
 - [ ] **PP-MASK-03 Mask across profile close/reopen** (W03 lifecycle).
   Steps: with each single mask on, close and reopen EasyWorship; record the
   startup mask state. Sela now: masks persist across Live output off/on in one
@@ -114,36 +121,47 @@ Common Windows prerequisites are listed once in
   plain letters are text, Ctrl+B/L do nothing and Ctrl+C copies while a text
   field has focus (`SelaShow && !SelaTextInput`). Re-run: `search-windows.py`,
   `a11y-windows.py`.
-- [ ] **PP-KEY-08 Alt menu mnemonics while a text field has focus**
+  **RUN-W08, 2026-12-28**: Songs box done (EW8-OBS-083). Song editor and dialogs open.
+- [x] **PP-KEY-08 Alt menu mnemonics while a text field has focus**
   (EW8-OBS-010). Steps: with focus in the Songs search box press Alt+L, Alt+F
   and Alt+V; repeat in the Scripture reference box; record whether the menu
   opens and whether a character is typed. Sela now (best guess): the menus do
   not open from a text field (`Sela && !SelaTextInput`); a click elsewhere,
   such as on the current resource tab, frees the mnemonic. Re-run:
   `scripture-windows.py`, `menu-bar-windows.py`.
-- [ ] **PP-KEY-09 Focus after a double-click Go Live** (EW8-OBS-014, -047).
+  **RUN-W08, 2026-12-28**: Alt+L opens the menu and types nothing (EW8-OBS-083). Sela
+  changed. Scripture box, Alt+F and Alt+V unobserved.
+- [x] **PP-KEY-09 Focus after a double-click Go Live** (EW8-OBS-014, -047).
   Steps: double-click a Songs row, then press Right; double-click a Preview
   slide, then press Right; repeat with Live › Go Live; record whether the slide
   steps. Sela now (best guess): only the Go Live button and Page Down move focus
   to the Live pane, so Right on a Songs row does nothing after a double-click
   (operator-guide.md warns about it). Re-run: `navigation-windows.py`.
-- [ ] **PP-KEY-02 Down from the search box** (EW8-OBS-047). Steps: type a
+  **RUN-W08, 2026-12-28**: EW8-OBS-081. Sela changed, and treats Live › Go Live
+  like the button (that menu item was not tried in EW).
+- [x] **PP-KEY-02 Down from the search box** (EW8-OBS-047). Steps: type a
   query, press Down; record whether focus moves into the list. Sela now: no
   rule is recorded or tested for Down in the box. Re-run: `search-windows.py`.
-- [ ] **PP-KEY-03 Preview Up/Down and PageUp targets** (EW8-OBS-049, -050).
+  **RUN-W08, 2026-12-28**: focus stays in the box (EW8-OBS-083).
+- [x] **PP-KEY-03 Preview Up/Down and PageUp targets** (EW8-OBS-049, -050).
   Steps: Preview-focused Up/Down on a multi-line slide; Live-focused PageUp on
   the second schedule item; Schedule-focused PageUp. Sela now (best guess):
   Up/Down move the Preview selection; PageUp loads the previous schedule item
   at slide 1. Re-run: `navigation-windows.py`.
-- [ ] **PP-KEY-04 Focus after Page Down in the Schedule** (EW8-OBS-048).
+  **RUN-W08, 2026-12-28**: EW8-OBS-082 and -086. Sela keeps Up/Down and Page Up as
+  recorded deviations.
+- [x] **PP-KEY-04 Focus after Page Down in the Schedule** (EW8-OBS-048).
   Steps: Schedule focused, Page Down; record which pane has focus. Sela now:
   Go Live focuses the Live pane. Re-run: `navigation-windows.py`.
+  **RUN-W08, 2026-12-28**: the Live pane (EW8-OBS-081). Sela matches.
 - [ ] **PP-KEY-05 Label jump keys** (EW8-OBS-052; M0-02 "label jump keys").
   Steps: with a saved song whose labels are Verse 1/Chorus, Live focused,
   press V 1 Enter, C Enter, B 1 Enter (and Shift+B), with Preview focused too.
   Sela now (best guess): C/E/I/M/R/T/V + number + Enter on the Live pane jump
   Live; Bridge is Shift+B because bare B is Black. Re-run:
   `navigation-windows.py`.
+  **RUN-W08, 2026-12-28**: S, a number and Enter did nothing on nonstandard labels.
+  Needs a song with Verse/Chorus labels.
 - [ ] **PP-KEY-06 Focus after Alt+Tab and modal dialogs** (W04). Steps: from
   each pane, Alt+Tab away and back, open/close a dialog; record focus and
   Tab/Shift+Tab traversal. Sela now: Esc returns focus to the opener; the
@@ -234,9 +252,11 @@ Common Windows prerequisites are listed once in
 
 ## Songs library, search and sort
 
-- [ ] **PP-LIB-01 Search box title echo** (EW8-OBS-044). Steps: find the
+- [x] **PP-LIB-01 Search box title echo** (EW8-OBS-044). Steps: find the
   trigger for the box showing the previewed title. Sela now: a plain empty
   search field. Re-run: `search-windows.py`.
+  **RUN-W08, 2026-12-28**: the box has a title mode (EW8-OBS-083). Sela has the search
+  only; the title mode is not built.
 - [ ] **PP-LIB-02 Search fields** (EW8-OBS-046). Steps: with author and
   copyright filled, search for a word that is only there. Sela now: matches
   author, copyright, license, administrator and song number; slide labels
@@ -261,6 +281,8 @@ Common Windows prerequisites are listed once in
 - [ ] **PP-SCH-02 Title bar with a schedule file** (EW8-OBS-067). Sela now:
   "name.selaschedule — Sela", `*` when unsaved, "Untitled schedule* — Sela".
   Re-run: `schedule-windows.py`.
+  **RUN-W08, 2026-12-28**: unsaved: the pane header reads "Schedule - UNTITLED", the
+  window title stays "EasyWorship - Default". A saved file is open.
 - [ ] **PP-SCH-03 Save/Open default folder** (EW8-OBS-068). Sela now: beside
   the current file, else beside the newest recent file, else
   `<profile>\Schedules`. Re-run: `schedule-windows.py`.
@@ -346,6 +368,8 @@ Common Windows prerequisites are listed once in
   Sela now: the press closes it, and the next Enter or left click opens it
   (SC2-FOCUS-03). Re-run: `scenario-s02-windows.py` (Songs, Schedule item and
   New ▾ menus).
+  **RUN-W08, 2026-12-28**: Songs row menu matches (EW8-OBS-085). Schedule item, image
+  and New menus open.
 - [ ] **PP-SC2-02 Next/Previous after a Go Live that did not show**
   (SC2-LIVE-01; EW8-OBS-014, -050). Steps: hard to force in EW; the nearest
   case is Go Live on an item whose background media is missing. Record
@@ -361,12 +385,14 @@ Common Windows prerequisites are listed once in
   now: a Go Live on another entry, even of the same song revision, drops the
   earlier entry's cues still being prepared, so only the duplicate's slide is
   shown. Re-run: `schedule-remainder-windows.py`.
-- [ ] **PP-SC2-04 Live Page Down then a Songs click** (SC2-LIVE-03;
+- [x] **PP-SC2-04 Live Page Down then a Songs click** (SC2-LIVE-03;
   EW8-OBS-050). Steps: with schedule item 1 live and the Live pane focused,
   press Page Down and at once click a song in Songs; then press Page Down in
   Live again; record which schedule item goes live. Sela now: picking a song
   cancels the waiting Page Down, and the next Page Down goes to the item
   after the one on screen. Re-run: `navigation-windows.py`.
+  **RUN-W08, 2026-12-28**: Page Down sends the song in Preview (EW8-OBS-082). Sela
+  changed.
 - [ ] **PP-SC2-05 Screen reader announcement of dialogs and the window
   title** (SC2-A11Y-01, -02; VAL-A11Y). Steps: with Narrator on, open the
   unsaved-schedule prompt (Ctrl+Q with an unsaved schedule), the Delete song
@@ -511,6 +537,8 @@ structure and counts only.
   `-journal`; refuses the import when either source changes before both
   copies are done. Re-run:
   `cargo test --lib import::ew_library`, `ew-import-windows.py`.
+  **RUN-W08, 2026-12-28**: path and `delete` journal mode recorded (EW8-OBS-EWL-2). Import
+  on the copy open.
 - [ ] **PP-EWL-03 `UTF8_U_CI` collation** (EW8-OBS-EWL-3). Steps: on the
   copy, `SELECT sql FROM sqlite_master` (record which columns and indexes
   name `UTF8_U_CI` or other collations); in EW, sort the Songs list by
@@ -531,6 +559,8 @@ structure and counts only.
   so no index is assumed (EW8-OBS-EWL-8). Re-run: `cargo test --lib import::ew_library`,
   `ew-import-windows.py`; update `src/import/ew_fixture.rs` and
   `scripts/ew_library_fixture.py` to the observed schema.
+  **RUN-W08, 2026-12-28**: columns and indexes recorded (EW8-OBS-EWL-4, -5). Field mapping
+  open; Sela does not read `reference_number`.
 - [ ] **PP-EWL-05 Missing and repeated `word` rows** (EW8-OBS-EWL-5). Steps:
   on the copy, count songs without a `word` row and songs with more than
   one (`SELECT song_id, count(*) FROM word GROUP BY song_id HAVING
@@ -648,7 +678,7 @@ schedule; never on a service in use.
   prompt starts "Sela was closed last time before this recovery question
   was answered." Re-run: `autosave-x11.py` / `autosave-windows.py` step 4,
   `cargo test --bin sela autosave_recovery`.
-- [ ] **PP-AUTO-10 EW Profiles menu and Profiles Manager…** (EW8-OBS-077,
+- [x] **PP-AUTO-10 EW Profiles menu and Profiles Manager…** (EW8-OBS-077,
   M1-12b). Steps: on a disposable install open Profiles; record every item
   and its state; open Profiles Manager… and capture the dialog; create a
   profile "Test B", switch to it, rename it, switch back and delete it,
@@ -658,6 +688,7 @@ schedule; never on a service in use.
   `%ProgramData%\Softouch\EasyWorship\` before and after). Sela has one
   profile per library folder. Backup and restore work. Default and Profiles
   Manager are inert. M1-12b is blocked on this observation.
+  **RUN-W08, 2026-12-28**: see "Profiles" in that run. M1-12b is unblocked.
 - [ ] **PP-AUTO-11 EW crash between a Save and the next autosave**
   (EW8-OBS-078). Steps: open a saved schedule, add an item and wait until
   EW has autosaved it (if PP-AUTO-01 shows EW autosaves at all), add one

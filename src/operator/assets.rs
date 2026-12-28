@@ -24,6 +24,8 @@ struct HeldGoLive {
     videos: Vec<VideoRef>,
     item: Item,
     index: usize,
+    /// The Schedule moves on once it is live.
+    advance: bool,
 }
 
 /// A file a Locate… button restores.
@@ -223,10 +225,14 @@ impl Operator {
         }
     }
 
-    /// Both Go Live paths (key and button) end here, so a presenter remote's
-    /// PageDown/PageUp drive Live afterwards.
+    /// Go Live by key, button, menu or a double-click in Songs or Schedule:
+    /// the keys then drive Live and the Schedule moves on (EW8-OBS-081, -082).
+    /// A double-click in Preview does neither (`go_live`).
     pub(crate) fn go_live_requested(&mut self) {
-        self.go_live();
+        if self.go_live_advanced() {
+            return;
+        }
+        self.start_go_live(true);
         if self.live.is_some() || self.assets.held.is_some() {
             self.assets.focus_live_pending = true;
         }
@@ -277,7 +283,7 @@ impl Operator {
                     self.assets.worker = None;
                     self.assets.checking = false;
                     if let Some(held) = self.assets.held.take() {
-                        self.go_live_item(held.item, held.index);
+                        self.go_live_item(held.item, held.index, held.advance);
                         self.assets.focus_live_pending = true;
                     }
                     break;
@@ -344,7 +350,7 @@ impl Operator {
                     }
                     if problems.is_empty() {
                         if let Some(held) = self.assets.held.take() {
-                            self.go_live_item(held.item, held.index);
+                            self.go_live_item(held.item, held.index, held.advance);
                             self.assets.focus_live_pending = true;
                         }
                     } else {
@@ -387,7 +393,7 @@ impl Operator {
                     }
                     if problems.is_empty() {
                         if let Some(held) = self.assets.held.take() {
-                            self.go_live_item(held.item, held.index);
+                            self.go_live_item(held.item, held.index, held.advance);
                             self.assets.focus_live_pending = true;
                         }
                     } else {
@@ -406,7 +412,12 @@ impl Operator {
     /// Go Live, after the image or video of the slide being sent was
     /// checked. Returns true when the request was held for that check; the
     /// reply resumes it.
-    pub(crate) fn hold_go_live_for_check(&mut self, item: &Item, index: usize) -> bool {
+    pub(crate) fn hold_go_live_for_check(
+        &mut self,
+        item: &Item,
+        index: usize,
+        advance: bool,
+    ) -> bool {
         let mut refs: Vec<ImageRef> = Vec::new();
         let mut videos: Vec<VideoRef> = Vec::new();
         if let Some(slide) = item.slides.get(index) {
@@ -435,6 +446,7 @@ impl Operator {
             videos,
             item: item.clone(),
             index,
+            advance,
         });
         self.assets.held_problems.clear();
         self.assets.held_video_problems.clear();
@@ -466,7 +478,7 @@ impl Operator {
         self.assets.held_problems.clear();
         self.assets.held_video_problems.clear();
         if let Some(held) = self.assets.held.take() {
-            self.go_live_item(held.item, held.index);
+            self.go_live_item(held.item, held.index, held.advance);
             self.assets.focus_live_pending = true;
         }
     }

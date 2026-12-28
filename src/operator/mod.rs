@@ -330,6 +330,9 @@ pub(super) struct Operator {
     slide_rows: Vec<FocusHandle>,
     pub(super) preview_scroll: gpui::ScrollHandle,
     pub(super) live_scroll: gpui::ScrollHandle,
+    /// The slide each list last scrolled to (`follow_slide`).
+    preview_followed: Option<preview_live::Followed>,
+    live_followed: Option<preview_live::Followed>,
     pub(super) selected_song: Option<Version>,
     pub(super) preview: Option<Item>,
     pub(super) preview_slide: usize,
@@ -458,6 +461,8 @@ pub(super) struct Operator {
     live_on_load: Option<Version>,
     /// A PageDown/PageUp to another schedule item waiting for its preview.
     pub(super) live_entry_on_load: Option<EntryId>,
+    /// The entry the Schedule moved on to after the last Go Live.
+    pub(super) advanced: Option<EntryId>,
     /// Keyboard focus of the Live pane (context `SelaLivePane`).
     pub(super) live_focus: FocusHandle,
     /// Song version whose face resolution is running on a background thread.
@@ -580,15 +585,16 @@ impl Operator {
         ]);
         song_import::bind_keys(cx);
         // Main menu bar (M1-02/M1-03): Alt+mnemonics open the six menus
-        // (EW8-OBS-010; only Alt+L observed, the rest are first-letter best
-        // guesses). `!SelaTextInput` keeps plain typing from opening menus.
+        // (EW8-OBS-010; Alt+L and Alt+P observed, the rest are first-letter
+        // best guesses), also from a text field: Alt+L in the Songs search
+        // box opens Live and types nothing (EW8-OBS-083).
         cx.bind_keys([
-            KeyBinding::new("alt-f", OpenFileMenu, Some("Sela && !SelaTextInput")),
-            KeyBinding::new("alt-e", OpenEditMenu, Some("Sela && !SelaTextInput")),
-            KeyBinding::new("alt-l", OpenLiveMenu, Some("Sela && !SelaTextInput")),
-            KeyBinding::new("alt-p", OpenProfilesMenu, Some("Sela && !SelaTextInput")),
-            KeyBinding::new("alt-v", OpenViewMenu, Some("Sela && !SelaTextInput")),
-            KeyBinding::new("alt-h", OpenHelpMenu, Some("Sela && !SelaTextInput")),
+            KeyBinding::new("alt-f", OpenFileMenu, Some("Sela")),
+            KeyBinding::new("alt-e", OpenEditMenu, Some("Sela")),
+            KeyBinding::new("alt-l", OpenLiveMenu, Some("Sela")),
+            KeyBinding::new("alt-p", OpenProfilesMenu, Some("Sela")),
+            KeyBinding::new("alt-v", OpenViewMenu, Some("Sela")),
+            KeyBinding::new("alt-h", OpenHelpMenu, Some("Sela")),
             KeyBinding::new("down", MenuNext, Some("SelaMenuBar")),
             KeyBinding::new("up", MenuPrevious, Some("SelaMenuBar")),
             KeyBinding::new("tab", MenuNext, Some("SelaMenuBar")),
@@ -672,6 +678,8 @@ impl Operator {
             slide_rows: Vec::new(),
             preview_scroll: gpui::ScrollHandle::new(),
             live_scroll: gpui::ScrollHandle::new(),
+            preview_followed: None,
+            live_followed: None,
             selected_song: None,
             preview: None,
             preview_slide: 0,
@@ -746,6 +754,7 @@ impl Operator {
             themes: resources::ThemeState::new(cx),
             live_on_load: None,
             live_entry_on_load: None,
+            advanced: None,
             live_focus: cx.focus_handle(),
             font_job: None,
             font_task: None,

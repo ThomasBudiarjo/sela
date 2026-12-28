@@ -1223,7 +1223,7 @@ impl Operator {
             BarItem::Options => self.open_options(window, cx),
             BarItem::TroubleshootingLogs => self.open_diagnostics(window, cx),
             BarItem::About => self.open_dialog(Dialog::About, window, cx),
-            BarItem::GoLive => self.go_live(),
+            BarItem::GoLive => self.go_live_requested(),
             BarItem::LogoOnLive => self.toggle_mask(Mask::Logo),
             BarItem::BlackOnLive => self.toggle_mask(Mask::Black),
             BarItem::ClearOnLive => self.toggle_mask(Mask::Clear),

@@ -98,16 +98,14 @@ fn a_failed_page_down_never_goes_live_once_the_library_recovers(cx: &mut TestApp
             .as_ref()
             .is_some_and(|p| p.entry == Some(first) && p.resolved.is_some())
     });
-    click(&mut cx, "go-live");
-    settle(&mut cx, &operator, "first entry live", |o| {
-        o.live
-            .as_ref()
-            .is_some_and(|live| live.entry == Some(first))
-            && o.on_screen() == Some("Signal Hymn · Verse 1")
-    });
-
+    // The library is locked before the Schedule moves on, so the next entry
+    // cannot reach Preview yet.
     let blocker = lock_library(&path);
-    operator.update(&mut cx, |o, _| o.step_live_item(true));
+    click(&mut cx, "go-live");
+    operator.update(&mut cx, |o, _| {
+        assert_eq!(o.live.as_ref().unwrap().entry, Some(first));
+        o.go_live_requested();
+    });
     settle(&mut cx, &operator, "the load error", |o| {
         o.library_error.is_some()
     });
@@ -124,19 +122,18 @@ fn a_failed_page_down_never_goes_live_once_the_library_recovers(cx: &mut TestApp
         assert_eq!(o.on_screen(), Some("Signal Hymn · Verse 1"));
     });
 
-    // Page Down again starts from the live entry, not from the failed one.
-    operator.update(&mut cx, |o, _| o.step_live_item(true));
+    // Page Down again sends the entry the Schedule moved on to.
+    operator.update(&mut cx, |o, _| o.go_live_requested());
     settle(&mut cx, &operator, "the second entry on screen", |o| {
         o.on_screen() == Some("Quiet Canticle · Verse 1")
     });
 }
 
-/// Records today's order, not a parity claim: EasyWorship's rule for a newer
-/// Live click against a pending Songs Go Live is unobserved (PP-W02-04). The
-/// newer click shows first, the pending song then replaces it once, and Black
-/// stays on throughout.
+/// The newest command wins (EW8-OBS-066b): a Live slide clicked while a Songs
+/// double-click still loads stays on screen, and Black stays on throughout.
+/// The song only fills Preview.
 #[gpui::test]
-fn a_late_library_go_live_replaces_a_newer_live_click_under_black(cx: &mut TestAppContext) {
+fn a_newer_live_click_ends_a_library_go_live_that_is_still_loading(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (mut cx, operator, _) = hymn_live(cx, &dir);
     cx.simulate_keystrokes("ctrl-b");
@@ -152,14 +149,23 @@ fn a_late_library_go_live_replaces_a_newer_live_click_under_black(cx: &mut TestA
     });
 
     operator.update(&mut cx, |o, _| o.worker = parked);
-    settle(&mut cx, &operator, "the library song on screen", |o| {
-        assert_eq!(confirmed_mask(o), Some(Layer::Black), "mask never lifts");
-        o.on_screen() == Some("Quiet Canticle · Verse 1")
-    });
+    settle(
+        &mut cx,
+        &operator,
+        "the song in Preview",
+        canticle_previewed,
+    );
     poll_for(&mut cx, &operator, 40);
     operator.read_with(&cx, |o, _| {
-        assert_eq!(o.live.as_ref().unwrap().title, SECOND_SONG);
-        assert_eq!(o.on_screen(), Some("Quiet Canticle · Verse 1"));
+        assert_eq!(o.live.as_ref().unwrap().title, "Signal Hymn");
+        assert_eq!(o.on_screen(), Some("Signal Hymn · Chorus"));
         assert_eq!(confirmed_mask(o), Some(Layer::Black));
+    });
+
+    // The other way round, the double-click is the newest.
+    operator.update(&mut cx, |o, _| o.click_live(0, false));
+    canticle_to_live(&mut cx, &operator);
+    settle(&mut cx, &operator, "the library song on screen", |o| {
+        o.on_screen() == Some("Quiet Canticle · Verse 1")
     });
 }

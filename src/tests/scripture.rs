@@ -152,14 +152,18 @@ fn cx_has_rows(o: &Operator, count: usize) -> bool {
     tab(o).rows.len() == count
 }
 
-/// Windows pass #29: Alt mnemonics stay out of a text field, so `Alt+L` opened
-/// nothing until the tab click moved focus off the box.
+/// Alt+L opens Live from the reference box and from the tab (EW8-OBS-083,
+/// observed in the Songs search box), and types nothing.
 #[gpui::test]
-fn alt_l_opens_the_live_menu_once_a_tab_click_leaves_the_box(cx: &mut TestAppContext) {
+fn alt_l_opens_the_live_menu_from_the_box_and_from_the_tab(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = open_tab(cx, |_| {});
     type_box(&mut cx, &operator, "John 3:16");
     cx.simulate_keystrokes("alt-l");
-    operator.read_with(&cx, |o, _| assert!(o.bar_menu.is_none(), "text field"));
+    operator.read_with(&cx, |o, cx| {
+        assert_eq!(o.bar_menu.map(|m| m.top), Some(TopMenu::Live));
+        assert_eq!(o.scripture.input.read(cx).text(), "John 3:16");
+    });
+    cx.simulate_keystrokes("escape");
 
     click(&mut cx, "Scriptures");
     cx.simulate_keystrokes("alt-l");

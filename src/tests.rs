@@ -1794,6 +1794,12 @@ fn live_item_identity_survives_reorder_duplicates_and_removal(cx: &mut TestAppCo
     );
     let sent = operator.read_with(&cx, |o, _| submitted(o));
 
+    // Go Live moved the Schedule on to the next item (EW8-OBS-082).
+    assert_ne!(
+        operator.read_with(&cx, |o, _| o.selected_entry),
+        Some(live_id)
+    );
+    click(&mut cx, "schedule-item-0");
     click(&mut cx, "schedule-down");
     add_song(&mut cx, &operator, "Signal Hymn");
     cx.run_until_parked();
@@ -3581,9 +3587,19 @@ mod menu_bar {
         cx.update(|window, cx| input.read(cx).focus_handle(cx).focus(window, cx));
         cx.simulate_keystrokes("f e l p v h");
         cx.update(|_, cx| assert_eq!(input.read(cx).text(), "felpvh"));
-        cx.simulate_keystrokes("alt-f alt-l");
         assert_eq!(operator.read_with(&cx, |o, _| o.bar_menu), None);
-        cx.update(|_, cx| assert_eq!(input.read(cx).text(), "felpvh"));
+
+        // Alt+L does open Live from the box, types nothing, and Esc returns
+        // there (EW8-OBS-083).
+        cx.simulate_keystrokes("alt-l");
+        assert_eq!(
+            operator.read_with(&cx, |o, _| o.bar_menu.map(|m| m.top)),
+            Some(TopMenu::Live)
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(operator.read_with(&cx, |o, _| o.bar_menu), None);
+        cx.simulate_keystrokes("x");
+        cx.update(|_, cx| assert_eq!(input.read(cx).text(), "felpvhx"));
     }
 
     #[gpui::test]
