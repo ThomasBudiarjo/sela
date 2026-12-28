@@ -34,6 +34,7 @@ mod resource_browser;
 mod safety_lane;
 mod scripture;
 mod scrutiny_r2;
+mod slide_tiles;
 mod song_import;
 mod songs_browser;
 mod stage_display;

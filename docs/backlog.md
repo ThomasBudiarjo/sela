@@ -1961,6 +1961,11 @@ path or an explicit blocked/deferred decision; this gate alone is not parity.
 
 Depends on: M1-15; repeat after M2-08 and M3-07. Tests: P, H.
 
+Progress (2026-12-28): Preview and Live draw only the slide tiles near the
+viewport. A 200-slide item in both panes went from about 19 ms to about 6 ms
+of operator frame time, measured headless with
+`tests::slide_tiles::slide_tile_frame_cost`. Native timing is not repeated yet.
+
 - [ ] Specify baseline machines, OS/drivers, release build settings, cold/warm
   definitions, dataset, sample count and percentile methodology.
 - [ ] Measure startup, idle CPU/CPU RAM/GPU memory, 20k search, prepare/accept/apply/

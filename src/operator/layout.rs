@@ -363,7 +363,7 @@ impl Render for Operator {
                     .flex()
                     .child(self.schedule_pane(left, cx))
                     .child(self.splitter(0, cx))
-                    .child(self.preview_pane(middle, cx))
+                    .child(self.preview_pane(middle, upper, cx))
                     .child(self.splitter(1, cx))
                     .child(
                         div()
@@ -373,7 +373,12 @@ impl Render for Operator {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .child(div().flex_1().min_h_0().child(self.live_pane(right, cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(self.live_pane(right, upper, cx)),
+                            )
                             .children(self.video_transport(cx))
                             .child(
                                 div()

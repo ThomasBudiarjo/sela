@@ -328,6 +328,8 @@ pub(super) struct Operator {
     #[cfg(test)]
     pub(super) presented_footers: Vec<(usize, Option<String>)>,
     slide_rows: Vec<FocusHandle>,
+    pub(super) preview_scroll: gpui::ScrollHandle,
+    pub(super) live_scroll: gpui::ScrollHandle,
     pub(super) selected_song: Option<Version>,
     pub(super) preview: Option<Item>,
     pub(super) preview_slide: usize,
@@ -668,6 +670,8 @@ impl Operator {
             #[cfg(test)]
             presented_footers: Vec::new(),
             slide_rows: Vec::new(),
+            preview_scroll: gpui::ScrollHandle::new(),
+            live_scroll: gpui::ScrollHandle::new(),
             selected_song: None,
             preview: None,
             preview_slide: 0,

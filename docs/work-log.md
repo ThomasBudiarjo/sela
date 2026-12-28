@@ -11,6 +11,9 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
+0. **M5-01 slide tiles** (2026-12-28): repeat `prep-windows.py` and look at
+   Preview/Live on Windows with the owner's go-ahead, then take the next
+   measured cost.
 1. **M1-10 pending load** has deterministic coverage for late success and
    failure, and a failed load no longer goes live later. The rest needs
    EW8-OBS-066b / PP-W02-04 before changing selection or mask behavior.
@@ -4823,3 +4826,42 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   PP-W02-04, then decide which newer actions supersede a pending load.
 - Housekeeping: `docs/handoff.md` (untracked, 2026-10-22) and 15 merged
   worktrees were removed at the owner's request.
+
+### M5-01 — Draw only the slide tiles near the viewport (2026-12-28, Asia/Jakarta)
+
+- State: M5-01 stays active. Follows "tiles are still not virtualized" in the
+  PP-TIME-01 record of 2026-11-07.
+- Method: `tests::slide_tiles::slide_tile_frame_cost` (ignored; release)
+  draws the whole operator window 100 times with the same item in Preview and
+  Live at 1280x800, with the Windows DirectWrite text system. It covers
+  build, layout and paint on the CPU, not GPU submission or presentation.
+  Developer machine, 24 logical CPUs, three runs each.
+- Frame time, p50 / p95 in ms, range over the runs:
+
+  | Item (slides per pane) | Before | After |
+  | --- | --- | --- |
+  | 6 | 1.17-1.47 / 1.62-2.33 | 1.04-1.12 / 1.18-1.90 |
+  | 40 | 2.98-3.33 / 4.69-5.28 | 1.55-2.78 / 2.09-3.96 |
+  | 200 (100 x 28 lines) | 18.07-19.57 / 26.90-28.22 | 4.66-6.83 / 8.10-9.95 |
+
+- Change (`src/operator/preview_live.rs`): `tile_view` picks the rows that can
+  show, plus one on each side, from the scroll offset and the pane height
+  known before layout. Other tiles are an empty box of the same size. They
+  keep their id, focus handle, actions and accessible name, so Tab, a focused
+  slide that scrolled out and UIA behave as before. A `uniform_list` would
+  have dropped those.
+- Visible difference: rows are explicit with a fixed 8 px gap. Before, an item
+  shorter than the pane had its rows stretched apart.
+- Tests: `src/tests/slide_tiles.rs` checks the frame each wheel event
+  produces, resizing, a switch to a shorter item, and the keyboard on a
+  scrolled-out slide. Two of the three fail when the drawn area is made too
+  small.
+- Verification (Windows 11): `cargo fmt --all -- --check`,
+  `cargo clippy --locked --all-targets -- -D warnings` and
+  `cargo test --locked` over lib, bins, examples and the four integration
+  suites pass: lib 827 passed and
+  7 ignored, bins 434 passed and 5 ignored, no failures.
+- Not run: `prep-windows.py` and an inspected native capture. They take over
+  the desktop and need the owner's go-ahead.
+- Seen, not changed: Up/Down in Preview moves the selection without scrolling
+  it into view. EW's rule is unobserved (M1-10, auto-follow).

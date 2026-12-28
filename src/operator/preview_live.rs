@@ -52,8 +52,14 @@ pub(super) fn render_image(rgba: &[u8], extent: Extent) -> Option<Arc<gpui::Rend
     )])))
 }
 
+const TILE_W: f32 = 168.;
+const TILE_PAD: f32 = 4.;
 const TILE_BOX_H: f32 = 94.;
-const TILE_BOX_W: f32 = 168. - 8.;
+const TILE_BOX_W: f32 = TILE_W - 2. * TILE_PAD;
+const TILE_CAPTION_H: f32 = 18.;
+/// Every tile has this height, drawn in full or not, so the rows above the
+/// visible ones keep their place.
+const TILE_H: f32 = 2. * TILE_PAD + TILE_BOX_H + TILE_PAD + TILE_CAPTION_H;
 /// Room left for text inside the tile's border and padding.
 const TILE_TEXT_H: f32 = TILE_BOX_H - 8.;
 const TILE_TEXT_W: f32 = TILE_BOX_W - 12.;
@@ -79,6 +85,32 @@ fn tile_text_size(text: &str) -> f32 {
         .max(TILE_MIN_TEXT)
 }
 
+/// Which tiles of a slide pane are drawn in full.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TileView {
+    columns: usize,
+    drawn: std::ops::Range<usize>,
+}
+
+/// The tiles of `count` that can show in a pane `width` wide and at most
+/// `height` tall, scrolled down by `scrolled`, plus one row on each side.
+/// `height` may exceed the real viewport (it is known before layout); that
+/// only draws a few more tiles, while too small a value would leave gaps.
+fn tile_view(count: usize, width: f32, height: f32, scrolled: f32) -> TileView {
+    let columns = ((width - 2. * SPACE_S + ROW_GAP) / (TILE_W + ROW_GAP)).max(1.) as usize;
+    let pitch = TILE_H + ROW_GAP;
+    let rows = count.div_ceil(columns);
+    // The same clamp GPUI applies in layout, for an item that got shorter.
+    let end = (rows as f32 * pitch - ROW_GAP + 2. * SPACE_S - height).max(0.);
+    let top = scrolled.clamp(0., end) - SPACE_S;
+    let first = ((top / pitch).max(0.) as usize).saturating_sub(1);
+    let last = ((top + height) / pitch).max(0.) as usize + 2;
+    TileView {
+        columns,
+        drawn: (first * columns).min(count)..(last * columns).min(count),
+    }
+}
+
 /// The copyright strip text an item's cues carry under the current Options
 /// (EW8-OBS-055): `None` without copyright text or with Display Copyright
 /// Information off. Built per cue, so an Options change reaches the next
@@ -88,6 +120,13 @@ fn copyright_footer(item: &Item, options: &slides::CopyrightOptions) -> Option<A
         .as_ref()
         .filter(|_| options.display)
         .map(|strip| strip.text(options).into())
+}
+
+/// A tile out of view: its place only. The caller still adds the id, focus
+/// handle and accessibility, so Tab, a focused slide and a screen reader work
+/// as if it were drawn.
+fn tile_place() -> gpui::Div {
+    div().w(px(TILE_W)).h(px(TILE_H)).flex_shrink_0()
 }
 
 /// Slide thumbnail: the image background when `thumb` has landed, else the
@@ -104,17 +143,16 @@ pub(crate) fn tile(
         Plan::Color([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
         Plan::Image(..) | Plan::Video(..) => BLACK,
     };
-    div()
-        .w(px(168.))
-        .flex_shrink_0()
+    tile_place()
         .flex()
         .flex_col()
-        .gap_1()
-        .p_1()
+        .gap(px(TILE_PAD))
+        .p(px(TILE_PAD))
         .rounded(px(RADIUS))
         .child(
             div()
-                .h(px(94.))
+                .h(px(TILE_BOX_H))
+                .flex_shrink_0()
                 .rounded(px(RADIUS_SMALL))
                 .border_2()
                 .border_color(rgb(border))
@@ -152,11 +190,18 @@ pub(crate) fn tile(
         )
         .child(
             div()
+                .h(px(TILE_CAPTION_H))
+                .flex_shrink_0()
                 .text_size(px(TEXT_CAPTION))
                 .text_color(rgb(CANVAS_TEXT))
                 .truncate()
                 .child(slide_caption(index, slide, page)),
         )
+}
+
+/// How far down a slide list is scrolled.
+fn scrolled(handle: &gpui::ScrollHandle) -> f32 {
+    -f32::from(handle.offset().y)
 }
 
 // Each argument is a distinct pane region; a struct would only rename them.
@@ -169,6 +214,8 @@ pub(crate) fn slide_pane(
     status: Option<Vec<(String, u32)>>,
     toolbar: Option<gpui::AnyElement>,
     tiles: Option<Vec<gpui::Stateful<gpui::Div>>>,
+    columns: usize,
+    scroll: &gpui::ScrollHandle,
     focus: Option<FocusHandle>,
 ) -> impl IntoElement {
     let empty = tiles.as_ref().is_none_or(Vec::is_empty);
@@ -231,6 +278,7 @@ pub(crate) fn slide_pane(
                 .min_h_0()
                 .p(px(SPACE_S))
                 .overflow_y_scroll()
+                .track_scroll(scroll)
                 .bg(rgb(CANVAS))
                 .text_size(px(TEXT_BASE))
                 .text_color(rgb(CANVAS_TEXT))
@@ -248,7 +296,22 @@ pub(crate) fn slide_pane(
                         })
                 })
                 .when_some(tiles.filter(|t| !t.is_empty()), |d, tiles| {
-                    d.flex().flex_wrap().gap(px(ROW_GAP)).children(tiles)
+                    // Explicit rows, not a wrap: `tile_view` relies on every
+                    // row holding `columns` tiles at a fixed pitch.
+                    let mut tiles = tiles.into_iter().peekable();
+                    d.flex()
+                        .flex_col()
+                        .gap(px(ROW_GAP))
+                        .children(std::iter::from_fn(move || {
+                            tiles.peek()?;
+                            Some(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .gap(px(ROW_GAP))
+                                    .children(tiles.by_ref().take(columns).collect::<Vec<_>>()),
+                            )
+                        }))
                 }),
         )
         .child(
@@ -1084,8 +1147,15 @@ impl Operator {
         }
     }
 
-    pub(crate) fn preview_pane(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `height` is the whole pane's, an upper bound for its slide list.
+    pub(crate) fn preview_pane(
+        &mut self,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let count = self.preview.as_ref().map_or(0, |item| item.slides.len());
+        let view = tile_view(count, width, height, scrolled(&self.preview_scroll));
         while self.slide_rows.len() < count {
             let index = self.slide_rows.len() as isize;
             self.slide_rows.push(
@@ -1111,13 +1181,17 @@ impl Operator {
                 .map(|(index, slide)| {
                     let selected = index == self.preview_slide;
                     let page = item.pages.get(index).copied().flatten();
-                    tile(
-                        slide,
-                        index,
-                        page,
-                        if selected { ACCENT } else { CANVAS },
-                        self.thumbnail(slide),
-                    )
+                    if view.drawn.contains(&index) {
+                        tile(
+                            slide,
+                            index,
+                            page,
+                            if selected { ACCENT } else { CANVAS },
+                            self.thumbnail(slide),
+                        )
+                    } else {
+                        tile_place()
+                    }
                     .id(("preview-slide", index))
                     .debug_selector(move || format!("preview-slide-{index}"))
                     .role(Role::ListItem)
@@ -1169,6 +1243,8 @@ impl Operator {
             warning,
             toolbar,
             tiles,
+            view.columns,
+            &self.preview_scroll,
             None,
         )
     }
@@ -1273,7 +1349,15 @@ impl Operator {
         }
     }
 
-    pub(crate) fn live_pane(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `height` is the whole pane's, an upper bound for its slide list.
+    pub(crate) fn live_pane(
+        &mut self,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let count = self.live.as_ref().map_or(0, |item| item.slides.len());
+        let view = tile_view(count, width, height, scrolled(&self.live_scroll));
         let output = self.output.as_ref();
         let confirmed = output.and_then(|o| match o.live() {
             LiveState::Confirmed(version) => Some(version),
@@ -1296,8 +1380,12 @@ impl Operator {
                         CANVAS
                     };
                     let page = item.pages.get(index).copied().flatten();
-                    tile(slide, index, page, border, self.thumbnail(slide))
-                        .id(("live-slide", index))
+                    let tile = if view.drawn.contains(&index) {
+                        tile(slide, index, page, border, self.thumbnail(slide))
+                    } else {
+                        tile_place()
+                    };
+                    tile.id(("live-slide", index))
                         .debug_selector(move || format!("live-slide-{index}"))
                         .role(Role::ListItem)
                         .aria_label(slide_caption(index, slide, page))
@@ -1327,6 +1415,8 @@ impl Operator {
             Some(lines),
             None,
             tiles,
+            view.columns,
+            &self.live_scroll,
             Some(self.live_focus.clone()),
         )
     }
