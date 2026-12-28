@@ -341,6 +341,10 @@ impl Operator {
                     self.presentations.set_list(list);
                 }
                 (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
+                (Some(Request::Song(version)), Err(error)) => {
+                    self.drop_waiting_go_live(version);
+                    self.library_error = Some(storage_message(error));
+                }
                 (_, Err(error)) => self.library_error = Some(storage_message(error)),
                 _ => {}
             }
@@ -486,6 +490,18 @@ impl Operator {
             self.resolve_fonts(cx);
         }
         changed
+    }
+
+    /// A Go Live whose song failed to load is over, and the operator has seen
+    /// the error. The load itself is retried for Preview; without this the
+    /// song would go on screen by itself whenever a retry succeeds.
+    fn drop_waiting_go_live(&mut self, version: Version) {
+        if self.live_on_load == Some(version) {
+            self.live_on_load = None;
+        }
+        if self.selected_song == Some(version) && self.live_entry_on_load == self.selected_entry {
+            self.live_entry_on_load = None;
+        }
     }
 
     /// A search reply from the storage worker. A stale generation (an older

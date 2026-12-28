@@ -965,6 +965,11 @@ Images and picture logo) are **implemented-unqualified**; see
   GPUI coverage for success, failure and a superseding request. Observe
   the pinned build before deciding which actions supersede a pending load.
   Verify both the cue order and acknowledged slide, including under Black.
+  2026-12-28: `src/tests/pending_go_live.rs` covers late success under Black
+  (today's order, not a parity claim) and failure. Fixed: a Songs Go Live or
+  Live Page Down whose load failed went live by itself once a retry
+  succeeded; the failure now ends the request. Open: the EW observation, then
+  the rule for which newer actions supersede a load that is still pending.
 
 Acceptance: Live reflects renderer acknowledgment. Selection alone cannot
 reach the audience. Rapid input cannot apply an older scene last. Reference

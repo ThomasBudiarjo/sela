@@ -6,15 +6,14 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-25 · Windows technical preview · PLAN-002**. Code baseline
+**2026-12-28 · Windows technical preview · M1-10**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-1. **Resume M1-10**. Hold the reply for a Songs Go Live while stepping
-   the current Live item, then release it. Add deterministic coverage
-   for late success and failure. Compare with EW8-OBS-066b / PP-W02-04
-   before changing selection or mask behavior.
+1. **M1-10 pending load** has deterministic coverage for late success and
+   failure, and a failed load no longer goes live later. The rest needs
+   EW8-OBS-066b / PP-W02-04 before changing selection or mask behavior.
 2. **With reference access**, use a disposable EW 8.0.49 profile for
    PP-W02-04, PP-MASK-01 and PP-AUTO-10. M1-12b is blocked by that last
    observation. Backup and restore already work independently of it.
@@ -4797,3 +4796,30 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - M2-01 remains implemented-unqualified. Re-run row 28 with `--gpl-dir`
   during a dedicated Windows session with an available GPL build. Resume
   M1-10 as listed above.
+
+### M1-10 — A failed load ends its Go Live (2026-12-28, Asia/Jakarta)
+
+- State: M1-10 stays active. Slice "Pending library Go Live", EW8-OBS-066b.
+- Finding: `live_on_load` and `live_entry_on_load` survived a failed song load
+  while the load itself was retried on every poll. The library runs with
+  `journal_mode=DELETE` and a 100 ms busy timeout, so a short exclusive lock
+  by another program was enough: the operator saw the error, moved on in
+  Live, and the song went on screen by itself when the lock ended.
+- Fix: `drop_waiting_go_live` in `src/operator/polling.rs`. The song still
+  loads into Preview; going live needs a new request.
+- Tests: `src/tests/pending_go_live.rs`, with an exclusive SQLite lock on the
+  real library and the fake audience. The two failure tests (Songs Go Live,
+  Live Page Down) failed before the fix and pass after it. A third records
+  today's order for a late success under Black: the newer Live click shows
+  first, then the pending song replaces it, and Black never lifts. That is
+  not a parity claim.
+- Verification (Windows 11, debug): `cargo fmt --all -- --check`,
+  `cargo clippy --locked --all-targets -- -D warnings` and
+  `cargo test --locked` over lib (827 passed, 7 ignored), bins (431 passed,
+  4 ignored), examples and all four integration suites. No failures.
+- Not run: native scripts and EasyWorship; both take over the desktop and
+  need the owner's go-ahead.
+- Open: a failed load is retried on every poll with no backoff. Observe
+  PP-W02-04, then decide which newer actions supersede a pending load.
+- Housekeeping: `docs/handoff.md` (untracked, 2026-10-22) and 15 merged
+  worktrees were removed at the owner's request.

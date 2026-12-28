@@ -28,6 +28,7 @@ mod focus_modality;
 mod layout_startup;
 mod media_backend;
 mod navigation;
+mod pending_go_live;
 mod presentations;
 mod resource_browser;
 mod safety_lane;

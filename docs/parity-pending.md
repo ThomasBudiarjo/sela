@@ -63,9 +63,9 @@ Common Windows prerequisites are listed once in
   (EW8-OBS-066b). Steps: start a Songs-tab Go Live on a large song and, while
   it loads, click another Live slide; record which wins. Sela now: the older
   pending Songs Go Live still replaces the newer Live selection when it loads
-  (source review, UNOBSERVED). M1-10 needs a controlled delayed load and
-  assertions on both renderer submissions and the acknowledged slide. The
-  existing `live-output-windows.py` smoke alone cannot decide this race.
+  (UNOBSERVED, held load in `src/tests/pending_go_live.rs`). A load that fails
+  ends the request. The existing `live-output-windows.py` smoke alone cannot
+  decide this race.
 
 ## Masks and logo (W03)
 

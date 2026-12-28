@@ -1,0 +1,165 @@
+//! M1-10: a Go Live whose song is still loading (EW8-OBS-066b, PP-W02-04).
+//! The load is held or refused with an exclusive lock on the real library,
+//! which is what a backup tool or a virus scanner does to it.
+use super::*;
+
+fn lock_library(path: &std::path::Path) -> rusqlite::Connection {
+    let blocker = rusqlite::Connection::open(path).unwrap();
+    blocker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    blocker
+}
+
+/// Signal Hymn live on Verse 1 through the fake audience.
+fn hymn_live(
+    cx: &mut TestAppContext,
+    dir: &tempfile::TempDir,
+) -> (VisualTestContext, Entity<Operator>, std::path::PathBuf) {
+    let path = library_with_songs(dir);
+    let (mut cx, operator, _) = with_library(cx, Some(path.clone()), "apply");
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    let row = song_row(&mut cx, &operator, "Signal Hymn");
+    click(&mut cx, row);
+    settle(&mut cx, &operator, "faces resolved", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.slides.len() == 3 && p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "verse on screen", |o| {
+        o.on_screen() == Some("Signal Hymn · Verse 1")
+    });
+    (cx, operator, path)
+}
+
+fn canticle_to_live(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    operator.update(cx, |o, _| {
+        let row = canticle_row(o);
+        o.song_to_live(row);
+    });
+}
+
+fn canticle_previewed(o: &Operator) -> bool {
+    o.preview
+        .as_ref()
+        .is_some_and(|p| p.title == SECOND_SONG && p.resolved.is_some())
+}
+
+/// The operator saw the load fail and moved on. When the library answers
+/// again the song may fill Preview, but it must not take the screen.
+#[gpui::test]
+fn a_failed_library_go_live_never_goes_live_once_the_library_recovers(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator, path) = hymn_live(cx, &dir);
+
+    let blocker = lock_library(&path);
+    canticle_to_live(&mut cx, &operator);
+    settle(&mut cx, &operator, "the load error", |o| {
+        o.library_error.is_some()
+    });
+    operator.update(&mut cx, |o, _| o.click_live(1, false));
+    settle(&mut cx, &operator, "chorus on screen", |o| {
+        o.on_screen() == Some("Signal Hymn · Chorus")
+    });
+
+    drop(blocker);
+    settle(
+        &mut cx,
+        &operator,
+        "the song in Preview",
+        canticle_previewed,
+    );
+    poll_for(&mut cx, &operator, 40);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.live.as_ref().unwrap().title, "Signal Hymn");
+        assert_eq!(o.on_screen(), Some("Signal Hymn · Chorus"));
+    });
+
+    // A new request after the failure works as usual.
+    canticle_to_live(&mut cx, &operator);
+    settle(&mut cx, &operator, "the library song on screen", |o| {
+        o.on_screen() == Some("Quiet Canticle · Verse 1")
+    });
+}
+
+/// The same for Page Down in Live, which waits for its entry's preview.
+#[gpui::test]
+fn a_failed_page_down_never_goes_live_once_the_library_recovers(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator, path) = hymn_live(cx, &dir);
+    add_song(&mut cx, &operator, "Signal Hymn");
+    add_song(&mut cx, &operator, SECOND_SONG);
+    let first = operator.read_with(&cx, |o, _| o.schedule.entries()[0].id);
+    click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "first entry previewed", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.entry == Some(first) && p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "first entry live", |o| {
+        o.live
+            .as_ref()
+            .is_some_and(|live| live.entry == Some(first))
+            && o.on_screen() == Some("Signal Hymn · Verse 1")
+    });
+
+    let blocker = lock_library(&path);
+    operator.update(&mut cx, |o, _| o.step_live_item(true));
+    settle(&mut cx, &operator, "the load error", |o| {
+        o.library_error.is_some()
+    });
+    drop(blocker);
+    settle(
+        &mut cx,
+        &operator,
+        "the entry in Preview",
+        canticle_previewed,
+    );
+    poll_for(&mut cx, &operator, 40);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.live.as_ref().unwrap().entry, Some(first));
+        assert_eq!(o.on_screen(), Some("Signal Hymn · Verse 1"));
+    });
+
+    // Page Down again starts from the live entry, not from the failed one.
+    operator.update(&mut cx, |o, _| o.step_live_item(true));
+    settle(&mut cx, &operator, "the second entry on screen", |o| {
+        o.on_screen() == Some("Quiet Canticle · Verse 1")
+    });
+}
+
+/// Records today's order, not a parity claim: EasyWorship's rule for a newer
+/// Live click against a pending Songs Go Live is unobserved (PP-W02-04). The
+/// newer click shows first, the pending song then replaces it once, and Black
+/// stays on throughout.
+#[gpui::test]
+fn a_late_library_go_live_replaces_a_newer_live_click_under_black(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator, _) = hymn_live(cx, &dir);
+    cx.simulate_keystrokes("ctrl-b");
+    settle(&mut cx, &operator, "Black acknowledged", |o| {
+        confirmed_mask(o) == Some(Layer::Black)
+    });
+
+    let parked = operator.update(&mut cx, |o, _| o.worker.take());
+    canticle_to_live(&mut cx, &operator);
+    operator.update(&mut cx, |o, _| o.click_live(1, false));
+    settle(&mut cx, &operator, "the newer click on screen", |o| {
+        o.on_screen() == Some("Signal Hymn · Chorus")
+    });
+
+    operator.update(&mut cx, |o, _| o.worker = parked);
+    settle(&mut cx, &operator, "the library song on screen", |o| {
+        assert_eq!(confirmed_mask(o), Some(Layer::Black), "mask never lifts");
+        o.on_screen() == Some("Quiet Canticle · Verse 1")
+    });
+    poll_for(&mut cx, &operator, 40);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.live.as_ref().unwrap().title, SECOND_SONG);
+        assert_eq!(o.on_screen(), Some("Quiet Canticle · Verse 1"));
+        assert_eq!(confirmed_mask(o), Some(Layer::Black));
+    });
+}
