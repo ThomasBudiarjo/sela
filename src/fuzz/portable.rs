@@ -66,6 +66,7 @@ fn song() -> Song {
             name: "Seed.png".into(),
             sha256: sha2::Sha256::digest(&bytes).into(),
         })),
+        looping: true,
     }
 }
 

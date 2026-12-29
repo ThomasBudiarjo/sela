@@ -53,6 +53,7 @@ fn save_song(library: &Path, based_on: Option<sela::storage::Version>, title: &s
                     background: None,
                 }],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();

@@ -31,6 +31,7 @@ fn save(path: &std::path::Path, title: &str, sections: Vec<Section>, variants: V
                 variants,
                 sections,
                 master: None,
+                looping: false,
             },
         )
         .unwrap();

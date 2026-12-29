@@ -28,6 +28,7 @@ fn long_song(sections: usize, lines: usize) -> Song {
             })
             .collect(),
         master: None,
+        looping: false,
     }
 }
 

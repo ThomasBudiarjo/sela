@@ -391,6 +391,7 @@ impl Operator {
             song_theme,
             footers: None,
             foreign: false,
+            looping: song.looping,
         }
     }
 

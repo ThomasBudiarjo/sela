@@ -795,6 +795,7 @@ fn library_with_arrangements(dir: &tempfile::TempDir) -> std::path::PathBuf {
                 variants,
                 sections,
                 master: None,
+                looping: false,
             },
         )
         .unwrap();

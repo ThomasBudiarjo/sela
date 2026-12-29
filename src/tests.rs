@@ -33,6 +33,7 @@ mod media_backend;
 mod media_items;
 mod navigation;
 mod pending_go_live;
+mod playlist;
 mod presentations;
 mod profiles;
 mod resource_browser;
@@ -228,6 +229,10 @@ fn fake_audience_child() {
                                 if playing.as_ref().is_some_and(|(_, s)| s.repeat) =>
                             {
                                 return Err(DeliveryError::RenderFailed);
+                            }
+                            // Ten seconds long, like the report below.
+                            MediaAction::Seek(to) if *to >= Duration::from_secs(10) => {
+                                (PlayState::Ended, *to)
                             }
                             MediaAction::Seek(to) => (*state, *to),
                         };
@@ -742,6 +747,7 @@ fn library_with_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                     section("Bridge", "Original bridge"),
                 ],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();
@@ -997,6 +1003,7 @@ fn library_with_background_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                     section("Bridge", None),
                 ],
                 master: Some(Background::color([0, 0, 90])),
+                looping: false,
             },
         )
         .unwrap();
@@ -1048,6 +1055,7 @@ fn library_with_two_backgrounds(dir: &tempfile::TempDir) -> std::path::PathBuf {
                     section("Bridge", None),
                 ],
                 master: Some(Background::color([0, 0, 90])),
+                looping: false,
             },
         )
         .unwrap();
@@ -1550,6 +1558,7 @@ fn library_with_formatted_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                     },
                 ],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();
@@ -1578,6 +1587,7 @@ fn library_with_songs(dir: &tempfile::TempDir) -> std::path::PathBuf {
                     background: None,
                 }],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();
@@ -1711,9 +1721,13 @@ fn schedule_add_reorder_select_navigate_and_remove(cx: &mut TestAppContext) {
 }
 
 fn drag(cx: &mut VisualTestContext, from: &'static str, to: &'static str) {
+    let end = cx.debug_bounds(to).unwrap().center();
+    drag_to(cx, from, end);
+}
+
+fn drag_to(cx: &mut VisualTestContext, from: &'static str, end: gpui::Point<gpui::Pixels>) {
     use gpui::{MouseButton, point};
     let start = cx.debug_bounds(from).unwrap().center();
-    let end = cx.debug_bounds(to).unwrap().center();
     cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
     cx.simulate_mouse_move(
         start + point(px(8.), px(8.)),
@@ -2347,6 +2361,7 @@ fn song_menu_items_order_disabled_items_and_dismissal(cx: &mut TestAppContext) {
                     background: None,
                 }],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();
@@ -4784,6 +4799,7 @@ fn library_with_heavy_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                 variants: Vec::new(),
                 sections,
                 master: None,
+                looping: false,
             },
         )
         .unwrap();
@@ -5081,6 +5097,7 @@ mod preflight_ui {
                         })),
                     }],
                     master: Some(Background::color([0, 0, 90])),
+                    looping: false,
                 },
             )
             .unwrap();
@@ -5742,6 +5759,7 @@ mod schedule_files_ui {
                         background: None,
                     }],
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();
@@ -6425,6 +6443,7 @@ mod arrangements {
                     variants,
                     sections,
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

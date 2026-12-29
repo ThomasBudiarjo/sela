@@ -27,6 +27,7 @@ fn library_of(dir: &tempfile::TempDir, titles: &[String]) -> std::path::PathBuf 
                         background: None,
                     }],
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

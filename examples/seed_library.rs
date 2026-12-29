@@ -202,6 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|label| section(label, &format!("{title} original line")))
                     .collect(),
                 master: None,
+                looping: false,
             };
             repository
                 .save_song(None, song)
@@ -226,6 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 section("Bridge", &format!("{title} last original line")),
             ],
             master: None,
+            looping: false,
         };
         for (title, authors, copyright, admin, number) in [
             (
@@ -266,6 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     variants: Vec::new(),
                     sections,
                     master: None,
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -315,6 +318,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     variants,
                     sections,
                     master: None,
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -341,6 +345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ..section("Verse 1", "Verse 1 original line")
                     }],
                     master: Some(Background::color(MASTER)),
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -419,6 +424,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ),
                     ],
                     master: Some(Background::color(MASTER)),
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -456,6 +462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             variants: Vec::new(),
             sections,
             master,
+            looping: false,
         };
         for song in [
             plain(
@@ -516,6 +523,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         with("Tag", None),
                     ],
                     master: Some(Background::color(MASTER)),
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -583,6 +591,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ),
                     ],
                     master: None,
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -605,6 +614,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     section("Bridge", "Original bridge\nthat ends the song"),
                 ],
                 master: None,
+                looping: false,
             },
         )
         .map_err(|e| format!("{e:?}"))?;
@@ -671,6 +681,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     variants: Vec::new(),
                     sections: vec![section("Verse 1", "A quiet original canticle")],
                     master: None,
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;
@@ -689,6 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     variants: Vec::new(),
                     sections: vec![section("Verse 1", &format!("Study original line {k}"))],
                     master: None,
+                    looping: false,
                 },
             )
             .map_err(|e| format!("{e:?}"))?;

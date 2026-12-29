@@ -298,6 +298,7 @@ mod tests {
                 .collect(),
             variants: Vec::new(),
             master: None,
+            looping: false,
         }
     }
 

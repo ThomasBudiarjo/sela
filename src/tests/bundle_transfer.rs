@@ -67,6 +67,7 @@ fn song_with(title: &str, image: ImageRef, font: Option<&str>) -> Song {
             background: None,
         }],
         master: Some(Background::image(image)),
+        looping: false,
     }
 }
 

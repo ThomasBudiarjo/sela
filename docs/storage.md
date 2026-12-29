@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 15 uses `application_id=0x53454c41`, `user_version=15`, foreign keys on,
+Current schema 16 uses `application_id=0x53454c41`, `user_version=16`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,9 +70,9 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 15. Existing schema 1 to 14 upgrades only after
-the verified backup gate documented below, straight to schema 15 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema14-backup`, N = the
+Fresh schema 0 initializes schema 16. Existing schema 1 to 15 upgrades only after
+the verified backup gate documented below, straight to schema 16 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema15-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
@@ -83,7 +83,8 @@ their [tokens](#alert-tokens-schema-12-m3-05) in another, with one new column in
 first. Schema 13 adds [media collections](#media-collections-schema-13-m2-06): one new
 table, and two new columns in `collections`. Schema 14 adds
 [media properties](#media-properties-schema-14-and-15-m2-06) in one new table, and
-schema 15 one new column in it. None of the five changes what an existing row means. A schema-0 database
+schema 15 one new column in it. Schema 16 adds `song_loops`: a row for each song revision
+that starts over after its last slide. None of the six changes what an existing row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
@@ -142,6 +143,14 @@ background (codec tag 5); a background without them is still tag 4, byte for byt
 
 The library answers every change with the whole list, which the operator keeps. A title is
 at most 200 characters. A profile backup copies the library, so the properties are in it.
+
+## Timed slides and loops (schema 16, M4-02)
+
+When the next slide follows by itself is field 11 of a slide's format
+(`timing::Timing::to_bytes`: how it advances and the delay in milliseconds, 5 bytes), so
+it lives in `section_formats` and needs no table. A slide without it waits for the
+operator, and its bytes are what they were. An older Sela refuses the field, which is why
+the schema number moves with it.
 
 ## Alert templates (schema 11, M3-04)
 

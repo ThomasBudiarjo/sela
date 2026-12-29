@@ -199,6 +199,7 @@ fn blank() -> Song {
             background: None,
         }],
         master: None,
+        looping: false,
     }
 }
 
@@ -3854,6 +3855,7 @@ mod tests {
                         background: None,
                     }],
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

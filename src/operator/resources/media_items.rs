@@ -5,6 +5,7 @@
 //! and its song is stored off the UI thread; what the operator asked for follows.
 
 use super::*;
+use crate::operator::playlist::Want as Playlist;
 use sela::{
     arrangement::SectionId,
     background::{Aspect, Background, Fill},
@@ -20,9 +21,15 @@ pub(crate) enum MediaUse {
     Live,
     /// Into the Schedule before this row.
     Add(usize),
+    /// The last slide of this item, when it is made of images and videos.
+    Join(EntryId),
 }
 
 impl MediaUse {
+    fn shows(self) -> bool {
+        matches!(self, Self::Preview | Self::Live)
+    }
+
     /// A double-click goes straight to Live, as in Songs.
     pub(crate) fn clicked(event: &gpui::ClickEvent) -> Self {
         if event.click_count() >= 2 {
@@ -65,7 +72,11 @@ impl MediaItems {
 
     /// The next file for the library.
     pub(crate) fn take_read(&mut self) -> Option<(MediaFile, Song)> {
-        self.read.pop()
+        (!self.read.is_empty()).then(|| self.read.remove(0))
+    }
+
+    pub(crate) fn going_live(&self) -> bool {
+        self.wants.iter().any(|want| want.to == MediaUse::Live)
     }
 
     fn forget(&mut self, file: &MediaFile) {
@@ -119,15 +130,16 @@ fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song,
         }],
         variants: Vec::new(),
         master: None,
+        looping: false,
     })
 }
 
 impl Operator {
     pub(crate) fn want_media(&mut self, file: MediaFile, to: MediaUse) {
-        if !matches!(to, MediaUse::Add(_)) {
+        if to.shows() {
             self.unmask.cancel();
             let wants = &mut self.media_items.wants;
-            wants.retain(|want| matches!(want.to, MediaUse::Add(_)));
+            wants.retain(|want| !want.to.shows());
         }
         let over = (self.selected_song, self.selected_entry);
         self.media_items.wants.push(Want { file, to, over });
@@ -240,6 +252,14 @@ impl Operator {
             match to {
                 MediaUse::Add(at) => {
                     self.add_entry(at, version, self.media_title(&file).to_owned())
+                }
+                MediaUse::Join(into) => {
+                    let title = self.media_title(&file).to_owned();
+                    self.want_playlist(Playlist::Add {
+                        into,
+                        file: version,
+                        title,
+                    });
                 }
                 _ if over != now => {}
                 MediaUse::Preview => {

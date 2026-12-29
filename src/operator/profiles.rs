@@ -389,10 +389,9 @@ impl Operator {
                     | Request::Themes(resources::ThemeJob::Load)
             )
         );
-        let going_live = self.live_on_load.is_some()
-            || self.live_entry_on_load.is_some()
-            || self.assets.is_held();
+        let going_live = self.waits_to_go_live() || self.assets.is_held();
         if self.dialog.is_some()
+            || self.playlists_waiting()
             || self.profile_busy()
             || !reading
             || going_live

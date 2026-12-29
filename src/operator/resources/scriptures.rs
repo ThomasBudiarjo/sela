@@ -1803,5 +1803,6 @@ pub(crate) fn passage_item(
         song_theme: None,
         footers: Some(footers),
         foreign: false,
+        looping: false,
     }
 }

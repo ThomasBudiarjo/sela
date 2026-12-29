@@ -445,6 +445,7 @@ pub(crate) mod tests {
                 },
             ],
             master: None,
+            looping: false,
         }
     }
 

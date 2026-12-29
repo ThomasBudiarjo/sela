@@ -338,7 +338,15 @@ impl Operator {
             .and_then(|id| self.schedule.neighbor(Some(id), true))
             .and_then(|id| self.schedule.get(id))
             .map(|entry| entry.title.as_str());
-        match stage::upcoming(&texts, index, next_item) {
+        // A presentation that loops goes back to its first slide.
+        let upcoming = match item.neighbour(index, 1) {
+            Some(0) => Upcoming::Slide {
+                index: 0,
+                text: texts[0],
+            },
+            _ => stage::upcoming(&texts, index, next_item),
+        };
+        match upcoming {
             Upcoming::Slide { index, text } => {
                 panel.next_label = stage::clean_message(&t!(
                     Msg::StageNextSlide,

@@ -44,7 +44,10 @@ Files:
   songs in, fills one by a rule and deletes while a song is live. `media-files-x11.py`
   (M2-06, no Windows counterpart yet): imports a folder of good and bad files in one go
   moves between and searches the tiles, deletes a picture while another is live, and
-  fills one collection by dragging and one by a rule. `alerts-x11.py`
+  fills one collection by dragging and one by a rule. `playlist-x11.py`
+  (M4-02 and M2-06, no Windows counterpart yet): combines two pictures and a clip, times
+  them, and reads two and a half rounds of the loop from the audience's own pixels.
+  `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then
   a template made, shown, and shown again after a restart, and a 12 second

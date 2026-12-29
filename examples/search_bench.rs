@@ -125,6 +125,7 @@ fn song(rng: &mut Rng, words: &[String]) -> Song {
         sections,
         variants: Vec::new(),
         master: None,
+        looping: false,
     }
 }
 

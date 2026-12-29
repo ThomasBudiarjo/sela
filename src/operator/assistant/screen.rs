@@ -468,8 +468,7 @@ impl Operator {
 
     /// Preview has loaded and the newest cue and masks were acknowledged.
     pub(super) fn screen_settled(&self) -> bool {
-        let waiting = self.live_on_load.is_some()
-            || self.live_entry_on_load.is_some()
+        let waiting = self.waits_to_go_live()
             || !self.pending_cues.is_empty()
             || self.deferred_send.is_some()
             || self.preview.as_ref().is_some_and(|p| p.resolved.is_none())

@@ -904,14 +904,14 @@ impl Operator {
             .collections
             .menu
             .filter(|_| matches!(self.tab, 0 | 2) && !self.collapsed)?;
-        let items = self.popup_items().iter().map(|control| {
+        let items = self.popup_items().into_iter().map(|control| {
             let (id, label) = match control {
                 Control::CollectionNewFolder => ("collection-new-folder", Msg::CollectionNewFolder),
                 Control::CollectionNew => ("collection-new", Msg::CollectionNew),
                 Control::CollectionEdit => ("collection-edit", Msg::ProfileEdit),
                 _ => ("collection-delete", Msg::MenuDelete),
             };
-            self.menu_button(*control, id, t!(label), cx)
+            self.menu_button(control, id, t!(label), cx)
         });
         let surface = menu_surface()
             .id("collection-menu")

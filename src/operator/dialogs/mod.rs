@@ -41,6 +41,9 @@ pub(crate) enum Dialog {
     EditCollection,
     /// Title and settings of a media file; drawn by `media_overlay`.
     MediaProperties,
+    /// Slides and times of an item made of media; drawn by
+    /// `playlist_overlay`.
+    Playlist,
     /// Options (Edit › Options in EW8-OBS-053); drawn by `options_overlay`.
     Options,
     /// Missing, changed or corrupt files found by the schedule preflight.
@@ -114,6 +117,9 @@ impl Operator {
         if self.dialog == Some(Dialog::Presentation) && dialog != Dialog::Presentation {
             self.cancel_presentation();
         }
+        if self.dialog == Some(Dialog::GoLiveMissing) && dialog != Dialog::GoLiveMissing {
+            self.hold_go_live_back();
+        }
         self.dialog = Some(dialog);
         self.dialog_message = None;
         self.item_menu = None;
@@ -143,6 +149,7 @@ impl Operator {
         self.collections.editor = None;
         self.media_files.forget_deletion();
         self.media_details.close();
+        self.close_playlist();
         self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
@@ -278,6 +285,7 @@ impl Operator {
             | Dialog::AlertTemplates
             | Dialog::Profiles
             | Dialog::EditCollection
+            | Dialog::Playlist
             | Dialog::MediaProperties => {
                 return None;
             }
@@ -312,6 +320,7 @@ impl Operator {
             | Dialog::DeleteMedia => Some(t!(Msg::ConfirmYes)),
             Dialog::EditCollection
             | Dialog::MediaProperties
+            | Dialog::Playlist
             | Dialog::Options
             | Dialog::StageMessage
             | Dialog::AlertMessage

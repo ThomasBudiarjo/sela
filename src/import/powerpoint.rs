@@ -183,6 +183,7 @@ pub fn store(
         sections,
         variants: Vec::new(),
         master: None,
+        looping: false,
     })
 }
 

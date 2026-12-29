@@ -70,6 +70,7 @@ fn song(title: &str, sections: Vec<Section>) -> Song {
         variants: Vec::new(),
         sections,
         master: None,
+        looping: false,
     }
 }
 

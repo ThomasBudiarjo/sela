@@ -77,6 +77,7 @@ fn song(title: &str, image: Option<ImageRef>, font: Option<&str>) -> Song {
             background: None,
         }],
         master: image.map(Background::image),
+        looping: false,
     }
 }
 

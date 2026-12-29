@@ -1,4 +1,7 @@
 use super::*;
+use menus::OpenItemMenu;
+use playlist::Want as Playlist;
+use resources::MediaUse;
 use update_items::UpdateReview;
 
 pub(crate) const SCHEDULE_ROW_H: f32 = 28.;
@@ -6,6 +9,15 @@ pub(crate) const SCHEDULE_ROW_H: f32 = 28.;
 const EDGE_ZONE: f32 = 24.;
 const SCROLL_STEP: f32 = 10.;
 const SCROLL_TICK: Duration = Duration::from_millis(30);
+
+/// Where a drag over a row holds on to the row itself.
+#[derive(Clone, Copy, Default)]
+enum Onto {
+    #[default]
+    Never,
+    Middle,
+    Row,
+}
 
 /// Schedule pane state beyond the focused entry.
 #[derive(Default)]
@@ -16,7 +28,11 @@ pub(crate) struct ScheduleView {
     selected: HashSet<EntryId>,
     /// Drop indicator: the group lands before the row now at this index.
     drop_before: Option<usize>,
+    /// Or it becomes slides of the row now at this index.
+    drop_onto: Option<usize>,
     pub(crate) scroll: ScrollHandle,
+    /// When the pointer is on a row and not between two.
+    onto: Onto,
     list_bounds: Option<gpui::Bounds<Pixels>>,
     pointer: Option<Point<Pixels>>,
     scroller: Option<Task<()>>,
@@ -164,22 +180,61 @@ impl Operator {
         self.view.scroller = None;
     }
 
+    /// A file of the Media tab released over the list: on a row it becomes a
+    /// slide of that item (EW8-OBS-106), between two rows an item of its own.
+    fn release_media(&mut self, drag: &MediaDrag, before: usize) {
+        let to = match self.drop_target() {
+            Some(into) => MediaUse::Join(into),
+            None => MediaUse::Add(self.drop_indicator().unwrap_or(before)),
+        };
+        self.want_media(drag.0.clone(), to);
+        self.view.scroller = None;
+    }
+
     pub(crate) fn drop_indicator(&self) -> Option<usize> {
         self.view.drop_before
     }
 
-    /// Pointer over the list during an entry drag: where it would land, and
-    /// whether it is close enough to an edge to scroll.
-    fn drag_over_list(
+    /// A dragged item released over the list: with Ctrl held on a row it
+    /// becomes slides of that one (EW8-OBS-106), else it moves. On itself or
+    /// its selection nothing happens: that is a Ctrl+click that slipped.
+    fn release_entry(&mut self, dragged: EntryId, before: usize, ctrl: bool) {
+        // Ctrl may have changed since the pointer last moved.
+        self.view.onto = if ctrl { Onto::Row } else { Onto::Never };
+        self.locate_drop();
+        match self.drop_target() {
+            Some(into) => {
+                let items = self.group_of(dragged);
+                if !items.contains(&into) {
+                    self.want_playlist(Playlist::Combine { into, items });
+                }
+                self.view.scroller = None;
+            }
+            None => self.drop_entries(dragged, self.drop_indicator().unwrap_or(before)),
+        }
+    }
+
+    /// The row a drag is held on.
+    fn drop_target(&self) -> Option<EntryId> {
+        let entry = self.schedule.entries().get(self.view.drop_onto?)?;
+        Some(entry.id)
+    }
+
+    /// Pointer over the list during a drag: where it would land, and whether
+    /// it is close enough to an edge to scroll.
+    fn drag_over_list<D: 'static>(
         &mut self,
-        event: &DragMoveEvent<EntryDrag>,
+        event: &DragMoveEvent<D>,
+        onto: Onto,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.view.list_bounds = Some(event.bounds);
         self.view.pointer = Some(event.event.position);
+        self.view.onto = onto;
         if !event.bounds.contains(&event.event.position) {
             self.view.drop_before = None;
+            self.view.drop_onto = None;
             return;
         }
         self.locate_drop();
@@ -244,8 +299,20 @@ impl Operator {
             return;
         };
         let rel = f32::from(pointer.y - bounds.top() - self.view.scroll.offset().y);
-        let boundary = (rel / SCHEDULE_ROW_H).round().max(0.) as usize;
-        self.view.drop_before = Some(boundary.min(self.schedule.entries().len()));
+        let count = self.schedule.entries().len();
+        let row = rel / SCHEDULE_ROW_H;
+        let held = match self.view.onto {
+            Onto::Never => false,
+            // Its edges are the places between the rows.
+            Onto::Middle => (0.25..0.75).contains(&row.rem_euclid(1.)),
+            Onto::Row => true,
+        };
+        let onto = (held && row >= 0. && row < count as f32).then_some(row as usize);
+        self.view.drop_onto = onto;
+        self.view.drop_before = match onto {
+            Some(_) => None,
+            None => Some((row.round().max(0.) as usize).min(count)),
+        };
     }
 
     /// Esc during an entry drag: nothing moves.
@@ -259,6 +326,7 @@ impl Operator {
         }
         cx.stop_active_drag(window);
         self.view.drop_before = None;
+        self.view.drop_onto = None;
         self.view.scroller = None;
         cx.notify();
         true
@@ -411,6 +479,24 @@ impl Operator {
         false
     }
 
+    /// Shift+F10 or the menu key on a row: the menu opens under it.
+    fn item_menu_from_keys(
+        &mut self,
+        index: usize,
+        id: EntryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_entry_selected(id) {
+            self.select_entry(id);
+        }
+        let bounds = self.view.scroll.bounds();
+        let bottom = (index + 1) as f32 * SCHEDULE_ROW_H;
+        let under = bounds.top() + self.view.scroll.offset().y + px(bottom);
+        let at = point(bounds.left() + px(16.), under.min(bounds.bottom()));
+        self.open_item_menu(index, id, at, window, cx);
+    }
+
     pub(crate) fn schedule_pane(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.schedule.entries().len();
         while self.schedule_rows.len() < count {
@@ -438,8 +524,9 @@ impl Operator {
         let idle = self.selected_entry.is_none();
         if !cx.has_active_drag() {
             self.view.drop_before = None;
+            self.view.drop_onto = None;
         }
-        let drop_at = self.view.drop_before;
+        let (drop_at, drop_onto) = (self.view.drop_before, self.view.drop_onto);
         let chosen = self.view.selected.len();
         let rows = self
             .schedule
@@ -480,7 +567,9 @@ impl Operator {
                     .hover(|d| d.bg(rgb(HOVER)))
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
-                    .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
+                    .when(drop_onto == Some(index), |d| {
+                        d.drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
+                    })
                     .drag_over::<EntryDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
@@ -521,6 +610,9 @@ impl Operator {
                             this.open_item_menu(index, id, event.position, window, cx);
                         }),
                     )
+                    .on_action(cx.listener(move |this, _: &OpenItemMenu, window, cx| {
+                        this.item_menu_from_keys(index, id, window, cx);
+                    }))
                     .on_drag(EntryDrag(id), move |_, grabbed, _, cx| {
                         let text = drag_title.clone().into();
                         cx.new(|_| DragLabel { text, grabbed })
@@ -531,12 +623,11 @@ impl Operator {
                         cx.notify();
                     }))
                     .on_drop(cx.listener(move |this, drag: &MediaDrag, _, cx| {
-                        this.want_media(drag.0.clone(), resources::MediaUse::Add(index));
+                        this.release_media(drag, index);
                         cx.notify();
                     }))
-                    .on_drop(cx.listener(move |this, drag: &EntryDrag, _, cx| {
-                        let before = this.drop_indicator().unwrap_or(index);
-                        this.drop_entries(drag.0, before);
+                    .on_drop(cx.listener(move |this, drag: &EntryDrag, window, cx| {
+                        this.release_entry(drag.0, index, window.modifiers().control);
                         cx.notify();
                     }))
                     .when(drop_at == Some(index), |d| d.child(drop_line(true)))
@@ -628,7 +719,16 @@ impl Operator {
                     .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(DROP_TARGET)))
                     .on_drag_move::<EntryDrag>(cx.listener(
                         |this, event: &DragMoveEvent<EntryDrag>, window, cx| {
-                            this.drag_over_list(event, window, cx);
+                            let onto = match event.event.modifiers.control {
+                                true => Onto::Row,
+                                false => Onto::Never,
+                            };
+                            this.drag_over_list(event, onto, window, cx);
+                        },
+                    ))
+                    .on_drag_move::<MediaDrag>(cx.listener(
+                        |this, event: &DragMoveEvent<MediaDrag>, window, cx| {
+                            this.drag_over_list(event, Onto::Middle, window, cx);
                         },
                     ))
                     .on_drop(cx.listener(|this, drag: &SongDrag, _, cx| {
@@ -636,7 +736,7 @@ impl Operator {
                         cx.notify();
                     }))
                     .on_drop(cx.listener(|this, drag: &MediaDrag, _, cx| {
-                        this.want_media(drag.0.clone(), resources::MediaUse::Add(usize::MAX));
+                        this.release_media(drag, usize::MAX);
                         cx.notify();
                     }))
                     .on_drop(cx.listener(|this, drag: &EntryDrag, _, cx| {

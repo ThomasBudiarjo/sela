@@ -11,6 +11,7 @@ use crate::format::{
 use crate::playback::{Clip, Level};
 use crate::storage::{MAX_SONG_BYTES, Song};
 use crate::theme::{self, Theme, ThemeId};
+use crate::timing::{Advance, Timing};
 use proptest::prelude::*;
 
 /// Strict codecs: whatever decodes is valid and encodes to the same bytes.
@@ -109,6 +110,16 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     bottom,
                 }),
         ),
+        proptest::option::of(
+            (any::<bool>(), 0..=Timing::LONGEST).prop_map(|(fixed, delay)| {
+                let advance = if fixed {
+                    Advance::Fixed
+                } else {
+                    Advance::Automatic
+                };
+                Timing { advance, delay }
+            }),
+        ),
     )
         .prop_map(
             |(
@@ -121,6 +132,7 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                 outline,
                 shadow,
                 margins,
+                timing,
             )| {
                 SlideFormat {
                     font: font.map(|f| f.trim_end().to_string()),
@@ -134,6 +146,7 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     outline,
                     shadow,
                     margins,
+                    timing,
                 }
             },
         )

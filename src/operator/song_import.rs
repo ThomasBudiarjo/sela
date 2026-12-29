@@ -1371,6 +1371,7 @@ mod tests {
             }],
             variants: Vec::new(),
             master: None,
+            looping: false,
         };
         Ok(Box::new(Staged {
             format: Format::ChordPro,

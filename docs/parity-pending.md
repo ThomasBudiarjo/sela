@@ -383,6 +383,22 @@ Common Windows prerequisites are listed once in
   picture in the dialog stands still, so there is no Mark In or Mark Out; it shows the
   changed place instead. Re-run: `video-x11.py` step 8, `cargo test --bin sela
   a_part_of_a_video`.
+- [ ] **PP-MED-09 Playlists and timed slides** (EW8-OBS-105/106, M2-06, M4-02). Steps, with
+  two pictures and two clips: drag one onto another in the Schedule and record which part
+  of the row takes it, the name of the new item, whether Presentations lists it, and
+  whether an editor opens. Repeat with Ctrl, with a song, and with the Preview area. Give a
+  picture Automatic with no delay, then Fixed Duration 0, in a loop: record how fast they
+  change. Give a clip Automatic, once with Repeating On. Loop two items and film the way
+  from the last slide to the first. Press Black, Clear, Logo and Next while a time runs;
+  pause a clip that is timed. Remove a file from the disk and record what the loop does.
+  Edit the item while it is live. Sela now (best guess): the middle half of a row; "New
+  Presentation", in the Schedule only; combining opens the dialog; at least one second a
+  picture; Automatic turns Repeating off; masks do not stop the time, a paused clip does; a
+  missing file is passed after one second; a joined presentation loops if a part of it
+  did; Live keeps its slides. Known differences: no Loop Slide, no "Always start slide from
+  beginning", no transitions; times are set in a dialog of its own, not in the
+  presentation editor; a file dropped on a song is an item before it, not its background.
+  Re-run: `playlist-x11.py`, `cargo test --bin sela tests::playlist`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

@@ -26,6 +26,22 @@
 - Do not claim implemented feature parity, performance, or crash isolation without
   executed checks. Add crates only when concrete ownership boundaries need them.
 
+## Proving a change
+
+CI does not run (no billing). The gate is `scripts/gate.sh`: format, clippy, tests,
+the Windows cross-check and every `scripts/*-x11.py`. It takes about half an hour, so
+run it in the background and read `/tmp/sela-gate/results.txt`; the last line is PASS
+or FAIL. In an orb: `amp orb service start gate --command "$PWD/scripts/gate.sh; sleep infinity"`.
+
+- `scripts/<feature>-x11.py` drives the real operator and audience on a private
+  display and reads the audience's own pixels. Extend the one of your feature, or add
+  one with `scripts/native_x11.py` ([docs/e2e-linux.md](docs/e2e-linux.md)).
+- `src/tests/` drives the operator in process against a fake renderer. A new rule
+  needs a test that fails without it: remove the rule once and see it fail.
+- Look at captures in English and Indonesian, at 1280x800 and 720x440.
+- Checks that need Windows, speakers, a projector or EasyWorship go to
+  [docs/parity-pending.md](docs/parity-pending.md), never into "passed".
+
 ## Ticket execution and checkpoints
 
 - Before implementation, read `docs/plan.md`, `docs/backlog.md`, and

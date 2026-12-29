@@ -41,7 +41,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -53,6 +53,9 @@ pub const VIDEO_VERSION: u32 = 6;
 /// First version whose video backgrounds may have a clip (tag 5), written
 /// only when one does.
 pub const CLIP_VERSION: u32 = 7;
+/// First version whose slides may go on by themselves and whose songs may
+/// loop (M4-02), written only when one does.
+pub const TIMING_VERSION: u32 = 8;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -210,6 +213,9 @@ pub fn song_json(song: &Song) -> Value {
     if let Some(master) = &song.master {
         out.insert("master".into(), hex(&master.encode()).into());
     }
+    if song.looping {
+        out.insert("looping".into(), true.into());
+    }
     out.insert("sections".into(), sections.into());
     out.insert("variants".into(), variants.into());
     Value::Object(out)
@@ -282,6 +288,10 @@ pub fn song_from_json(value: &Value) -> Option<Song> {
         master: match value.get("master") {
             Some(m) => Some(Background::decode(&unhex(m.as_str()?)?)?),
             None => None,
+        },
+        looping: match value.get("looping") {
+            Some(looping) => looping.as_bool()?,
+            None => false,
         },
     };
     song.validate().ok()?;
@@ -407,7 +417,14 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
                 _ => None,
             })
     });
-    let version = if let Some(clip) = videos.max() {
+    let timed = file.items.iter().any(|item| {
+        let theme = item.theme.iter().map(|theme| &theme.theme.format);
+        let mut formats = item.song.sections.iter().map(|s| &s.format).chain(theme);
+        item.song.looping || formats.any(|format| format.timing.is_some())
+    });
+    let version = if timed {
+        TIMING_VERSION
+    } else if let Some(clip) = videos.max() {
         if clip { CLIP_VERSION } else { VIDEO_VERSION }
     } else if file.scripture.is_empty() {
         SONGS_ONLY_VERSION

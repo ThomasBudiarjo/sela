@@ -32,7 +32,7 @@ impl From<Version> for Projected {
 }
 
 impl Item {
-    fn projected(&self) -> Projected {
+    pub(super) fn projected(&self) -> Projected {
         Projected {
             version: self.version,
             chosen: self.chosen,
@@ -637,6 +637,13 @@ impl Operator {
         }
     }
 
+    /// What was asked to go live is still on its way to Preview. A request
+    /// whose row was left meanwhile never goes.
+    pub(crate) fn waits_to_go_live(&self) -> bool {
+        (self.live_on_load.is_some() && self.live_on_load == self.selected_song)
+            || (self.live_entry_on_load.is_some() && self.live_entry_on_load == self.selected_entry)
+    }
+
     pub(crate) fn background_extent(&self) -> Extent {
         self.output_extent.unwrap_or(NOMINAL_EXTENT)
     }
@@ -666,10 +673,8 @@ impl Operator {
         let mut wanted = Vec::new();
         for offset in [0, 1, -1] {
             for (item, index) in &centers {
-                let Some(slide) = index
-                    .checked_add_signed(offset)
-                    .and_then(|i| item.slides.get(i))
-                else {
+                let near = item.neighbour(*index, offset);
+                let Some(slide) = near.and_then(|i| item.slides.get(i)) else {
                     continue;
                 };
                 if let Plan::Image(image, aspect) = background::plan(slide.background.as_ref()) {
@@ -814,8 +819,10 @@ impl Operator {
             .or_else(|| self.requested_slide());
         if double && latest == Some(index) {
             self.unmask.cancel();
-        } else {
+        } else if latest == Some(index) {
             self.send(index);
+        } else {
+            self.send_from_start(index);
         }
         if double && self.masks.any() {
             let generation = self.request_generation;
@@ -1106,12 +1113,8 @@ impl Operator {
                 self.live_slide = None;
             }
             let entry = item.entry.filter(|_| advance);
-            let replay = self.is_on_air_alone(&item.slides[index]);
             self.live = Some(item);
-            self.send(index);
-            if replay {
-                self.restart_video();
-            }
+            self.send_from_start(index);
             if let Some(entry) = entry {
                 self.advance_schedule(entry);
             }
@@ -1119,10 +1122,7 @@ impl Operator {
     }
 
     pub(crate) fn step_live(&mut self, forward: bool) {
-        let (Some(count), Some(index)) = (
-            self.live.as_ref().map(|item| item.slides.len()),
-            self.requested_slide(),
-        ) else {
+        let Some((item, index)) = self.live.as_ref().zip(self.requested_slide()) else {
             self.live_message = Some(match &self.live {
                 // Its Go Live failed or was dropped: nothing to step from.
                 Some(item) => t!(Msg::LiveItemNotShown, title = item.title),
@@ -1130,15 +1130,11 @@ impl Operator {
             });
             return;
         };
-        let target = if forward {
-            index + 1
-        } else {
-            index.wrapping_sub(1)
-        };
+        let target = item.neighbour(index, if forward { 1 } else { -1 });
         // Boundary behavior across schedule items is unobserved; stop here.
-        if target < count {
+        if let Some(target) = target {
             self.unmask.cancel();
-            self.send(target);
+            self.send_from_start(target);
         }
     }
 

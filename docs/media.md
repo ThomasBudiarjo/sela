@@ -391,6 +391,29 @@ as a song with a background, and their formats are unchanged.
 - Clear leaves the picture on screen, because to the renderer it is a background
   (open, PP-MED-03).
 
+### Playlists
+
+EasyWorship has no playlist of files. It makes a presentation out of them and times its
+slides (EW8-OBS-105/106), and so does Sela.
+
+- `src/deck.rs`: a deck is a song whose slides are only images and videos, as an imported
+  PowerPoint file is. `join` puts several into one of at most 128 slides.
+- `src/timing.rs`: Advance and Delay of a slide, and `Shown`, which counts its time. Time is
+  passed in, so the rules are tested without waiting.
+- `src/operator/playlist.rs` sends the next slide from the operator's poll, through the
+  same call as Next. There is no timer that could go off late. The time belongs to the
+  request whose slide the renderer acknowledged, so any other slide starts a new one.
+- Nothing follows by itself while a cue, a held Go Live or a file check is on its way.
+- The renderer reports where a video is. Its end starts the delay; an end reported while the
+  same file is being opened again does not count. A paused video holds the time.
+- A slide whose file is gone (black) or that the renderer could not open (the slide before
+  it stays) is passed after one second, whatever its delay. A slide that cannot even be
+  prepared ends the show, and the Live pane says why.
+- Only a Go Live whose row is still selected holds the show.
+- While Edit Presentation… is open, files dropped on an item wait and join what it saves.
+- Masks do not stop the time (best guess).
+- Changing the item in the Schedule stores a new song. Live keeps the slides it has.
+
 ## Video backgrounds and playback (M2-02, M2-03, M2-05 basic)
 
 video-playback stream, 2026-10-23. EasyWorship sources: EW8-OBS-032 (Slide
@@ -427,7 +450,7 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 - Schema: no SQLite schema change (backgrounds are codec blobs);
   `.selaschedule` version 6 is written only when an item holds a video
   background (`schedule_file::VIDEO_VERSION`), and version 7 only when one has a clip
-  (`CLIP_VERSION`), so an older Sela says
+  (`CLIP_VERSION`), version 8 only when a slide is timed or an item loops, so an older Sela says
   "newer" instead of "damaged". A library opened by a Sela before video
   reports a song with a video background as damaged (no shipped release
   predates this; no schema marker was added).

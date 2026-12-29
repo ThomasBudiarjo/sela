@@ -204,6 +204,49 @@ catalogs and hosted subscription services need permission/feasibility decisions;
 aim for equivalent workflows without copying proprietary content or requiring
 cloud accounts for the core application.
 
+### Gaps found in the whole manual (2026-12-29)
+
+All 205 pages of the [EasyWorship 8 manual](https://help.easyworship.com/) were compared
+with Sela. Each row is a ticket of its own, in the order to build them. The behavior is
+documented, not observed. The scope is the owner's order of 2026-12-29 (build all of it),
+which replaces the limits of the October plan.
+
+| Ticket | What EasyWorship has and Sela lacks | State |
+| --- | --- | --- |
+| M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | planned |
+| M1-09a | Edit Item… for the item in the Schedule only, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | planned |
+| M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look | planned |
+| M1-09c | Items open into their slides; icon sizes and Summary; Import Schedule File…; Check Schedule for changes… with Compare | planned |
+| M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | planned |
+| M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Ctrl+Space on one monitor; Go Back | planned |
+| M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | planned |
+| M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; more free Bibles | planned |
+| M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | planned |
+| M4-01a | Slides made of elements: text boxes, pictures, videos, shapes, scripture; order, size, rotation, fill, border, shadow, reflection, opacity | planned |
+| M4-01b | Presentation Editor with Words, Slides and Masters; New Presentation; Title, Title and Content, Content Only, Blank and Scripture slides | planned |
+| M4-01c | Editor extras: gradient fill, bullets and numbers, superscript, import of a text document, spell check | planned |
+| M4-05a | Reports of what was used, and printing of songs and schedules | planned |
+| M4-06a | PDF import (owner's order) and exchange of presentation files | planned |
+| M2-04a | Audio files as items and as an element of a slide | planned |
+| M2-03a | A video or a presentation as the logo | planned |
+| M2-06a | Videos with transparency over a slide; Mark In and Mark Out | planned |
+| M3-03 | Alternate output with its own themes, fonts, transitions and alerts | planned |
+| M3-06a | Alpha channel on a second output; a picture stream for OBS and vMix | planned |
+| M3-02a | Foldback fonts, colors, margins, labels, one or two lines of the next slide, scripture options, alerts | planned |
+| M4-09 | Remote control: pairing, lock and rights | planned |
+| M4-10 | Phone remote in the browser (EasyWorship has an app) | planned |
+| M4-11a | MIDI in, out and sync | planned |
+| M4-11b | Bitfocus Companion and Stream Deck | planned |
+| M2-07 | Feeds: camera and capture card | planned |
+| M3-08 | NDI in and out | planned |
+| M4-08 | Web page as an item | planned |
+| M4-05b | SongSelect: search, import, reporting. Needs a CCLI account | planned |
+| M1-04a | Collections of scriptures, presentations and themes; My Collections | planned |
+| M1-12c | Demo data, Reset Songs to Default Theme, Rebuild Search Keys, Clear Thumbnail Cache | planned |
+| M5-07a | Check for Updates…, Getting Started | planned |
+| M2-09 | DVD clips. Playing a film disc needs libraries whose license Sela cannot ship | blocked |
+| M4-12 | Media Store and Premium Media: EasyWorship's own paid service. Sela can only import the files | blocked |
+
 ### Reference observation record
 
 M0-02 should create a durable observation ledger when observations begin. Use
@@ -1535,7 +1578,9 @@ have a title and settings of its own; a video also a start and an end, and a vol
   PP-MED-05).
 - [x] Folders and collections of images and videos, filled by dragging or by rules
   (EW8-OBS-102, PP-MED-06).
-- [ ] Finish observed media tabs: sequence/playlist workflows.
+- [x] Playlists: media items combined into a presentation with timed slides
+  (EW8-OBS-105/106, PP-MED-09, with M4-02).
+- [ ] A media file dropped on a song in the Schedule becomes its background (EW8-OBS-106).
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.
   (Deleting the file that is live is refused.)
@@ -1793,12 +1838,22 @@ or an explicit outstanding gap. One text-box demo does not close this ticket.
 
 Depends on: M4-01, M2-03, M3-05. Tests: U, I, N, H.
 
+Progress (2026-12-29, Linux, implemented-unqualified): slides that are images or videos
+can be timed and loop ([media](media.md#playlists)). Slides with words need the
+presentation editor (M4-01).
+
 - [ ] Audit auto-advance, loop, per-slide duration, media completion and interruption.
-- [ ] Implement timing through the ordered cue pipeline, independent of UI cadence.
+  (Documented, EW8-OBS-105; not observed, PP-MED-09.)
+- [x] Implement timing through the ordered cue pipeline. (It counts from the
+  renderer's acknowledgment; the operator's poll sends the next cue.)
 - [ ] Define manual takeover/resume and schedule transitions using observed behavior.
-- [ ] Test zero/long durations, missing slide media, loop boundary and operator
-  override at the same instant as an automatic advance.
-- [ ] Verify no orphaned timer can advance a later manually selected live item.
+- [x] Test zero/long durations, missing slide media, loop boundary and operator
+  override at the same instant as an automatic advance (`timing::tests`,
+  `tests::playlist`, `playlist-x11.py`).
+- [x] Verify no orphaned timer can advance a later manually selected live item
+  (`tests::playlist`, `playlist-x11.py` step 5).
+- [ ] Loop Slide and "Always start slide from beginning" (EW8-OBS-105).
+- [ ] Timing for songs, scripture and slides with words (with M4-01).
 
 Acceptance: timed announcements remain predictable under edit/prepare load.
 

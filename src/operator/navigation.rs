@@ -17,7 +17,7 @@ impl Operator {
             return;
         };
         if self.requested_slide() != Some(target) {
-            self.send(target);
+            self.send_from_start(target);
         }
     }
 

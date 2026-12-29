@@ -66,6 +66,7 @@ fn library(dir: &tempfile::TempDir, songs: &[Fixture<'_>]) -> std::path::PathBuf
                         })
                         .collect(),
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

@@ -31,6 +31,7 @@ impl Operator {
         }
         self.prefetch_backgrounds();
         changed |= self.sync_show(Instant::now());
+        changed |= self.poll_playlist(Instant::now());
         changed |= self.poll_stage();
         changed |= self.poll_alerts();
         changed |= self.poll_waits(Instant::now());
@@ -322,6 +323,7 @@ impl Operator {
                 }
                 (Some(Request::AlertTemplates(job)), reply) => self.templates_replied(job, reply),
                 (Some(Request::MediaBook(job)), reply) => self.media_book_replied(job, reply, cx),
+                (Some(Request::Playlist(job)), reply) => self.playlist_replied(job, reply, cx),
                 (Some(Request::SaveSchedule(job)), Ok(Reply::ThemedSongs(songs))) => {
                     to_write = Some((job, songs));
                 }
@@ -398,6 +400,8 @@ impl Operator {
                 Some(job)
             } else if let Some((command, job)) = self.song_import.take_storage() {
                 Some((command, Request::SongImport(job)))
+            } else if let Some(job) = self.take_playlist_job() {
+                Some(job)
             } else if let Some(version) = wanted {
                 Some((
                     storage::Command::ThemedSong(version),
@@ -501,6 +505,12 @@ impl Operator {
                     Err(error) if matches!(request, Request::MediaBook(_)) => {
                         if let Request::MediaBook(job) = request {
                             self.media_book_replied(job, Err(error), cx);
+                        }
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::Playlist(_)) => {
+                        if let Request::Playlist(job) = request {
+                            self.playlist_replied(job, Err(error), cx);
                         }
                         changed = true;
                     }

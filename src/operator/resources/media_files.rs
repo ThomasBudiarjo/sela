@@ -463,7 +463,7 @@ impl Operator {
 
     pub(crate) fn media_menu_popup(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let position = self.media_menu_shown()?;
-        let items = self.popup_items().iter().map(|control| {
+        let items = self.popup_items().into_iter().map(|control| {
             let (id, label) = match control {
                 Control::MediaMenuImport if self.video.category == Category::Videos => {
                     ("media-menu-import", Msg::ImportVideo)
@@ -478,7 +478,7 @@ impl Operator {
                 Control::MediaMenuLocation => ("media-menu-location", Msg::MediaOpenLocation),
                 _ => ("media-menu-refresh", Msg::MediaRefresh),
             };
-            self.menu_button(*control, id, t!(label), cx)
+            self.menu_button(control, id, t!(label), cx)
         });
         let surface = menu_surface()
             .id("media-menu")

@@ -123,6 +123,7 @@ impl Render for Operator {
         self.resume_guarded(window, cx);
         self.finish_collection(window, cx);
         self.finish_media(window, cx);
+        self.finish_playlist(window, cx);
         self.finish_template(window, cx);
         self.song_import_render(window, cx);
         self.sync_window_title(window);
@@ -316,7 +317,19 @@ impl Render for Operator {
                     .flex()
                     .child(self.schedule_pane(left, cx))
                     .child(self.splitter(0, cx))
-                    .child(self.preview_pane(middle, upper, cx))
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .when(self.preview_takes_media(), |d| {
+                                d.drag_over::<MediaDrag>(|s, _, _, _| s.opacity(0.75))
+                                    .on_drop(cx.listener(|this, drag: &MediaDrag, _, cx| {
+                                        this.media_to_preview(drag);
+                                        cx.notify();
+                                    }))
+                            })
+                            .child(self.preview_pane(middle, upper, cx)),
+                    )
                     .child(self.splitter(1, cx))
                     .child(
                         div()
@@ -560,6 +573,7 @@ impl Render for Operator {
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                             this.dismiss_popup_menus(false, window, cx);
                         }))
+                        .children(self.playlist_menu(cx))
                         .child(self.menu_button(
                             Control::ItemMenuDuplicate,
                             "item-menu-duplicate",
@@ -592,6 +606,7 @@ impl Render for Operator {
             .children(self.profiles_overlay(cx))
             .children(self.collection_overlay(cx))
             .children(self.media_overlay(cx))
+            .children(self.playlist_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

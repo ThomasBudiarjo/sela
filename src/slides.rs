@@ -5,7 +5,7 @@
 //! implemented.
 use crate::{
     arrangement::{Variant, VariantId},
-    background::{self, Background},
+    background::{self, Background, Fill},
     fonts::Resolved,
     format::{Align, Size, SlideFormat, VAlign},
     scene::{
@@ -13,6 +13,7 @@ use crate::{
         PreparedCue, RendererCapabilities, ShadowStyle, TextStyle,
     },
     storage::{Section, Song, Version},
+    timing::Advance,
 };
 
 /// Reference canvas for point-valued formats (fixed size, outline size, shadow
@@ -180,8 +181,19 @@ pub fn section_pages(section: &Section, master: Option<&Background>) -> Vec<Slid
 
 /// One section's slide: trailing spaces and surrounding blank lines dropped.
 pub fn section_slide(section: &Section, master: Option<&Background>) -> Slide {
+    let mut background = background::resolve(section.background.as_ref(), master).cloned();
+    // One that repeats never ends, and the next slide waits for its end
+    // (UNOBSERVED best guess).
+    let ends = matches!(section.format.timing, Some(t) if t.advance == Advance::Automatic);
+    if let Some(Background {
+        fill: Fill::Video { repeat, .. },
+        ..
+    }) = &mut background
+    {
+        *repeat &= !ends;
+    }
     Slide {
-        background: background::resolve(section.background.as_ref(), master).cloned(),
+        background,
         label: section.label.clone(),
         text: section
             .lyrics
@@ -709,6 +721,7 @@ mod tests {
                 })
                 .collect(),
             master: None,
+            looping: false,
         }
     }
     fn black() -> PreparedBackground {

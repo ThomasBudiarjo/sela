@@ -36,6 +36,7 @@ fn song(title: &str) -> Song {
             },
         ],
         master: None,
+        looping: false,
     }
 }
 
@@ -366,6 +367,29 @@ fn video_backgrounds_round_trip_as_version_6_and_only_they_raise_it() {
     assert_eq!(decode(&encode(&themed).unwrap()).unwrap(), themed);
     // Without video the older versions stay.
     assert_eq!(value(&file(vec![item(1, "Plain")]))["version"], 4);
+}
+
+#[test]
+fn slides_that_go_on_and_loops_round_trip_as_version_8() {
+    let timing = Some(crate::timing::Timing {
+        advance: crate::timing::Advance::Automatic,
+        delay: 1500,
+    });
+    let mut looped = file(vec![item(1, "Loop")]);
+    looped.items[0].song.looping = true;
+    let mut timed = file(vec![item(1, "Timed")]);
+    timed.items[0].song.sections[0].format.timing = timing;
+    let mut themed = file(vec![item(1, "Themed")]);
+    let mut theme = crate::theme::Theme::new("Slow");
+    theme.format.timing = timing;
+    themed.items[0].theme = Some(crate::schedule::ItemTheme {
+        theme,
+        explicit: true,
+    });
+    for original in [looped, timed, themed] {
+        assert_eq!(value(&original)["version"], 8);
+        assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    }
 }
 
 #[test]

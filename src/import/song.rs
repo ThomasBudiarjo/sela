@@ -69,6 +69,7 @@ pub fn to_song(parsed: &ParsedSong) -> Result<Song, Error> {
         sections,
         variants,
         master: None,
+        looping: false,
     };
     song.validate()?;
     Ok(song)

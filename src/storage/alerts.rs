@@ -375,13 +375,14 @@ mod tests {
                 background: None,
             }],
             master: None,
+            looping: false,
         };
         let v = repo.save_song(None, song).unwrap();
         drop(repo);
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
+                "DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
             )
             .unwrap();
         v
@@ -480,7 +481,7 @@ mod tests {
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
+                "DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
             )
             .unwrap();
     }

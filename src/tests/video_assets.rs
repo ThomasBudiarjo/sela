@@ -54,6 +54,7 @@ fn song(title: &str, background: Option<Background>, master: Option<Background>)
             background,
         }],
         master,
+        looping: false,
     }
 }
 

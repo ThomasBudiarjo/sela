@@ -56,6 +56,7 @@ pub(super) fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, Vide
         variants: Vec::new(),
         sections,
         master,
+        looping: false,
     };
     let path = dir.path().join("library.sqlite");
     let mut repository = Repository::open(&path).unwrap();

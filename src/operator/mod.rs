@@ -53,6 +53,7 @@ mod media_backend;
 mod menus;
 mod navigation;
 mod options;
+mod playlist;
 mod polling;
 mod preview_live;
 mod profiles;
@@ -80,8 +81,8 @@ pub(crate) use media_backend::MediaLocator;
 pub(crate) use menus::{BarMenu, TopMenu};
 use menus::{
     BarMenuLeft, BarMenuRight, MenuConfirm, MenuDismiss, MenuNext, MenuPrevious, OpenEditMenu,
-    OpenFileMenu, OpenHelpMenu, OpenLiveMenu, OpenProfilesMenu, OpenSongMenu, OpenViewMenu,
-    SongMenu,
+    OpenFileMenu, OpenHelpMenu, OpenItemMenu, OpenLiveMenu, OpenProfilesMenu, OpenSongMenu,
+    OpenViewMenu, SongMenu,
 };
 use menus::{MenuCloseSub, MenuOpenSub};
 #[cfg(test)]
@@ -147,7 +148,7 @@ struct SongDrag {
 
 /// A row of the Media tab dragged towards the Schedule.
 #[derive(Clone)]
-struct MediaDrag(MediaFile);
+pub(crate) struct MediaDrag(MediaFile);
 
 /// A schedule entry dragged to a new position.
 #[derive(Clone, Copy)]
@@ -255,6 +256,8 @@ pub(super) struct Item {
     /// From a profile opened earlier (M1-12b): `version` names another
     /// document in this library, or none.
     pub(super) foreign: bool,
+    /// Its first slide follows the last (Loop Presentation).
+    pub(super) looping: bool,
 }
 
 impl Item {
@@ -333,6 +336,8 @@ pub(crate) enum Request {
     MediaUsers(MediaFile),
     /// Reading or changing the alert templates (M3-04).
     AlertTemplates(alerts::TemplateJob),
+    /// Reading or storing the slides of a presentation made of media (M4-02).
+    Playlist(playlist::PlaylistJob),
 }
 
 pub(super) struct Operator {
@@ -506,7 +511,7 @@ pub(super) struct Operator {
     /// Themes tab state and the library's themes (M1-08).
     pub(super) themes: resources::ThemeState,
     /// A library double-click waiting for its song to load.
-    live_on_load: Option<Version>,
+    pub(super) live_on_load: Option<Version>,
     /// A PageDown/PageUp to another schedule item waiting for its preview.
     pub(super) live_entry_on_load: Option<EntryId>,
     /// The entry the Schedule moved on to after the last Go Live.
@@ -557,6 +562,8 @@ pub(super) struct Operator {
     pub(super) media_files: resources::MediaFiles,
     pub(super) media_details: resources::MediaDetails,
     pub(super) media_grid: resources::MediaGrid,
+    /// Presentations made of media, and the time of the slide on screen.
+    pub(super) playlists: playlist::Playlists,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
     /// The profile list and a switch in progress (M1-12b).
@@ -814,6 +821,7 @@ impl Operator {
             media_files: Default::default(),
             media_details: resources::MediaDetails::new(cx),
             media_grid: resources::MediaGrid::new(cx),
+            playlists: Default::default(),
             level: Level::default(),
             volume_track: ScrollHandle::new(),
             video: video::VideoState::start(profile_for_video, visited.clone()),
@@ -830,6 +838,8 @@ impl Operator {
         cx.bind_keys([
             KeyBinding::new("shift-f10", OpenSongMenu, Some("SelaSongRow")),
             KeyBinding::new("menu", OpenSongMenu, Some("SelaSongRow")),
+            KeyBinding::new("shift-f10", OpenItemMenu, Some("SelaScheduleRow")),
+            KeyBinding::new("menu", OpenItemMenu, Some("SelaScheduleRow")),
             KeyBinding::new("down", NextSongRow, Some("SelaSongRow")),
             KeyBinding::new("up", PreviousSongRow, Some("SelaSongRow")),
             KeyBinding::new("shift-down", ExtendNextSongRow, Some("SelaSongRow")),

@@ -26,6 +26,7 @@ fn numbered_library(dir: &tempfile::TempDir, count: usize) -> std::path::PathBuf
                         background: None,
                     }],
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

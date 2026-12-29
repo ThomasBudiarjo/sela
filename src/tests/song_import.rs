@@ -48,6 +48,7 @@ fn library_of(dir: &tempfile::TempDir, songs: &[(&str, &[&str])]) -> PathBuf {
                         })
                         .collect(),
                     master: None,
+                    looping: false,
                 },
             )
             .unwrap();

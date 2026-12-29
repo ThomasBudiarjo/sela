@@ -144,6 +144,7 @@ pub(crate) fn songs() -> impl Strategy<Value = Song> {
                     sections,
                     variants,
                     master,
+                    looping: random[0] % 2 == 1,
                 }
             },
         )

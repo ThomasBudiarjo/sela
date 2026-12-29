@@ -290,10 +290,8 @@ impl Operator {
         let mut wanted = Vec::new();
         for offset in [0, 1, -1] {
             for (item, index) in &centers {
-                let Some(slide) = index
-                    .checked_add_signed(offset)
-                    .and_then(|i| item.slides.get(i))
-                else {
+                let near = item.neighbour(*index, offset);
+                let Some(slide) = near.and_then(|i| item.slides.get(i)) else {
                     continue;
                 };
                 if let Plan::Video(video, ..) = background::plan(slide.background.as_ref())

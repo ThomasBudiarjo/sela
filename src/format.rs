@@ -1,9 +1,12 @@
-//! Per-slide text formatting (EW8-OBS-028..030, EW8-OBS-033). No GPUI types.
+//! Per-slide text formatting (EW8-OBS-028..030, EW8-OBS-033) and slide timing
+//! (EW8-OBS-105), which a theme may give like the rest. No GPUI types.
 //!
 //! Every field is an override: `None` keeps the default look, so a song
 //! without formatting renders exactly as before. Some values are explicit
 //! "off" settings (`Outline { enabled: false, .. }`) that stay distinct from
 //! `None` so a later theme default cannot turn them back on.
+
+use crate::timing::Timing;
 
 /// Largest family name kept; installed names are far shorter.
 pub const MAX_FONT_NAME: usize = 128;
@@ -20,7 +23,7 @@ pub const MAX_MARGIN: u16 = 400;
 pub const MAX_ENCODED: usize = 256;
 
 const CODEC: u8 = 1;
-const FIELDS: u16 = 11;
+const FIELDS: u16 = 12;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Size {
@@ -97,6 +100,8 @@ pub struct SlideFormat {
     pub shadow: Option<Shadow>,
     /// Text box margins (M1-08 theme layout; field 10 of the codec).
     pub margins: Option<Margins>,
+    /// When the next slide follows by itself; `None` is On Click.
+    pub timing: Option<Timing>,
 }
 
 impl SlideFormat {
@@ -120,6 +125,7 @@ impl SlideFormat {
             outline: self.outline.or(base.outline),
             shadow: self.shadow.or(base.shadow),
             margins: self.margins.or(base.margins),
+            timing: self.timing.or(base.timing),
         }
     }
 
@@ -140,7 +146,8 @@ impl SlideFormat {
                 && s.opacity <= MAX_OPACITY
         });
         let margins = self.margins.is_none_or(|m| m.is_valid());
-        font && size && outline && shadow && margins
+        let timing = self.timing.is_none_or(|t| t.is_valid());
+        font && size && outline && shadow && margins && timing
     }
 
     /// Canonical bytes: codec, presence mask, then present fields in order.
@@ -197,6 +204,9 @@ impl SlideFormat {
             for side in [m.left, m.right, m.top, m.bottom] {
                 body.extend_from_slice(&side.to_le_bytes());
             }
+        }
+        if let Some(timing) = self.timing.filter(|_| field(11, true)) {
+            body.extend_from_slice(&timing.to_bytes());
         }
         let mut out = vec![CODEC];
         out.extend_from_slice(&mask.to_le_bytes());
@@ -286,6 +296,10 @@ impl SlideFormat {
                 bottom: r.u16()?,
             });
         }
+        if has(11) {
+            let bytes = r.take(Timing::BYTES)?.try_into().ok()?;
+            format.timing = Some(Timing::from_bytes(bytes)?);
+        }
         (r.0.is_empty() && format.is_valid()).then_some(format)
     }
 }
@@ -349,6 +363,10 @@ pub(crate) mod tests {
                 right: 23,
                 top: 14,
                 bottom: 14,
+            }),
+            timing: Some(Timing {
+                advance: crate::timing::Advance::Fixed,
+                delay: 5000,
             }),
         }
     }
@@ -429,6 +447,10 @@ pub(crate) mod tests {
                 margins: all.margins,
                 ..Default::default()
             },
+            SlideFormat {
+                timing: all.timing,
+                ..Default::default()
+            },
         ];
         for (bit, format) in singles.iter().enumerate() {
             let bytes = format.encode();
@@ -451,7 +473,7 @@ pub(crate) mod tests {
         codec[0] = 2;
         assert_eq!(SlideFormat::decode(&codec), None);
         let mut unknown = bytes.clone();
-        unknown[2] |= 0x08;
+        unknown[2] |= 0x10;
         assert_eq!(SlideFormat::decode(&unknown), None);
         for len in 0..bytes.len() {
             assert_eq!(SlideFormat::decode(&bytes[..len]), None, "{len}");
@@ -537,6 +559,13 @@ pub(crate) mod tests {
                 margins: Some(Margins {
                     left: MAX_MARGIN + 1,
                     ..Margins::default()
+                }),
+                ..base.clone()
+            },
+            SlideFormat {
+                timing: Some(Timing {
+                    delay: Timing::LONGEST + 1,
+                    ..base.timing.unwrap()
                 }),
                 ..base.clone()
             },

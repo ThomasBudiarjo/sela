@@ -26,7 +26,8 @@ history. Later results supersede their "next" and "not run" notes.
    own, with Stop, a position slider, volume and Mute; several files come in at once and
    can be deleted; the Media tab shows tiles with a search, collections, and titles and
    settings per file, for a video also its part and volume, on Linux (records at the end).
-   Next: playlists, then PP-MED-03..08 and PP-VP-07 with EW, and a listen on Windows.
+   Several of them play one after another as a presentation with timed slides (M4-02).
+   Next: PP-MED-03..09 and PP-VP-07 with EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -350,11 +351,12 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (32 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. 2026-12-29: pictures of images on a thread of their own, and a virtual Media grid. Open: next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. A file has a title, Repeating and Aspect Ratio of its own, a video also a start, an end, a volume and Mute. Playlists and Clear over an item remain; compare with EW (PP-MED-03..08). |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. A file has a title, Repeating and Aspect Ratio of its own, a video also a start, an end, a volume and Mute. Several become a presentation with timed slides. Clear over an item remains; compare with EW (PP-MED-03..09). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
 | M3-05 | active | Stage clock, and clocks and countdowns as alert tokens on the audience (2026-12-29, Linux only). Service intervals, and the clock and service interval of the stage (same day). Stage fonts and colors remain; compare with EW (PP-STG-04, PP-ALERT-05/06).
+| M4-02 | active | Images and videos are timed and loop as a presentation (2026-12-29, Linux only). Slides with words, Loop Slide and transitions remain; compare with EW (PP-MED-09). |
 | M4-03 | implemented-unqualified | KJV/WEB and OSIS/USFX/Zefania import. Row 29 passed. Verify provider, canon and rights limits. |
 | M4-04 | implemented-unqualified | Search, selection, pagination, Go Live and schedule snapshots. Windows reference strip inspected (PP-BIB-09). Verify EW behavior, scripture theme and Options. |
 | M4-06 | implemented-unqualified | Still slides through installed PowerPoint. Fixture and audience inspection passed (row 35). Test PP-PRES-02/03 and failed-save cleanup. PDF outside this mission. |
@@ -5781,3 +5783,36 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the saved dialog and Reset.
 - Not run: Windows, Narrator, speakers, comparison with EW.
 - Next: playlists (M2-06).
+
+### M2-06 and M4-02 — Playlists (2026-12-29)
+
+- State: M2-06 stays **active**, M4-02 becomes **active**. **Implemented-unqualified**:
+  images and videos of the Schedule are combined into a presentation; each slide advances
+  On Click, by itself, or after a fixed time; the presentation can loop (EW8-OBS-105/106).
+- Code: `src/timing.rs`, `src/deck.rs`, `src/operator/playlist.rs` and its `editor.rs`;
+  field 11 of the slide format, schema 16, schedule file version 8.
+- Decisions: EasyWorship describes no playlist, so there is none by that name. A deck is a
+  song without words, as an imported PowerPoint file is, so Preview, Schedule files,
+  bundles and autosave need nothing new. The time belongs to the slide the renderer
+  acknowledged and is asked for in the operator's poll; no timer can outlive its slide.
+- Best guesses: a slide stays at least one second; Automatic turns Repeating off; a joined
+  presentation loops if a part of it did; masks do not stop the time; the middle half of a
+  row takes a dropped file, its edges insert between rows; combining opens the dialog; the
+  name is "New Presentation"; it stays in the Schedule and is not saved to Presentations.
+- Not built, known differences: Loop Slide, "Always start slide from beginning", a file
+  dropped on a song as its background, times for slides with words.
+- Found by review and fixed, each with a test that fails without its rule: a file dropped
+  while the dialog was open was lost at Save; a Go Live left waiting on a row no longer
+  selected held the show for good; Ctrl+drag of an item onto its own selection took items
+  out of the Schedule; a missing file showed black for its whole delay.
+- Open from the review: closing Sela does not wait for a presentation still being stored.
+- Native run (`playlist-x11.py`): two pictures of 2 s and a 3 s clip in a loop for two and a
+  half rounds, read about 25 times a second from the audience. The pictures stayed 1.92 to
+  2.11 s and the clip 2.94 to 2.97 s, with nothing else shown between them.
+- Verification (Linux orb, software Vulkan, debug build): `scripts/gate.sh` ended with PASS:
+  `cargo fmt --check`; clippy with `-D warnings`; `cargo test --locked --all-targets` (lib
+  953, bins 519, all other suites); the Windows cross-check; all twenty X11 scripts.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: the row menu, the
+  dialog with each kind of slide and each way to advance, and the drop on a row.
+- Not run: Windows, Narrator, speakers, a projector, comparison with EW.
+- Next: transitions between slides and masks (M0-07e).

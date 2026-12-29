@@ -35,6 +35,7 @@ fn save(library: &std::path::Path, (title, author, words): (&str, &str, &str)) {
                     background: None,
                 }],
                 master: None,
+                looping: false,
             },
         )
         .unwrap();

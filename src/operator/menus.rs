@@ -18,7 +18,8 @@ actions!(
         BarMenuLeft,
         BarMenuRight,
         MenuOpenSub,
-        MenuCloseSub
+        MenuCloseSub,
+        OpenItemMenu
     ]
 );
 
@@ -448,7 +449,12 @@ impl Operator {
 
 /// Items of each popup menu, in order.
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
-const ITEM_MENU_ITEMS: [Control; 2] = [Control::ItemMenuDuplicate, Control::ItemMenuRemove];
+const ITEM_MENU_ITEMS: [Control; 4] = [
+    Control::ItemMenuEdit,
+    Control::ItemMenuCombine,
+    Control::ItemMenuDuplicate,
+    Control::ItemMenuRemove,
+];
 /// The order of EW8-OBS-100.
 const IMAGE_MENU_ITEMS: [Control; 6] = [
     Control::MediaMenuImport,
@@ -487,8 +493,9 @@ impl Operator {
         self.media_menu.filter(|_| self.tab == 2 && !self.collapsed)
     }
 
-    pub(crate) fn popup_items(&self) -> &'static [Control] {
-        if self.collections.menu.is_some() {
+    /// The items of the open popup menu that can be chosen.
+    pub(crate) fn popup_items(&self) -> Vec<Control> {
+        let items: &[Control] = if self.collections.menu.is_some() {
             if self.collection_menu_on_row() {
                 &COLLECTION_MENU_ITEMS
             } else {
@@ -505,7 +512,9 @@ impl Operator {
             &NEW_MENU_ITEMS
         } else {
             &[]
-        }
+        };
+        let enabled = |item: &&Control| self.playlist_item_enabled(**item);
+        items.iter().filter(enabled).copied().collect()
     }
 
     /// Opens the Schedule item menu on row `index` with focus on its first
@@ -522,7 +531,9 @@ impl Operator {
         self.media_menu = None;
         self.item_menu = Some((id, position));
         self.popup_origin = self.schedule_rows.get(index).cloned();
-        self.controls[Control::ItemMenuDuplicate].focus(window, cx);
+        if let Some(first) = self.popup_items().first() {
+            self.controls[*first].focus(window, cx);
+        }
         cx.notify();
     }
 

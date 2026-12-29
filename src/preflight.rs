@@ -630,6 +630,7 @@ mod tests {
             sections,
             variants: Vec::new(),
             master,
+            looping: false,
         }
     }
 

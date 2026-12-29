@@ -486,6 +486,7 @@ fn library_with_twelve_slides(dir: &tempfile::TempDir) -> std::path::PathBuf {
                 variants: Vec::new(),
                 sections,
                 master: None,
+                looping: false,
             },
         )
         .unwrap();

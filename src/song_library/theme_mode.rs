@@ -190,6 +190,7 @@ pub(super) fn sample(theme: &Theme) -> Song {
             background: theme.background.clone(),
         }],
         master: None,
+        looping: false,
     }
 }
 

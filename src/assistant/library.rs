@@ -780,6 +780,7 @@ fn blank() -> Song {
         sections: Vec::new(),
         variants: Vec::new(),
         master: None,
+        looping: false,
     }
 }
 

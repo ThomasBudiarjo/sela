@@ -346,6 +346,7 @@ mod tests {
                 background: None,
             }],
             master: None,
+            looping: false,
         }
     }
 
@@ -600,7 +601,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
+            .execute_batch("DROP TABLE song_loops; DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
             .unwrap();
         v
     }
@@ -660,7 +661,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; PRAGMA user_version=12;")
+            .execute_batch("DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; PRAGMA user_version=12;")
             .unwrap();
         v
     }

@@ -200,6 +200,7 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | Select | Click a row, or use `Up` and `Down`. Ctrl+click and Shift+click select several. Preview follows. The audience output does not change |
 | Reorder | Drag rows, or use **Up** and **Down**. `Esc` cancels a drag |
 | Copy | Right-click a row and choose **Duplicate Item** |
+| Make a presentation | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
 | Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
 | Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
 | Open | **Open**, `Ctrl+O` or **Open Recent**. With unsaved changes Sela asks first, with **Save**, **Don't Save**, **Cancel** |
@@ -339,6 +340,34 @@ below. A theme has the same background controls.
    set **Repeating**.
 
 **Edit Slide Layouts** sets a background for the whole song.
+
+### Play images and videos one after another
+
+Use this for announcements before the service, or a row of videos.
+
+1. Add the images and videos to the Schedule.
+2. Select them with Ctrl+click, right-click and choose **Combine into Presentation**. They
+   become one item, and its window opens. **Edit Presentation…** in the same menu opens it
+   again later.
+3. Choose a slide, then how it advances:
+
+| **Advance** | What happens |
+| --- | --- |
+| **On Click** | The slide stays until you go to another one |
+| **Automatic** | A video plays to its end, then the next slide follows after the delay. An image stays for the delay |
+| **Fixed Duration** | The next slide follows after the delay, even if the video still plays |
+
+4. **Use for All Images** or **Use for All Videos** gives the others the same time.
+5. Turn on **Loop Presentation** to start again after the last slide, until you send
+   something else live.
+6. Press **OK**, then **Go Live** as usual.
+
+A slide always stays at least one second, unless a video ends sooner. You can still press **Next ›** and
+**‹ Previous**, or click a slide; its time starts from there. Black, Clear and Logo do not
+stop the time. A file that cannot be shown is skipped after a second.
+
+To add one more file later, drag it from **Media** onto the item or onto Preview. What is
+live keeps the slides it has until the next **Go Live**.
 
 ### Video and sound on Live
 
@@ -584,7 +613,7 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Shift` with `Up`, `Down`, `Home`, `End` | Extend the selection | Songs list |
 | `Ctrl+A` | Select all songs | Songs list |
 | `Delete` | Ask to delete the song | Songs list |
-| `Shift+F10`, Menu key | Open the row menu | Songs list, collections, Media |
+| `Shift+F10`, Menu key | Open the row menu | Songs list, collections, Media, Schedule |
 | `Up`, `Down` | Select the row above or below | Collections |
 | `Right`, `Left` | Open or close a folder | Collections |
 | `Delete` | Ask to delete the collection or folder | Collections |

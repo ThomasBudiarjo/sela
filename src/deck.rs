@@ -1,0 +1,151 @@
+//! Presentations made of pictures and videos (M4-02, EW8-OBS-105): what may
+//! be combined, and into what. They are songs of slides without words, like an
+//! imported PowerPoint file (M4-06), so everything that shows, saves or checks
+//! a song does the same for them.
+use crate::arrangement::SectionId;
+use crate::background::{Background, Fill, Plan, plan, resolve};
+use crate::storage::{Id, Section, Song};
+
+/// Slides of one song (`Song::validate`).
+pub const MAX_SLIDES: usize = 128;
+const MAX_LABEL: usize = 256;
+
+fn picture<'a>(section: &'a Section, song: &'a Song) -> Option<&'a Background> {
+    let background = resolve(section.background.as_ref(), song.master.as_ref())?;
+    let shown = matches!(plan(Some(background)), Plan::Image(..) | Plan::Video(..));
+    (shown && section.lyrics.trim().is_empty()).then_some(background)
+}
+
+/// Whether every slide is only a picture or a video.
+pub fn is_deck(song: &Song) -> bool {
+    !song.sections.is_empty()
+        && song.variants.is_empty()
+        && song.sections.iter().all(|s| picture(s, song).is_some())
+}
+
+pub fn is_video(section: &Section) -> bool {
+    matches!(&section.background, Some(b) if matches!(b.fill, Fill::Video { .. }))
+}
+
+/// The slides of `decks` one after another, as one that loops if any of them
+/// did. A slide that was an item of its own is called what the item was.
+/// `None` when they are more than fit, or not all of them are decks.
+pub fn join(title: &str, decks: &[&Song]) -> Option<Song> {
+    let slides: usize = decks.iter().map(|deck| deck.sections.len()).sum();
+    if slides > MAX_SLIDES || !decks.iter().all(|deck| is_deck(deck)) {
+        return None;
+    }
+    let mut sections = Vec::with_capacity(slides);
+    for deck in decks {
+        for section in &deck.sections {
+            let mut section = section.clone();
+            section.background = picture(&section, deck).cloned();
+            if deck.sections.len() == 1 && section.label.is_empty() {
+                let end = deck.title.floor_char_boundary(MAX_LABEL);
+                section.label = deck.title[..end].to_owned();
+            }
+            sections.push(section);
+        }
+    }
+    number(&mut sections);
+    Some(Song {
+        title: title.to_owned(),
+        authors: String::new(),
+        copyright: String::new(),
+        license: String::new(),
+        administrator: String::new(),
+        song_number: String::new(),
+        sections,
+        variants: Vec::new(),
+        master: None,
+        looping: decks.iter().any(|deck| deck.looping),
+    })
+}
+
+/// Slides of files all come with the same identity, and a song needs different
+/// ones. By place, so the same slides are stored once.
+fn number(sections: &mut [Section]) {
+    for (place, section) in sections.iter_mut().enumerate() {
+        let mut id = *b"sela-deck-slide\0";
+        id[15] = place as u8;
+        section.id = SectionId(Id(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::background::ImageRef;
+
+    fn image(name: &str) -> Background {
+        Background::image(ImageRef {
+            name: format!("{name}.png"),
+            sha256: [1; 32],
+        })
+    }
+
+    fn deck(title: &str, labels: &[&str]) -> Song {
+        Song {
+            title: title.into(),
+            authors: String::new(),
+            copyright: String::new(),
+            license: String::new(),
+            administrator: String::new(),
+            song_number: String::new(),
+            sections: labels
+                .iter()
+                .map(|label| Section {
+                    id: SectionId(Id([7; 16])),
+                    label: (*label).into(),
+                    lyrics: String::new(),
+                    format: Default::default(),
+                    background: Some(image("own")),
+                })
+                .collect(),
+            variants: Vec::new(),
+            master: None,
+            looping: false,
+        }
+    }
+
+    #[test]
+    fn files_and_presentations_become_one_valid_song() {
+        let (sun, moon) = (deck("Sun", &[""]), deck("Moon", &[""]));
+        let mut talk = deck("Talk", &["", "Two"]);
+        // Its second slide shows what the whole song does.
+        talk.master = Some(image("master"));
+        talk.sections[1].background = None;
+        talk.looping = true;
+        let joined = join("Before", &[&sun, &talk, &moon, &sun]).unwrap();
+        joined.validate().unwrap();
+        assert!(is_deck(&joined) && joined.looping);
+        let labels: Vec<_> = joined.sections.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["Sun", "", "Two", "Moon", "Sun"]);
+        assert_eq!(joined.sections[2].background, Some(image("master")));
+        assert_eq!(joined.title, "Before");
+    }
+
+    #[test]
+    fn words_and_too_many_slides_are_refused() {
+        let sun = deck("Sun", &[""]);
+        let mut words = sun.clone();
+        words.sections[0].lyrics = "Amazing grace".into();
+        let mut bare = sun.clone();
+        bare.sections[0].background = None;
+        for other in [&words, &bare, &deck("Empty", &[])] {
+            assert!(!is_deck(other));
+            assert_eq!(join("Both", &[&sun, other]), None);
+        }
+        let most = deck("Most", &["x"; MAX_SLIDES - 1]);
+        assert!(join("Full", &[&most, &sun]).is_some());
+        assert_eq!(join("Over", &[&most, &sun, &sun]), None);
+    }
+
+    #[test]
+    fn a_long_title_is_cut_between_characters() {
+        let long = deck(&"é".repeat(MAX_LABEL), &[""]);
+        let joined = join("Long", &[&long, &long]).unwrap();
+        joined.validate().unwrap();
+        assert_eq!(joined.sections[0].label, "é".repeat(MAX_LABEL / 2));
+    }
+}

@@ -99,6 +99,9 @@ pub(crate) enum Control {
     AlertNext,
     /// How loud a video is set, in its properties (M2-06).
     MediaVolume,
+    /// Items of the Schedule made of media (M4-02).
+    ItemMenuEdit,
+    ItemMenuCombine,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -110,7 +113,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 75] = [
+    pub(crate) const ALL: [Control; 77] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -186,6 +189,8 @@ impl Control {
         Self::AlertPriority,
         Self::AlertNext,
         Self::MediaVolume,
+        Self::ItemMenuEdit,
+        Self::ItemMenuCombine,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -291,6 +296,8 @@ impl Control {
             | Self::NewSchedule
             | Self::ItemMenuRemove
             | Self::ItemMenuDuplicate
+            | Self::ItemMenuEdit
+            | Self::ItemMenuCombine
             | Self::CollectionNewFolder
             | Self::CollectionNew
             | Self::CollectionEdit
@@ -966,6 +973,9 @@ impl Operator {
                     self.duplicate_entries(id);
                 }
             }
+            Control::ItemMenuEdit | Control::ItemMenuCombine => {
+                self.choose_playlist_item(control, window, cx);
+            }
             Control::NewSchedule if self.new_menu => {
                 self.new_menu = false;
                 self.controls[Control::NewMenu].focus(window, cx);
@@ -1009,6 +1019,12 @@ impl Operator {
             }
             Control::DialogCancel if self.dialog == Some(Dialog::MediaProperties) => {
                 self.leave_media(window, cx);
+            }
+            Control::DialogConfirm if self.dialog == Some(Dialog::Playlist) => {
+                self.confirm_playlist(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::Playlist) => {
+                self.leave_playlist(window, cx);
             }
             Control::DialogConfirm if self.dialog == Some(Dialog::Profiles) => {
                 self.confirm_profile_page(window, cx);
@@ -1085,6 +1101,7 @@ impl Operator {
                     | Dialog::Profiles
                     | Dialog::EditCollection
                     | Dialog::MediaProperties
+                    | Dialog::Playlist
                     | Dialog::Bundle
                     | Dialog::About,
                 )

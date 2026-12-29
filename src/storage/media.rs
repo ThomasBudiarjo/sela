@@ -260,6 +260,7 @@ mod tests {
                 background: slide,
             }],
             master,
+            looping: false,
         }
     }
 
@@ -416,7 +417,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
+            .execute_batch("DROP TABLE song_loops; ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
             .unwrap();
         file
     }
@@ -468,7 +469,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE media_files; PRAGMA user_version=13;")
+            .execute_batch("DROP TABLE song_loops; DROP TABLE media_files; PRAGMA user_version=13;")
             .unwrap();
     }
 

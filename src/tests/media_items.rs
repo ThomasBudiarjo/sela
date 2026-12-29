@@ -69,7 +69,12 @@ fn a_video_goes_from_its_row_to_preview_live_and_the_schedule(cx: &mut TestAppCo
     settle(&mut cx, &operator, "added", |o| titles(o) == ["motion"]);
     // The second time before the first.
     let first = operator.read_with(&cx, |o, _| o.schedule.entries()[0].id);
-    drag(&mut cx, "video-0", "schedule-item-0");
+    let row = cx.debug_bounds("schedule-item-0").unwrap();
+    drag_to(
+        &mut cx,
+        "video-0",
+        row.top_center() + gpui::point(px(0.), px(3.)),
+    );
     settle(&mut cx, &operator, "dropped", |o| titles(o).len() == 2);
     operator.read_with(&cx, |o, _| {
         let entries = o.schedule.entries();
