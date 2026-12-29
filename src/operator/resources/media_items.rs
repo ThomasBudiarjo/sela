@@ -1,6 +1,6 @@
 //! Images and videos of the Media tab on their own: in Preview, on Live and in
-//! the Schedule (M2-06, SRC-07, EW8-OBS-098). A file becomes a hidden song of one
-//! slide without text, like a slide of a presentation, so schedules, bundles,
+//! the Schedule (M2-06, SRC-07, EW8-OBS-098). A file, with the title and settings it
+//! has by then, becomes a hidden song of one slide without text, like a slide of a presentation, so schedules, bundles,
 //! autosave and the file checks need no kind of their own. Its bytes are read
 //! and its song is stored off the UI thread; what the operator asked for follows.
 
@@ -9,7 +9,7 @@ use sela::{
     arrangement::SectionId,
     background::{Aspect, Background, Fill},
     format::SlideFormat,
-    storage::{Id, Section, Song},
+    storage::{Id, MediaBook, MediaProperties, Section, Song},
     videos::{self, Lookups},
 };
 
@@ -42,7 +42,7 @@ struct Want {
 }
 
 pub(crate) struct MediaItems {
-    reader: Option<Lookups<MediaFile, Result<Song, String>>>,
+    reader: Option<Lookups<(MediaFile, MediaProperties), Result<Song, String>>>,
     wants: Vec<Want>,
     /// Read, waiting for the library.
     read: Vec<(MediaFile, Song)>,
@@ -51,7 +51,10 @@ pub(crate) struct MediaItems {
 impl MediaItems {
     pub(crate) fn start(profile: Option<PathBuf>) -> Self {
         let reader = profile.and_then(|profile| {
-            Lookups::start_with("sela-media-items", move |file| song(&profile, file)).ok()
+            Lookups::start_with("sela-media-items", move |(file, own)| {
+                song(&profile, file, own)
+            })
+            .ok()
         });
         Self {
             reader,
@@ -69,13 +72,13 @@ impl MediaItems {
         self.wants.retain(|want| want.file != *file);
     }
 
-    fn ask(&self) {
+    fn ask(&self, book: &MediaBook) {
         if let Some(reader) = &self.reader {
-            let mut files: Vec<MediaFile> = Vec::new();
-            for want in &self.wants {
-                let read = self.read.iter().any(|(file, _)| *file == want.file);
-                if !read && !files.contains(&want.file) {
-                    files.push(want.file.clone());
+            let mut files: Vec<(MediaFile, MediaProperties)> = Vec::new();
+            for Want { file, .. } in &self.wants {
+                let read = self.read.iter().any(|(read, _)| read == file);
+                if !read && !files.iter().any(|(asked, _)| asked == file) {
+                    files.push((file.clone(), book.get(file)));
                 }
             }
             reader.want(files);
@@ -83,20 +86,20 @@ impl MediaItems {
     }
 }
 
-/// The whole picture on black, and a video that plays once: EW's automatic
-/// settings for a foreground (EW8-OBS-098). Blocking: worker threads only.
-fn song(profile: &Path, file: &MediaFile) -> Result<Song, String> {
+/// Auto is the whole picture on black, and a video that plays once, as for a
+/// foreground in EW (EW8-OBS-098). Blocking: worker threads only.
+fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song, String> {
     let fill = match file {
         MediaFile::Image(name) => Fill::Media(Some(
             images::image_ref(profile, name).map_err(|e| e.to_string())?,
         )),
         MediaFile::Video(name) => Fill::Video {
             video: videos::video_ref(profile, name).map_err(|e| e.message())?,
-            repeat: false,
+            repeat: own.repeating.unwrap_or(false),
         },
     };
     Ok(Song {
-        title: file.title().to_owned(),
+        title: own.title_of(file).to_owned(),
         authors: String::new(),
         copyright: String::new(),
         license: String::new(),
@@ -110,7 +113,7 @@ fn song(profile: &Path, file: &MediaFile) -> Result<Song, String> {
             format: SlideFormat::default(),
             background: Some(Background {
                 fill,
-                aspect: Aspect::Maintain,
+                aspect: own.aspect.unwrap_or(Aspect::Maintain),
             }),
         }],
         variants: Vec::new(),
@@ -127,7 +130,21 @@ impl Operator {
         }
         let over = (self.selected_song, self.selected_entry);
         self.media_items.wants.push(Want { file, to, over });
-        self.media_items.ask();
+        self.ask_items();
+    }
+
+    fn ask_items(&self) {
+        // Until the library has said what the files are set to, they wait.
+        if let Some(book) = self.media_details.book() {
+            self.media_items.ask(book);
+        }
+    }
+
+    /// Titles or settings changed: what was read with the old ones is read
+    /// again.
+    pub(crate) fn ask_media(&mut self) {
+        self.media_items.read.clear();
+        self.ask_items();
     }
 
     /// The selected row of the Media tab.
@@ -175,9 +192,17 @@ impl Operator {
     pub(crate) fn poll_media_items(&mut self) -> bool {
         let importing = self.next_import();
         let reader = self.media_items.reader.as_ref();
-        let Some((file, read)) = reader.and_then(Lookups::poll) else {
+        let Some(((file, own), read)) = reader.and_then(Lookups::poll) else {
             return importing;
         };
+        if self
+            .media_details
+            .book()
+            .is_none_or(|book| book.get(&file) != own)
+        {
+            self.ask_items();
+            return importing;
+        }
         match read {
             Ok(song) => self.media_items.read.push((file, song)),
             Err(error) => self.media_failed(&file, error),
@@ -187,7 +212,11 @@ impl Operator {
 
     fn media_failed(&mut self, file: &MediaFile, error: String) {
         self.media_items.forget(file);
-        self.media_message = Some(t!(Msg::MediaNotUsable, name = file.title(), error = error));
+        self.media_message = Some(t!(
+            Msg::MediaNotUsable,
+            name = self.media_title(file),
+            error = error
+        ));
     }
 
     /// The library's answer: the file has a version now.
@@ -208,7 +237,9 @@ impl Operator {
         for Want { to, over, .. } in due {
             let Some(version) = version else { return };
             match to {
-                MediaUse::Add(at) => self.add_entry(at, version, file.title().to_owned()),
+                MediaUse::Add(at) => {
+                    self.add_entry(at, version, self.media_title(&file).to_owned())
+                }
                 _ if over != now => {}
                 MediaUse::Preview => {
                     self.song_selection.clear();

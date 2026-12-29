@@ -34,7 +34,8 @@ actions!(
         PreviousMediaTile,
         MediaTileBelow,
         MediaTileAbove,
-        DeleteMediaTile
+        DeleteMediaTile,
+        OpenMediaMenu
     ]
 );
 
@@ -46,6 +47,8 @@ pub(crate) fn bind_media_keys(cx: &mut App) {
         KeyBinding::new("down", MediaTileBelow, context),
         KeyBinding::new("up", MediaTileAbove, context),
         KeyBinding::new("delete", DeleteMediaTile, context),
+        KeyBinding::new("shift-f10", OpenMediaMenu, context),
+        KeyBinding::new("menu", OpenMediaMenu, context),
     ]);
 }
 
@@ -149,20 +152,20 @@ impl Operator {
         ] {
             shown.extend((0..count).filter_map(|place| {
                 let (file, _) = self.listed_media(category, place)?;
+                let title = self.media_title(&file);
                 let listed = if collection {
-                    self.collections.media.as_ref()?.has(&file)
+                    self.collections.media.as_ref()?.has(&file, title)
                 } else {
                     self.video.category == category
                 };
                 let query = &self.media_grid.query;
-                (listed && (query.is_empty() || title_key(file.title()).contains(query)))
-                    .then(|| (file.title().to_lowercase(), (category, place)))
+                let found = |name: &str| title_key(name).contains(query);
+                (listed && (query.is_empty() || found(title) || found(file.title())))
+                    .then(|| (title.to_lowercase(), (category, place)))
             }));
         }
-        if collection {
-            // Images and videos together, by title.
-            shown.sort_by(|(a, _), (b, _)| a.cmp(b));
-        }
+        // By title; in a collection images and videos together.
+        shown.sort_by(|(a, _), (b, _)| a.cmp(b));
         self.media_grid.shown = shown.into_iter().map(|(_, tile)| tile).collect();
     }
 
@@ -227,12 +230,41 @@ impl Operator {
         let to = from.map_or(Some(0), |from| from.checked_add_signed(by));
         if let Some(to) = to.filter(|&to| to < self.media_grid.shown.len()) {
             self.choose_tile(to, MediaUse::Preview);
-            let row = to / self.media_grid.columns;
-            let scroll = &self.media_grid.scroll;
-            scroll.scroll_to_item(row, ScrollStrategy::Nearest);
-            self.media_grid.tiles[to].clone().focus(window, cx);
+            self.show_tile(to, window, cx);
             cx.notify();
         }
+    }
+
+    /// A new title can move the tile.
+    pub(super) fn focus_selected_tile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.selected_tile() {
+            self.show_tile(index, window, cx);
+        }
+    }
+
+    fn show_tile(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let row = index / self.media_grid.columns;
+        let scroll = &self.media_grid.scroll;
+        scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        self.media_grid.tiles[index].clone().focus(window, cx);
+    }
+
+    /// Shift+F10 and the Menu key: the menu of the tile, under its picture.
+    fn open_tile_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.tile_cursor(window) else {
+            return;
+        };
+        self.choose_tile(index, MediaUse::Preview);
+        let columns = self.media_grid.columns;
+        let list = self.media_grid.scroll.0.borrow().base_handle.clone();
+        let at = list.bounds().origin
+            + list.offset()
+            + point(
+                px(2. * TILE_PAD + (index % columns) as f32 * TILE_W),
+                px(2. * TILE_PAD + PICTURE_H + (index / columns) as f32 * TILE_H),
+            );
+        let tile = self.media_grid.tiles[index].clone();
+        self.open_media_menu(tile, at, window, cx);
     }
 
     /// `width` is the list's.
@@ -361,6 +393,9 @@ impl Operator {
                     this.ask_delete_media(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenMediaMenu, window, cx| {
+                this.open_tile_menu(window, cx);
+            }))
             .flex_1()
             .min_h_0()
             .child(rows)
@@ -380,7 +415,8 @@ impl Operator {
             MediaFile::Image(_) => "image",
             MediaFile::Video(_) => "video",
         };
-        let title = file.title().to_owned();
+        let title = self.media_title(&file).to_owned();
+        let dragged = SharedString::from(title.clone());
         let logo = self.logo.as_ref().map(|logo| logo.name.as_str());
         let label = if matches!(&file, MediaFile::Image(name) if logo == Some(name)) {
             t!(Msg::ImageLogoSuffix, name = title)
@@ -426,8 +462,8 @@ impl Operator {
                     cx.notify();
                 }),
             )
-            .on_drag(MediaDrag(file), |drag, grabbed, _, cx| {
-                let text = drag.0.title().to_owned().into();
+            .on_drag(MediaDrag(file), move |_, grabbed, _, cx| {
+                let text = dragged.clone();
                 cx.new(|_| DragLabel { text, grabbed })
             })
             .on_mouse_down(

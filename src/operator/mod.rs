@@ -325,6 +325,8 @@ pub(crate) enum Request {
     Themes(resources::ThemeJob),
     /// Reading or changing the song collections (M1-04).
     Collections(resources::CollectionJob),
+    /// Reading or changing titles and settings of images and videos (M2-06).
+    MediaBook(resources::MediaJob),
     /// Storing an image or video as an item.
     MediaItem(MediaFile),
     /// What shows a file that is about to be deleted.
@@ -553,6 +555,7 @@ pub(super) struct Operator {
     volume_track: ScrollHandle,
     pub(super) media_items: resources::MediaItems,
     pub(super) media_files: resources::MediaFiles,
+    pub(super) media_details: resources::MediaDetails,
     pub(super) media_grid: resources::MediaGrid,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
@@ -809,6 +812,7 @@ impl Operator {
             alert_templates: alerts::AlertTemplates::new(cx),
             media_items: resources::MediaItems::start(profile_for_video.clone()),
             media_files: Default::default(),
+            media_details: resources::MediaDetails::new(cx),
             media_grid: resources::MediaGrid::new(cx),
             level: Level::default(),
             volume_track: ScrollHandle::new(),

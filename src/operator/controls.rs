@@ -57,6 +57,7 @@ pub(crate) enum Control {
     ImportVideo,
     /// A row's menu in the Media tab, with `ImageMenuLogo` for images.
     MediaMenuImport,
+    MediaMenuProperties,
     MediaMenuDelete,
     MediaMenuLocation,
     MediaMenuRefresh,
@@ -107,7 +108,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 73] = [
+    pub(crate) const ALL: [Control; 74] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -152,6 +153,7 @@ impl Control {
         Self::MediaImages,
         Self::ImportVideo,
         Self::MediaMenuImport,
+        Self::MediaMenuProperties,
         Self::MediaMenuDelete,
         Self::MediaMenuLocation,
         Self::MediaMenuRefresh,
@@ -229,6 +231,7 @@ impl Control {
                 | Self::MediaImages
                 | Self::ImportVideo
                 | Self::MediaMenuImport
+                | Self::MediaMenuProperties
                 | Self::MediaMenuDelete
                 | Self::MediaMenuLocation
                 | Self::MediaMenuRefresh
@@ -293,6 +296,7 @@ impl Control {
             | Self::AlertTemplates
             | Self::ImageMenuLogo
             | Self::MediaMenuImport
+            | Self::MediaMenuProperties
             | Self::MediaMenuDelete
             | Self::MediaMenuLocation
             | Self::MediaMenuRefresh => Role::MenuItem,
@@ -838,6 +842,7 @@ impl Operator {
             Control::ReviewFiles => self.review_files(window, cx),
             Control::UseAsLogo => self.use_as_logo(),
             Control::MediaMenuImport
+            | Control::MediaMenuProperties
             | Control::ImageMenuLogo
             | Control::MediaMenuDelete
             | Control::MediaMenuLocation
@@ -949,6 +954,12 @@ impl Operator {
             Control::DialogCancel if self.dialog == Some(Dialog::EditCollection) => {
                 self.leave_collection(window, cx);
             }
+            Control::DialogConfirm if self.dialog == Some(Dialog::MediaProperties) => {
+                self.confirm_media(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::MediaProperties) => {
+                self.leave_media(window, cx);
+            }
             Control::DialogConfirm if self.dialog == Some(Dialog::Profiles) => {
                 self.confirm_profile_page(window, cx);
             }
@@ -1023,6 +1034,7 @@ impl Operator {
                     | Dialog::AlertTemplates
                     | Dialog::Profiles
                     | Dialog::EditCollection
+                    | Dialog::MediaProperties
                     | Dialog::Bundle
                     | Dialog::About,
                 )

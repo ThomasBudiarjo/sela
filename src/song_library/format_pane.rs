@@ -11,6 +11,7 @@ use sela::format::{
     Align, MAX_FIXED_SIZE, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET,
     Outline, Shadow, Size, SlideFormat, VAlign,
 };
+use sela::storage::MediaFile;
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -369,6 +370,18 @@ pub(super) enum MediaKind {
     #[default]
     Videos,
     Images,
+}
+
+/// What the operator calls a file: its title in the Media tab (M2-06).
+fn media_title(kind: MediaKind, name: &str, cx: &App) -> String {
+    let file = match kind {
+        MediaKind::Videos => MediaFile::Video(name.to_owned()),
+        MediaKind::Images => MediaFile::Image(name.to_owned()),
+    };
+    match cx.try_global::<super::MediaTitles>() {
+        Some(titles) => titles.0.title(&file).to_owned(),
+        None => file.title().to_owned(),
+    }
 }
 
 /// Profile videos or images for Select Media…, listed and thumbnailed off
@@ -2528,7 +2541,7 @@ impl Library {
                         .text_color(rgb(theme::MUTED))
                         .child(t!(
                             Msg::FollowsMaster,
-                            description = describe(self.draft.master.as_ref())
+                            description = describe(self.draft.master.as_ref(), cx)
                         )),
                 )
             })
@@ -2569,12 +2582,10 @@ impl Library {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_size(px(12.))
-                                .child(
-                                    media_name
-                                        .as_deref()
-                                        .map_or(t!(Msg::FillNone), stem)
-                                        .to_owned(),
-                                ),
+                                .child(media_name.as_deref().map_or_else(
+                                    || t!(Msg::FillNone).to_owned(),
+                                    |name| media_title(self.pane.media.kind, name, cx),
+                                )),
                         ),
                 )
                 .child(div().mt_1().flex().child(self.dropdown(
@@ -2730,7 +2741,11 @@ impl Library {
                                                             .text_size(px(11.))
                                                             .overflow_hidden()
                                                             .whitespace_nowrap()
-                                                            .child(rows[i].0.clone()),
+                                                            .child(media_title(
+                                                                s.pane.media.kind,
+                                                                &names[i],
+                                                                cx,
+                                                            )),
                                                     )
                                             }),
                                     )
@@ -2813,19 +2828,19 @@ impl Library {
 }
 
 /// The master as the Slide pane names it for a slide that follows it.
-fn describe(master: Option<&Background>) -> String {
+fn describe(master: Option<&Background>, cx: &App) -> String {
     match master.map(|b| &b.fill) {
         None | Some(Fill::None) => t!(Msg::DescribeNoFill).into(),
         Some(Fill::Color(rgb)) => t!(Msg::DescribeColorFill, hex = hex(*rgb)),
         Some(Fill::Media(None)) => t!(Msg::DescribeMediaNoImage).into(),
         Some(Fill::Media(Some(image))) => t!(
             Msg::DescribeMedia,
-            name = stem(&image.name),
+            name = media_title(MediaKind::Images, &image.name, cx),
             aspect = aspect_label(master.map_or(Aspect::default(), |b| b.aspect))
         ),
         Some(Fill::Video { video, .. }) => t!(
             Msg::DescribeMedia,
-            name = stem(&video.name),
+            name = media_title(MediaKind::Videos, &video.name, cx),
             aspect = aspect_label(master.map_or(Aspect::default(), |b| b.aspect))
         ),
     }

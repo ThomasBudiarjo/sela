@@ -24,9 +24,9 @@ history. Later results supersede their "next" and "not run" notes.
    and PP-STG-04 with EW, and a Windows script.
 0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
    own, with Stop, a position slider, volume and Mute; several files come in at once and
-   can be deleted; the Media tab shows tiles with a search, and collections, on Linux
-   (records at the end). Next: titles of their own, then PP-MED-03..06 and PP-VP-07 with
-   EW, and a listen on Windows.
+   can be deleted; the Media tab shows tiles with a search, collections, and titles and
+   settings per file, on Linux (records at the end). Next: volume, start and end per file,
+   then PP-MED-03..07 and PP-VP-07 with EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -350,7 +350,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (32 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. 2026-12-29: pictures of images on a thread of their own, and a virtual Media grid. Open: next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. Settings per file, Clear over an item and rename remain; compare with EW (PP-MED-03..06). |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. A file has a title, Repeating and Aspect Ratio of its own. Volume, start and end per file and Clear over an item remain; compare with EW (PP-MED-03..07). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
@@ -5716,3 +5716,33 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, Narrator, comparison with EW, a very large number of files in one
   collection.
 - Next: titles of their own for media files (EW's rename).
+
+### M2-06 — Titles and settings of media files (2026-12-29)
+
+- State: M2-06 stays **active**. **Implemented-unqualified**: Edit Image Properties… and
+  Edit Video Properties… with Title, Aspect Ratio and, for videos, Repeating (EW8-OBS-103).
+- Code: `src/operator/resources/media_properties.rs`; `MediaBook` and schema 14 in
+  `src/storage/media.rs`; `media_items.rs` builds an item with the settings of its file;
+  `song_library::MediaTitles` carries the titles to the Song Editor.
+- Decisions: the file on the disk is never renamed, so songs, themes and schedules that use
+  it keep working. The settings are only for a file shown on its own, not for one behind
+  words. A new title or setting makes a new hidden item, so an item already in the Schedule
+  keeps the old one. Files in the list are sorted by title.
+- Deleting a file in Sela now also forgets its title, its settings and its place in
+  collections. Before, a new file with the same name would have been in them.
+- Also new: Shift+F10 and the Menu key open the menu of a tile.
+- Fixed: a refusal after Enter in Edit Song Collection was not drawn until something else
+  changed (from M1-04).
+- Not built: Media Usage, volume, start and end position, the thumbnail choice, the alpha
+  channel, the Info tab, and Update items in Schedule for a file.
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets` (lib 937,
+  bins 506, all other suites) passed. X11 scripts, all exit 0: alerts, live-output,
+  schedule, collections, stage-display, profiles, scenario-s01, scenario-s02,
+  songs-browser, video, media-files, song-editor.
+- Native run: with a picture live, another was renamed and stretched. Its tile moved, the
+  audience pixels stayed the same, and the title was there after a restart.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: both menus, both
+  dialogs, their drop-downs, a title that is too long, and the renamed tile.
+- Not run: Windows, Narrator, comparison with EW.
+- Next: volume, start and end position per file.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Linux/X11 native check: several files into the Media tab at once, and
-deleting one while another is live, and a collection (M2-06, EW8-OBS-100..102).
+deleting one while another is live, and a collection (M2-06, EW8-OBS-100..103).
 
 Built on the shared harness (scripts/native_x11.py, docs/e2e-linux.md).
 
@@ -18,7 +18,8 @@ field leaves only the names that match.
 from its menu: No keeps it, Yes removes the file from the profile and selects
 its neighbour. "Blue" and "Red" are then dragged to the collection "Easter",
 and "Blue" is taken out of it, which keeps the file. A second collection finds
-"Red" by a rule. The audience picture stays the same pixel for pixel, and the
+"Red" by a rule. "Red" gets the title "A sunset" and is stretched, which moves
+its tile to the front. The audience picture stays the same pixel for pixel, and the
 next start lists what is left, in the collections too.
 
 X11 differences: the chooser is the GTK one of xdg-desktop-portal-gtk.
@@ -242,6 +243,18 @@ def body(session):
     session.save(window, "rules")
     nx.press(window, "enter")
     expect("the picture of the rule", images, ["Red"])
+
+    click("media-category-images")
+    menu("Red", "media-menu-properties")
+    nx.type_text(window, "A sunset")
+    click("media-aspect")
+    click("media-aspect-1")
+    session.save(window, "properties")
+    click("dialog-confirm")
+    expect("the title in the list", images, ["A sunset", "Blue"])
+    previews("Red")
+    if not (stored / "Red.png").is_file():
+        raise nx.Failure("the file must keep its name")
     if app.audience(5) != (renderer, audience):
         raise nx.Failure("the audience renderer must be the same process")
     if nx.capture_stable(audience).digest() != live.digest():
@@ -253,11 +266,12 @@ def body(session):
     session.close_app(app)
     app, window = start("next")
     click("Media")
-    expect("the rest after a restart", images, ["Blue", "Red"])
+    expect("the rest after a restart", images, ["A sunset", "Blue"])
     expect("the collections after a restart", tree, ["Easter", "Ruled"])
     for name in ("Easter", "Ruled"):
+        # The rule looks at the file name too.
         click(f"collection-row-{tree().index(name)}")
-        expect(f"the picture in {name}", images, ["Red"])
+        expect(f"the picture in {name}", images, ["A sunset"])
     nx.press(window, "ctrl+q")
     app.wait_exit()
     return {"notes": notes}

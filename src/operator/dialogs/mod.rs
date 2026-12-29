@@ -39,6 +39,8 @@ pub(crate) enum Dialog {
     DeleteMedia,
     /// Name and rules of a collection; drawn by `collection_overlay`.
     EditCollection,
+    /// Title and settings of a media file; drawn by `media_overlay`.
+    MediaProperties,
     /// Options (Edit › Options in EW8-OBS-053); drawn by `options_overlay`.
     Options,
     /// Missing, changed or corrupt files found by the schedule preflight.
@@ -140,6 +142,7 @@ impl Operator {
         self.profiles.manager = None;
         self.collections.editor = None;
         self.media_files.forget_deletion();
+        self.media_details.close();
         self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
@@ -274,7 +277,8 @@ impl Operator {
             | Dialog::AlertMessage
             | Dialog::AlertTemplates
             | Dialog::Profiles
-            | Dialog::EditCollection => {
+            | Dialog::EditCollection
+            | Dialog::MediaProperties => {
                 return None;
             }
             Dialog::TakeSongs => self.taking_heading(),
@@ -307,6 +311,7 @@ impl Operator {
             | Dialog::DeleteCollection(_)
             | Dialog::DeleteMedia => Some(t!(Msg::ConfirmYes)),
             Dialog::EditCollection
+            | Dialog::MediaProperties
             | Dialog::Options
             | Dialog::StageMessage
             | Dialog::AlertMessage

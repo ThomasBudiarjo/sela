@@ -105,6 +105,13 @@ pub enum Msg {
     RulesAllTypes,
     RulesOffHint,
     RulesOffMediaHint,
+    MenuVideoProperties,
+    MenuImageProperties,
+    VideoProperties,
+    ImageProperties,
+    PropertyAuto,
+    PropertiesNote,
+    PropertiesFailed,
     RuleField,
     RuleTest,
     RuleText,
@@ -1354,6 +1361,13 @@ impl Msg {
         Msg::RulesAllTypes,
         Msg::RulesOffHint,
         Msg::RulesOffMediaHint,
+        Msg::MenuVideoProperties,
+        Msg::MenuImageProperties,
+        Msg::VideoProperties,
+        Msg::ImageProperties,
+        Msg::PropertyAuto,
+        Msg::PropertiesNote,
+        Msg::PropertiesFailed,
         Msg::RuleField,
         Msg::RuleTest,
         Msg::RuleText,
@@ -2584,6 +2598,13 @@ impl Msg {
             Self::RulesOffMediaHint => {
                 "Drag images and videos onto the collection. Turn on Match to fill it by rules instead."
             }
+            Self::MenuVideoProperties => "Edit Video Properties…",
+            Self::MenuImageProperties => "Edit Image Properties…",
+            Self::VideoProperties => "Video Properties",
+            Self::ImageProperties => "Image Properties",
+            Self::PropertyAuto => "Auto ({value})",
+            Self::PropertiesNote => "What is live or in the schedule stays as it is.",
+            Self::PropertiesFailed => "The properties could not be saved: {error}",
             Self::RuleField => "Field",
             Self::RuleTest => "Condition",
             Self::RuleText => "Text to look for",
@@ -4102,6 +4123,13 @@ impl Msg {
             Self::RulesOffMediaHint => {
                 "Seret gambar dan video ke koleksi ini. Nyalakan Cocokkan agar terisi sendiri lewat aturan."
             }
+            Self::MenuVideoProperties => "Ubah Properti Video…",
+            Self::MenuImageProperties => "Ubah Properti Gambar…",
+            Self::VideoProperties => "Properti Video",
+            Self::ImageProperties => "Properti Gambar",
+            Self::PropertyAuto => "Otomatis ({value})",
+            Self::PropertiesNote => "Yang sedang tayang atau ada di jadwal tidak berubah.",
+            Self::PropertiesFailed => "Properti tidak bisa disimpan: {error}",
             Self::RuleField => "Bagian",
             Self::RuleTest => "Syarat",
             Self::RuleText => "Teks yang dicari",
@@ -5718,7 +5746,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1222);
+        assert_eq!(Msg::ALL.len(), 1229);
     }
 
     #[test]

@@ -275,11 +275,11 @@ impl MediaFilter {
         self.picked.remove(file);
     }
 
-    pub fn has(&self, file: &MediaFile) -> bool {
+    pub fn has(&self, file: &MediaFile, title: &str) -> bool {
         self.picked.contains(file)
             || self.rules.iter().any(|(types, matcher)| {
                 types.has(file)
-                    && matcher.finds([(Field::Title, file.title()), (Field::FileName, file.name())])
+                    && matcher.finds([(Field::Title, title), (Field::FileName, file.name())])
             })
     }
 }
@@ -497,7 +497,7 @@ mod tests {
             let picked = picked.iter().map(|&at| files[at].clone()).collect();
             let filter = MediaFilter::new(&list, Id([id; 16]), picked);
             (0..files.len())
-                .filter(|&at| filter.has(&files[at]))
+                .filter(|&at| filter.has(&files[at], files[at].title()))
                 .collect::<Vec<_>>()
         };
         assert_eq!(shown(2, &[]), [2]);

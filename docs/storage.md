@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 13 uses `application_id=0x53454c41`, `user_version=13`, foreign keys on,
+Current schema 14 uses `application_id=0x53454c41`, `user_version=14`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,9 +70,9 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 13. Existing schema 1 to 12 upgrades only after
-the verified backup gate documented below, straight to schema 13 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema12-backup`, N = the
+Fresh schema 0 initializes schema 14. Existing schema 1 to 13 upgrades only after
+the verified backup gate documented below, straight to schema 14 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema13-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
@@ -81,15 +81,16 @@ and changes no existing row. Schema 11 adds
 [alert templates](#alert-templates-schema-11-m3-04) in one new table, and schema 12
 their [tokens](#alert-tokens-schema-12-m3-05) in another, with one new column in the
 first. Schema 13 adds [media collections](#media-collections-schema-13-m2-06): one new
-table, and two new columns in `collections`. None of the three changes what an existing
-row means. A schema-0 database
+table, and two new columns in `collections`. Schema 14 adds
+[media properties](#media-properties-schema-14-m2-06) in one new table. None of the four
+changes what an existing row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 13 remain
+Backup verification never invokes upgrading open. Versions above 14 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -120,11 +121,22 @@ files its rules look at (all, images, videos). A folder holds only rows of its o
 
 `collection_media` holds the files put in by hand, by kind and file name: a file has no
 row or ID of its own in the library. A name that is not in the profile's folder is not
-shown, and a new file with the name of a deleted one is in its collections again. The files of a rule-filled collection are worked out in the operator from the
+shown. Deleting a file in Sela also takes it out of its collections. The files of a rule-filled collection are worked out in the operator from the
 listed names, without the storage worker.
 
 The limits of song collections hold for both tabs together. A profile backup copies the
 library, so media collections are in it.
+
+## Media properties (schema 14, M2-06)
+
+Types, table and queries: `src/storage/media.rs`. `media_files` holds the title, Repeating
+and Aspect Ratio of a file, by kind and file name. A file without a row has the name of
+the file as its title and Auto for the rest; setting everything back removes the row.
+Deleting a file in Sela removes it too, so a later file of that name starts afresh. A
+file that disappears by itself keeps its row, and has its title again when it returns.
+
+The library answers every change with the whole list, which the operator keeps. A title is
+at most 200 characters. A profile backup copies the library, so the properties are in it.
 
 ## Alert templates (schema 11, M3-04)
 

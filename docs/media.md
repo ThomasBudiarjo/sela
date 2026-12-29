@@ -611,6 +611,14 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   images or videos; a file that comes in later joins by itself. Delete in a collection
   without rules asks to take the file out of it, and in every other list to delete the
   file. An import, or a click on Videos or Images, leaves the collection.
+- Properties (EW8-OBS-103, `resources/media_properties.rs`, 2026-12-29): Edit Video
+  Properties… and Edit Image Properties… in a tile's menu set its title, Aspect Ratio and,
+  for a video, Repeating. The picture shows the choice at once. The title is used in the
+  list, its order, the search, rules, messages, the Schedule and Select Media… of the Song
+  Editor; the search still finds the file name too. The settings are for the file as an
+  item of its own: a background keeps the settings of its slide. They are read when a file
+  goes to Preview, Live or the Schedule, so what is already there stays as it is.
+  Shift+F10 or the Menu key opens the menu of the focused tile.
 - Import takes several files at once (M2-06, 2026-12-29), from the file dialog or
   dropped from a file manager anywhere on the list. `media_files::MediaFiles` hands
   them one by one to the image or video worker, by extension, and keeps at most 4,096

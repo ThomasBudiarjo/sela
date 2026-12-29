@@ -292,18 +292,21 @@ impl Operator {
         wanted
     }
 
-    /// Posters wanted: the previewed and live items' video tiles first,
-    /// then the Media tab's while it is open.
+    /// Posters wanted: the file whose properties are open and the previewed and
+    /// live items' video tiles first, then the Media tab's while it is open.
     fn wanted_pictures(&self) -> Vec<ThumbKey> {
         let tile = super::preview_live::thumbnail_extent(self.slide_extent());
         let mut wanted = Vec::new();
-        for item in self.preview.iter().chain(self.live.iter()) {
-            for slide in item.slides.iter() {
-                if let Plan::Video(video, aspect, _) = background::plan(slide.background.as_ref()) {
-                    let key = ThumbKey::Pinned(video.clone(), aspect, tile);
-                    if !wanted.contains(&key) {
-                        wanted.push(key);
-                    }
+        let edited = self.edited_media();
+        let items = self.preview.iter().chain(self.live.iter());
+        for slide in edited
+            .iter()
+            .chain(items.flat_map(|item| item.slides.iter()))
+        {
+            if let Plan::Video(video, aspect, _) = background::plan(slide.background.as_ref()) {
+                let key = ThumbKey::Pinned(video.clone(), aspect, tile);
+                if !wanted.contains(&key) {
+                    wanted.push(key);
                 }
             }
         }

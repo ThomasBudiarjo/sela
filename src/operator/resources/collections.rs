@@ -132,6 +132,11 @@ pub(crate) struct CollectionState {
 }
 
 impl CollectionState {
+    /// The library took a file out by itself.
+    pub(super) fn media_changed(&mut self) {
+        self.media_stale = self.selected(Shelf::Media).is_some();
+    }
+
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             list: Vec::new(),
@@ -858,7 +863,11 @@ impl Operator {
         };
         let name = self.collection_name(taking.from);
         if let Some(file) = &taking.file {
-            return t!(Msg::CollectionTakeOne, title = file.title(), name = name);
+            return t!(
+                Msg::CollectionTakeOne,
+                title = self.media_title(file),
+                name = name
+            );
         }
         match &taking.songs[..] {
             [(_, title)] => t!(

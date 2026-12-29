@@ -8,6 +8,7 @@ mod media;
 mod media_files;
 mod media_grid;
 mod media_items;
+mod media_properties;
 mod presentations;
 mod scriptures;
 mod song_search;
@@ -21,6 +22,7 @@ pub(crate) use media_files::MediaFiles;
 pub(crate) use media_grid::WANTED_PICTURES;
 pub(crate) use media_grid::{MediaGrid, bind_media_keys};
 pub(crate) use media_items::{MediaItems, MediaUse};
+pub(crate) use media_properties::{MediaDetails, MediaJob};
 pub(crate) use presentations::PresentationsTab;
 #[cfg(test)]
 pub(crate) use scriptures::translation_label;

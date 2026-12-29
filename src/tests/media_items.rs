@@ -522,3 +522,110 @@ fn images_and_videos_share_a_collection_and_rules_find_them(cx: &mut TestAppCont
     let easter = list.iter().find(|c| c.name == "Easter").unwrap();
     assert_eq!(repository.collection_media(easter.id).unwrap().len(), 2);
 }
+
+#[gpui::test]
+fn a_file_goes_by_its_title_and_plays_as_it_is_set(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let images = sela::images::images_dir(dir.path());
+    std::fs::create_dir_all(&images).unwrap();
+    for name in ["IMG_1.png", "IMG_2.png"] {
+        std::fs::write(images.join(name), png(4, 3, [1, 2, 3, 255])).unwrap();
+    }
+    let (library, video) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library.clone(), Arc::new(|| Ok(located())));
+    videos(&mut cx, &operator);
+    let plan = |o: &Operator| {
+        let item = o.preview.as_ref().unwrap();
+        match sela::background::plan(item.slides[0].background.as_ref()) {
+            Plan::Video(shown, aspect, repeat) => (shown.clone(), aspect, repeat),
+            other => panic!("{other:?}"),
+        }
+    };
+    click(&mut cx, "video-0");
+    settle(&mut cx, &operator, "preview", |o| previewed(o, "motion"));
+    click(&mut cx, "add-to-schedule");
+    settle(&mut cx, &operator, "added", |o| titles(o) == ["motion"]);
+    let added = operator.read_with(&cx, |o, _| o.schedule.entries()[0].version);
+
+    // The keys reach the menu, and OK is Enter in the title.
+    click(&mut cx, "video-0");
+    cx.simulate_keystrokes("shift-f10");
+    click(&mut cx, "media-menu-properties");
+    click(&mut cx, "media-repeating");
+    click(&mut cx, "media-repeating-1");
+    click(&mut cx, "media-aspect");
+    // Esc closes the list, not the dialog.
+    cx.simulate_keystrokes("escape");
+    let dialog = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.dialog.clone());
+    assert_eq!(dialog(&cx), Some(Dialog::MediaProperties));
+    click(&mut cx, "media-aspect");
+    click(&mut cx, "media-aspect-3");
+    cx.simulate_keystrokes("shift-tab shift-tab");
+    cx.simulate_input(&"x".repeat(201));
+    cx.simulate_keystrokes("enter");
+    assert!(cx.debug_bounds("media-properties-message").is_some());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Welcome Loop");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx, &operator, "preview", |o| {
+        previewed(o, "Welcome Loop")
+    });
+    assert_eq!(dialog(&cx), None);
+    let zoomed = (video.clone(), Aspect::Zoom, true);
+    assert_eq!(operator.read_with(&cx, |o, _| plan(o)), zoomed);
+    // The schedule keeps what was added; adding it again takes the new one.
+    click(&mut cx, "add-to-schedule");
+    settle(&mut cx, &operator, "added", |o| {
+        titles(o) == ["motion", "Welcome Loop"]
+    });
+    operator.read_with(&cx, |o, _| {
+        let entries = o.schedule.entries();
+        assert_eq!(entries[0].version, added);
+        assert_ne!(entries[1].version, added);
+    });
+
+    // Images are listed by title, and found by title and by file name.
+    click(&mut cx, "media-category-images");
+    let rename = |cx: &mut VisualTestContext, tile: &'static str, title: &str| {
+        click(cx, tile);
+        cx.simulate_keystrokes("shift-f10");
+        click(cx, "media-menu-properties");
+        assert!(cx.debug_bounds("media-repeating").is_none());
+        cx.simulate_input(title);
+        click(cx, "dialog-confirm");
+        let title = title.to_owned();
+        settle(cx, &operator, "renamed", move |o| previewed(o, &title));
+    };
+    rename(&mut cx, "image-0", "Sunset");
+    let shown = |cx: &VisualTestContext| -> Vec<String> {
+        let shown = operator.read_with(cx, |o, _| o.media_shown());
+        shown.iter().map(|file| file.name().to_owned()).collect()
+    };
+    assert_eq!(shown(&cx), ["IMG_2.png", "IMG_1.png"]);
+    for query in ["suns", "img 1"] {
+        let field = operator.read_with(&cx, |o, _| o.media_grid.search.clone());
+        field.update(&mut cx, |field, cx| field.set_text(query, cx).unwrap());
+        cx.run_until_parked();
+        assert_eq!(shown(&cx), ["IMG_1.png"], "{query:?}");
+        click(&mut cx, "media-search-clear");
+    }
+
+    // A deleted file takes its title along: the next one of that name is new.
+    click(&mut cx, "image-1");
+    settle(&mut cx, &operator, "preview", |o| previewed(o, "Sunset"));
+    cx.simulate_keystrokes("delete");
+    settle(&mut cx, &operator, "asked", |o| o.media_files.can_delete());
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "deleted", |o| o.images.len() == 1);
+    let sunset = sela::storage::MediaFile::Image("IMG_1.png".into());
+    settle(&mut cx, &operator, "forgotten", |o| {
+        o.media_title(&sunset) == "IMG_1"
+    });
+    let book = Repository::open(&library).unwrap().media_book().unwrap();
+    let kept = book.get(&sela::storage::MediaFile::Video("motion.mp4".into()));
+    assert_eq!(kept.title, "Welcome Loop");
+    assert_eq!(
+        (kept.repeating, kept.aspect),
+        (Some(true), Some(Aspect::Zoom))
+    );
+}

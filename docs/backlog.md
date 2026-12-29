@@ -472,9 +472,9 @@ M1-01a/b are locally merged as prerequisites to the UI-first exception:
 worker exist. Verified online backup and fresh-profile restore include live WAL
 and actual process-abort tests. M1-06b adds schema-2 section IDs/arrangements and
 transactional schema-1 upgrade gated by verified backup, including actual aborted
-migration rollback. The current schema is 13 (`src/storage/collections.rs`, `SCHEMA13`),
+migration rollback. The current schema is 14 (`src/storage/media.rs`, `SCHEMA14`),
 including metadata, search labels, themes, the presentation discriminator, song and
-media collections, alert templates and tokens.
+media collections, alert templates and tokens, and titles and settings of media files.
 Verify upgrade recovery on real volumes and power loss. M0-10 remains open.
 
 - [ ] Define songs, revisions, arrangements, themes, schedules and asset references;
@@ -1519,20 +1519,20 @@ Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
 item of its own. The Media tab previews it, sends it live and adds it to the Schedule
 ([media](media.md#images-and-videos-as-items-m2-06)). Several files are imported at once,
 from the file dialog or dropped on the list, and a file can be deleted. Files are tiles
-with pictures, a search field and arrow keys, and can be grouped in collections.
+with pictures, a search field and arrow keys, and can be grouped in collections. A file can have a title and settings of its own.
 
 - [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
 - [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-03).
-- [ ] Media Usage, Repeating, Aspect Ratio, volume and start/end position per file
-  (EW8-OBS-098).
+- [x] Title, Repeating and Aspect Ratio per file (EW8-OBS-103, PP-MED-07).
+- [ ] Media Usage, volume, start/end position and the Info tab per file, and Update items
+  in Schedule for a file (EW8-OBS-098/103).
 - [x] Import of several files with progress, cancellation and the reason for each file
   that was refused; delete, after naming what shows the file (EW8-OBS-100, PP-MED-04).
 - [x] Tiles with pictures of images and videos, search by name, arrow keys (EW8-OBS-101,
   PP-MED-05).
 - [x] Folders and collections of images and videos, filled by dragging or by rules
   (EW8-OBS-102, PP-MED-06).
-- [ ] Finish observed media tabs: titles of their own (EW's rename) and
-  sequence/playlist workflows.
+- [ ] Finish observed media tabs: sequence/playlist workflows.
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.
   (Deleting the file that is live is refused.)

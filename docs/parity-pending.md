@@ -360,6 +360,17 @@ Common Windows prerequisites are listed once in
   Known differences: no Directory field, because Sela does not read folders inside
   Images and Videos; no My Collections, no gear menu, no feeds or audio. Re-run:
   `media-files-x11.py`, `cargo test --bin sela tests::media_items`.
+- [ ] **PP-MED-07 Media properties** (EW8-OBS-103, M2-06). Steps, on a disposable
+  profile: rename an image and a video; record the order of the tiles, whether the file is
+  renamed too, whether the search finds the old name, and what the schedule and the Song
+  Editor show. Set Repeating and Aspect Ratio with the file live and in the schedule;
+  record what changes, and what Update items in Schedule does. Set a title to nothing.
+  Record the values Auto stands for. Sela now (best guess): only the title changes, both
+  names are found, Live and the Schedule keep what they have, an empty title is the file
+  name, Auto is Maintain and Off. Known differences: no Media Usage, start and end
+  position, volume, alpha channel, thumbnail choice or Info tab yet; the settings are not
+  in the right-click menu itself; no Update items in Schedule for a file. Re-run:
+  `media-files-x11.py`, `cargo test --bin sela tests::media_items`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

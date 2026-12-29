@@ -31,7 +31,8 @@ mod collections;
 mod media;
 use alerts::{SCHEMA11, SCHEMA12};
 use collections::{SCHEMA10, SCHEMA13};
-pub use media::{MediaFile, MediaUsers};
+use media::SCHEMA14;
+pub use media::{MAX_MEDIA_TITLE_CHARS, MediaBook, MediaFile, MediaProperties, MediaUsers};
 
 const APP: i64 = 0x53454c41;
 pub const MAX_SONG_BYTES: usize = 256 * 1024;
@@ -336,8 +337,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-const CURRENT: i64 = 13;
+const SCHEMA_VERSIONS: [i64; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const CURRENT: i64 = 14;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -806,6 +807,7 @@ impl Repository {
             tx.execute_batch(SCHEMA11)?;
             tx.execute_batch(SCHEMA12)?;
             tx.execute_batch(SCHEMA13)?;
+            tx.execute_batch(SCHEMA14)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -971,6 +973,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 14 && upgrade {
+            tx.execute_batch(SCHEMA14)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA14").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -1020,6 +1029,9 @@ impl Repository {
         if version >= 13 || upgrade {
             tx.prepare("SELECT shelf,types FROM collections")?;
             tx.prepare("SELECT collection,video,name FROM collection_media")?;
+        }
+        if version >= 14 || upgrade {
+            tx.prepare("SELECT video,name,title,repeating,aspect FROM media_files")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -2041,6 +2053,11 @@ pub enum Command {
     /// Puts a file into a media collection (`true`) or takes it out.
     ChangeCollectionMedia(Id, MediaFile, bool),
     CollectionMedia(Id),
+    /// Titles and settings of images and videos; the changes answer with all
+    /// of them too.
+    MediaBook,
+    SaveMedia(MediaFile, MediaProperties),
+    ForgetMedia(MediaFile),
     /// What shows this image or video (`Repository::media_users`).
     MediaUsers(MediaFile, Vec<Version>),
     /// Alert templates (M3-04); every change replies with the list as well.
@@ -2078,6 +2095,7 @@ pub enum Reply {
     Collections(Vec<Collection>),
     CollectionSongs(HashSet<Id>),
     CollectionMedia(HashSet<MediaFile>),
+    MediaBook(MediaBook),
     MediaUsers(MediaUsers),
     AlertBook(Book),
 }
@@ -2136,6 +2154,9 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             repo.collections().map(Reply::Collections)
         }
         Command::CollectionMedia(id) => repo.collection_media(id).map(Reply::CollectionMedia),
+        Command::MediaBook => repo.media_book().map(Reply::MediaBook),
+        Command::SaveMedia(file, to) => repo.save_media(&file, &to).map(Reply::MediaBook),
+        Command::ForgetMedia(file) => repo.forget_media(&file).map(Reply::MediaBook),
         Command::MediaUsers(file, schedule) => {
             repo.media_users(&file, &schedule).map(Reply::MediaUsers)
         }
@@ -2918,7 +2939,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=14").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=15").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3173,7 +3194,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=14", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=15", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5491,7 +5512,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -5548,7 +5569,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v

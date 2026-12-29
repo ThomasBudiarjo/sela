@@ -284,9 +284,9 @@ impl Operator {
         };
         let logo = self.logo.as_ref().map(|logo| &logo.name);
         if self.live.iter().chain(&self.on_air).any(shows) {
-            Some(t!(Msg::MediaIsLive, name = file.title()))
+            Some(t!(Msg::MediaIsLive, name = self.media_title(file)))
         } else if matches!(file, MediaFile::Image(name) if logo == Some(name)) {
-            Some(t!(Msg::MediaIsLogo, name = file.title()))
+            Some(t!(Msg::MediaIsLogo, name = self.media_title(file)))
         } else {
             None
         }
@@ -312,7 +312,7 @@ impl Operator {
 
     pub(crate) fn delete_media_heading(&self) -> String {
         let deleting = self.media_files.deleting.as_ref();
-        let title = deleting.map_or("", |d| d.file.title());
+        let title = deleting.map_or("", |d| self.media_title(&d.file));
         t!(Msg::DialogDeleteTitled, title = title)
     }
 
@@ -386,12 +386,14 @@ impl Operator {
     }
 
     pub(crate) fn media_deleted(&mut self, file: &MediaFile, result: Result<(), String>) {
+        let name = self.media_title(file).to_owned();
         if let Err(error) = result {
-            self.media_message = Some(t!(Msg::MediaNotDeleted, name = file.title(), error = error));
+            self.media_message = Some(t!(Msg::MediaNotDeleted, name = name, error = error));
             return;
         }
         self.media_files.notes.clear();
-        self.media_message = Some(t!(Msg::MediaDeleted, name = file.title()));
+        self.media_message = Some(t!(Msg::MediaDeleted, name = name));
+        self.media_details.forget(file);
         self.preview_neighbour(file);
         match file {
             MediaFile::Image(_) => self.submit_image_job(images::Job::Scan),
@@ -441,6 +443,7 @@ impl Operator {
         self.dismiss_popup_menus(true, window, cx);
         match control {
             Control::MediaMenuImport => self.prompt_media_import(cx),
+            Control::MediaMenuProperties => self.edit_media(window, cx),
             Control::ImageMenuLogo => self.use_as_logo(),
             Control::MediaMenuDelete => self.ask_delete_media(window, cx),
             Control::MediaMenuLocation => {
@@ -466,6 +469,10 @@ impl Operator {
                     ("media-menu-import", Msg::ImportVideo)
                 }
                 Control::MediaMenuImport => ("media-menu-import", Msg::ImportImage),
+                Control::MediaMenuProperties if self.video.category == Category::Videos => {
+                    ("media-menu-properties", Msg::MenuVideoProperties)
+                }
+                Control::MediaMenuProperties => ("media-menu-properties", Msg::MenuImageProperties),
                 Control::ImageMenuLogo => ("image-menu-logo", Msg::UseAsLogo),
                 Control::MediaMenuDelete => ("media-menu-delete", Msg::MenuDelete),
                 Control::MediaMenuLocation => ("media-menu-location", Msg::MediaOpenLocation),

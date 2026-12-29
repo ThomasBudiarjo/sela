@@ -122,6 +122,7 @@ impl Render for Operator {
         self.focus_live_if_pending(window, cx);
         self.resume_guarded(window, cx);
         self.finish_collection(window, cx);
+        self.finish_media(window, cx);
         self.finish_template(window, cx);
         self.song_import_render(window, cx);
         self.sync_window_title(window);
@@ -590,6 +591,7 @@ impl Render for Operator {
             .children(self.alert_templates_overlay(cx))
             .children(self.profiles_overlay(cx))
             .children(self.collection_overlay(cx))
+            .children(self.media_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

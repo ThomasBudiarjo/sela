@@ -684,21 +684,25 @@ impl Operator {
         wanted
     }
 
-    /// Tile thumbnails wanted for the previewed and live items: the image
-    /// backgrounds of their slides at tile size, bounded.
+    /// Tile thumbnails wanted for the file whose properties are open and the
+    /// previewed and live items: the image backgrounds of their slides at tile
+    /// size, bounded.
     pub(crate) fn wanted_thumbnails(&self) -> Vec<images::BackgroundKey> {
         let tile = thumbnail_extent(self.slide_extent());
         let mut wanted = Vec::new();
-        for item in self.preview.iter().chain(self.live.iter()) {
-            for slide in item.slides.iter() {
-                if let Plan::Image(image, aspect) = background::plan(slide.background.as_ref()) {
-                    let key = (image.clone(), aspect, tile);
-                    if !wanted.contains(&key) {
-                        wanted.push(key);
-                    }
-                    if wanted.len() >= MAX_THUMBNAILS {
-                        return wanted;
-                    }
+        let edited = self.edited_media();
+        let items = self.preview.iter().chain(self.live.iter());
+        for slide in edited
+            .iter()
+            .chain(items.flat_map(|item| item.slides.iter()))
+        {
+            if let Plan::Image(image, aspect) = background::plan(slide.background.as_ref()) {
+                let key = (image.clone(), aspect, tile);
+                if !wanted.contains(&key) {
+                    wanted.push(key);
+                }
+                if wanted.len() >= MAX_THUMBNAILS {
+                    return wanted;
                 }
             }
         }

@@ -69,6 +69,12 @@ pub struct LibraryChanged(pub u64);
 
 impl Global for LibraryChanged {}
 
+/// What the operator calls the images and videos of the profile (M2-06).
+#[derive(Default)]
+pub struct MediaTitles(pub Arc<sela::storage::MediaBook>);
+
+impl Global for MediaTitles {}
+
 fn library_changed(cx: &mut App) {
     cx.default_global::<LibraryChanged>().0 += 1;
 }

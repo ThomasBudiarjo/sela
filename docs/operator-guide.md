@@ -314,7 +314,18 @@ tells you which songs, presentations and themes show it, and whether the open sc
 does. They show black afterwards. The file that is live and the logo cannot be deleted.
 **Open File Location** shows the file in its folder. **Refresh** reads the folder again.
 
-You cannot rename a file here. To use one behind the words of a song, follow the steps
+To give a file its own name, right-click it, choose **Edit Image Properties…** or **Edit
+Video Properties…** and type a **Title**. The file on the disk keeps its name. The same
+window sets how it is shown when you send it live from here:
+
+| Setting | What it does |
+| --- | --- |
+| **Aspect Ratio** | **Maintain** shows the whole picture, **Zoom** fills the screen and cuts the edges, **Stretch** fills it and distorts |
+| **Repeating** | **On** plays a video again and again. **Off** plays it once |
+
+What is live or in the schedule stays as it was. Add the file again to use the new settings.
+
+To use a file behind the words of a song, follow the steps
 below. A theme has the same background controls.
 
 1. In the Song Editor, press **Format** and open the **Slide** tab.
@@ -571,7 +582,7 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Shift` with `Up`, `Down`, `Home`, `End` | Extend the selection | Songs list |
 | `Ctrl+A` | Select all songs | Songs list |
 | `Delete` | Ask to delete the song | Songs list |
-| `Shift+F10`, Menu key | Open the row menu | Songs list, collections |
+| `Shift+F10`, Menu key | Open the row menu | Songs list, collections, Media |
 | `Up`, `Down` | Select the row above or below | Collections |
 | `Right`, `Left` | Open or close a folder | Collections |
 | `Delete` | Ask to delete the collection or folder | Collections |

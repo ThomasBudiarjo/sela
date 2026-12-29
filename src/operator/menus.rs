@@ -450,15 +450,17 @@ impl Operator {
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
 const ITEM_MENU_ITEMS: [Control; 2] = [Control::ItemMenuDuplicate, Control::ItemMenuRemove];
 /// The order of EW8-OBS-100.
-const IMAGE_MENU_ITEMS: [Control; 5] = [
+const IMAGE_MENU_ITEMS: [Control; 6] = [
     Control::MediaMenuImport,
+    Control::MediaMenuProperties,
     Control::ImageMenuLogo,
     Control::MediaMenuDelete,
     Control::MediaMenuLocation,
     Control::MediaMenuRefresh,
 ];
-const VIDEO_MENU_ITEMS: [Control; 4] = [
+const VIDEO_MENU_ITEMS: [Control; 5] = [
     Control::MediaMenuImport,
+    Control::MediaMenuProperties,
     Control::MediaMenuDelete,
     Control::MediaMenuLocation,
     Control::MediaMenuRefresh,

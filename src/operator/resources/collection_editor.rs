@@ -694,6 +694,7 @@ impl Operator {
             .capture_action(cx.listener(|this, _: &text_input::Enter, window, cx| {
                 cx.stop_propagation();
                 this.confirm_collection(window, cx);
+                cx.notify();
             }))
             .child(dialog_title(heading))
             .child(
