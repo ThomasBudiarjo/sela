@@ -183,7 +183,7 @@ impl Operator {
         });
         self.new_menu = false;
         self.item_menu = None;
-        self.image_menu = None;
+        self.media_menu = None;
         self.bar_menu = None;
         self.song_message = None;
         self.song_menu = Some(SongMenu {
@@ -449,7 +449,20 @@ impl Operator {
 /// Items of each popup menu, in order.
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
 const ITEM_MENU_ITEMS: [Control; 2] = [Control::ItemMenuDuplicate, Control::ItemMenuRemove];
-const IMAGE_MENU_ITEMS: [Control; 1] = [Control::ImageMenuLogo];
+/// The order of EW8-OBS-100.
+const IMAGE_MENU_ITEMS: [Control; 5] = [
+    Control::MediaMenuImport,
+    Control::ImageMenuLogo,
+    Control::MediaMenuDelete,
+    Control::MediaMenuLocation,
+    Control::MediaMenuRefresh,
+];
+const VIDEO_MENU_ITEMS: [Control; 4] = [
+    Control::MediaMenuImport,
+    Control::MediaMenuDelete,
+    Control::MediaMenuLocation,
+    Control::MediaMenuRefresh,
+];
 /// The + button of the collections has the first two (EW8-OBS-088).
 const COLLECTION_MENU_ITEMS: [Control; 4] = [
     Control::CollectionNewFolder,
@@ -463,13 +476,13 @@ impl Operator {
     pub(crate) fn popup_menu_open(&self) -> bool {
         self.new_menu
             || self.item_menu.is_some()
-            || self.image_menu_shown().is_some()
+            || self.media_menu_shown().is_some()
             || self.collections.menu.is_some()
     }
 
-    /// The image menu is drawn only on the Media tab of open Resources.
-    pub(crate) fn image_menu_shown(&self) -> Option<Point<Pixels>> {
-        self.image_menu.filter(|_| self.tab == 2 && !self.collapsed)
+    /// Drawn only on the Media tab of open Resources.
+    pub(crate) fn media_menu_shown(&self) -> Option<Point<Pixels>> {
+        self.media_menu.filter(|_| self.tab == 2 && !self.collapsed)
     }
 
     pub(crate) fn popup_items(&self) -> &'static [Control] {
@@ -481,8 +494,11 @@ impl Operator {
             }
         } else if self.item_menu.is_some() {
             &ITEM_MENU_ITEMS
-        } else if self.image_menu_shown().is_some() {
-            &IMAGE_MENU_ITEMS
+        } else if self.media_menu_shown().is_some() {
+            match self.video.category {
+                super::video::Category::Images => &IMAGE_MENU_ITEMS,
+                super::video::Category::Videos => &VIDEO_MENU_ITEMS,
+            }
         } else if self.new_menu {
             &NEW_MENU_ITEMS
         } else {
@@ -501,26 +517,26 @@ impl Operator {
         cx: &mut Context<Self>,
     ) {
         self.new_menu = false;
-        self.image_menu = None;
+        self.media_menu = None;
         self.item_menu = Some((id, position));
         self.popup_origin = self.schedule_rows.get(index).cloned();
         self.controls[Control::ItemMenuDuplicate].focus(window, cx);
         cx.notify();
     }
 
-    /// Opens the image menu on image row `index` with focus on its item.
-    pub(crate) fn open_image_menu(
+    /// Opens the menu of a row of the Media tab with focus on its first item.
+    pub(crate) fn open_media_menu(
         &mut self,
-        index: usize,
+        row: FocusHandle,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.new_menu = false;
         self.item_menu = None;
-        self.image_menu = Some(position);
-        self.popup_origin = self.image_rows.get(index).cloned();
-        self.controls[Control::ImageMenuLogo].focus(window, cx);
+        self.media_menu = Some(position);
+        self.popup_origin = Some(row);
+        self.controls[Control::MediaMenuImport].focus(window, cx);
         cx.notify();
     }
 
@@ -535,7 +551,7 @@ impl Operator {
         self.new_menu = !self.new_menu;
         if self.new_menu {
             self.item_menu = None;
-            self.image_menu = None;
+            self.media_menu = None;
             self.popup_origin = Some(self.controls[Control::NewMenu].clone());
         }
     }
@@ -597,7 +613,7 @@ impl Operator {
         let open = self.popup_menu_open();
         self.new_menu = false;
         self.item_menu = None;
-        self.image_menu = None;
+        self.media_menu = None;
         self.collections.menu = None;
         if (open && refocus) || self.popup_item_focused(window) {
             match self.popup_origin.clone() {
@@ -1168,7 +1184,7 @@ impl Operator {
         }
         self.new_menu = false;
         self.item_menu = None;
-        self.image_menu = None;
+        self.media_menu = None;
         self.collections.menu = None;
         self.song_menu = None;
         self.bar_menu = Some(BarMenu {

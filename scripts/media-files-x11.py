@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Linux/X11 native check: several files into the Media tab at once, and
+deleting one while another is live (M2-06, EW8-OBS-100).
+
+Built on the shared harness (scripts/native_x11.py, docs/e2e-linux.md).
+
+Usage: python3 scripts/media-files-x11.py [--display :122 | --kind xvfb|dual]
+       [--binary target/debug/sela] [--seed .../seed_library] [--out DIR] [--build]
+
+Import image… opens the file chooser on a folder of five files, and all of
+them are chosen together: three pictures, a file that only claims to be one,
+and a document. The three come in, the other two are named with the reason,
+and the files in the folder stay as they were.
+
+"Blue" then goes live. Its own menu refuses to delete it. "Green" is deleted
+from its menu: No keeps it, Yes removes the file from the profile and selects
+its neighbour. The audience picture stays the same pixel for pixel, and the
+next start lists what is left.
+
+X11 differences: the chooser is the GTK one of xdg-desktop-portal-gtk.
+Dropping files from a file manager is covered by a GPUI test only.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_x11 as nx
+
+COLORS = {"Blue": (20, 40, 200), "Green": (20, 160, 60), "Red": (200, 30, 30)}
+
+
+def choose_all(app, folder: Path) -> None:
+    """Every file of `folder` in the GTK chooser."""
+    dialog = app.file_dialog()
+    time.sleep(0.6)
+    nx.activate(dialog)
+    nx.press(dialog, "ctrl+l")
+    time.sleep(0.3)
+    nx.press(dialog, "ctrl+a", "backspace")
+    nx.tool("xdotool", "type", "--clearmodifiers", "--delay", "0", f"{folder}/")
+    time.sleep(0.8)
+    nx.press(dialog, "enter")
+    time.sleep(1.2)
+    size = nx.geometry(dialog)
+    nx.click(dialog, size.width // 2, size.height // 2)
+    nx.press(dialog, "ctrl+a")
+    time.sleep(0.3)
+    nx.press(dialog, "enter")
+    nx.wait_until(lambda: not nx.viewable(dialog), 12, "the chooser to close")
+
+
+def body(session):
+    folder = session.temp() / "from"
+    folder.mkdir()
+    for name, color in COLORS.items():
+        nx.solid_png(folder / f"{name}.png", 320, 180, color)
+    (folder / "Damaged.png").write_bytes(b"not a picture")
+    (folder / "Notes.docx").write_bytes(b"words")
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+
+    scratch = session.temp()
+    default = scratch / "data" / "sela"
+    default.mkdir(parents=True)
+    nx.seed_library(default / "library.sqlite", seed=session.args.seed)
+    stored = default / "Resources" / "Images"
+
+    def start(name):
+        app = session.app([], name=name, scratch=scratch)
+        window = app.window()
+        nx.resize(window, 1280, 800)
+        return app, window
+
+    def click(aid):
+        nx.click(window, *app.control(aid, window).center)
+        time.sleep(0.4)
+
+    def images():
+        found = [
+            (int(aid[6:]), control.name)
+            for aid, control in app.controls(window).items()
+            if re.fullmatch(r"image-\d+", aid)
+        ]
+        return [name for _, name in sorted(found)]
+
+    def expect(what, read, wanted, timeout=15):
+        end = time.monotonic() + timeout
+        while (got := read()) != wanted:
+            if time.monotonic() > end:
+                raise nx.Failure(f"expected {what}: {wanted!r}, got {got!r}")
+            time.sleep(0.2)
+
+    def says(aid):
+        control = app.controls(window).get(aid)
+        return control.name if control else None
+
+    def menu(name, item):
+        row = app.control(f"image-{images().index(name)}", window)
+        nx.right_click(window, *row.center)
+        time.sleep(0.4)
+        click(item)
+
+    app, window = start("first")
+    click("Media")
+    click("import-image")
+    choose_all(app, folder)
+    nx.activate(window)
+    expect("the pictures", images, ["Blue.png", "Green.png", "Red.png"])
+    expect("the count", lambda: says("media-message"), "Imported 3 of 5 files")
+    notes = says("import-notes") or ""
+    if "Damaged.png: " not in notes or "Notes.docx: " not in notes:
+        raise nx.Failure(f"both refused files must be named, got {notes!r}")
+    if {path.name: path.read_bytes() for path in folder.iterdir()} != before:
+        raise nx.Failure("the chosen files must stay as they were")
+    session.save(window, "imported")
+
+    click("live-output")
+    renderer, audience = app.audience(30)
+    nx.double_click(window, *app.control("image-0", window).center)
+    nx.wait_until(
+        lambda: nx.near(nx.capture(audience).center(), COLORS["Blue"], 12),
+        20,
+        "Blue on the audience",
+    )
+    live = nx.capture_stable(audience)
+
+    menu("Blue.png", "media-menu-delete")
+    if "dialog-confirm" in app.controls(window):
+        raise nx.Failure("a live picture must not be offered for deletion")
+    if not (stored / "Blue.png").is_file():
+        raise nx.Failure("the live picture must stay in the profile")
+    session.save(window, "live-stays")
+
+    menu("Green.png", "media-menu-delete")
+    session.save(window, "asks")
+    click("dialog-cancel")
+    if not (stored / "Green.png").is_file():
+        raise nx.Failure("No must keep the file")
+    menu("Green.png", "media-menu-delete")
+    click("dialog-confirm")
+    expect("Green gone", images, ["Blue.png", "Red.png"])
+    if (stored / "Green.png").exists():
+        raise nx.Failure("Yes must remove the file from the profile")
+    session.save(window, "deleted")
+    if app.audience(5) != (renderer, audience):
+        raise nx.Failure("the audience renderer must be the same process")
+    if nx.capture_stable(audience).digest() != live.digest():
+        raise nx.Failure("the audience picture changed with the deletion")
+
+    nx.press(window, "ctrl+q")
+    if app.wait_exit() != 0:
+        raise nx.Failure("the first run must exit cleanly")
+    session.close_app(app)
+    app, window = start("next")
+    click("Media")
+    expect("the rest after a restart", images, ["Blue.png", "Red.png"])
+    nx.press(window, "ctrl+q")
+    app.wait_exit()
+    return {"notes": notes}
+
+
+if __name__ == "__main__":
+    sys.exit(nx.main(body, __doc__, "media-files"))

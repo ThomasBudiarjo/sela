@@ -435,12 +435,12 @@ fn show_keys_stay_inert_while_the_new_and_image_menus_are_open(cx: &mut TestAppC
     click(&mut cx, "Media");
     right_click(&mut cx, "image-0");
     cx.run_until_parked();
-    assert!(operator.read_with(&cx, |o, _| o.image_menu.is_some()));
-    assert_control(&mut cx, &operator, Control::ImageMenuLogo);
-    assert_show_keys_inert(&mut cx, &operator, "image menu", |o| o.image_menu.is_some());
+    assert!(operator.read_with(&cx, |o, _| o.media_menu.is_some()));
+    assert_control(&mut cx, &operator, Control::MediaMenuImport);
+    assert_show_keys_inert(&mut cx, &operator, "image menu", |o| o.media_menu.is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    assert!(operator.read_with(&cx, |o, _| o.image_menu.is_none()));
+    assert!(operator.read_with(&cx, |o, _| o.media_menu.is_none()));
     cx.update(|w, cx| assert!(operator.read(cx).image_rows[0].is_focused(w)));
     cx.simulate_keystrokes("ctrl-b");
     settle(&mut cx, &operator, "Black after the menus closed", |o| {

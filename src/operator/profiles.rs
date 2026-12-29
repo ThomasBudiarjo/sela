@@ -268,8 +268,7 @@ impl Operator {
             || self.presentation_running()
             || self.bundles.running()
             || self.assistant.running()
-            || self.assets.importing.is_some()
-            || self.video.importing.is_some()
+            || self.media_files.busy()
             || self.autosave.offer.is_some()
             || self.close_in_progress()
     }

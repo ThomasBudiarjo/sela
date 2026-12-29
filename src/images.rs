@@ -355,6 +355,15 @@ impl Imported {
     }
 }
 
+/// Deletes a listed image. Whoever still names it shows black instead
+/// (`Substitute::Missing`), and a relink brings it back. Blocking.
+pub fn delete(profile: &Path, name: &str) -> Result<(), Error> {
+    if !valid_name(name) {
+        return Err(Error::InvalidName);
+    }
+    fs::remove_file(images_dir(profile).join(name)).map_err(io_error)
+}
+
 /// Copies a PNG/JPEG into the profile without replacing an existing image;
 /// a clashing name gets a " (2)" style suffix. Returns the stored name.
 pub fn import(profile: &Path, source: &Path) -> Result<String, Error> {
@@ -1022,6 +1031,7 @@ pub enum Job {
     /// Copy a file in; a photo over the decode budget is shrunk to fit the
     /// given output size.
     Import(PathBuf, Extent),
+    Delete(String),
     /// Validate, hash and persist an image as the logo.
     UseAsLogo(String),
     /// Read `logo.txt` and hash the image it names.
@@ -1033,6 +1043,7 @@ pub enum Job {
 pub enum Reply {
     Images(Result<Vec<String>, Error>),
     Imported(Result<Imported, Error>),
+    Deleted(String, Result<(), Error>),
     Logo(Result<Option<Logo>, Error>),
     Background(BackgroundKey, Fitted),
 }
@@ -1066,6 +1077,10 @@ impl Worker {
                             imports += 1;
                             let mut cancelled = || cancel.load(Ordering::Acquire) >= imports;
                             Reply::Imported(import_with(&profile, &source, fit, &mut cancelled))
+                        }
+                        Job::Delete(name) => {
+                            let deleted = delete(&profile, &name);
+                            Reply::Deleted(name, deleted)
                         }
                         Job::UseAsLogo(name) => Reply::Logo(
                             load(&profile, name)

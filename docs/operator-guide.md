@@ -280,10 +280,11 @@ restricted, because it cannot know the rights.
 The **Media** tab has **Videos** and **Images** in its left column. Files are
 copied into the profile. Originals stay where they are.
 
-- **Import image…** adds a PNG or JPEG. A photo that is too big is shrunk to
-  fit the output, and the footer says so.
-- **Import video…** adds a video. Sela first checks that it can play it.
-- **Cancel** stops an import. Nothing is added.
+- **Import image…** and **Import video…** add files. Choose as many as you like, or
+  drop them on the list from a file manager. Images are PNG or JPEG. A photo that is
+  too big is shrunk to fit the output. Sela checks that it can play each video.
+- The footer counts the files and names any that could not be added, with the reason.
+- **Cancel** stops an import. Files that are already in stay.
 - **Use As Logo Background**, or a right-click on an image, sets the logo.
 
 | Task | How |
@@ -296,8 +297,13 @@ The whole picture shows, with black around it if its shape differs from the
 screen's. A video plays once and stays on its last frame. **Go Live** again plays it
 from the start.
 
-You cannot delete or rename a file here. To use one behind the words of a song,
-follow the steps below. A theme has the same background controls.
+To delete a file, right-click it and choose **Delete**, or press Delete. Sela first
+tells you which songs, presentations and themes show it, and whether the open schedule
+does. They show black afterwards. The file that is live and the logo cannot be deleted.
+**Open File Location** shows the file in its folder. **Refresh** reads the folder again.
+
+You cannot rename a file here. To use one behind the words of a song, follow the steps
+below. A theme has the same background controls.
 
 1. In the Song Editor, press **Format** and open the **Slide** tab.
 2. In **BACKGROUND**, open the fill menu and choose **Media Fill**. **Color

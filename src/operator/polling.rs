@@ -48,7 +48,6 @@ impl Operator {
 
     pub(crate) fn poll_images(&mut self) -> bool {
         let mut changed = false;
-        let mut rescan = false;
         let mut retry = false;
         // Two replies are buffered at most; bound the loop anyway.
         for _ in 0..4 {
@@ -58,9 +57,13 @@ impl Operator {
             changed = true;
             match reply {
                 Err(error) => {
-                    self.media_message = Some(error.to_string());
-                    self.assets.importing = None;
                     self.image_worker = None;
+                    if matches!(self.media_files.importing, Some(MediaFile::Image(_))) {
+                        let message = error.message();
+                        self.import_ended(Err((message.clone(), message)), Vec::new());
+                    } else {
+                        self.media_message = Some(error.message());
+                    }
                     // Waiting cues now substitute black instead.
                     self.background_job = None;
                     retry = true;
@@ -94,20 +97,23 @@ impl Operator {
                         Some(t!(Msg::ImagesUnavailable, error = error.to_string()));
                 }
                 Ok(images::Reply::Imported(Ok(imported))) => {
-                    self.assets.importing = None;
-                    self.assets.import_notes = assets::import_notes(&imported);
-                    self.media_message = Some(t!(Msg::ImportedImage, name = imported.name));
+                    let notes = assets::import_notes(&imported);
+                    let message = t!(Msg::ImportedImage, name = imported.name);
                     self.selected_image = Some(imported.name);
-                    rescan = true;
+                    self.import_ended(Ok(message), notes);
                 }
                 Ok(images::Reply::Imported(Err(error))) => {
-                    self.assets.importing = None;
-                    self.assets.import_notes.clear();
-                    self.media_message = Some(if error == images::Error::Cancelled {
-                        error.to_string()
+                    let reason = error.message();
+                    let message = if error == images::Error::Cancelled {
+                        reason.clone()
                     } else {
-                        t!(Msg::ImportFailed, error = error.to_string())
-                    });
+                        t!(Msg::ImportFailed, error = reason)
+                    };
+                    self.import_ended(Err((reason, message)), Vec::new());
+                }
+                Ok(images::Reply::Deleted(name, result)) => {
+                    let result = result.map_err(|e| e.message());
+                    self.media_deleted(&MediaFile::Image(name), result);
                 }
                 Ok(images::Reply::Logo(Ok(logo))) => self.logo_landed(logo),
                 // The previous logo, if any, stays in use.
@@ -116,9 +122,6 @@ impl Operator {
                     self.logo_error = Some(t!(Msg::LogoUnavailable, error = error.to_string()));
                 }
             }
-        }
-        if rescan {
-            self.submit_image_job(images::Job::Scan);
         }
         if retry {
             self.retry_deferred();
@@ -355,6 +358,12 @@ impl Operator {
                 (Some(Request::MediaItem(file)), Err(error)) => {
                     media_reply = Some((file, Err(error)));
                 }
+                (Some(Request::MediaUsers(file)), Ok(Reply::MediaUsers(users))) => {
+                    self.media_files.answered(&file, Ok(users));
+                }
+                (Some(Request::MediaUsers(file)), Err(error)) => {
+                    self.media_files.answered(&file, Err(error));
+                }
                 (Some(Request::Song(version)), Err(error)) => {
                     self.drop_waiting_go_live(version);
                     // An earlier error of another kind still needs the list.
@@ -410,6 +419,13 @@ impl Operator {
                     storage::Command::ImportSongs(vec![(none, song)]),
                     Request::MediaItem(file),
                 ))
+            } else if let Some(file) = self.media_files.take_question() {
+                let entries = self.schedule.entries().iter();
+                let schedule = entries.map(|entry| entry.version).collect();
+                Some((
+                    storage::Command::MediaUsers(file.clone(), schedule),
+                    Request::MediaUsers(file),
+                ))
             } else if let Some(song) = self.presentations.take_save() {
                 Some((
                     storage::Command::SavePresentation(song),
@@ -458,6 +474,12 @@ impl Operator {
                     Err(error) if matches!(request, Request::MediaItem(_)) => {
                         if let Request::MediaItem(file) = request {
                             media_reply = Some((file, Err(error)));
+                        }
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::MediaUsers(_)) => {
+                        if let Request::MediaUsers(file) = request {
+                            self.media_files.answered(&file, Err(error));
                         }
                         changed = true;
                     }

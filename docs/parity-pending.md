@@ -320,7 +320,7 @@ Common Windows prerequisites are listed once in
 
 ## Media and images
 
-- [ ] **PP-MED-02 Images and videos as items** (EW8-OBS-098/099, M2-06). Steps:
+- [ ] **PP-MED-03 Images and videos as items** (EW8-OBS-098/099, M2-06). Steps:
   click, double-click and drag a video and an image from the Media tab; record the
   Schedule row, Preview, the player and its buttons, the end of the video, a second
   Go Live, and Black, Clear and Logo over it. Sela now (best guess): a click previews,
@@ -328,6 +328,18 @@ Common Windows prerequisites are listed once in
   black; a video plays once, holds its last frame, and starts over on the next Go
   Live. Clear leaves the picture (EW's manual says it hides a foreground). Re-run:
   `video-x11.py` step 8, `cargo test --bin sela tests::media_items`.
+- [ ] **PP-MED-04 Adding and deleting media files** (EW8-OBS-100, M2-06). Steps, on a
+  disposable profile: choose several files with Import, one of them damaged; drop files
+  from Explorer on Images and on Videos; record what each says and what is selected
+  after. Right-click a video and an image and record the menus. Delete one that a song,
+  a theme and the schedule use, and one that is live; record the question, its default
+  answer, whether the file is gone, and what the song shows. Press Delete on a row.
+  Sela now (best guess): files come in one by one, a refused one stops no other, and the
+  footer counts them; the question names what shows the file, No is the default, a live
+  file and the logo are refused. Known differences: files are copied, never linked; the
+  menu has no Media Usage, Repeating, Aspect Ratio, Properties, Copy to Theme, View or
+  Sort by; a video cannot be the logo. Re-run: `media-files-x11.py`,
+  `cargo test --bin sela tests::media_items`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

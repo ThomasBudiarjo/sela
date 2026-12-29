@@ -10,22 +10,8 @@ use sela::{
     background::{Aspect, Background, Fill},
     format::SlideFormat,
     storage::{Id, Section, Song},
-    videos::{self, Lookups, stem},
+    videos::{self, Lookups},
 };
-
-/// A listed file of the profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MediaFile {
-    Image(String),
-    Video(String),
-}
-
-impl MediaFile {
-    pub(crate) fn title(&self) -> &str {
-        let (Self::Image(name) | Self::Video(name)) = self;
-        stem(name)
-    }
-}
 
 /// What a file is wanted for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,9 +173,10 @@ impl Operator {
     }
 
     pub(crate) fn poll_media_items(&mut self) -> bool {
+        let importing = self.next_import();
         let reader = self.media_items.reader.as_ref();
         let Some((file, read)) = reader.and_then(Lookups::poll) else {
-            return false;
+            return importing;
         };
         match read {
             Ok(song) => self.media_items.read.push((file, song)),
@@ -200,11 +187,7 @@ impl Operator {
 
     fn media_failed(&mut self, file: &MediaFile, error: String) {
         self.media_items.forget(file);
-        let error = Some(t!(Msg::MediaNotUsable, name = file.title(), error = error));
-        match file {
-            MediaFile::Image(_) => self.media_message = error,
-            MediaFile::Video(_) => self.video.message = error,
-        }
+        self.media_message = Some(t!(Msg::MediaNotUsable, name = file.title(), error = error));
     }
 
     /// The library's answer: the file has a version now.

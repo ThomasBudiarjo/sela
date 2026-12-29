@@ -23,9 +23,9 @@ history. Later results supersede their "next" and "not run" notes.
    interval of the stage work on Linux (records at the end). Next: PP-ALERT-01..06
    and PP-STG-04 with EW, and a Windows script.
 0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
-   own, with Stop, a position slider, volume and Mute, on Linux (records at the end).
-   Next: media collections, then PP-MED-02 and PP-VP-07 with EW, and a listen on
-   Windows.
+   own, with Stop, a position slider, volume and Mute; several files come in at once and
+   can be deleted, on Linux (records at the end). Next: thumbnails and search in Images,
+   media collections, then PP-MED-03/04 and PP-VP-07 with EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -349,7 +349,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Settings per file, Clear over it, collections, batch import, rename and delete remain; compare with EW (PP-MED-02). |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Settings per file, Clear over an item, thumbnails, search, collections and rename remain; compare with EW (PP-MED-03/04). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
@@ -5557,7 +5557,7 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   `go_live_right_after_a_click_waits_for_the_clicked_video`, which fails without the
   fix.
 - Not built: Clear over such an item leaves the picture (EW's manual says it hides a
-  foreground, PP-MED-02); settings per file; collections, rename and delete.
+  foreground, PP-MED-03); settings per file; collections, rename and delete.
 - Verification (Linux orb, software Vulkan, debug build): fmt; clippy
   `-D warnings`; `cargo test --locked --all-targets` (lib 928, bins 497, all other
   suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
@@ -5608,3 +5608,32 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, Narrator, comparison with EW. Nobody has heard the volume, a mute
   or the sound after a seek: the orb has no sound device.
 - Next: M2-06, media collections, import of several files, rename and delete.
+
+### M2-06 — Several files at once, and delete (2026-12-29)
+
+- State: M2-06 stays **active**. **Implemented-unqualified**: Import takes any number of
+  files, from the dialog or dropped on the list, and a file can be deleted.
+- Code: `src/operator/resources/media_files.rs` (the queue, the menu, the dialog text,
+  the footer both lists now share), `src/storage/media.rs` (what shows a file),
+  `images::delete`, `videos::delete`. No change to the library schema or any file.
+- Decisions: one bad file stops no other. Cancel keeps the files that are already in.
+  The question names what will turn black, because a church deletes a video on Saturday
+  and finds out on Sunday. The file on Live and the logo are refused. Yes stays disabled
+  until the library has answered, normally before the dialog is drawn.
+- Deleting removes the file for good, as EW's manual says; there is no recycle bin.
+  Locate… restores it from the original.
+- The two lists had a message, an import and a Cancel button each; they are one now.
+- `PP-MED-02` stood for two checks. Images and videos as items is PP-MED-03.
+- Not built: rename (EW edits a title of its own, not the file name), folders dropped on
+  the list, thumbnails for images, search, collections, the settings in EW's menu.
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets` (lib 929,
+  bins 503, all other suites, 0 failed). X11 scripts, all exit 0: alerts, live-output,
+  schedule, collections, stage-display, profiles, scenario-s01, scenario-s02,
+  songs-browser, video, media-files.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: empty list, files
+  taken and refused, both menus, both questions, after a deletion.
+- Not run: Windows, Narrator, comparison with EW, a drop from a real file manager (a GPUI
+  test sends the platform's drop event), so nobody has seen the frame drawn around the
+  list while files hang over it.
+- Next: thumbnails and search in Images, then media collections.

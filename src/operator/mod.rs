@@ -2,9 +2,10 @@ use super::*;
 use crate::text_input::TextInput;
 use crate::ui::theme::*;
 use gpui::{
-    CursorStyle, DragMoveEvent, Empty, Entity, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    PathPromptOptions, Pixels, Point, Role, ScrollHandle, ScrollStrategy, SharedString,
-    Subscription, Task, Toggled, UniformListScrollHandle, anchored, deferred, point, uniform_list,
+    CursorStyle, DragMoveEvent, Empty, Entity, ExternalPaths, Focusable, FontWeight, KeyDownEvent,
+    MouseButton, PathPromptOptions, Pixels, Point, Role, ScrollHandle, ScrollStrategy,
+    SharedString, Subscription, Task, Toggled, UniformListScrollHandle, anchored, deferred, point,
+    uniform_list,
 };
 use sela::{
     arrangement::VariantId,
@@ -25,7 +26,7 @@ use sela::{
     schedule_file,
     slides::{self, Sizing, Slide},
     song_order::{SongOrder, SongSort},
-    storage::{self, MAX_ITEMS, Reply, Version, Worker},
+    storage::{self, MAX_ITEMS, MediaFile, Reply, Version, Worker},
     t,
 };
 use std::{
@@ -98,6 +99,8 @@ use resources::{
 #[cfg(test)]
 pub(crate) use resources::{MediaUse, ScriptureTab};
 pub(super) use stage::StageLauncher;
+#[cfg(test)]
+pub(crate) use video::Category;
 
 const POLL: Duration = Duration::from_millis(16);
 const LABELS: usize = 8;
@@ -142,7 +145,7 @@ struct SongDrag {
 
 /// A row of the Media tab dragged towards the Schedule.
 #[derive(Clone)]
-struct MediaDrag(resources::MediaFile);
+struct MediaDrag(MediaFile);
 
 /// A schedule entry dragged to a new position.
 #[derive(Clone, Copy)]
@@ -321,7 +324,9 @@ pub(crate) enum Request {
     /// Reading or changing the song collections (M1-04).
     Collections(resources::CollectionJob),
     /// Storing an image or video as an item.
-    MediaItem(resources::MediaFile),
+    MediaItem(MediaFile),
+    /// What shows a file that is about to be deleted.
+    MediaUsers(MediaFile),
     /// Reading or changing the alert templates (M3-04).
     AlertTemplates(alerts::TemplateJob),
 }
@@ -428,7 +433,8 @@ pub(super) struct Operator {
     pub(super) images: Vec<String>,
     pub(super) image_rows: Vec<FocusHandle>,
     pub(super) selected_image: Option<String>,
-    pub(super) image_menu: Option<Point<Pixels>>,
+    /// The right-click menu of a row of the Media tab.
+    pub(super) media_menu: Option<Point<Pixels>>,
     pub(super) media_message: Option<String>,
     /// FFmpeg availability, located once off the UI thread (M2-01).
     pub(super) media_backend: media_backend::MediaBackend,
@@ -545,6 +551,7 @@ pub(super) struct Operator {
     pub(super) level: Level,
     volume_track: ScrollHandle,
     pub(super) media_items: resources::MediaItems,
+    pub(super) media_files: resources::MediaFiles,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
     /// The profile list and a switch in progress (M1-12b).
@@ -738,7 +745,7 @@ impl Operator {
             images: Vec::new(),
             image_rows: Vec::new(),
             selected_image: None,
-            image_menu: None,
+            media_menu: None,
             media_message,
             media_backend,
             sizing: Sizing::default(),
@@ -800,6 +807,7 @@ impl Operator {
             alerts: alerts::AlertsState::new(cx),
             alert_templates: alerts::AlertTemplates::new(cx),
             media_items: resources::MediaItems::start(profile_for_video.clone()),
+            media_files: Default::default(),
             level: Level::default(),
             volume_track: ScrollHandle::new(),
             video: video::VideoState::start(profile_for_video, visited.clone()),
@@ -871,6 +879,7 @@ impl Operator {
         ]);
         resources::bind_scripture_keys(cx);
         resources::bind_collection_keys(cx);
+        resources::bind_media_keys(cx);
         assistant::bind_keys(cx);
         alerts::bind_keys(cx);
         slider::bind_keys(cx);

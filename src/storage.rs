@@ -28,8 +28,10 @@ use std::{
 
 mod alerts;
 mod collections;
+mod media;
 use alerts::{SCHEMA11, SCHEMA12};
 use collections::SCHEMA10;
+pub use media::{MediaFile, MediaUsers};
 
 const APP: i64 = 0x53454c41;
 pub const MAX_SONG_BYTES: usize = 256 * 1024;
@@ -2024,6 +2026,8 @@ pub enum Command {
     /// Puts songs into a collection (`true`) or takes them out.
     ChangeCollectionSongs(Id, Vec<Id>, bool),
     CollectionSongs(Id),
+    /// What shows this image or video (`Repository::media_users`).
+    MediaUsers(MediaFile, Vec<Version>),
     /// Alert templates (M3-04); every change replies with the list as well.
     AlertBook,
     SaveAlertTemplate(Template),
@@ -2058,6 +2062,7 @@ pub enum Reply {
     ThemeGone(ThemeSet),
     Collections(Vec<Collection>),
     CollectionSongs(HashSet<Id>),
+    MediaUsers(MediaUsers),
     AlertBook(Book),
 }
 struct Request {
@@ -2110,6 +2115,9 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             repo.collections().map(Reply::Collections)
         }
         Command::CollectionSongs(id) => repo.collection_songs(id).map(Reply::CollectionSongs),
+        Command::MediaUsers(file, schedule) => {
+            repo.media_users(&file, &schedule).map(Reply::MediaUsers)
+        }
         Command::AlertBook => repo.alert_book().map(Reply::AlertBook),
         Command::SaveAlertTemplate(t) => repo.save_alert_template(&t).map(Reply::AlertBook),
         Command::SaveAlertToken(t) => repo.save_alert_token(&t).map(Reply::AlertBook),

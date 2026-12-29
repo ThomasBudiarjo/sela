@@ -55,7 +55,11 @@ pub(crate) enum Control {
     MediaVideos,
     MediaImages,
     ImportVideo,
-    CancelVideoImport,
+    /// A row's menu in the Media tab, with `ImageMenuLogo` for images.
+    MediaMenuImport,
+    MediaMenuDelete,
+    MediaMenuLocation,
+    MediaMenuRefresh,
     /// Live pane video transport (M2-03).
     VideoPlayPause,
     VideoRestart,
@@ -103,7 +107,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 70] = [
+    pub(crate) const ALL: [Control; 73] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -147,7 +151,10 @@ impl Control {
         Self::MediaVideos,
         Self::MediaImages,
         Self::ImportVideo,
-        Self::CancelVideoImport,
+        Self::MediaMenuImport,
+        Self::MediaMenuDelete,
+        Self::MediaMenuLocation,
+        Self::MediaMenuRefresh,
         Self::VideoPlayPause,
         Self::VideoRestart,
         Self::VideoStop,
@@ -221,7 +228,10 @@ impl Control {
                 | Self::MediaVideos
                 | Self::MediaImages
                 | Self::ImportVideo
-                | Self::CancelVideoImport
+                | Self::MediaMenuImport
+                | Self::MediaMenuDelete
+                | Self::MediaMenuLocation
+                | Self::MediaMenuRefresh
                 | Self::Normalize
                 | Self::AddToSchedule
                 | Self::SongList
@@ -281,7 +291,11 @@ impl Control {
             | Self::CollectionDelete
             | Self::AlertNew
             | Self::AlertTemplates
-            | Self::ImageMenuLogo => Role::MenuItem,
+            | Self::ImageMenuLogo
+            | Self::MediaMenuImport
+            | Self::MediaMenuDelete
+            | Self::MediaMenuLocation
+            | Self::MediaMenuRefresh => Role::MenuItem,
             Self::SongList => Role::List,
             Self::VideoSeek | Self::Volume => Role::Slider,
             _ => Role::Button,
@@ -804,21 +818,18 @@ impl Operator {
             Control::Logo => self.toggle_mask(Mask::Logo),
             Control::Black => self.toggle_mask(Mask::Black),
             Control::Clear => self.toggle_mask(Mask::Clear),
-            Control::ImportImage => self.prompt_import(cx),
+            Control::ImportImage | Control::ImportVideo => self.prompt_media_import(cx),
             Control::ImportPresentation => self.prompt_presentation(cx),
             Control::DeletePresentation => self.delete_presentation(window, cx),
             Control::MediaVideos if !self.collapsed && self.tab == 2 => {
-                self.video.category = video::Category::Videos;
-                self.video.message = None;
+                self.show_media_category(video::Category::Videos);
                 // Videos imported elsewhere (the Song Editor's Select
                 // Media…) show up without a restart.
                 self.video.rescan();
             }
             Control::MediaImages if !self.collapsed && self.tab == 2 => {
-                self.video.category = video::Category::Images;
+                self.show_media_category(video::Category::Images);
             }
-            Control::ImportVideo => self.prompt_video_import(cx),
-            Control::CancelVideoImport => self.cancel_video_import(),
             Control::VideoPlayPause => self.toggle_video_playback(),
             Control::VideoRestart => self.restart_video(),
             Control::VideoStop => self.stop_video(),
@@ -826,11 +837,11 @@ impl Operator {
             Control::CancelImport => self.cancel_import(),
             Control::ReviewFiles => self.review_files(window, cx),
             Control::UseAsLogo => self.use_as_logo(),
-            Control::ImageMenuLogo => {
-                self.image_menu = None;
-                self.controls[Control::UseAsLogo].focus(window, cx);
-                self.use_as_logo();
-            }
+            Control::MediaMenuImport
+            | Control::ImageMenuLogo
+            | Control::MediaMenuDelete
+            | Control::MediaMenuLocation
+            | Control::MediaMenuRefresh => self.choose_media_item(control, window, cx),
             Control::Normalize if !self.collapsed && self.tab == 0 => {
                 self.sizing = match self.sizing {
                     Sizing::PerSlide => Sizing::Normalized,
@@ -959,6 +970,11 @@ impl Operator {
                 Some(Dialog::DeleteSong(version)) => {
                     self.close_dialog(window, cx);
                     self.queue_delete(version);
+                }
+                Some(Dialog::DeleteMedia) => {
+                    if self.media_files.can_delete() {
+                        self.confirm_media_deletion(window, cx);
+                    }
                 }
                 Some(Dialog::DeleteCollection(id)) => {
                     self.close_dialog(window, cx);

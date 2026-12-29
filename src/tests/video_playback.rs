@@ -622,12 +622,12 @@ fn the_media_tab_lists_videos_by_name_and_imports_off_the_ui_thread(cx: &mut Tes
     // and the folder is unchanged; the UI never waited for it.
     let source = dir.path().join("outside.mp4");
     std::fs::write(&source, b"not really a video").unwrap();
-    operator.update(&mut cx, |o, _| o.start_video_import(source.clone()));
-    assert!(operator.read_with(&cx, |o, _| o.video.importing.is_some()));
+    operator.update(&mut cx, |o, _| o.import_media(vec![source.clone()]));
+    assert!(operator.read_with(&cx, |o, _| o.media_files.importing.is_some()));
     settle(&mut cx, &operator, "import reply", |o| {
-        o.video.importing.is_none()
+        o.media_files.importing.is_none()
     });
-    let message = operator.read_with(&cx, |o, _| o.video.message.clone().unwrap());
+    let message = operator.read_with(&cx, |o, _| o.media_message.clone().unwrap());
     assert!(message.starts_with("Video import failed:"), "{message}");
     assert_eq!(
         sela::videos::list(dir.path()).unwrap(),
@@ -728,12 +728,12 @@ fn a_real_import_lists_the_video_and_its_thumbnail_lands(cx: &mut TestAppContext
     settle(&mut cx, &operator, "located", ready);
     click(&mut cx, "Media");
     click(&mut cx, "media-category-videos");
-    operator.update(&mut cx, |o, _| o.start_video_import(clip.clone()));
+    operator.update(&mut cx, |o, _| o.import_media(vec![clip.clone()]));
     settle(&mut cx, &operator, "imported and listed", |o| {
-        o.video.importing.is_none() && o.video.listed.len() == 2
+        o.media_files.importing.is_none() && o.video.listed.len() == 2
     });
     assert_eq!(
-        operator.read_with(&cx, |o, _| o.video.message.clone()),
+        operator.read_with(&cx, |o, _| o.media_message.clone()),
         Some("Imported video ‘Sunrise Loop’".into())
     );
     assert_eq!(

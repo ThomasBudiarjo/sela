@@ -11,56 +11,6 @@ impl Operator {
         }
     }
 
-    pub(crate) fn prompt_import(&mut self, cx: &mut Context<Self>) {
-        if self.image_worker.is_none() {
-            self.media_message = Some(t!(Msg::NoProfileImport).into());
-            return;
-        }
-        if self.assets.importing.is_some() {
-            return;
-        }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t!(Msg::ImportPrompt).into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.start_import(path);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Queues an import that fits a large photo to the output size. The
-    /// footer shows progress with Cancel until the worker replies.
-    pub(crate) fn start_import(&mut self, path: PathBuf) {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let Some(worker) = &self.image_worker else {
-            self.media_message = Some(t!(Msg::NoProfileImages).into());
-            return;
-        };
-        match worker.submit(images::Job::Import(path, self.import_extent())) {
-            Ok(()) => {
-                self.media_message = Some(t!(Msg::ImportingName, name = name));
-                self.assets.importing = Some(name);
-                self.assets.import_notes.clear();
-            }
-            Err(error) => self.media_message = Some(error.to_string()),
-        }
-    }
-
     pub(crate) fn use_as_logo(&mut self) {
         match self.selected_image.clone() {
             Some(name) => {
@@ -98,6 +48,7 @@ impl Operator {
             .flex_col()
             .children(self.images.iter().enumerate().map(|(index, name)| {
                 let selected = self.selected_image.as_ref() == Some(name);
+                let row = self.image_rows[index].clone();
                 let label = if logo == Some(name.as_str()) {
                     t!(Msg::ImageLogoSuffix, name = name)
                 } else {
@@ -118,7 +69,7 @@ impl Operator {
                     .aria_selected(selected)
                     .accessibility_id(format!("image-{index}"))
                     .track_focus(&self.image_rows[index])
-                    .key_context("SelaControl")
+                    .key_context("SelaControl SelaMediaRow")
                     .flex_shrink_0()
                     .h(px(28.))
                     .px_3()
@@ -134,6 +85,10 @@ impl Operator {
                         window.prevent_default();
                         select(this, MediaUse::Preview);
                         cx.notify();
+                    }))
+                    .on_action(cx.listener(move |this, _: &DeleteMediaRow, window, cx| {
+                        this.selected_image = this.images.get(index).cloned();
+                        this.delete_media(window, cx);
                     }))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -158,7 +113,7 @@ impl Operator {
                             // The menu takes the keys and the focus, not the row
                             // (SC2-FOCUS-02).
                             window.prevent_default();
-                            this.open_image_menu(index, event.position, window, cx);
+                            this.open_media_menu(row.clone(), event.position, window, cx);
                         }),
                     )
                     .child(div().truncate().child(label))

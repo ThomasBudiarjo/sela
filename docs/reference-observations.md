@@ -750,6 +750,7 @@ Not observed in 8.0.49.
 | --- | --- | --- |
 | EW8-OBS-098 | documented-only | **On its own.** A video is dragged from Videos to the Schedule, or goes live by a double-click or Go Live. On its own it is a foreground: Aspect Ratio Auto is Maintain (Stretch for a background), Repeating Auto is off (on for a background), and it starts from the beginning each time. Media Usage, Repeating and Aspect Ratio are also in the row's right-click menu and in Video Properties, with start and end position, volume 0 to 100 and Mute. |
 | EW8-OBS-099 | documented-only | **Player.** Only a video played as a foreground shows player controls and the time remaining. The Live Area picture has a speaker and a volume slider under the output for any slide. Ctrl+C (Clear) hides text and foreground elements. |
+| EW8-OBS-100 | documented-only | **Files.** Import opens a file dialog; a file can also be dragged from Explorer onto the list. A video's right-click menu, in order: Import New Video File…, Media Usage, Repeating, Aspect Ratio, Edit Video Properties…, Copy to Theme, Use As Logo Background, Delete, Update items in Schedule, Open File Location, View, Sort by, Refresh. Delete "will prompt you to delete it completely from the /Resources/Videos folder". The manual does not say whether several files can be chosen at once. |
 
 ### Profiles (PP-AUTO-10)
 

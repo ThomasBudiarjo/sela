@@ -1517,18 +1517,23 @@ Depends on: M2-03, M2-04, M2-05. Tests: U, I, N.
 
 Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
 item of its own. The Media tab previews it, sends it live and adds it to the Schedule
-([media](media.md#images-and-videos-as-items-m2-06)).
+([media](media.md#images-and-videos-as-items-m2-06)). Several files are imported at once,
+from the file dialog or dropped on the list, and a file can be deleted.
 
 - [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
-- [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-02).
+- [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-03).
 - [ ] Media Usage, Repeating, Aspect Ratio, volume and start/end position per file
   (EW8-OBS-098).
-- [ ] Finish observed media tabs, collections, batch import, rename/delete and
-  sequence/playlist workflows with progress and cancellation.
+- [x] Import of several files with progress, cancellation and the reason for each file
+  that was refused; delete, after naming what shows the file (EW8-OBS-100, PP-MED-04).
+- [ ] Finish observed media tabs: thumbnails for images, search, collections, titles of
+  their own (EW's rename) and sequence/playlist workflows.
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.
-- [ ] Test mixed good/bad batches, duplicate names/content, interrupted import,
-  next-item preparation failure and deleting referenced assets.
+  (Deleting the file that is live is refused.)
+- [x] Test mixed good/bad batches, interrupted import and deleting referenced assets
+  (`tests::media_items`, `storage::media::tests`, `media-files-x11.py`).
+- [ ] Test duplicate names/content in one batch and next-item preparation failure.
 - [ ] Inspect loading, partial-success and empty-collection UI states.
 
 Acceptance: partial batch failure is recoverable and cannot invalidate live resources.

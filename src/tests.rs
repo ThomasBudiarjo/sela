@@ -5462,10 +5462,10 @@ mod preflight_ui {
         let picked = source.clone();
         cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
         cx.run_until_parked();
-        assert!(operator.read_with(&cx, |o, _| o.assets.importing.is_some()));
+        assert!(operator.read_with(&cx, |o, _| o.media_files.importing.is_some()));
         operator.update(&mut cx, |o, _| o.cancel_import());
         settle(&mut cx, &operator, "cancelled", |o| {
-            o.assets.importing.is_none()
+            o.media_files.importing.is_none()
         });
         operator.read_with(&cx, |o, _| assert!(o.images.is_empty()));
         let managed = sela::images::images_dir(dir.path());
@@ -5491,12 +5491,9 @@ mod preflight_ui {
         cx.run_until_parked();
         operator.read_with(&cx, |o, _| {
             assert!(
-                o.assets
-                    .import_notes
-                    .iter()
-                    .any(|n| n.contains("6000×4000")),
+                o.media_files.notes.iter().any(|n| n.contains("6000×4000")),
                 "{:?}",
-                o.assets.import_notes
+                o.media_files.notes
             );
         });
         assert!(cx.debug_bounds("import-notes").is_some());

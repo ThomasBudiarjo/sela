@@ -18,7 +18,7 @@ use super::controls::Look;
 use super::slider::{Slider, SliderEvent};
 use super::*;
 use crate::ui::icons;
-use resources::{MediaFile, MediaUse};
+use resources::{DeleteMediaRow, MediaUse};
 use sela::{
     background::{Aspect, VideoRef},
     media::backend::Availability,
@@ -64,7 +64,7 @@ pub(crate) struct VideoState {
     profile: Option<PathBuf>,
     /// Profiles opened earlier in this run (`profile::find_in`).
     visited: Vec<PathBuf>,
-    worker: Option<videos::Worker>,
+    pub(crate) worker: Option<videos::Worker>,
     pub(crate) listed: Vec<Listed>,
     scanned: bool,
     pub(crate) selected: Option<String>,
@@ -72,9 +72,6 @@ pub(crate) struct VideoState {
     /// The Videos list's scroll state: which rows are in view decides
     /// which posters are wanted.
     pub(crate) scroll: gpui::ScrollHandle,
-    /// The file name of an import in flight.
-    pub(crate) importing: Option<String>,
-    pub(crate) message: Option<String>,
     thumbs: Option<videos::Thumbnailer>,
     /// Decoded posters (BGRA images for GPUI); `None` = could not be made.
     pub(crate) thumb_cache: Lru<ThumbKey, Option<Arc<gpui::RenderImage>>>,
@@ -115,8 +112,6 @@ impl VideoState {
             selected: None,
             rows: Vec::new(),
             scroll: gpui::ScrollHandle::new(),
-            importing: None,
-            message: None,
             thumbs: None,
             thumb_cache: Lru::new(videos::THUMB_BUDGET, videos::THUMB_ENTRIES),
             wanted_thumbs: Vec::new(),
@@ -464,7 +459,6 @@ impl Operator {
     /// Returns true when something visible changed.
     pub(crate) fn poll_videos(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = self.follow_seek();
-        let mut rescan = false;
         let mut retry = false;
         for _ in 0..4 {
             let Some(reply) = self.video.worker.as_ref().and_then(videos::Worker::poll) else {
@@ -473,9 +467,13 @@ impl Operator {
             changed = true;
             match reply {
                 Err(error) => {
-                    self.video.message = Some(error.message());
-                    self.video.importing = None;
                     self.video.worker = None;
+                    if matches!(self.media_files.importing, Some(MediaFile::Video(_))) {
+                        let message = error.message();
+                        self.import_ended(Err((message.clone(), message)), Vec::new());
+                    } else {
+                        self.media_message = Some(error.message());
+                    }
                     break;
                 }
                 Ok(videos::Reply::Videos(Ok(listed))) => {
@@ -505,30 +503,31 @@ impl Operator {
                     retry = true;
                 }
                 Ok(videos::Reply::Videos(Err(error))) => {
-                    self.video.message = Some(error.message());
+                    self.media_message = Some(error.message());
                 }
                 Ok(videos::Reply::Imported(Ok(imported))) => {
-                    self.video.importing = None;
-                    self.video.message = Some(if imported.reused {
+                    let message = if imported.reused {
                         t!(Msg::VideoImportReused, name = videos::stem(&imported.name))
                     } else {
                         t!(Msg::VideoImported, name = videos::stem(&imported.name))
-                    });
+                    };
                     self.video.selected = Some(imported.name);
-                    rescan = true;
+                    self.import_ended(Ok(message), Vec::new());
                 }
                 Ok(videos::Reply::Imported(Err(error))) => {
-                    self.video.importing = None;
-                    self.video.message = Some(if error == videos::Error::Cancelled {
-                        error.message()
+                    let reason = error.message();
+                    let message = if error == videos::Error::Cancelled {
+                        reason.clone()
                     } else {
-                        t!(Msg::VideoImportFailed, error = error.message())
-                    });
+                        t!(Msg::VideoImportFailed, error = reason)
+                    };
+                    self.import_ended(Err((reason, message)), Vec::new());
+                }
+                Ok(videos::Reply::Deleted(name, result)) => {
+                    let result = result.map_err(|e| e.message());
+                    self.media_deleted(&MediaFile::Video(name), result);
                 }
             }
-        }
-        if rescan {
-            self.video.rescan();
         }
         // Pin checks: the live cue may be waiting for one.
         for _ in 0..8 {
@@ -599,68 +598,6 @@ impl Operator {
             self.video.wanted_thumbs = thumbs;
         }
         changed
-    }
-
-    pub(crate) fn prompt_video_import(&mut self, cx: &mut Context<Self>) {
-        if self.video.worker.is_none() {
-            self.video.message = Some(t!(Msg::NoProfileVideoImport).into());
-            return;
-        }
-        if self.video.importing.is_some() {
-            return;
-        }
-        if self.media_tools().is_none() {
-            self.video.message = Some(videos::Error::Unavailable.message());
-            return;
-        }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t!(Msg::ImportPrompt).into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.start_video_import(path);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Queues a video import: probed by FFmpeg, then copied into the
-    /// profile on the videos worker, with Cancel in the footer meanwhile.
-    pub(crate) fn start_video_import(&mut self, path: PathBuf) {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let (Some(worker), Some(tools)) = (&self.video.worker, self.media_tools()) else {
-            self.video.message = Some(videos::Error::Unavailable.message());
-            return;
-        };
-        match worker.submit(videos::Job::Import(path, tools)) {
-            Ok(()) => {
-                self.video.message = Some(t!(Msg::ImportingName, name = name));
-                self.video.importing = Some(name);
-            }
-            Err(error) => self.video.message = Some(error.message()),
-        }
-    }
-
-    pub(crate) fn cancel_video_import(&mut self) {
-        if let Some(worker) = &self.video.worker
-            && self.video.importing.is_some()
-        {
-            worker.cancel_imports();
-            self.video.message = Some(t!(Msg::ImportCancelling).into());
-        }
     }
 
     /// Play/Pause for the live video: pauses a playing video, plays one
@@ -1063,6 +1000,7 @@ impl Operator {
             .flex_col()
             .children(self.video.listed.iter().enumerate().map(|(index, listed)| {
                 let selected = self.video.selected.as_ref() == Some(&listed.name);
+                let row = self.video.rows[index].clone();
                 let label = videos::stem(&listed.name).to_owned();
                 let thumb = self.video.list_thumb(listed);
                 let drag = MediaDrag(MediaFile::Video(listed.name.clone()));
@@ -1080,7 +1018,7 @@ impl Operator {
                     .aria_selected(selected)
                     .accessibility_id(format!("video-{index}"))
                     .track_focus(&self.video.rows[index])
-                    .key_context("SelaControl")
+                    .key_context("SelaControl SelaMediaRow")
                     .flex_shrink_0()
                     .h(px(ROW_THUMB_H + 8.))
                     .px_3()
@@ -1098,9 +1036,25 @@ impl Operator {
                         select(this, MediaUse::Preview);
                         cx.notify();
                     }))
+                    .on_action(cx.listener(move |this, _: &DeleteMediaRow, window, cx| {
+                        this.video.selected = this.video.listed.get(index).map(|l| l.name.clone());
+                        this.delete_media(window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            select(this, MediaUse::Preview);
+                            // The menu takes the keys and the focus, not the row
+                            // (SC2-FOCUS-02).
+                            window.prevent_default();
+                            this.open_media_menu(row.clone(), event.position, window, cx);
+                        }),
+                    )
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                            if matches!(event, gpui::ClickEvent::Keyboard(_))
+                                || event.is_right_click()
+                            {
                                 return;
                             }
                             this.video.rows[index].focus(window, cx);
@@ -1128,52 +1082,6 @@ impl Operator {
                             })),
                     )
                     .child(div().min_w_0().truncate().child(label))
-            }))
-            .into_any_element()
-    }
-
-    /// Media tab footer while Videos is showing.
-    pub(crate) fn video_footer(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let importing = self.video.importing.is_some();
-        div()
-            .h(px(STATUS_BAR_H))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .child(
-                self.button(
-                    Control::ImportVideo,
-                    "import-video",
-                    t!(Msg::ImportVideo),
-                    cx,
-                )
-                .when(importing, |d| mark_disabled(d).text_color(rgb(DISABLED))),
-            )
-            .child(self.media_add_button(cx))
-            .when(importing, |d| {
-                d.child(self.button(
-                    Control::CancelVideoImport,
-                    "cancel-video-import",
-                    t!(Msg::ImportCancel),
-                    cx,
-                ))
-            })
-            .children(self.video.message.clone().map(|message| {
-                div()
-                    .id("video-message")
-                    .debug_selector(|| "video-message".into())
-                    .role(Role::Status)
-                    .aria_label(message.clone())
-                    .accessibility_id("video-message")
-                    .px_2()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(TEXT_CAPTION))
-                    .text_color(rgb(MUTED))
-                    .child(message)
             }))
             .into_any_element()
     }

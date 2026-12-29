@@ -64,10 +64,6 @@ pub(crate) struct Assets {
     /// A Go Live was sent or is waiting on its check; the next render hands
     /// focus to the Live pane once something is live.
     focus_live_pending: bool,
-    /// File name of the import in flight.
-    pub(crate) importing: Option<String>,
-    /// What Sela did to the last imported file, one sentence each.
-    pub(crate) import_notes: Vec<String>,
 }
 
 fn attention(report: &preflight::Report) -> bool {
@@ -764,17 +760,5 @@ impl Operator {
                 true,
             ));
         }
-    }
-
-    /// Cancels the import in flight; the worker replies `Cancelled` and the
-    /// library is left as it was.
-    pub(crate) fn cancel_import(&mut self) {
-        if self.assets.importing.is_none() {
-            return;
-        }
-        if let Some(worker) = &self.image_worker {
-            worker.cancel_imports();
-        }
-        self.media_message = Some(t!(Msg::ImportCancelling).into());
     }
 }

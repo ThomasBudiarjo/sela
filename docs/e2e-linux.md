@@ -41,7 +41,9 @@ Files:
   the audience output runs, then makes, renames and deletes one in Profiles
   Manager… (Windows counterpart `profiles-windows.py`). `collections-x11.py`
   (M1-04, no Windows counterpart yet): makes a folder and collections, drags
-  songs in, fills one by a rule and deletes while a song is live. `alerts-x11.py`
+  songs in, fills one by a rule and deletes while a song is live. `media-files-x11.py`
+  (M2-06, no Windows counterpart yet): imports a folder of good and bad files in one go
+  and deletes a picture while another is live. `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then
   a template made, shown, and shown again after a restart, and a 12 second

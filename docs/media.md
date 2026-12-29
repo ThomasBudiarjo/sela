@@ -389,7 +389,7 @@ as a song with a background, and their formats are unchanged.
 - Going live again with the video on screen restarts it. The renderer keeps a
   video that two cues share running, which is right for slides over one background.
 - Clear leaves the picture on screen, because to the renderer it is a background
-  (open, PP-MED-02).
+  (open, PP-MED-03).
 
 ## Video backgrounds and playback (M2-02, M2-03, M2-05 basic)
 
@@ -586,8 +586,22 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 - Media tab sidebar: Videos and Images categories (`media-category-videos`,
   `media-category-images`, AccessKit tabs; Images stays the first view, as
   before). The Videos list (`video-N` rows) shows a poster and the name
-  without its extension (EW8-OBS-039), Import video… with Cancel and a
-  status line.
+  without its extension (EW8-OBS-039). Both lists share a footer: Import…,
+  Cancel while files come in, Add to Schedule, Use As Logo Background for images,
+  and a status line (`media-message`).
+- Import takes several files at once (M2-06, 2026-12-29), from the file dialog or
+  dropped from a file manager anywhere on the list. `media_files::MediaFiles` hands
+  them one by one to the image or video worker, by extension, and keeps at most 4,096
+  waiting. A file that is refused stops no other. The footer counts "Importing 3 of 12",
+  then "Imported 11 of 12 files", and names the first four that were refused with the
+  reason. Cancel ends the one in flight and drops the rest; those already stored stay.
+  Files of only one kind open that kind's list. A folder is refused as an unknown type.
+- Deleting (EW8-OBS-100): Delete in a row's right-click menu, or the Delete key. The
+  library names what shows the file now (`Repository::media_users`: current songs and
+  presentations, themes, and the items of the open schedule at their own revisions),
+  and Yes waits for that answer. The file on Live and the logo in use are refused, also
+  if the file goes live behind the dialog. What still names a deleted file shows black
+  with the usual warning, and Locate… brings the file back.
 - Song Editor Slide pane: Select Media… has Videos and Images categories
   (`media-videos`, `media-images`); it opens on the chosen media's category,
   else Videos (EW8-OBS-039 lists Videos first). A video fill shows its

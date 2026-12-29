@@ -148,7 +148,7 @@ pub enum Msg {
     A11yNewMenu,
     A11ySongMenu,
     A11yScheduleItemMenu,
-    A11yImageMenu,
+    A11yMediaMenu,
     // Songs context menu (EW8-OBS-021 order).
     MenuNewSong,
     MenuEditSong,
@@ -329,6 +329,20 @@ pub enum Msg {
     SelectImageFirst,
     SelectMediaFirst,
     MediaNotUsable,
+    ImportingOf,
+    ImportedCount,
+    MediaImportStopped,
+    ImportMoreFailed,
+    MediaDeleteNote,
+    MediaUsedBy,
+    MediaScheduled,
+    MediaUsersUnknown,
+    MediaIsLive,
+    MediaIsLogo,
+    MediaDeleted,
+    MediaNotDeleted,
+    MediaOpenLocation,
+    MediaRefresh,
     ImagesNoProfile,
     ImagesNoProfileHint,
     ImagesEmptyTitle,
@@ -1372,7 +1386,7 @@ impl Msg {
         Msg::A11yNewMenu,
         Msg::A11ySongMenu,
         Msg::A11yScheduleItemMenu,
-        Msg::A11yImageMenu,
+        Msg::A11yMediaMenu,
         Msg::MenuNewSong,
         Msg::MenuEditSong,
         Msg::MenuDelete,
@@ -1545,6 +1559,20 @@ impl Msg {
         Msg::SelectImageFirst,
         Msg::SelectMediaFirst,
         Msg::MediaNotUsable,
+        Msg::ImportingOf,
+        Msg::ImportedCount,
+        Msg::MediaImportStopped,
+        Msg::ImportMoreFailed,
+        Msg::MediaDeleteNote,
+        Msg::MediaUsedBy,
+        Msg::MediaScheduled,
+        Msg::MediaUsersUnknown,
+        Msg::MediaIsLive,
+        Msg::MediaIsLogo,
+        Msg::MediaDeleted,
+        Msg::MediaNotDeleted,
+        Msg::MediaOpenLocation,
+        Msg::MediaRefresh,
         Msg::ImagesNoProfile,
         Msg::ImagesNoProfileHint,
         Msg::ImagesEmptyTitle,
@@ -2577,7 +2605,7 @@ impl Msg {
             Self::A11yNewMenu => "New menu",
             Self::A11ySongMenu => "Song actions",
             Self::A11yScheduleItemMenu => "Schedule item actions",
-            Self::A11yImageMenu => "Image actions",
+            Self::A11yMediaMenu => "Media actions",
             Self::MenuNewSong => "New Song…",
             Self::MenuEditSong => "Edit Song…",
             Self::MenuDelete => "Delete",
@@ -2768,12 +2796,28 @@ impl Msg {
             Self::SelectImageFirst => "Select an image first",
             Self::SelectMediaFirst => "Select an image or a video first",
             Self::MediaNotUsable => "“{name}” cannot be shown: {error}",
+            Self::ImportingOf => "Importing {at} of {total}: {name}",
+            Self::ImportedCount => "Imported {stored} of {total} files",
+            Self::MediaImportStopped => "Import cancelled; {stored} of {total} files were added",
+            Self::ImportMoreFailed => "{count} more were not imported",
+            Self::MediaDeleteNote => "The file is removed from the profile folder.",
+            Self::MediaUsedBy => "{names} will show black instead.",
+            Self::MediaScheduled => "The open schedule uses it too.",
+            Self::MediaUsersUnknown => "Sela could not check which songs use it.",
+            Self::MediaIsLive => "“{name}” is live; show something else first",
+            Self::MediaIsLogo => "“{name}” is the logo; choose another logo first",
+            Self::MediaDeleted => "Deleted “{name}”",
+            Self::MediaNotDeleted => "“{name}” was not deleted: {error}",
+            Self::MediaOpenLocation => "Open File Location",
+            Self::MediaRefresh => "Refresh",
             Self::ImagesNoProfile => "Images · no profile",
             Self::ImagesNoProfileHint => {
                 "Launch Sela without arguments to use the default profile."
             }
             Self::ImagesEmptyTitle => "Images",
-            Self::ImagesEmptyHint => "No images yet. Use Import image… to add a PNG or JPEG.",
+            Self::ImagesEmptyHint => {
+                "No images yet. Use Import image… or drop PNG and JPEG files here."
+            }
             Self::ImageLogoSuffix => "{name} · Logo",
             Self::ImagesUnavailable => "Images unavailable: {error}",
             Self::ImportedImage => "Imported {name}",
@@ -3922,7 +3966,7 @@ impl Msg {
             Self::MediaHeader => "Media",
             Self::VideosNoProfile => "Videos · no profile",
             Self::VideosEmptyHint => {
-                "No videos yet. Use Import video… to add an MP4, MOV, MKV, WebM or AVI file."
+                "No videos yet. Use Import video… or drop MP4, MOV, MKV, WebM or AVI files here."
             }
             Self::ImportVideo => "Import video…",
             Self::VideoSoundOn => "Sound on",
@@ -4068,7 +4112,7 @@ impl Msg {
             Self::A11yNewMenu => "Menu baru",
             Self::A11ySongMenu => "Aksi lagu",
             Self::A11yScheduleItemMenu => "Aksi item jadwal",
-            Self::A11yImageMenu => "Aksi gambar",
+            Self::A11yMediaMenu => "Aksi media",
             Self::MenuNewSong => "Lagu Baru…",
             Self::MenuEditSong => "Ubah Lagu…",
             Self::MenuDelete => "Hapus",
@@ -4263,11 +4307,25 @@ impl Msg {
             Self::SelectImageFirst => "Pilih gambar terlebih dahulu",
             Self::SelectMediaFirst => "Pilih gambar atau video terlebih dahulu",
             Self::MediaNotUsable => "“{name}” tidak dapat ditampilkan: {error}",
+            Self::ImportingOf => "Mengimpor {at} dari {total}: {name}",
+            Self::ImportedCount => "{stored} dari {total} file diimpor",
+            Self::MediaImportStopped => "Impor dibatalkan; {stored} dari {total} file sudah masuk",
+            Self::ImportMoreFailed => "{count} lainnya tidak diimpor",
+            Self::MediaDeleteNote => "File-nya dihapus dari folder profil.",
+            Self::MediaUsedBy => "{names} akan menampilkan layar hitam.",
+            Self::MediaScheduled => "Jadwal yang terbuka juga memakainya.",
+            Self::MediaUsersUnknown => "Sela tidak dapat memeriksa lagu mana yang memakainya.",
+            Self::MediaIsLive => "“{name}” sedang tayang; tampilkan yang lain dulu",
+            Self::MediaIsLogo => "“{name}” adalah logo; pilih logo lain dulu",
+            Self::MediaDeleted => "“{name}” dihapus",
+            Self::MediaNotDeleted => "“{name}” tidak dihapus: {error}",
+            Self::MediaOpenLocation => "Buka Lokasi File",
+            Self::MediaRefresh => "Segarkan",
             Self::ImagesNoProfile => "Gambar · tidak ada profil",
             Self::ImagesNoProfileHint => "Jalankan Sela tanpa argumen untuk memakai profil bawaan.",
             Self::ImagesEmptyTitle => "Gambar",
             Self::ImagesEmptyHint => {
-                "Belum ada gambar. Gunakan Impor gambar… untuk menambah PNG atau JPEG."
+                "Belum ada gambar. Gunakan Impor gambar… atau jatuhkan file PNG dan JPEG di sini."
             }
             Self::ImageLogoSuffix => "{name} · Logo",
             Self::ImagesUnavailable => "Gambar tidak tersedia: {error}",
@@ -5469,7 +5527,7 @@ impl Msg {
             Self::MediaHeader => "Media",
             Self::VideosNoProfile => "Video · tidak ada profil",
             Self::VideosEmptyHint => {
-                "Belum ada video. Gunakan Impor video… untuk menambahkan file MP4, MOV, MKV, WebM atau AVI."
+                "Belum ada video. Gunakan Impor video… atau jatuhkan file MP4, MOV, MKV, WebM atau AVI di sini."
             }
             Self::ImportVideo => "Impor video…",
             Self::VideoSoundOn => "Suara aktif",
@@ -5620,7 +5678,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1199);
+        assert_eq!(Msg::ALL.len(), 1213);
     }
 
     #[test]

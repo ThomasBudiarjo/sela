@@ -621,7 +621,7 @@ impl Operator {
         }
         self.new_menu = false;
         self.item_menu = None;
-        self.image_menu = None;
+        self.media_menu = None;
         self.bar_menu = None;
         self.collections.menu = Some(CollectionMenu { target, position });
         self.popup_origin = Some(origin);

@@ -35,6 +35,8 @@ pub(crate) enum Dialog {
     TakeSongs,
     /// A folder or collection leaves the tree; its songs stay.
     DeleteCollection(sela::storage::Id),
+    /// Delete an image or a video of the profile (`media_files`).
+    DeleteMedia,
     /// Name and rules of a collection; drawn by `collection_overlay`.
     EditCollection,
     /// Options (Edit › Options in EW8-OBS-053); drawn by `options_overlay`.
@@ -137,6 +139,7 @@ impl Operator {
         self.stage.message_input = None;
         self.profiles.manager = None;
         self.collections.editor = None;
+        self.media_files.forget_deletion();
         self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
@@ -276,6 +279,7 @@ impl Operator {
             }
             Dialog::TakeSongs => self.taking_heading(),
             Dialog::DeleteCollection(id) => self.delete_collection_heading(id),
+            Dialog::DeleteMedia => self.delete_media_heading(),
             Dialog::Preflight => t!(Msg::PreflightHeading).into(),
             Dialog::Bundle => self
                 .bundles
@@ -298,9 +302,10 @@ impl Operator {
         let confirm = match dialog {
             Dialog::Unsaved(_) => Some(t!(Msg::ConfirmDontSave)),
             Dialog::Remove(_) => Some(t!(Msg::ConfirmRemove)),
-            Dialog::DeleteSong(_) | Dialog::TakeSongs | Dialog::DeleteCollection(_) => {
-                Some(t!(Msg::ConfirmYes))
-            }
+            Dialog::DeleteSong(_)
+            | Dialog::TakeSongs
+            | Dialog::DeleteCollection(_)
+            | Dialog::DeleteMedia => Some(t!(Msg::ConfirmYes)),
             Dialog::EditCollection
             | Dialog::Options
             | Dialog::StageMessage
@@ -342,6 +347,17 @@ impl Operator {
             Dialog::UpdateItems => Some(self.update_items_body()),
             Dialog::Recovery => Some(self.recovery_body()),
             Dialog::TakeSongs => self.taking_body(cx),
+            Dialog::DeleteMedia => Some(
+                div()
+                    .debug_selector(|| "delete-media-notes".into())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(MUTED))
+                    .children(self.delete_media_notes())
+                    .into_any_element(),
+            ),
             Dialog::DeleteSong(_) | Dialog::DeleteCollection(_) => Some(
                 div()
                     .text_size(px(TEXT_SMALL))
@@ -360,6 +376,7 @@ impl Operator {
         let description = match dialog {
             Dialog::DeleteSong(_) => Some(t!(Msg::DialogDeleteNote).to_string()),
             Dialog::DeleteCollection(_) => Some(t!(Msg::CollectionDeleteNote).to_string()),
+            Dialog::DeleteMedia => Some(self.delete_media_notes().join(" ")),
             Dialog::FileError => self.file_error.clone(),
             _ => None,
         };
@@ -419,6 +436,7 @@ impl Operator {
                                 | Dialog::DeleteSong(_)
                                 | Dialog::TakeSongs
                                 | Dialog::DeleteCollection(_)
+                                | Dialog::DeleteMedia
                         );
                         let risky =
                             removes || matches!(dialog, Dialog::Unsaved(_) | Dialog::GoLiveMissing);
@@ -434,13 +452,20 @@ impl Operator {
                             cx,
                         )
                         .when(removes, |d| d.text_color(rgb(ERROR)))
+                        .when(
+                            dialog == Dialog::DeleteMedia && !self.media_files.can_delete(),
+                            |d| mark_disabled(d).text_color(rgb(DISABLED)),
+                        )
                     }))
                     .child(self.dialog_button(
                         Control::DialogCancel,
                         "dialog-cancel",
                         if matches!(
                             dialog,
-                            Dialog::DeleteSong(_) | Dialog::TakeSongs | Dialog::DeleteCollection(_)
+                            Dialog::DeleteSong(_)
+                                | Dialog::TakeSongs
+                                | Dialog::DeleteCollection(_)
+                                | Dialog::DeleteMedia
                         ) {
                             t!(Msg::ButtonNo)
                         } else if matches!(dialog, Dialog::Remove(_)) {

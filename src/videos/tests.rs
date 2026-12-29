@@ -488,6 +488,7 @@ fn the_worker_lists_with_metadata_reports_import_errors_and_never_blocks() {
         match worker.poll() {
             Some(Ok(Reply::Videos(list))) => got.0 = Some(list),
             Some(Ok(Reply::Imported(result))) => got.1 = Some(result),
+            Some(Ok(Reply::Deleted(..))) => unreachable!(),
             Some(Err(error)) => panic!("{error:?}"),
             None => std::thread::sleep(Duration::from_millis(5)),
         }

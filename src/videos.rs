@@ -170,7 +170,7 @@ pub fn videos_dir(profile: &Path) -> PathBuf {
 }
 
 /// Containers of the provisional software-decode matrix (docs/media.md).
-fn extension(name: &str) -> Option<&'static str> {
+pub fn extension(name: &str) -> Option<&'static str> {
     let (_, ext) = name.rsplit_once('.')?;
     Some(match ext.to_ascii_lowercase().as_str() {
         "mp4" => "mp4",
@@ -533,6 +533,15 @@ fn copy_temporary(
         return Err(Error::Cancelled);
     }
     Ok(temporary)
+}
+
+/// Deletes a listed video. Whoever still names it shows black instead
+/// (`Substitute::Missing`), and a relink brings it back. Blocking.
+pub fn delete(profile: &Path, name: &str) -> Result<(), Error> {
+    if !valid_name(name) {
+        return Err(Error::InvalidName);
+    }
+    fs::remove_file(path(profile, name)).map_err(|e| io_at(e, Side::Profile))
 }
 
 /// Copies `source` into the profile's Videos folder after ffprobe confirmed
@@ -1086,11 +1095,13 @@ pub enum Job {
     Scan,
     /// Copy a video in after checking that this FFmpeg can play it.
     Import(PathBuf, Tools),
+    Delete(String),
 }
 
 pub enum Reply {
     Videos(Result<Vec<Listed>, Error>),
     Imported(Result<Imported, Error>),
+    Deleted(String, Result<(), Error>),
 }
 
 /// The Media tab's video file work: one thread, two queued jobs and two
@@ -1119,6 +1130,10 @@ impl Worker {
                             imports += 1;
                             let mut cancelled = || cancel.load(Ordering::Acquire) >= imports;
                             Reply::Imported(import(&profile, &source, &tools, &mut cancelled))
+                        }
+                        Job::Delete(name) => {
+                            let deleted = delete(&profile, &name);
+                            Reply::Deleted(name, deleted)
                         }
                     };
                     if outgoing.send(reply).is_err() {

@@ -323,9 +323,8 @@ follows EW8-OBS-014–019; cases listed in EW8-OBS-020 are marked provisional.
   ends a Go Live that is still loading or being checked (EW8-OBS-066b).
 - **Media → Images** lists PNG/JPEG files in the profile's
   `Resources/Images/` folder (next to the library). **Import image…** opens the
-  native file picker; the copy is written under a free name ("Logo (2).png").
-  Selecting an image and **Use As Logo Background**, or right-click → Use As
-  Logo Background, stores its name in `Resources/Images/logo.txt`. Listing,
+  native file picker for one or more files (docs/media.md); each copy is written under a free name ("Logo (2).png").
+  Selecting an image and **Use As Logo Background**, also in the right-click menu, stores its name in `Resources/Images/logo.txt`. Listing,
   copying, hashing and reading run on a bounded image worker, never on the UI
   thread; images are capped at 8 MiB and 4096 files.
 - **Logo on output**: the operator prepares the logo for the current surface
