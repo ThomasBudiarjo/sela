@@ -8,10 +8,11 @@
 use super::*;
 use sela::{
     background::Fill,
-    deck,
+    deck, look,
     masks::SubmissionState,
     playback::PlayState,
-    storage::{Command, Id, MediaFile, Song},
+    storage::{Command, MediaFile, Song},
+    theme::Theme,
     timing::{Advance, Shown, Timing},
 };
 use std::collections::VecDeque;
@@ -26,26 +27,74 @@ pub(crate) enum Want {
         into: EntryId,
         items: Vec<EntryId>,
     },
-    /// A file of the Media tab becomes its last slide.
+    /// A file of the Media tab dropped on it.
     Add {
         into: EntryId,
-        file: Version,
-        title: String,
+        file: MediaFile,
+        /// Its song and title, once it is read; what follows waits for it.
+        stored: Option<(Version, String)>,
+        becomes: Becomes,
+    },
+    /// A theme dropped on it, or on one slide of it.
+    Look {
+        into: EntryId,
+        theme: Box<Theme>,
+        slide: Option<SectionId>,
     },
     Edit(EntryId),
 }
 
+impl Want {
+    /// Its own item first.
+    fn items(&self) -> Vec<EntryId> {
+        match self {
+            Self::Combine { into, items } => std::iter::once(into).chain(items).copied().collect(),
+            Self::Add { into, .. } | Self::Look { into, .. } | Self::Edit(into) => vec![*into],
+        }
+    }
+
+    /// The item that gets another look.
+    fn changes(&self) -> Option<EntryId> {
+        match self {
+            Self::Add { into, .. } | Self::Look { into, .. } => Some(*into),
+            _ => None,
+        }
+    }
+
+    fn reads_file(&self) -> bool {
+        matches!(self, Self::Add { stored: None, .. })
+    }
+}
+
+/// What a file becomes of the item it is dropped on (EW8-OBS-106, 109). An item
+/// of images and videos takes it as a slide in either case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Becomes {
+    /// Its last slide.
+    Slide,
+    /// The background of all slides, or of one.
+    Background(Option<SectionId>),
+}
+
 pub(crate) enum PlaylistJob {
-    Read(Want),
-    Store(Store),
+    /// With the version of its item.
+    Read(Want, Version),
+    Store(Box<Store>),
 }
 
 pub(crate) struct Store {
     into: EntryId,
+    /// What it had when `want` was read.
+    from: Version,
+    /// Done again if it has something else by the time this is stored. `None`
+    /// from the dialog, which nothing gets past.
+    want: Option<Want>,
     /// They leave the Schedule.
     gone: Vec<EntryId>,
     /// Combined from the menu: its slides and times come next.
     edit: bool,
+    /// It follows this theme from now on.
+    theme: Option<Theme>,
 }
 
 #[derive(Default)]
@@ -57,6 +106,33 @@ pub(crate) struct Playlists {
     done: bool,
     /// The time of the slide on screen, by the request that showed it.
     shown: Option<(u64, Shown)>,
+}
+
+impl Playlists {
+    /// Those that need nothing but the library, with their place. One whose file
+    /// is still being read holds back what came later for the same items.
+    fn ready(&self) -> impl Iterator<Item = (usize, &Want)> {
+        let mut held = Vec::new();
+        self.wants.iter().enumerate().filter(move |(_, want)| {
+            let items = want.items();
+            let ready = !want.reads_file() && items.iter().all(|id| !held.contains(id));
+            if !ready {
+                held.extend(items);
+            }
+            ready
+        })
+    }
+
+    fn next_ready(&mut self) -> Option<Want> {
+        let at = self.ready().next()?.0;
+        self.wants.remove(at)
+    }
+
+    /// The Schedule they were meant for is gone.
+    pub(crate) fn forget(&mut self) {
+        self.wants.clear();
+        self.store = None;
+    }
 }
 
 /// The slide on screen when another one is to follow it by itself.
@@ -199,24 +275,120 @@ impl Operator {
         self.want_playlist(Want::Combine { into, items });
     }
 
-    /// Preview shows an item of the Schedule that a file can be added to
-    /// (EW8-OBS-106).
-    pub(crate) fn preview_takes_media(&self) -> bool {
+    /// The item of the Schedule in Preview that a file or a theme can change;
+    /// Bible verses take neither yet (M1-08c).
+    fn preview_entry(&self) -> Option<&Item> {
         let shown = self.preview.as_ref();
-        shown.is_some_and(|item| {
-            item.is_deck() && item.entry.is_some() && item.entry == self.selected_entry
+        shown.filter(|item| {
+            let listed = item.entry.is_some_and(|id| self.schedule.get(id).is_some());
+            listed && !item.foreign && item.footers.is_none()
         })
     }
 
-    pub(crate) fn media_to_preview(&mut self, drag: &MediaDrag) {
-        if let Some(into) = self.selected_entry {
-            self.want_media(drag.0.clone(), resources::MediaUse::Join(into));
+    /// The item, and the part of its song on slide `at`, that something let go
+    /// over Preview is for. Beside the slides it is for the selected item, which
+    /// Preview may not show yet.
+    fn dropped_on(&self, at: Option<usize>) -> Option<(EntryId, Option<SectionId>)> {
+        if let Some(at) = at {
+            let item = self.preview_entry()?;
+            return Some((item.entry?, Some(*item.sections.get(at)?)));
         }
+        let entry = self.schedule.get(self.selected_entry?)?;
+        entry.scripture.is_none().then_some((entry.id, None))
+    }
+
+    /// Whether Preview takes a file, and whether it matters on which slide.
+    pub(crate) fn preview_takes_media(&self) -> (bool, bool) {
+        let shown = self.preview_entry();
+        (shown.is_some(), shown.is_some_and(|item| !item.is_deck()))
+    }
+
+    pub(crate) fn media_to_preview(&mut self, drag: &MediaDrag, slide: Option<usize>, ctrl: bool) {
+        let Some((into, slide)) = self.dropped_on(slide) else {
+            self.media_message = Some(t!(Msg::MediaOnItemsOnly).into());
+            return;
+        };
+        let becomes = match ctrl {
+            true => Becomes::Slide,
+            false => Becomes::Background(slide),
+        };
+        self.want_media(drag.0.clone(), resources::MediaUse::Join(into, becomes));
+    }
+
+    /// A theme for what Preview shows, or for one slide of it (EW8-OBS-109). A
+    /// song that is not in the Schedule wears it only here, on Live and when it
+    /// is added.
+    pub(crate) fn theme_to_preview(&mut self, theme: &Theme, slide: Option<usize>) {
+        if let Some((into, slide)) = self.dropped_on(slide) {
+            self.theme_to_item(theme, into, slide);
+            return;
+        }
+        let why = match &self.preview {
+            None => Msg::ThemeSelectSong,
+            Some(item) if item.foreign || item.footers.is_some() || item.is_deck() => {
+                Msg::LookOnlyWords
+            }
+            Some(_) if slide.is_some() => Msg::LookAddFirst,
+            // A search or another click left it behind.
+            Some(item) if self.selected_song != Some(item.version) => Msg::ThemeSelectSong,
+            Some(item) => {
+                self.themes.composed = Some((item.version, theme.clone()));
+                let name = resources::theme_name(theme);
+                self.themes.message = Some((t!(Msg::ThemeInPreviewOnly, name = name), false));
+                return;
+            }
+        };
+        self.themes.message = Some((t!(why).into(), true));
+    }
+
+    pub(crate) fn theme_to_item(&mut self, theme: &Theme, into: EntryId, slide: Option<SectionId>) {
+        self.themes.message = None;
+        self.want_playlist(Want::Look {
+            into,
+            theme: Box::new(theme.clone()),
+            slide,
+        });
     }
 
     pub(crate) fn want_playlist(&mut self, want: Want) {
         self.schedule_message = None;
         self.playlists.wants.push_back(want);
+    }
+
+    /// A file somebody dropped on an item has a song now.
+    pub(crate) fn playlist_file_stored(&mut self, read: &MediaFile, version: Version, title: &str) {
+        for want in &mut self.playlists.wants {
+            if let Want::Add { file, stored, .. } = want
+                && file == read
+                && stored.is_none()
+            {
+                *stored = Some((version, title.to_owned()));
+            }
+        }
+    }
+
+    pub(crate) fn playlist_file_failed(&mut self, read: &MediaFile) {
+        let waits =
+            |want: &Want| matches!(want, Want::Add { file, stored: None, .. } if file == read);
+        self.playlists.wants.retain(|want| !waits(want));
+    }
+
+    /// A file or a theme is about to change this item, and the library is all
+    /// that is asked for it: Go Live waits for that, but not for a file that is
+    /// still being read.
+    pub(crate) fn look_is_changing(&self, id: EntryId) -> bool {
+        let running = match &self.request {
+            Some(Request::Playlist(PlaylistJob::Read(want, _))) => Some(want),
+            Some(Request::Playlist(PlaylistJob::Store(store))) => store.want.as_ref(),
+            _ => None,
+        };
+        let stored = self.playlists.store.as_ref();
+        let next = self.playlists.ready().map(|(_, want)| want);
+        running
+            .into_iter()
+            .chain(stored.and_then(|(_, store)| store.want.as_ref()))
+            .chain(next)
+            .any(|want| want.changes() == Some(id))
     }
 
     /// The versions a want needs, its own item first; `None` once an item is
@@ -230,8 +402,8 @@ impl Operator {
             Want::Combine { into, items } => {
                 std::iter::once(into).chain(items).map(version).collect()
             }
-            Want::Add { into, file, .. } => Some(vec![version(into)?, *file]),
-            Want::Edit(id) => Some(vec![version(id)?]),
+            Want::Add { into, stored, .. } => Some(vec![version(into)?, stored.as_ref()?.0]),
+            Want::Edit(id) | Want::Look { into: id, .. } => Some(vec![version(id)?]),
         }
     }
 
@@ -242,14 +414,9 @@ impl Operator {
 
     pub(crate) fn take_playlist_job(&mut self) -> Option<(Command, Request)> {
         if let Some((song, store)) = self.playlists.store.take() {
-            // No library song has this version: it is always one of its own.
-            let none = Version {
-                id: Id([0; 16]),
-                revision: 0,
-            };
             return Some((
-                Command::ImportSongs(vec![(none, song)]),
-                Request::Playlist(PlaylistJob::Store(store)),
+                Command::ImportItem(store.from, song),
+                Request::Playlist(PlaylistJob::Store(Box::new(store))),
             ));
         }
         // The dialog has the item now. What it saves comes first, and a file
@@ -257,10 +424,10 @@ impl Operator {
         if self.dialog == Some(Dialog::Playlist) {
             return None;
         }
-        while let Some(want) = self.playlists.wants.pop_front() {
+        while let Some(want) = self.playlists.next_ready() {
             match self.wanted_versions(&want) {
                 Some(versions) => {
-                    let read = Request::Playlist(PlaylistJob::Read(want));
+                    let read = Request::Playlist(PlaylistJob::Read(want, versions[0]));
                     return Some((Command::Songs(versions), read));
                 }
                 None => self.not_a_deck(want),
@@ -269,15 +436,35 @@ impl Operator {
         None
     }
 
+    /// The change a Go Live waits for does not come: the look before is not what
+    /// was asked for, and the message says why.
+    fn drop_changed_live(&mut self, item: Option<EntryId>) {
+        self.live_entry_on_load.take_if(|id| item == Some(*id));
+    }
+
+    fn playlist_refused(&mut self, message: String) {
+        match self.dialog == Some(Dialog::Playlist) {
+            true => self.playlist_not_saved(message),
+            false => self.schedule_message = Some(message),
+        }
+    }
+
     /// A file dropped on something else is an item before it, as ever. An item
     /// that left the Schedule meanwhile takes what was meant for it along.
     fn not_a_deck(&mut self, want: Want) {
-        let (Want::Combine { into, .. } | Want::Add { into, .. } | Want::Edit(into)) = &want;
-        let Some(at) = self.schedule.index(*into) else {
+        let Some(at) = self.schedule.index(want.items()[0]) else {
             return;
         };
+        self.drop_changed_live(want.changes());
         match want {
-            Want::Add { file, title, .. } => self.add_entry(at, file, title),
+            Want::Add { stored, .. } => {
+                if let Some((version, title)) = stored {
+                    self.add_entry(at, version, title);
+                }
+            }
+            Want::Look { .. } => {
+                self.themes.message = Some((t!(Msg::LookOnlyWords).into(), true));
+            }
             _ => self.schedule_message = Some(t!(Msg::PlaylistOnlyMedia).into()),
         }
     }
@@ -289,10 +476,12 @@ impl Operator {
         cx: &mut Context<Self>,
     ) {
         match (job, reply) {
-            (PlaylistJob::Read(want), Ok(Reply::Songs(songs))) => self.join(want, songs, cx),
+            (PlaylistJob::Read(want, from), Ok(Reply::Songs(songs))) => {
+                self.join(want, from, songs, cx);
+            }
             (PlaylistJob::Store(store), Ok(Reply::Imported(stored))) => {
                 if let Some((version, song)) = stored.into_iter().next() {
-                    self.playlist_stored(store, version, song.title);
+                    self.playlist_stored(*store, version, song.title, cx);
                 }
             }
             (job, reply) => {
@@ -300,25 +489,25 @@ impl Operator {
                     Err(error) => format!("{error:?}"),
                     Ok(_) => return,
                 };
-                let message = t!(Msg::ScheduleStorageFailed, error = error);
-                let saving =
-                    matches!(job, PlaylistJob::Store(_)) && self.dialog == Some(Dialog::Playlist);
-                match saving {
-                    true => self.playlist_not_saved(message),
-                    false => self.schedule_message = Some(message),
-                }
+                self.drop_changed_live(match &job {
+                    PlaylistJob::Read(want, _) => want.changes(),
+                    PlaylistJob::Store(store) => store.want.as_ref().and_then(Want::changes),
+                });
+                self.playlist_refused(t!(Msg::ScheduleStorageFailed, error = error));
             }
         }
     }
 
-    fn join(&mut self, want: Want, songs: Vec<Song>, cx: &mut Context<Self>) {
+    /// `from`: the version of its item that `songs` begins with.
+    fn join(&mut self, want: Want, from: Version, songs: Vec<Song>, cx: &mut Context<Self>) {
         let decks = songs.iter().all(deck::is_deck);
         let (into, gone, edit) = match &want {
             Want::Edit(id) if !decks => return self.edit_words(*id, cx),
-            _ if !decks => return self.not_a_deck(want),
+            _ if !decks => return self.change_look(want, from, &songs),
+            Want::Look { .. } => return self.not_a_deck(want),
             Want::Edit(id) => {
                 if let Some(song) = songs.into_iter().next() {
-                    self.open_playlist(*id, song, cx);
+                    self.open_playlist(*id, from, song, cx);
                 }
                 return;
             }
@@ -334,35 +523,164 @@ impl Operator {
         let parts: Vec<&Song> = songs.iter().collect();
         match deck::join(&title, &parts) {
             Some(song) => {
-                let store = Store { into, gone, edit };
+                let store = Store {
+                    into,
+                    from,
+                    want: Some(want),
+                    gone,
+                    edit,
+                    theme: None,
+                };
                 self.playlists.store = Some((song, store));
             }
             None => {
+                self.drop_changed_live(want.changes());
                 self.schedule_message = Some(t!(Msg::PlaylistFull, max = deck::MAX_SLIDES));
             }
         }
     }
 
-    fn is_named_after_its_file(&self, song: &Song) -> bool {
+    /// A file or a theme on an item that has words. The library song, other
+    /// copies of the item and Live keep what they have.
+    fn change_look(&mut self, want: Want, from: Version, songs: &[Song]) {
+        let (Want::Add { into, .. } | Want::Look { into, .. }) = &want else {
+            return self.not_a_deck(want);
+        };
+        let (into, song) = (*into, &songs[0]);
+        let slide = match &want {
+            Want::Look { slide, .. } => *slide,
+            Want::Add {
+                becomes: Becomes::Background(slide),
+                ..
+            } => *slide,
+            _ => None,
+        };
+        if slide.is_some_and(|slide| song.sections.iter().all(|s| s.id != slide)) {
+            self.drop_changed_live(Some(into));
+            let why = t!(Msg::LookSlideGone).to_owned();
+            match want {
+                Want::Look { .. } => self.themes.message = Some((why, true)),
+                _ => self.media_message = Some(why),
+            }
+            return;
+        }
+        let mut follows = None;
+        let changed = match &want {
+            Want::Look {
+                theme, slide: None, ..
+            } => {
+                follows = Some((**theme).clone());
+                look::plain(song)
+            }
+            Want::Look {
+                theme,
+                slide: Some(slide),
+                ..
+            } => look::with_theme(song, *slide, theme),
+            Want::Add {
+                becomes: Becomes::Background(slide),
+                ..
+            } => {
+                let Some(background) = self.file_background(&songs[1]) else {
+                    return;
+                };
+                look::with_background(song, *slide, &background)
+            }
+            _ => match look::with_slide(song, &songs[1]) {
+                Some(longer) => longer,
+                None => {
+                    self.drop_changed_live(Some(into));
+                    self.schedule_message = Some(t!(Msg::PlaylistFull, max = deck::MAX_SLIDES));
+                    return;
+                }
+            },
+        };
+        if changed != *song {
+            let store = Store {
+                into,
+                from,
+                want: Some(want),
+                gone: Vec::new(),
+                edit: false,
+                theme: follows,
+            };
+            self.playlists.store = Some((changed, store));
+        } else if let Some(theme) = follows {
+            self.follow_theme(into, &theme);
+        }
+    }
+
+    fn follow_theme(&mut self, into: EntryId, theme: &Theme) {
+        self.schedule.set_theme(&[into], Some(theme));
+        let name = resources::theme_name(theme);
+        self.themes.message = Some((t!(Msg::ThemeAppliedItem, name = name, count = 1), false));
+    }
+
+    /// The file a song of one picture or video was made from.
+    fn file_of(song: &Song) -> Option<MediaFile> {
         let [section] = song.sections.as_slice() else {
-            return false;
+            return None;
         };
-        let file = match section.background.as_ref().map(|b| &b.fill) {
-            Some(Fill::Media(Some(image))) => MediaFile::Image(image.name.clone()),
-            Some(Fill::Video { video, .. }) => MediaFile::Video(video.name.clone()),
-            _ => return false,
-        };
-        song.title == file.title() || song.title == self.media_title(&file)
+        match &section.background.as_ref()?.fill {
+            Fill::Media(Some(image)) => Some(MediaFile::Image(image.name.clone())),
+            Fill::Video { video, .. } => Some(MediaFile::Video(video.name.clone())),
+            _ => None,
+        }
+    }
+
+    fn file_background(&self, song: &Song) -> Option<background::Background> {
+        let own = self.media_details.book()?.get(&Self::file_of(song)?);
+        let shown = song.sections[0].background.as_ref()?;
+        Some(look::as_background(shown, own.aspect, own.repeating))
+    }
+
+    fn is_named_after_its_file(&self, song: &Song) -> bool {
+        Self::file_of(song)
+            .is_some_and(|file| song.title == file.title() || song.title == self.media_title(&file))
     }
 
     /// The item shows the stored slides from now on. Live keeps what it has.
-    fn playlist_stored(&mut self, store: Store, version: Version, title: String) {
-        let Store { into, gone, edit } = store;
+    fn playlist_stored(
+        &mut self,
+        store: Store,
+        version: Version,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Store {
+            into,
+            from,
+            want,
+            gone,
+            edit,
+            theme,
+        } = store;
+        let changes = want.as_ref().and_then(Want::changes);
+        let changed = |entry: &sela::schedule::Entry| entry.version != from;
+        if self.schedule.get(into).is_none_or(changed) {
+            match want {
+                // Other words were stored for it meanwhile: they get the change too.
+                // One that is gone needs it no more (`not_a_deck`).
+                Some(want) => self.playlists.wants.push_front(want),
+                None => self.playlist_refused(t!(Msg::ItemGone).into()),
+            }
+            return;
+        }
+        // Words somebody typed for it could not be stored any more.
+        if crate::song_library::ask_item_editor(Some(into), cx) {
+            self.drop_changed_live(changes);
+            self.playlist_refused(t!(Msg::ItemEditorWaits).into());
+            return;
+        }
         if self.dialog == Some(Dialog::Playlist) {
             self.playlists.done = true;
         }
         if !self.schedule.set_version(into, version, title) {
             return;
+        }
+        crate::song_library::close_item_editors(Some(into), cx);
+        if let Some(theme) = theme {
+            self.follow_theme(into, &theme);
         }
         let selected = self.selected_entry;
         for id in &gone {

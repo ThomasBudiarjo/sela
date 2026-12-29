@@ -8,10 +8,14 @@ use crate::storage::{Id, Section, Song};
 
 /// Slides of one song (`Song::validate`).
 pub const MAX_SLIDES: usize = 128;
-const MAX_LABEL: usize = 256;
+pub(crate) const MAX_LABEL: usize = 256;
 
-fn picture<'a>(section: &'a Section, song: &'a Song) -> Option<&'a Background> {
-    let background = resolve(section.background.as_ref(), song.master.as_ref())?;
+/// What a slide without words shows, `master` being that of its song.
+pub(crate) fn picture<'a>(
+    section: &'a Section,
+    master: Option<&'a Background>,
+) -> Option<&'a Background> {
+    let background = resolve(section.background.as_ref(), master)?;
     let shown = matches!(plan(Some(background)), Plan::Image(..) | Plan::Video(..));
     (shown && section.lyrics.trim().is_empty()).then_some(background)
 }
@@ -20,7 +24,10 @@ fn picture<'a>(section: &'a Section, song: &'a Song) -> Option<&'a Background> {
 pub fn is_deck(song: &Song) -> bool {
     !song.sections.is_empty()
         && song.variants.is_empty()
-        && song.sections.iter().all(|s| picture(s, song).is_some())
+        && song
+            .sections
+            .iter()
+            .all(|s| picture(s, song.master.as_ref()).is_some())
 }
 
 pub fn is_video(section: &Section) -> bool {
@@ -39,7 +46,7 @@ pub fn join(title: &str, decks: &[&Song]) -> Option<Song> {
     for deck in decks {
         for section in &deck.sections {
             let mut section = section.clone();
-            section.background = picture(&section, deck).cloned();
+            section.background = picture(&section, deck.master.as_ref()).cloned();
             if deck.sections.len() == 1 && section.label.is_empty() {
                 let end = deck.title.floor_char_boundary(MAX_LABEL);
                 section.label = deck.title[..end].to_owned();

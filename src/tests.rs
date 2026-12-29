@@ -29,6 +29,7 @@ mod diagnostics;
 mod ew_library_import;
 mod focus_modality;
 mod item_edit;
+mod item_look;
 mod layout_startup;
 mod media_backend;
 mod media_items;

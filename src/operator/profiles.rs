@@ -412,7 +412,7 @@ impl Operator {
             worker,
             settings,
         } = opened;
-        crate::song_library::close_item_editors(cx);
+        crate::song_library::close_item_editors(None, cx);
         let held = cx.default_global::<HeldProfiles>();
         if let Some(lock) = lock {
             held.hold(folder.clone(), lock);

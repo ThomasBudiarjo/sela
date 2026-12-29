@@ -301,7 +301,10 @@ impl Operator {
                     let before = self
                         .preview
                         .as_ref()
-                        .filter(|shown| shown.entry.is_some() && shown.entry == item.entry)
+                        .filter(|shown| {
+                            let same = shown.version == item.version && !shown.foreign;
+                            shown.entry == item.entry && (shown.entry.is_some() || same)
+                        })
                         .map(|shown| shown.slides.len());
                     if before != Some(item.slides.len()) {
                         // The slide chosen for a waiting Go Live may be another
@@ -398,6 +401,7 @@ impl Operator {
                 _ => {}
             }
         }
+        self.end_tried_theme();
         if self.request.is_none() {
             let wanted = self.selected_song.filter(|v| {
                 self.preview.as_ref().is_none_or(|p| {
@@ -597,6 +601,11 @@ impl Operator {
         }
         if let Some(songs) = opened_songs {
             self.start_schedule_check(songs);
+        }
+        if !live_now && self.awaited_is_previewed() {
+            self.live_on_load = None;
+            self.live_entry_on_load = None;
+            live_now = true;
         }
         if live_now {
             self.go_live_requested();

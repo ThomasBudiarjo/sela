@@ -251,8 +251,9 @@ impl Operator {
     }
 
     pub(crate) fn clear_schedule(&mut self, cx: &mut App) {
-        crate::song_library::close_item_editors(cx);
+        crate::song_library::close_item_editors(None, cx);
         self.schedule.clear();
+        self.playlists.forget();
         self.clear_entry_selection();
         self.schedule_message = None;
     }

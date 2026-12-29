@@ -3,11 +3,16 @@
 //! next by itself. The fake renderer says when a video ends.
 use super::video_playback::{library_with_video_song, located, open_with, ready};
 use super::*;
-use crate::operator::{Dialog, MediaUse};
+use crate::operator::{
+    Dialog, MediaUse,
+    playlist::{Becomes, Want},
+};
 use sela::background::{Fill, Plan};
 use sela::playback::MediaAction;
 use sela::storage::MediaFile;
 use sela::timing::{Advance, Timing};
+
+const SLIDE: Becomes = Becomes::Slide;
 
 type Open = (VisualTestContext, Entity<Operator>, tempfile::TempDir);
 
@@ -232,18 +237,6 @@ fn a_file_on_an_item_joins_it_and_beside_it_stays_its_own(cx: &mut TestAppContex
     );
     settle(&mut cx, &operator, "between", |o| titles(o).len() == 4);
     assert_eq!(operator.read_with(&cx, |o, _| titles(o))[1], "Moon");
-
-    // A song has words: the file is an item before it, as it always was.
-    click(&mut cx, "Songs");
-    cx.run_until_parked();
-    add_song(&mut cx, &operator, super::video_playback::STILL);
-    click(&mut cx, "Media");
-    cx.run_until_parked();
-    drag(&mut cx, "image-1", "schedule-item-4");
-    settle(&mut cx, &operator, "before the song", |o| {
-        titles(o).len() == 6
-    });
-    assert_eq!(operator.read_with(&cx, |o, _| titles(o))[4], "Sun");
 }
 
 #[gpui::test]
@@ -380,7 +373,11 @@ fn one_broken_file_does_not_end_the_show(cx: &mut TestAppContext) {
     settle(&mut cx, &operator, "the first again", on_slide(0));
 }
 
-fn ctrl_drag(cx: &mut VisualTestContext, from: &'static str, by: gpui::Point<gpui::Pixels>) {
+pub(super) fn ctrl_drag(
+    cx: &mut VisualTestContext,
+    from: &'static str,
+    by: gpui::Point<gpui::Pixels>,
+) {
     let (button, ctrl) = (gpui::MouseButton::Left, gpui::Modifiers::control());
     let start = cx.debug_bounds(from).unwrap().center();
     cx.simulate_mouse_down(start, button, ctrl);
@@ -416,6 +413,112 @@ fn ctrl_combines_two_items_but_a_ctrl_click_that_slips_does_not(cx: &mut TestApp
     });
 }
 
+/// A file for the second item is still being read: what combines both waits for
+/// it, and so does what came later for the first. A Go Live does not.
+#[gpui::test]
+fn a_go_live_does_not_wait_behind_a_combine_that_waits(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = three_items(cx);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output", connected);
+    click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "previewed", |o| {
+        let shown = o.preview.as_ref();
+        shown.is_some_and(|p| p.entry == o.selected_entry && p.resolved.is_some())
+    });
+    operator.update(&mut cx, |o, _| {
+        let entries = o.schedule.entries();
+        let (ids, moon) = (entries.iter().map(|e| e.id), entries[2].version);
+        let ids: Vec<_> = ids.collect();
+        let add = |into, name: &str, stored| Want::Add {
+            into,
+            file: MediaFile::Image(name.into()),
+            stored,
+            becomes: SLIDE,
+        };
+        o.want_playlist(add(ids[1], "Slow.png", None));
+        o.want_playlist(Want::Combine {
+            into: ids[0],
+            items: vec![ids[1]],
+        });
+        o.want_playlist(add(ids[0], "Moon.png", Some((moon, "Moon".into()))));
+        o.go_live_requested();
+    });
+    settle(&mut cx, &operator, "live", |o| o.live.is_some());
+    operator.read_with(&cx, |o, _| {
+        assert!(!o.waits_to_go_live() && o.playlists_waiting());
+        assert_eq!(titles(o).len(), 3, "in the order they came");
+    });
+}
+
+/// The words come first; the dialog keeps what was changed in it.
+#[gpui::test]
+fn the_dialog_waits_for_words_typed_for_its_item(cx: &mut TestAppContext) {
+    use super::item_edit::{DISCARD, press, retitle};
+    let (mut cx, operator, _dir) = three_items(cx);
+    combine(&mut cx, &operator);
+    let windows = editor_windows(&cx);
+    let version = |o: &Operator| o.schedule.entries()[0].version;
+    let before = operator.update(&mut cx, |o, cx| {
+        o.edit_words(o.schedule.entries()[0].id, cx);
+        version(o)
+    });
+    let (mut editor_cx, editor) =
+        opened_editor(&mut cx, &windows, |(v, _, busy)| v.is_some() && !busy);
+    retitle(&mut editor_cx, &editor, "Typed");
+    click(&mut cx, "playlist-loop");
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "refused", |o| {
+        o.dialog_message.is_some()
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(
+            (o.dialog.clone(), version(o)),
+            (Some(Dialog::Playlist), before)
+        );
+    });
+    press(&mut editor_cx, &editor, DISCARD);
+    cx.run_until_parked();
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "stored", |o| version(o) != before);
+}
+
+#[gpui::test]
+fn an_item_that_changed_under_the_dialog_is_not_overwritten(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = three_items(cx);
+    combine(&mut cx, &operator);
+    let other = operator.update(&mut cx, |o, _| {
+        let entry = o.schedule.entries()[0].clone();
+        let other = sela::storage::Version {
+            revision: entry.version.revision + 1,
+            ..entry.version
+        };
+        assert!(o.schedule.set_version(entry.id, other, entry.title));
+        other
+    });
+    click(&mut cx, "playlist-loop");
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "refused", |o| {
+        o.dialog_message.is_some()
+    });
+    cx.run_until_parked();
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, Some(Dialog::Playlist));
+        assert_eq!(o.schedule.entries()[0].version, other);
+    });
+    // Or it left the Schedule, as the assistant can make it.
+    operator.update(&mut cx, |o, cx| {
+        o.dialog_message = None;
+        o.remove_entry(o.schedule.entries()[0].id);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "refused", |o| {
+        o.dialog_message.is_some()
+    });
+    assert!(operator.read_with(&cx, |o, _| o.dialog == Some(Dialog::Playlist)));
+}
+
 #[gpui::test]
 fn a_file_that_joins_late_waits_for_the_dialog(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = three_items(cx);
@@ -423,7 +526,10 @@ fn a_file_that_joins_late_waits_for_the_dialog(cx: &mut TestAppContext) {
     cx.simulate_input("Welcome");
     let into = operator.read_with(&cx, |o, _| o.schedule.entries()[0].id);
     operator.update(&mut cx, |o, _| {
-        o.want_media(MediaFile::Image("Sun.png".into()), MediaUse::Join(into));
+        o.want_media(
+            MediaFile::Image("Sun.png".into()),
+            MediaUse::Join(into, SLIDE),
+        );
     });
     settle(&mut cx, &operator, "read", Operator::playlists_waiting);
     for _ in 0..20 {
@@ -463,7 +569,9 @@ fn a_name_somebody_gave_stays_and_an_item_that_left_takes_nothing(cx: &mut TestA
         o.schedule.entries().iter().map(|e| e.id).collect()
     });
     let moon = || MediaFile::Image("Moon.png".into());
-    operator.update(&mut cx, |o, _| o.want_media(moon(), MediaUse::Join(ids[0])));
+    operator.update(&mut cx, |o, _| {
+        o.want_media(moon(), MediaUse::Join(ids[0], SLIDE))
+    });
     settle(&mut cx, &operator, "joined", |o| files(o).len() == 2);
     assert_eq!(
         operator.read_with(&cx, |o, _| titles(o))[0],
@@ -471,7 +579,7 @@ fn a_name_somebody_gave_stays_and_an_item_that_left_takes_nothing(cx: &mut TestA
     );
 
     operator.update(&mut cx, |o, _| {
-        o.want_media(moon(), MediaUse::Join(ids[2]));
+        o.want_media(moon(), MediaUse::Join(ids[2], SLIDE));
         o.remove_entry(ids[2]);
     });
     settle(&mut cx, &operator, "read", Operator::playlists_waiting);

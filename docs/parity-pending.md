@@ -414,8 +414,24 @@ Common Windows prerequisites are listed once in
   missing file is passed after one second; a joined presentation loops if a part of it
   did; Live keeps its slides. Known differences: no Loop Slide, no "Always start slide from
   beginning", no transition per slide; times are set in a dialog of its own, not in the
-  presentation editor; a file dropped on a song is an item before it, not its background.
+  presentation editor.
   Re-run: `playlist-x11.py`, `cargo test --bin sela tests::playlist`.
+- [ ] **PP-MED-10 Files and themes on an item or a slide** (EW8-OBS-109, M1-09b). Steps, with
+  a song in the Schedule twice, one slide of it with a background of its own: drop a
+  picture on the row, on a slide in Preview, on the edge of a row, and with Ctrl; record
+  each time what changes, in the other copy, in the database and on Live. Do the same with
+  a clip that has sound, a part and a volume of its own. Drop one on a presentation, on a
+  scripture and on an item of pictures. Drop a theme on the row and on one slide, first of a
+  song whose slides have a font color of their own. Double-click a theme with a song of the
+  database in Preview, go live, add it to the Schedule, select another song and come back.
+  Sela now (best guess): all slides take the background, only one that is just a picture
+  keeps it; the file fills the output and repeats unless its properties say otherwise, whole
+  and at full volume; the middle half of a row takes it, with Ctrl it is the last slide; a
+  theme on the row takes away what the slides had of their own, except their times; a theme
+  tried on a song of the library is gone with the next selection, and Add to Schedule keeps
+  it; Live waits for Go Live. Known differences: a row does not open into its slides
+  (M1-09c), so one slide is reached in Preview; scripture takes neither (M1-08c). Re-run:
+  `item-look-x11.py`, `cargo test --bin sela tests::item_look`.
 - [ ] **PP-TRN-01 Transitions** (EW8-OBS-107, M0-07e). Steps, with two pictures, two
   slides over the same picture, a clip and a logo, filmed at 60 frames a second: record the
   ends of the Duration slider and the directions of each kind. Film each kind at two

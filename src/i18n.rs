@@ -909,6 +909,11 @@ pub enum Msg {
     ThemeDefaultSet,
     ThemeAppliedSong,
     ThemeAppliedItem,
+    LookOnlyWords,
+    LookAddFirst,
+    LookSlideGone,
+    MediaOnItemsOnly,
+    ThemeInPreviewOnly,
     ThemeItemCleared,
     ThemeLimit,
     ThemeStorageFailed,
@@ -2221,6 +2226,11 @@ impl Msg {
         Msg::ThemeDefaultSet,
         Msg::ThemeAppliedSong,
         Msg::ThemeAppliedItem,
+        Msg::LookOnlyWords,
+        Msg::LookAddFirst,
+        Msg::LookSlideGone,
+        Msg::MediaOnItemsOnly,
+        Msg::ThemeInPreviewOnly,
         Msg::ThemeItemCleared,
         Msg::ThemeLimit,
         Msg::ThemeStorageFailed,
@@ -3688,6 +3698,11 @@ impl Msg {
             Self::ThemeAppliedItem => {
                 "Applied “{name}” to {count} schedule item(s). Live changes only on the next Go Live."
             }
+            Self::LookOnlyWords => "Themes are for songs and presentations with words",
+            Self::LookAddFirst => "Add the song to the Schedule to change one slide",
+            Self::LookSlideGone => "That slide is no longer in the item",
+            Self::MediaOnItemsOnly => "Drop files on a song or presentation in the Schedule",
+            Self::ThemeInPreviewOnly => "“{name}” in Preview · the library song stays as it is",
             Self::ThemeItemCleared => {
                 "{count} schedule item(s) take their song theme again when next shown."
             }
@@ -5327,6 +5342,11 @@ impl Msg {
             Self::ThemeAppliedItem => {
                 "“{name}” diterapkan ke {count} item jadwal. Live berubah hanya pada Go Live berikutnya."
             }
+            Self::LookOnlyWords => "Tema hanya untuk lagu dan presentasi yang berisi teks",
+            Self::LookAddFirst => "Tambahkan lagu ke Jadwal untuk mengubah satu slide",
+            Self::LookSlideGone => "Slide itu tidak ada lagi di item",
+            Self::MediaOnItemsOnly => "Lepaskan file di lagu atau presentasi dalam Jadwal",
+            Self::ThemeInPreviewOnly => "“{name}” di Pratinjau · lagu di pustaka tidak berubah",
             Self::ThemeItemCleared => {
                 "{count} item jadwal kembali memakai tema lagunya saat ditampilkan lagi."
             }
@@ -6064,7 +6084,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1305);
+        assert_eq!(Msg::ALL.len(), 1310);
     }
 
     #[test]

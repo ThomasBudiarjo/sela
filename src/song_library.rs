@@ -12,6 +12,7 @@ use sela::background::{Aspect, ImageRef, Plan, plan};
 use sela::i18n::Msg;
 use sela::images::Substitute;
 use sela::scene::{ContentVersion, Extent, PreparedBackground, RendererCapabilities};
+use sela::schedule::EntryId;
 use sela::storage::{Command, Error, Id, Reply, Section, Song, Version, Worker};
 use sela::t;
 use std::{
@@ -130,41 +131,43 @@ pub fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
 /// changed meanwhile.
 pub type Stored = Box<dyn Fn(Version, Version, &Song, &mut App) -> bool>;
 
-/// Edit Item…: `version` as one item of the Schedule shows it. OK stores a copy
+/// Edit Item…: `version` as `item` of the Schedule shows it. OK stores a copy
 /// that Songs never lists; the library song stays as it is (M1-09a).
 pub fn open_item(
     path: PathBuf,
+    item: EntryId,
     version: Version,
     stored: Stored,
     cx: &mut App,
 ) -> Result<(), String> {
-    open_window(path, Some(version), Some(stored), cx)
+    open_window(path, Some(version), Some((item, stored)), cx)
 }
 
-/// The Schedule they belong to ends: what is typed in them from now on could
-/// not be stored. One with words nobody stored keeps them.
-pub fn close_item_editors(cx: &mut App) {
+/// The Schedule they belong to ends, or `only` this item changed: what is typed
+/// in them from now on could not be stored. One with words nobody stored keeps
+/// them.
+pub fn close_item_editors(only: Option<EntryId>, cx: &mut App) {
     let editors = cx.windows().into_iter();
     for editor in editors.filter_map(|w| w.downcast::<Library>()) {
         let _ = editor.update(cx, |library, window, cx| {
-            if library.item.is_some() && !library.dirty(cx) {
+            if library.edits_item(only) && !library.dirty(cx) {
                 window.remove_window();
             }
         });
     }
 }
 
-/// Words in an item's editor that are not stored yet, which only the open
-/// Schedule can take: that editor comes forward and asks about them. True while
-/// there are any.
-pub fn ask_item_editor(cx: &mut App) -> bool {
+/// Words in an item's editor (of `only` this one) that are not stored yet,
+/// which only the open Schedule can take: that editor comes forward and asks
+/// about them. True while there are any.
+pub fn ask_item_editor(only: Option<EntryId>, cx: &mut App) -> bool {
     let editors = cx.windows().into_iter();
     editors
         .filter_map(|w| w.downcast::<Library>())
         .any(|editor| {
             editor
                 .update(cx, |library, window, cx| {
-                    let waits = library.item.is_some() && library.dirty(cx);
+                    let waits = library.edits_item(only) && library.dirty(cx);
                     if waits {
                         library.may_close_in(window, cx);
                         window.activate_window();
@@ -184,7 +187,7 @@ pub fn open_song(path: PathBuf, version: Option<Version>, cx: &mut App) -> Resul
 fn open_window(
     path: PathBuf,
     version: Option<Version>,
-    item: Option<Stored>,
+    item: Option<(EntryId, Stored)>,
     cx: &mut App,
 ) -> Result<(), String> {
     let bounds = Bounds::centered(None, size(px(1180.), px(740.)), cx);
@@ -804,10 +807,16 @@ pub(crate) struct Library {
     /// Theme mode (M1-08): this window edits a theme, not a song.
     theme: Option<theme_mode::ThemeEdit>,
     /// This window edits an item of the Schedule, not the library's song.
-    item: Option<Stored>,
+    item: Option<(EntryId, Stored)>,
 }
 
 impl Library {
+    /// Whether an item of the Schedule is edited here: any, or `only` this one.
+    fn edits_item(&self, only: Option<EntryId>) -> bool {
+        let edited = self.item.as_ref().map(|(id, _)| *id);
+        edited.is_some() && only.is_none_or(|only| edited == Some(only))
+    }
+
     fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         // Provisional document shortcuts, scoped to this window; field actions bubble.
         for modifier in ["ctrl", "cmd"] {
@@ -1369,7 +1378,7 @@ impl Library {
             (Some(Pending::Save(song)), Ok(Reply::Imported(stored))) => {
                 let to = stored.first().map(|(version, _)| *version);
                 let kept = self.version.zip(to).zip(self.item.as_ref());
-                if kept.is_some_and(|((from, to), item)| item(from, to, &song, cx)) {
+                if kept.is_some_and(|((from, to), (_, stored))| stored(from, to, &song, cx)) {
                     self.baseline = song;
                     self.version = to;
                     self.set_confirm_close(false, cx);
@@ -1500,9 +1509,7 @@ impl Library {
                     let command = match (&self.item, self.version) {
                         // The revision it has stays its own when nothing
                         // changed (`Repository::import_hidden`).
-                        (Some(_), Some(version)) => {
-                            Command::ImportSongs(vec![(version, song.clone())])
-                        }
+                        (Some(_), Some(version)) => Command::ImportItem(version, song.clone()),
                         _ => Command::SaveSong(previous, song.clone()),
                     };
                     self.submit(command, Pending::Save(song), cx);

@@ -8,7 +8,7 @@ use gpui::{
     uniform_list,
 };
 use sela::{
-    arrangement::VariantId,
+    arrangement::{SectionId, VariantId},
     background::{self, Plan},
     delivery::{Epoch, LiveState},
     fonts,
@@ -54,7 +54,7 @@ mod media_backend;
 mod menus;
 mod navigation;
 mod options;
-mod playlist;
+pub(crate) mod playlist;
 mod polling;
 mod preview_live;
 mod profiles;
@@ -151,6 +151,10 @@ struct SongDrag {
 #[derive(Clone)]
 pub(crate) struct MediaDrag(MediaFile);
 
+/// A theme dragged onto an item or a slide.
+#[derive(Clone)]
+pub(crate) struct ThemeDrag(sela::theme::Theme);
+
 /// A schedule entry dragged to a new position.
 #[derive(Clone, Copy)]
 struct EntryDrag(EntryId);
@@ -227,6 +231,8 @@ pub(super) struct Item {
     pub(super) slides: Arc<[Slide]>,
     /// Per slide: its page when the section was split by overflow.
     pub(super) pages: Arc<[Option<slides::Page>]>,
+    /// Per slide: the part of the song it shows; empty for Bible verses.
+    pub(super) sections: Arc<[SectionId]>,
     /// The song's arrangements, for the schedule entry's choice.
     pub(super) arrangements: Arc<[(VariantId, String)]>,
     /// The entry's stored choice these slides were built for.
@@ -243,6 +249,8 @@ pub(super) struct Item {
     pub(super) theme_key: u64,
     pub(super) theme_stamp: u64,
     pub(super) theme_name: String,
+    /// The theme is only tried, in place of the look the song has of its own.
+    pub(super) tried: bool,
     /// The song named a theme the library no longer has.
     pub(super) theme_missing: bool,
     /// The library's themes were not loaded (or failed to load) when the
@@ -262,9 +270,15 @@ pub(super) struct Item {
 }
 
 impl Item {
-    /// The theme state `Operator::wanted_theme` compares: stamp and notes.
-    pub(super) fn theme_view(&self) -> (u64, bool, bool) {
-        (self.theme_stamp, self.theme_missing, self.theme_unloaded)
+    /// The theme state `Operator::wanted_theme` compares: stamp, notes, and
+    /// whether it is only tried.
+    pub(super) fn theme_view(&self) -> (u64, bool, bool, bool) {
+        (
+            self.theme_stamp,
+            self.theme_missing,
+            self.theme_unloaded,
+            self.tried,
+        )
     }
 
     /// Position of the arrangement these slides follow: the stored choice

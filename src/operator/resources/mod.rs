@@ -35,7 +35,7 @@ pub(super) use songs::{
     ExtendPreviousSongRow, FirstSongRow, LastSongRow, NextSongRow, PageDownSongRow, PageUpSongRow,
     PreviousSongRow, SEARCH_TAB_INDEX, SelectAllSongRows,
 };
-pub(crate) use themes::{ThemeJob, ThemeState};
+pub(crate) use themes::{ThemeJob, ThemeState, theme_name};
 
 /// Tab labels, translated at render time.
 pub(crate) const TABS: [Msg; 5] = [

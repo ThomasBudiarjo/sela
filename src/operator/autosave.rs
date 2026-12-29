@@ -522,7 +522,7 @@ impl Operator {
 
     /// The platform or a close path is about to remove the window.
     pub(crate) fn window_will_close(&mut self, cx: &mut App) {
-        crate::song_library::close_item_editors(cx);
+        crate::song_library::close_item_editors(None, cx);
         self.autosave.window_closing = true;
     }
 

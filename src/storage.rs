@@ -1374,6 +1374,24 @@ impl Repository {
         tx.commit()?;
         Ok(v)
     }
+    /// `import_hidden` for an item changed on its own: the copy names the
+    /// theme `source` names, so "the theme of its song" means the same as
+    /// before.
+    pub fn import_item(&mut self, source: Version, song: &Song) -> Result<Version> {
+        let v = self.import_hidden(source, song)?;
+        if v.id != source.id {
+            match self.song_theme(source.id)? {
+                Some(theme) => self.db.execute(
+                    "INSERT OR REPLACE INTO song_themes VALUES(?,?)",
+                    params![&v.id.0[..], &theme.0[..]],
+                )?,
+                None => self
+                    .db
+                    .execute("DELETE FROM song_themes WHERE song=?", params![&v.id.0[..]])?,
+            };
+        }
+        Ok(v)
+    }
     pub fn delete_song(&mut self, v: Version) -> Result<()> {
         let tx = self
             .db
@@ -2039,6 +2057,9 @@ pub enum Command {
     /// Resolves a schedule file's songs to library revisions; see
     /// `Repository::import_hidden`. The reply keeps the item order.
     ImportSongs(Vec<(Version, Song)>),
+    /// What one item of a schedule made of the song at this revision
+    /// (`Repository::import_item`); replies as `ImportSongs`.
+    ImportItem(Version, Song),
     DeleteSong(Version),
     Heads {
         schedules: bool,
@@ -2162,6 +2183,9 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             .map(|(source, song)| Ok((repo.import_hidden(source, &song)?, song)))
             .collect::<Result<Vec<_>>>()
             .map(Reply::Imported),
+        Command::ImportItem(source, song) => repo
+            .import_item(source, &song)
+            .map(|v| Reply::Imported(vec![(v, song)])),
         Command::DeleteSong(v) => repo.delete_song(v).map(|()| Reply::Deleted),
         Command::Heads { schedules, after } => repo.heads(schedules, after).map(Reply::Heads),
         Command::Catalog(after) => repo.catalog(after).map(Reply::Catalog),

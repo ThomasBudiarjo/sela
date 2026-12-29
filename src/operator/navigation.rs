@@ -52,12 +52,38 @@ impl Operator {
         self.entry_to_live(id);
     }
 
-    /// Preview shows this schedule entry, as the entry is now.
+    /// Preview shows this schedule entry, as the entry is now, and nothing that
+    /// changes its look is on its way.
     fn entry_previewed(&self, id: EntryId) -> bool {
-        self.schedule
-            .get(id)
-            .zip(self.preview.as_ref())
-            .is_some_and(|(entry, shown)| (shown.version, shown.entry) == (entry.version, Some(id)))
+        let entry = self.schedule.get(id).zip(self.preview.as_ref());
+        entry.is_some_and(|(entry, shown)| {
+            (shown.version, shown.entry) == (entry.version, Some(id))
+                && (entry.scripture.is_some() || self.shows_wanted_theme(shown))
+        }) && !self.look_is_changing(id)
+    }
+
+    fn shows_wanted_theme(&self, shown: &Item) -> bool {
+        shown.theme_view() == self.wanted_theme(shown)
+    }
+
+    /// The library song in Preview, when it is the selected one; whether it
+    /// shows the theme it should.
+    fn song_previewed(&self) -> Option<(Version, bool)> {
+        let shown = self.preview.as_ref().filter(|item| {
+            let library = item.entry.is_none() && self.selected_entry.is_none();
+            library && !item.foreign && self.selected_song == Some(item.version)
+        })?;
+        Some((shown.version, self.shows_wanted_theme(shown)))
+    }
+
+    /// A Go Live waits for something that Preview shows by now without having
+    /// loaded a song again: the change it waited for came to nothing.
+    pub(crate) fn awaited_is_previewed(&self) -> bool {
+        let entry = self.live_entry_on_load;
+        entry.is_some_and(|id| self.selected_entry == entry && self.entry_previewed(id))
+            || self
+                .live_on_load
+                .is_some_and(|version| self.song_previewed() == Some((version, true)))
     }
 
     /// Goes live with the selected entry, once it is in Preview.
@@ -93,9 +119,16 @@ impl Operator {
     }
 
     /// Go Live while Preview still shows the selected item with the song it had
-    /// before Edit Item… or Update Items: the audience gets what the Schedule
-    /// has now, as soon as Preview does. True when handled.
+    /// before Edit Item… or Update Items, or the song without the theme just
+    /// tried on it: the audience gets what is wanted now, as soon as Preview
+    /// has it. True when handled.
     pub(crate) fn go_live_replaced(&mut self) -> bool {
+        if let Some((version, false)) = self.song_previewed() {
+            if self.ready_for_cue() {
+                self.live_on_load = Some(version);
+            }
+            return true;
+        }
         let shown = self.preview.as_ref().and_then(|item| item.entry);
         let Some(id) = self
             .selected_entry

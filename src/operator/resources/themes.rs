@@ -8,7 +8,10 @@
 //! only through the next Go Live.
 use super::*;
 use crate::operator::controls::chrome_button;
-use sela::theme::{self, Theme, ThemeId, ThemeSet};
+use sela::{
+    look,
+    theme::{self, Theme, ThemeId, ThemeSet},
+};
 
 /// Focus band of the tab's buttons and rows, after the image rows.
 const THEME_TAB_INDEX: isize = 2400;
@@ -112,6 +115,9 @@ pub(crate) struct ThemeState {
     /// Highlighted row; `ThemeId::BUILT_IN` is the built-in row.
     pub(crate) selected: ThemeId,
     pub(crate) message: Option<(String, bool)>,
+    /// A theme tried on a library song in Preview, by that song's revision. The
+    /// library does not know of it.
+    pub(crate) composed: Option<(Version, Theme)>,
     /// Delete was pressed once for this theme; the next press deletes.
     pub(crate) confirm_delete: Option<ThemeId>,
     /// By theme stamp and output extent; pruned to the listed themes.
@@ -135,6 +141,7 @@ impl ThemeState {
             job: None,
             selected: ThemeId::BUILT_IN,
             message: None,
+            composed: None,
             confirm_delete: None,
             thumbs: HashMap::new(),
             thumb_task: None,
@@ -168,6 +175,11 @@ impl ThemeState {
     /// song's theme from it.
     pub(crate) fn trusted(&self) -> bool {
         self.loaded && !self.failed
+    }
+
+    pub(crate) fn composed_for(&self, version: Version) -> Option<&Theme> {
+        let (song, theme) = self.composed.as_ref()?;
+        (*song == version).then_some(theme)
     }
 
     /// The default song theme's id as rows show it.
@@ -248,6 +260,9 @@ impl Operator {
                         {
                             item.song_theme = Some(theme);
                         }
+                        self.themes
+                            .composed
+                            .take_if(|(song, _)| songs.contains(&song.id));
                         Some((t!(Msg::ThemeAppliedSong, name = name, count = count), false))
                     }
                 };
@@ -362,8 +377,13 @@ impl Operator {
             Some(theme) => self.schedule.capture_theme(entry, theme).cloned(),
             None => self.schedule.get(entry).and_then(|e| e.theme.clone()),
         });
-        let (applied, missing, unloaded) = match snapshot {
-            Some(snapshot) => (snapshot.theme, false, false),
+        let tried = self.themes.composed_for(version).cloned();
+        let tried = tried.filter(|_| self.selected_entry.is_none());
+        // As on an item, it replaces the look the song has of its own.
+        let bare = tried.as_ref().map(|_| look::plain(song));
+        let song = bare.as_ref().unwrap_or(song);
+        let (applied, missing, unloaded) = match snapshot.map(|s| s.theme).or(tried) {
+            Some(theme) => (theme, false, false),
             None => self.library_view(song_theme),
         };
         let chosen = schedule::entry_arrangement(&self.schedule, self.selected_entry);
@@ -375,6 +395,7 @@ impl Operator {
             title: song.title.clone(),
             slides: projection.slides.into(),
             pages: projection.pages.into(),
+            sections: projection.sections.into(),
             arrangements: song
                 .variants
                 .iter()
@@ -386,6 +407,7 @@ impl Operator {
             theme_key: applied.key(),
             theme_stamp: applied.stamp(),
             theme_name: theme_name(&applied),
+            tried: bare.is_some(),
             theme_missing: missing,
             theme_unloaded: unloaded,
             song_theme,
@@ -395,20 +417,37 @@ impl Operator {
         }
     }
 
+    /// A theme is tried on the selected library song only; what was said about
+    /// it goes with it.
+    pub(crate) fn end_tried_theme(&mut self) {
+        let shown = self.selected_song.filter(|_| self.selected_entry.is_none());
+        let ended = self
+            .themes
+            .composed
+            .take_if(|(song, _)| shown != Some(*song));
+        if let Some((_, theme)) = ended {
+            let said = t!(Msg::ThemeInPreviewOnly, name = theme_name(&theme));
+            self.themes.message.take_if(|(message, _)| *message == said);
+        }
+    }
+
     /// The theme the previewed item should show now, as `Item::theme_view`
     /// compares it: whole-value stamp (so a rename or another theme of the
-    /// same look also rebuilds the name, label and badge) and both notes. A
-    /// library song follows the library; an entry keeps its snapshot.
-    pub(crate) fn wanted_theme(&self, item: &Item) -> (u64, bool, bool) {
-        match item
-            .entry
-            .and_then(|id| self.schedule.get(id))
-            .and_then(|e| e.theme.as_ref())
-        {
-            Some(snapshot) => (snapshot.theme.stamp(), false, false),
+    /// same look also rebuilds the name, label and badge), both notes, and
+    /// whether it is only tried. A library song follows the library; an entry
+    /// keeps its snapshot.
+    pub(crate) fn wanted_theme(&self, item: &Item) -> (u64, bool, bool, bool) {
+        let own = match item.entry {
+            Some(id) => self.schedule.get(id).and_then(|e| e.theme.as_ref()),
+            None => None,
+        };
+        let tried = self.themes.composed_for(item.version);
+        let tried = tried.filter(|_| item.entry.is_none());
+        match own.map(|snapshot| &snapshot.theme).or(tried) {
+            Some(theme) => (theme.stamp(), false, false, tried.is_some()),
             None => {
                 let (theme, missing, unloaded) = self.library_view(item.song_theme);
-                (theme.stamp(), missing, unloaded)
+                (theme.stamp(), missing, unloaded, false)
             }
         }
     }
@@ -688,6 +727,7 @@ impl Operator {
             .flex_col()
             .children(rows.into_iter().enumerate().map(|(index, theme)| {
                 let id = theme.id;
+                let (dragged, drag) = (theme.clone(), ThemeDrag(theme.clone()));
                 let selected = self.themes.selected == id;
                 let name = theme_name(&theme);
                 let thumb = self
@@ -738,6 +778,13 @@ impl Operator {
                     .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
                     .hover(|d| d.bg(rgb(HOVER)))
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
+                    .on_drag(drag, {
+                        let text = SharedString::from(name.clone());
+                        move |_, grabbed, _, cx| {
+                            let text = text.clone();
+                            cx.new(|_| DragLabel { text, grabbed })
+                        }
+                    })
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
                         select(this);
@@ -750,8 +797,9 @@ impl Operator {
                             }
                             this.themes.rows[index].focus(window, cx);
                             select(this);
+                            // Compose (EW8-OBS-109).
                             if event.click_count() >= 2 {
-                                this.theme_action(ThemeAction::Edit, window, cx);
+                                this.theme_to_preview(&dragged, None);
                             }
                             cx.notify();
                         }),

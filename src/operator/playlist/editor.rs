@@ -45,6 +45,7 @@ enum Part {
 
 pub(super) struct Editor {
     entry: EntryId,
+    from: Version,
     before: Song,
     song: Song,
     selected: usize,
@@ -102,7 +103,13 @@ fn timing_text(timing: Option<Timing>) -> String {
 
 impl Operator {
     /// The slides were read: the dialog opens on the next draw.
-    pub(super) fn open_playlist(&mut self, entry: EntryId, song: Song, cx: &mut Context<Self>) {
+    pub(super) fn open_playlist(
+        &mut self,
+        entry: EntryId,
+        from: Version,
+        song: Song,
+        cx: &mut Context<Self>,
+    ) {
         if !self.show_dialog_later(Dialog::Playlist) {
             return;
         }
@@ -136,6 +143,7 @@ impl Operator {
         self.playlists.done = false;
         self.playlists.editor = Some(Editor {
             entry,
+            from,
             before: song.clone(),
             song,
             selected: 0,
@@ -319,7 +327,10 @@ impl Operator {
         }
         editor.saving = true;
         let store = Store {
+            theme: None,
             into: editor.entry,
+            from: editor.from,
+            want: None,
             gone: Vec::new(),
             edit: false,
         };

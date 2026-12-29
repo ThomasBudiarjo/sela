@@ -322,13 +322,19 @@ impl Render for Operator {
                         div()
                             .h_full()
                             .flex_shrink_0()
-                            .when(self.preview_takes_media(), |d| {
-                                d.drag_over::<MediaDrag>(|s, _, _, _| s.opacity(0.75))
-                                    .on_drop(cx.listener(|this, drag: &MediaDrag, _, cx| {
-                                        this.media_to_preview(drag);
-                                        cx.notify();
-                                    }))
+                            .when(self.preview_takes_media().0, |d| {
+                                d.drag_over::<MediaDrag>(|s, _, _, _| s.opacity(0.9))
                             })
+                            .on_drop(cx.listener(|this, drag: &MediaDrag, window, cx| {
+                                let ctrl = window.modifiers().control;
+                                this.media_to_preview(drag, None, ctrl);
+                                cx.notify();
+                            }))
+                            .drag_over::<ThemeDrag>(|s, _, _, _| s.opacity(0.9))
+                            .on_drop(cx.listener(|this, drag: &ThemeDrag, _, cx| {
+                                this.theme_to_preview(&drag.0, None);
+                                cx.notify();
+                            }))
                             .child(self.preview_pane(middle, upper, cx)),
                     )
                     .child(self.splitter(1, cx))

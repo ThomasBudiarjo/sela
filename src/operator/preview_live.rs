@@ -1505,6 +1505,7 @@ impl Operator {
             // The empty pane already says so.
             None => String::new(),
         };
+        let one_slide = self.preview_takes_media().1;
         let tiles = self.preview.as_ref().map(|item| {
             item.slides
                 .iter()
@@ -1542,14 +1543,29 @@ impl Operator {
                         window.prevent_default();
                         this.select_slide(index, false, cx);
                     }))
-                    .on_click(cx.listener(
-                        move |this, event: &gpui::ClickEvent, window, cx| {
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             if matches!(event, gpui::ClickEvent::Keyboard(_)) {
                                 return;
                             }
                             this.slide_rows[index].focus(window, cx);
                             // Documented (EasyWorship 7 guide): double-click sends to output.
                             this.select_slide(index, event.click_count() >= 2, cx);
+                        }),
+                    )
+                    .when(one_slide, |d| {
+                        d.drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(CANVAS_FOCUS)))
+                            .on_drop(cx.listener(move |this, drag: &MediaDrag, window, cx| {
+                                let ctrl = window.modifiers().control;
+                                this.media_to_preview(drag, Some(index), ctrl);
+                                cx.notify();
+                            }))
+                    })
+                    .drag_over::<ThemeDrag>(|s, _, _, _| s.bg(rgb(CANVAS_FOCUS)))
+                    .on_drop(cx.listener(
+                        move |this, drag: &ThemeDrag, _, cx| {
+                            this.theme_to_preview(&drag.0, Some(index));
+                            cx.notify();
                         },
                     ))
                 })

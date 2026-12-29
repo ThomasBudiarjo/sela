@@ -5,9 +5,8 @@
 //! and its song is stored off the UI thread; what the operator asked for follows.
 
 use super::*;
-use crate::operator::playlist::Want as Playlist;
+use crate::operator::playlist::{Becomes, Want as Playlist};
 use sela::{
-    arrangement::SectionId,
     background::{Aspect, Background, Fill},
     format::SlideFormat,
     storage::{Id, MediaBook, MediaProperties, Section, Song},
@@ -21,8 +20,8 @@ pub(crate) enum MediaUse {
     Live,
     /// Into the Schedule before this row.
     Add(usize),
-    /// The last slide of this item, when it is made of images and videos.
-    Join(EntryId),
+    /// Into this item.
+    Join(EntryId, Becomes),
 }
 
 impl MediaUse {
@@ -141,6 +140,16 @@ impl Operator {
             let wants = &mut self.media_items.wants;
             wants.retain(|want| !want.to.shows());
         }
+        // It takes its place among what changes items now, though its file is
+        // still to be read: the last one dropped wins.
+        if let MediaUse::Join(into, becomes) = to {
+            self.want_playlist(Playlist::Add {
+                into,
+                file: file.clone(),
+                stored: None,
+                becomes,
+            });
+        }
         let over = (self.selected_song, self.selected_entry);
         self.media_items.wants.push(Want { file, to, over });
         self.ask_items();
@@ -225,6 +234,7 @@ impl Operator {
 
     fn media_failed(&mut self, file: &MediaFile, error: String) {
         self.media_items.forget(file);
+        self.playlist_file_failed(file);
         self.media_message = Some(t!(
             Msg::MediaNotUsable,
             name = self.media_title(file),
@@ -253,13 +263,9 @@ impl Operator {
                 MediaUse::Add(at) => {
                     self.add_entry(at, version, self.media_title(&file).to_owned())
                 }
-                MediaUse::Join(into) => {
+                MediaUse::Join(..) => {
                     let title = self.media_title(&file).to_owned();
-                    self.want_playlist(Playlist::Add {
-                        into,
-                        file: version,
-                        title,
-                    });
+                    self.playlist_file_stored(&file, version, &title);
                 }
                 _ if over != now => {}
                 MediaUse::Preview => {

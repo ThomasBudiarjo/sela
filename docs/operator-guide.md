@@ -203,6 +203,9 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | Copy | Right-click a row and choose **Duplicate Item**. Or use **Copy** or **Cut** in the **Edit** menu, select another row and press `Ctrl+V`: the items go after it |
 | Name or note | Right-click a row and choose **Edit Title...** or **Edit Note...**. The note stands under the title. Both are for you: the audience sees neither. Empty the title to get the song's own back |
 | Change the words for this service only | Right-click a row and choose **Edit Item...**. The library song and other copies in the schedule stay as they are. A slide that is live changes with the next **Go Live**. Scripture cannot be edited this way yet |
+| Change the background | Drop an image or a video from **Media** on the middle of a song's row, or on one slide in Preview. Only this item changes. With `Ctrl` held it becomes a slide after the words |
+| Change the look | Drop a theme from **Themes** on a row, or on one slide in Preview |
+| Get later corrections of the library song | An item whose words, background or slides you changed here is a song of its own: **Update items in Schedule** passes it by. Add the song again to get the new words. An item that only follows another theme is still updated |
 | Make a presentation | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
 | Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
 | Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
@@ -250,6 +253,10 @@ copyright strip shows. A slide's own settings win over the theme. In the
 | **Apply to Song** | Style the songs selected in the **Songs** tab |
 | **Apply to Item** | Style the selected schedule items |
 | **Item: Song Theme** | Return selected items to their song's theme |
+
+To try a theme, select a song or a schedule item and double-click the theme: Preview
+shows it at once. A schedule item keeps it. A song from the library only wears it until you
+select something else; **Go Live** and **Add to Schedule** use it as you see it.
 
 Rows show warnings such as a missing font or low contrast. A theme action never
 changes Live. The new look appears at the next Go Live. Scripture items keep
@@ -332,7 +339,8 @@ window sets how it is shown when you send it live from here:
 
 What is live or in the schedule stays as it was. Add the file again to use the new settings.
 
-To use a file behind the words of a song, follow the steps
+To use a file behind the words of a song for one service, drop it on the song in the
+[Schedule](#schedule). To keep it with the song in the library, follow the steps
 below. A theme has the same background controls.
 
 1. In the Song Editor, press **Format** and open the **Slide** tab.

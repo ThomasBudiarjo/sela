@@ -34,6 +34,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-09a items of the Schedule**: Edit Item… for one item only, a title and a note of
    its own, Move Item Up and Down, Cut, Copy, Paste and Select All, on Linux (record at the
    end). Next: PP-SCH-06 with EW, and a Windows script.
+0. **M1-09b files and themes on an item**: a file or a theme dropped on a song's row or on
+   a slide in Preview, and a theme tried with a double-click, on Linux (record at the end).
+   Next: PP-MED-10 with EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5898,3 +5901,36 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Captures inspected in English and Indonesian.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: M1-09b, files and themes dropped on an item or a slide.
+
+### M1-09b — Files and themes on an item or a slide (2026-12-29)
+
+- State: M1-09b becomes **implemented-unqualified** (EW8-OBS-109,
+  [themes](themes.md#on-an-item-or-a-slide-m1-09b-2026-12-29)).
+- Code: `src/look.rs` (what a song becomes), `change_look` and `theme_to_preview` in
+  `src/operator/playlist.rs`, `Repository::import_item`, `ThemeState::composed`.
+- Decisions: the changed song is a hidden one, as with Edit Item…, so files, bundles and
+  autosave need nothing new. A double-click on a theme no longer opens the Theme Editor,
+  because in EasyWorship it applies the theme; **Edit…** opens it. A file dropped on a song
+  is no longer an item before it; between two rows it is.
+- Best guesses: PP-MED-10.
+- Not built: a row that opens into its slides (M1-09c); scripture (M1-08c).
+- Review by a fresh agent: no blocker, twelve findings, all fixed and tested. The main ones: a
+  tried theme did nothing on a song with a look of its own and outlived the selection; a drop
+  could undo words stored in the same moment; quick drops were done out of order; Go Live
+  right after a double-click sent the look before.
+- Native run (`item-look-x11.py`), read from the audience's own pixels: the picture reaches
+  the audience only with the next Go Live; one slide, the row, Ctrl and the edge of a row
+  each do what the table says; the other copy keeps every pixel, also after a theme; a tried
+  theme goes live and is gone with the next selection; a restart gives the same pixels.
+- Second and third review, by the same agent: three major and five minor findings, all fixed.
+  Tests cover them, except that Open drops what was still queued (New has a test).
+  Trying the theme a song already follows did nothing when the song had a look of its own;
+  trying a theme went back to the first slide, so another slide than the one asked for could
+  go live; a refused or failed change let a waiting Go Live send the look before; a slow file
+  held up every other item; the Edit Presentation dialog could overwrite an item that changed
+  under it, and lost its edits when that item left the Schedule.
+- Verification: `scripts/gate.sh` on the staged tree ended in PASS (971 library and 571 program tests, the Windows cross-check, 23 X11 scripts). Mutations of the
+  rules the last review touched (22) each made a test fail.
+- Captures inspected in English and Indonesian.
+- Not run: Windows, Narrator, comparison with EW, a video behind the words on real hardware.
+- Next: M1-09c, items that open into their slides.

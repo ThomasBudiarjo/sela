@@ -147,7 +147,40 @@ stable positions): New Theme, Edit…, Duplicate, Delete (press twice:
 Confirm Delete), Set as Default, Apply to Song (selected Songs rows or the
 library preview), Apply to Item (selected schedule items), Item: Song Theme,
 and a status line. The built-in theme cannot be edited or deleted. A double
-click on a row opens the editor.
+click on a row tries the theme on what Preview shows (below); **Edit…** opens the editor.
+
+### On an item or a slide (M1-09b, 2026-12-29)
+
+Implemented-unqualified, on Linux only (EW8-OBS-109, best guesses in PP-MED-10). Code:
+`src/look.rs` makes the changed song, `change_look` in `src/operator/playlist.rs` stores it.
+
+| Dropped | On a row | On one slide in Preview |
+| --- | --- | --- |
+| A theme | The item follows it. What its slides had of their own goes, except their times and slides that are only a picture | Only that slide has its look and background, whatever the others follow |
+| An image or a video | Behind all slides, except slides that are only a picture | Behind that slide |
+| An image or a video with Ctrl | The last slide, also of each arrangement | The same |
+
+- Beside the slides, Preview takes a drop as the row does. Items of images and videos take a
+  file as a slide in every case (M4-02) and no theme. Scripture takes neither (M1-08c).
+- The changed song is stored as a hidden one for that item, as Edit Item… does. The library
+  song, other copies and Live stay as they are. When only the theme changes, nothing is
+  stored and the item still follows its library song. A changed item is no longer found by
+  Update Items; its copy names the theme its song had (`Repository::import_item`), so
+  **Item: Song Theme** still leads back to that.
+- What is dropped on an item is done in that order, also when a file takes longer to read than
+  what follows it; other items do not wait for that file. A slide is remembered by its part of the song, so another arrangement chosen
+  meanwhile changes nothing. Words that are stored for the item meanwhile get the change too;
+  words still being typed in the Schedule Editor hold it back, and the editor comes forward.
+- A Go Live right after a theme waits until Preview shows it. When the change is refused or
+  cannot be stored, nothing goes live and the message says why. Go Live does not wait for a
+  file that is still being read, nor for a theme that has to wait for such a file.
+- A file behind words fills the output and repeats, unless its properties say otherwise. Its
+  part and its volume belong to the file as an item and are not used.
+- A slide of several pages is one slide.
+- **Compose**: a double-click on a theme changes the item in Preview. On a library song it is
+  only tried, in place of the look the song has of its own: Go Live and Add to Schedule use
+  it, another selection ends it, and the library never has it (`ThemeState::composed`). The
+  chosen slide stays.
 
 Warnings (`song_library::theme_preview`, also shown in the editor footer):
 

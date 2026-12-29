@@ -396,7 +396,7 @@ impl Operator {
             self.scripture.opening = None;
             return None;
         }
-        crate::song_library::close_item_editors(cx);
+        crate::song_library::close_item_editors(None, cx);
         let name = schedule_file::display_name(&path);
         let item_themes = match self.themes.opening.take() {
             Some((opened, themes)) if opened == path && themes.len() == items.len() => themes,
@@ -435,6 +435,7 @@ impl Operator {
         }
         match self.schedule.open(path.clone(), entries) {
             Ok(()) => {
+                self.playlists.forget();
                 self.clear_entry_selection();
                 self.remember_recent(path);
                 self.schedule_message = Some(t!(Msg::OpenedSchedule, title = name));

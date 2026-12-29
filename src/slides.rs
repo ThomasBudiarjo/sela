@@ -4,7 +4,7 @@
 //! minimum font size becomes several slides (`paginate`). Themes are not
 //! implemented.
 use crate::{
-    arrangement::{Variant, VariantId},
+    arrangement::{SectionId, Variant, VariantId},
     background::{self, Background, Fill},
     fonts::Resolved,
     format::{Align, Size, SlideFormat, VAlign},
@@ -55,11 +55,12 @@ pub struct Page {
 }
 
 /// A song's audience slides plus, per slide, its page when the section was
-/// split. Both vectors always have the same length.
+/// split and the section it shows. All of them always have the same length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projection {
     pub slides: Vec<Slide>,
     pub pages: Vec<Option<Page>>,
+    pub sections: Vec<SectionId>,
 }
 
 /// Minimum font size, in 1080-line reference pixels, a paginated slide may
@@ -131,9 +132,8 @@ pub fn slides(song: &Song) -> Vec<Slide> {
 }
 
 /// The chosen arrangement's order if it has occurrences and all of them
-/// resolve; otherwise stored section order, so no lyrics are hidden. Each
-/// section that overflows the minimum font size becomes consecutive pages.
-pub fn project(song: &Song, chosen: Option<VariantId>) -> Projection {
+/// resolve; otherwise stored section order, so no lyrics are hidden.
+fn ordered(song: &Song, chosen: Option<VariantId>) -> Vec<&Section> {
     let ordered = variant_of(song, chosen).and_then(|variant| {
         variant
             .occurrences
@@ -142,16 +142,23 @@ pub fn project(song: &Song, chosen: Option<VariantId>) -> Projection {
             .collect::<Option<Vec<_>>>()
             .filter(|sections| !sections.is_empty())
     });
-    let sections = ordered.unwrap_or_else(|| song.sections.iter().collect());
+    ordered.unwrap_or_else(|| song.sections.iter().collect())
+}
+
+/// The song's slides, in the order of its `chosen` arrangement. A section that
+/// overflows the minimum font size becomes consecutive pages.
+pub fn project(song: &Song, chosen: Option<VariantId>) -> Projection {
     let mut out = Projection {
         slides: Vec::new(),
         pages: Vec::new(),
+        sections: Vec::new(),
     };
-    for section in sections {
+    for section in ordered(song, chosen) {
         let split = section_pages(section, song.master.as_ref());
         let of = u16::try_from(split.len()).unwrap_or(u16::MAX);
         for (index, slide) in split.into_iter().enumerate() {
             out.slides.push(slide);
+            out.sections.push(section.id);
             out.pages.push((of > 1).then(|| Page {
                 number: u16::try_from(index + 1).unwrap_or(u16::MAX),
                 of,

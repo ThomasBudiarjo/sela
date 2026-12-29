@@ -1788,6 +1788,7 @@ pub(crate) fn passage_item(
         entry: None,
         title,
         pages: slides.iter().map(|_| None).collect(),
+        sections: Default::default(),
         slides: slides.into(),
         arrangements: Arc::default(),
         chosen: None,
@@ -1797,6 +1798,7 @@ pub(crate) fn passage_item(
         // songs only so far.
         theme_key: 0,
         theme_stamp: 0,
+        tried: false,
         theme_name: String::new(),
         theme_missing: false,
         theme_unloaded: false,

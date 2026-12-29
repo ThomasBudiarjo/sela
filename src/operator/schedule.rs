@@ -1,6 +1,6 @@
 use super::*;
 use menus::OpenItemMenu;
-use playlist::Want as Playlist;
+use playlist::{Becomes, Want as Playlist};
 use resources::MediaUse;
 use sela::schedule::Entry;
 use update_items::UpdateReview;
@@ -28,6 +28,13 @@ enum Onto {
     Never,
     Middle,
     Row,
+}
+
+impl Onto {
+    /// With Ctrl a file is always meant for the row.
+    fn media(ctrl: bool) -> Self {
+        if ctrl { Self::Row } else { Self::Middle }
+    }
 }
 
 /// Schedule pane state beyond the focused entry.
@@ -150,7 +157,14 @@ impl Operator {
 
     pub(crate) fn add_entry(&mut self, at: usize, version: Version, title: String) {
         self.schedule_message = match self.schedule.insert(at, version, title) {
-            Ok(_) => None,
+            Ok(id) => {
+                // It comes as Preview shows it: without a look of its own too.
+                if let Some(theme) = self.themes.composed_for(version).cloned() {
+                    self.schedule.set_theme(&[id], Some(&theme));
+                    self.theme_to_item(&theme, id, None);
+                }
+                None
+            }
             Err(_) => Some(t!(Msg::ScheduleFull, max = MAX_ITEMS)),
         };
     }
@@ -202,11 +216,19 @@ impl Operator {
         self.view.scroller = None;
     }
 
-    /// A file of the Media tab released over the list: on a row it becomes a
-    /// slide of that item (EW8-OBS-106), between two rows an item of its own.
-    fn release_media(&mut self, drag: &MediaDrag, before: usize) {
+    /// A file of the Media tab released over the list: on a row it becomes the
+    /// background of that item (EW8-OBS-109), with Ctrl or among images and
+    /// videos a slide of it (EW8-OBS-106), between two rows an item of its own.
+    fn release_media(&mut self, drag: &MediaDrag, before: usize, ctrl: bool) {
+        // Ctrl may have changed since the pointer last moved.
+        self.view.onto = Onto::media(ctrl);
+        self.locate_drop();
+        let becomes = match ctrl {
+            true => Becomes::Slide,
+            false => Becomes::Background(None),
+        };
         let to = match self.drop_target() {
-            Some(into) => MediaUse::Join(into),
+            Some(into) => MediaUse::Join(into, becomes),
             None => MediaUse::Add(self.drop_indicator().unwrap_or(before)),
         };
         self.want_media(drag.0.clone(), to);
@@ -686,8 +708,13 @@ impl Operator {
                         this.drop_songs(index, drag);
                         cx.notify();
                     }))
-                    .on_drop(cx.listener(move |this, drag: &MediaDrag, _, cx| {
-                        this.release_media(drag, index);
+                    .on_drop(cx.listener(move |this, drag: &MediaDrag, window, cx| {
+                        this.release_media(drag, index, window.modifiers().control);
+                        cx.notify();
+                    }))
+                    .drag_over::<ThemeDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
+                    .on_drop(cx.listener(move |this, drag: &ThemeDrag, _, cx| {
+                        this.theme_to_item(&drag.0, id, None);
                         cx.notify();
                     }))
                     .on_drop(cx.listener(move |this, drag: &EntryDrag, window, cx| {
@@ -806,15 +833,22 @@ impl Operator {
                     ))
                     .on_drag_move::<MediaDrag>(cx.listener(
                         |this, event: &DragMoveEvent<MediaDrag>, window, cx| {
-                            this.drag_over_list(event, Onto::Middle, window, cx);
+                            let onto = Onto::media(event.event.modifiers.control);
+                            this.drag_over_list(event, onto, window, cx);
+                        },
+                    ))
+                    // Only to scroll: each row takes a theme itself.
+                    .on_drag_move::<ThemeDrag>(cx.listener(
+                        |this, event: &DragMoveEvent<ThemeDrag>, window, cx| {
+                            this.drag_over_list(event, Onto::Row, window, cx);
                         },
                     ))
                     .on_drop(cx.listener(|this, drag: &SongDrag, _, cx| {
                         this.drop_songs(usize::MAX, drag);
                         cx.notify();
                     }))
-                    .on_drop(cx.listener(|this, drag: &MediaDrag, _, cx| {
-                        this.release_media(drag, usize::MAX);
+                    .on_drop(cx.listener(|this, drag: &MediaDrag, window, cx| {
+                        this.release_media(drag, usize::MAX, window.modifiers().control);
                         cx.notify();
                     }))
                     .on_drop(cx.listener(|this, drag: &EntryDrag, _, cx| {

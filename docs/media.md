@@ -413,6 +413,8 @@ slides (EW8-OBS-105/106), and so does Sela.
 - While Edit Presentation… is open, files dropped on an item wait and join what it saves.
 - Masks do not stop the time (best guess).
 - Changing the item in the Schedule stores a new song. Live keeps the slides it has.
+- A file dropped on an item with words is its background, or with Ctrl its last slide
+  ([themes](themes.md#on-an-item-or-a-slide-m1-09b-2026-12-29)).
 
 ## Video backgrounds and playback (M2-02, M2-03, M2-05 basic)
 

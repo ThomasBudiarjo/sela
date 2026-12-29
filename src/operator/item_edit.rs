@@ -192,7 +192,8 @@ impl Operator {
         }
         let shown = self.preview.as_ref().filter(|item| {
             let same = entry.is_some_and(|entry| entry.version == item.version);
-            item.entry == Some(id) && same && !item.foreign
+            // A file or theme on its way would change it under the editor.
+            item.entry == Some(id) && same && !item.foreign && !self.look_is_changing(id)
         });
         if shown.is_none() {
             return false;
@@ -235,7 +236,7 @@ impl Operator {
                 })
                 .unwrap_or(false)
         });
-        self.schedule_message = crate::song_library::open_item(path, version, stored, cx).err();
+        self.schedule_message = crate::song_library::open_item(path, id, version, stored, cx).err();
     }
 
     /// The editor stored `song` for the item that showed `from`. False when it
@@ -267,7 +268,7 @@ impl Operator {
     /// Whether an editor of an item holds back what would end this Schedule:
     /// afterwards its words could no longer be stored.
     pub(crate) fn item_words_wait(&mut self, cx: &mut Context<Self>) -> bool {
-        let waits = crate::song_library::ask_item_editor(cx);
+        let waits = crate::song_library::ask_item_editor(None, cx);
         if waits {
             self.schedule_message = Some(t!(Msg::ItemEditorWaits).into());
         }

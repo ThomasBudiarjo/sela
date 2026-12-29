@@ -216,7 +216,7 @@ which replaces the limits of the October plan.
 | M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TRN-01); Preview Output is open |
 | M1-09a | Edit Item… for the item in the Schedule only, Edit Title…, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-06); Edit Item… for scripture is open and belongs to M1-09d |
 | M1-09d | Edit Item… for a scripture item in the Schedule: its text and look, for that item only | planned |
-| M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look | planned |
+| M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look; Compose | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-MED-10); scripture belongs to M1-08c |
 | M1-09c | Items open into their slides; icon sizes and Summary; Add Item ▸ with Import Schedule File… and browsing for presentations, PowerPoint and media files; Check Schedule for changes… with Compare | planned |
 | M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | planned |
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Ctrl+Space on one monitor; Go Back | planned |
@@ -1583,7 +1583,8 @@ have a title and settings of its own; a video also a start and an end, and a vol
   (EW8-OBS-102, PP-MED-06).
 - [x] Playlists: media items combined into a presentation with timed slides
   (EW8-OBS-105/106, PP-MED-09, with M4-02).
-- [ ] A media file dropped on a song in the Schedule becomes its background (EW8-OBS-106).
+- [x] A media file dropped on a song in the Schedule becomes its background (EW8-OBS-109,
+  PP-MED-10, with M1-09b).
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.
   (Deleting the file that is live is refused.)

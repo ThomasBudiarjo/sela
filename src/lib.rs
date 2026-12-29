@@ -22,6 +22,7 @@ pub mod i18n;
 pub mod images;
 pub mod import;
 pub mod labels;
+pub mod look;
 pub mod masks;
 pub mod media;
 pub mod output;
