@@ -104,19 +104,19 @@ impl Operator {
             .unwrap_or_default()
     }
 
-    /// A schedule file save or open is running or about to start.
+    /// A schedule file save or open is running or about to start, or the songs
+    /// are being reset: a file saved meanwhile would miss the themes that
+    /// `songs_reset` keeps for the items.
     pub(crate) fn schedule_busy(&self) -> bool {
+        use Request::{ImportSchedule, ResetSongs, SaveSchedule};
+        let busy = |request: &Request| {
+            matches!(request, SaveSchedule(_) | ImportSchedule(..) | ResetSongs)
+        };
         self.file_job.is_some()
             || self.followup.is_some()
             || self.file_prompt.is_some()
-            || matches!(
-                self.request,
-                Some(Request::SaveSchedule(_) | Request::ImportSchedule(..))
-            )
-            || matches!(
-                self.queued,
-                Some((_, Request::SaveSchedule(_) | Request::ImportSchedule(..)))
-            )
+            || self.request.as_ref().is_some_and(busy)
+            || self.queued.as_ref().is_some_and(|(_, next)| busy(next))
     }
 
     /// A file write is queued or running; the window must not close yet.

@@ -23,6 +23,8 @@ pub(crate) enum Then {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Dialog {
+    /// Profiles › Utilities › Reset Songs to Default Theme.
+    ResetSongs,
     /// Save / Don't Save / Cancel before a command that would drop edits.
     Unsaved(Then),
     /// A schedule file could not be saved or opened (ile_error).
@@ -313,6 +315,7 @@ impl Operator {
             Dialog::TakeSongs => self.taking_heading(),
             Dialog::DeleteCollection(id) => self.delete_collection_heading(id),
             Dialog::DeleteMedia => self.delete_media_heading(),
+            Dialog::ResetSongs => t!(Msg::ResetSongsAsk).into(),
             Dialog::Preflight => t!(Msg::PreflightHeading).into(),
             Dialog::Bundle => self
                 .bundles
@@ -338,7 +341,8 @@ impl Operator {
             Dialog::DeleteSong(_)
             | Dialog::TakeSongs
             | Dialog::DeleteCollection(_)
-            | Dialog::DeleteMedia => Some(t!(Msg::ConfirmYes)),
+            | Dialog::DeleteMedia
+            | Dialog::ResetSongs => Some(t!(Msg::ConfirmYes)),
             Dialog::EditCollection
             | Dialog::MediaProperties
             | Dialog::Playlist
@@ -395,14 +399,14 @@ impl Operator {
                     .children(self.delete_media_notes())
                     .into_any_element(),
             ),
-            Dialog::DeleteSong(_) | Dialog::DeleteCollection(_) => Some(
+            Dialog::DeleteSong(_) | Dialog::DeleteCollection(_) | Dialog::ResetSongs => Some(
                 div()
                     .text_size(px(TEXT_SMALL))
                     .text_color(rgb(MUTED))
-                    .child(if matches!(dialog, Dialog::DeleteSong(_)) {
-                        t!(Msg::DialogDeleteNote)
-                    } else {
-                        self.collection_delete_note()
+                    .child(match dialog {
+                        Dialog::DeleteSong(_) => t!(Msg::DialogDeleteNote),
+                        Dialog::ResetSongs => t!(Msg::ResetSongsNote),
+                        _ => self.collection_delete_note(),
                     })
                     .into_any_element(),
             ),
@@ -414,6 +418,7 @@ impl Operator {
             Dialog::DeleteSong(_) => Some(t!(Msg::DialogDeleteNote).to_string()),
             Dialog::DeleteCollection(_) => Some(self.collection_delete_note().to_string()),
             Dialog::DeleteMedia => Some(self.delete_media_notes().join(" ")),
+            Dialog::ResetSongs => Some(t!(Msg::ResetSongsNote).to_string()),
             Dialog::FileError => self.file_error.clone(),
             _ => None,
         };
@@ -474,6 +479,7 @@ impl Operator {
                                 | Dialog::TakeSongs
                                 | Dialog::DeleteCollection(_)
                                 | Dialog::DeleteMedia
+                                | Dialog::ResetSongs
                         );
                         let risky =
                             removes || matches!(dialog, Dialog::Unsaved(_) | Dialog::GoLiveMissing);
@@ -503,6 +509,7 @@ impl Operator {
                                 | Dialog::TakeSongs
                                 | Dialog::DeleteCollection(_)
                                 | Dialog::DeleteMedia
+                                | Dialog::ResetSongs
                         ) {
                             t!(Msg::ButtonNo)
                         } else if matches!(dialog, Dialog::Remove(_)) {

@@ -1189,6 +1189,10 @@ impl Operator {
                         self.confirm_media_deletion(window, cx);
                     }
                 }
+                Some(Dialog::ResetSongs) => {
+                    self.close_dialog(window, cx);
+                    self.queue(storage::Command::ResetSongs, Request::ResetSongs);
+                }
                 Some(Dialog::DeleteCollection(id)) => {
                     self.close_dialog(window, cx);
                     self.delete_collection(id);

@@ -64,6 +64,14 @@ pub struct Version {
     pub id: Id,
     pub revision: i64,
 }
+/// What `Repository::reset_songs` did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reset {
+    /// Songs that had a look of their own.
+    pub songs: usize,
+    /// The themes they had.
+    pub themes: Vec<(Id, ThemeId)>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub id: SectionId,
@@ -1540,6 +1548,54 @@ impl Repository {
         tx.commit()?;
         Ok(search::IndexState::Rebuilt { songs })
     }
+    /// Every library song looks as the default theme has it: no theme, background
+    /// or text settings of its own. Its words, its pictures and the time of its
+    /// slides stay; schedules keep the revisions they have.
+    pub fn reset_songs(&mut self) -> Result<Reset> {
+        let mut heads = Vec::new();
+        {
+            let mut rows = self
+                .db
+                .prepare("SELECT id,head FROM songs WHERE deleted=0 AND kind=0")?;
+            let mut rows = rows.query([])?;
+            while let Some(row) = rows.next()? {
+                heads.push(Version {
+                    id: read_id(row.get(0)?)?,
+                    revision: row.get(1)?,
+                });
+            }
+        }
+        let mut changed = Vec::new();
+        let mut themes = Vec::new();
+        for version in heads {
+            let song = self.song(version)?;
+            let plain = crate::look::plain(&song);
+            let own = plain != song;
+            let theme = self.song_theme(version.id)?;
+            themes.extend(theme.map(|theme| (version.id, theme)));
+            if own || theme.is_some() {
+                changed.push((version, own.then_some(plain)));
+            }
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (version, plain) in &changed {
+            tx.execute(
+                "DELETE FROM song_themes WHERE song=?",
+                params![&version.id.0[..]],
+            )?;
+            // One that was saved elsewhere meanwhile ends all of it.
+            if let Some(plain) = plain {
+                write_song(&tx, Some(*version), plain)?;
+            }
+        }
+        tx.commit()?;
+        Ok(Reset {
+            songs: changed.len(),
+            themes,
+        })
+    }
     /// `check_search`, then `rebuild_search` only when the check fails.
     pub fn repair_search(&mut self) -> Result<search::IndexState> {
         if self.check_search()? {
@@ -2156,6 +2212,8 @@ pub enum Command {
     RepairSearch,
     /// Rebuilds the search index unconditionally.
     RebuildSearch,
+    /// `Repository::reset_songs`.
+    ResetSongs,
     /// Library duplicates of staged import songs (`Repository::find_duplicates`).
     FindDuplicates(Vec<DuplicateKey>),
     /// Saves an import batch in one transaction (`Repository::commit_import`);
@@ -2217,6 +2275,7 @@ pub enum Reply {
     Copied,
     Search(search::Results),
     SearchIndex(search::IndexState),
+    Reset(Reset),
     Duplicates(Vec<Option<LibraryMatch>>),
     /// The saved version of each import write or item taken over, in order.
     Committed(Vec<Version>),
@@ -2309,6 +2368,7 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
         Command::DeleteAlertTemplate(id) => repo.delete_alert_template(id).map(Reply::AlertBook),
         Command::RepairSearch => repo.repair_search().map(Reply::SearchIndex),
         Command::RebuildSearch => repo.rebuild_search().map(Reply::SearchIndex),
+        Command::ResetSongs => repo.reset_songs().map(Reply::Reset),
         Command::FindDuplicates(keys) => repo.find_duplicates(&keys).map(Reply::Duplicates),
         Command::CommitImport(writes) => repo
             .commit_import(writes, &request.canceled)
@@ -5993,6 +6053,44 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let blank = r.blank_item(&deck("New Presentation")).unwrap();
         assert_eq!(r.theme_wish(blank.id).unwrap().kind, Kind::Presentation);
         assert_eq!(r.presentations().unwrap().len(), 1, "so is a blank one");
+    }
+    #[test]
+    fn reset_songs_leaves_words_presentations_and_older_revisions() {
+        let (_d, _p, mut repo) = fixture();
+        let navy = crate::theme::tests::styled();
+        repo.save_theme(&navy).unwrap();
+        let mut own = titled("Own look");
+        own.sections[0].background = navy.background.clone();
+        own.sections[0].format.bold = Some(true);
+        let own_v = repo.save_song(None, own.clone()).unwrap();
+        let themed = repo.save_song(None, titled("Themed")).unwrap();
+        repo.set_song_theme(themed.id, Some(navy.id)).unwrap();
+        let plain = repo.save_song(None, titled("Plain")).unwrap();
+        let slides = repo.save_presentation(deck("Report")).unwrap();
+        repo.set_song_theme(slides.id, Some(navy.id)).unwrap();
+
+        let gone = repo.save_song(None, own.clone()).unwrap();
+        repo.delete_song(gone).unwrap();
+
+        let reset = repo.reset_songs().unwrap();
+        assert_eq!((reset.songs, reset.themes), (2, vec![(themed.id, navy.id)]));
+        assert_eq!(repo.song(gone).unwrap(), own, "deleted, but in a schedule");
+        let heads = repo.heads(false, None).unwrap();
+        assert!(
+            heads.contains(&plain) && heads.contains(&themed),
+            "no new revision"
+        );
+        let head = heads.into_iter().find(|v| v.id == own_v.id).unwrap();
+        assert_ne!(head, own_v);
+        let now = repo.song(head).unwrap();
+        assert_eq!(now.sections[0].background, None);
+        assert_eq!(now.sections[0].format.bold, None);
+        assert_eq!(now.sections[0].lyrics, own.sections[0].lyrics);
+        assert_eq!(repo.song(own_v).unwrap(), own, "a schedule still has it");
+        assert_eq!(repo.song_theme(themed.id).unwrap(), None);
+        assert_eq!(repo.song_theme(slides.id).unwrap(), Some(navy.id));
+        assert!(repo.check_search().unwrap());
+        assert_eq!(repo.reset_songs().unwrap().songs, 0);
     }
     #[test]
     fn song_themes_name_live_songs_and_fall_back_when_a_theme_goes() {

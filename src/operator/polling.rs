@@ -407,6 +407,20 @@ impl Operator {
                     self.schedule_checked(why, document, reply, cx);
                 }
                 (Some(Request::TakeOver), reply) => self.taken_over(reply, cx),
+                (Some(Request::ResetSongs), Ok(Reply::Reset(reset))) => self.songs_reset(reset),
+                (Some(Request::ResetSongs), Err(error)) => {
+                    self.utility_done(Msg::BarResetSongs, Err(error));
+                }
+                (Some(Request::RebuildSearch), reply) => {
+                    let done = reply.map(|reply| match reply {
+                        Reply::SearchIndex(sela::search::IndexState::Rebuilt { songs }) => {
+                            t!(Msg::SearchRebuilt, count = songs)
+                        }
+                        _ => String::new(),
+                    });
+                    self.catalog_stale = true;
+                    self.utility_done(Msg::BarRebuildSearch, done);
+                }
                 (Some(Request::ItemSlides(id, version)), reply) => {
                     self.item_slides_replied(id, version, reply);
                 }

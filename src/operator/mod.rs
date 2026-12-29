@@ -329,6 +329,8 @@ pub(super) struct DeferredSend {
 
 pub(crate) enum Request {
     Open,
+    ResetSongs,
+    RebuildSearch,
     Catalog,
     Search,
     Presentations,

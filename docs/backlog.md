@@ -244,7 +244,8 @@ which replaces the limits of the October plan.
 | M4-08 | Web page as an item | planned |
 | M4-05b | SongSelect: search, import, reporting. Needs a CCLI account | planned |
 | M1-04a | Collections of scriptures, presentations and themes; My Collections | planned |
-| M1-12c | Demo data, Reset Songs to Default Theme, Rebuild Search Keys, Clear Thumbnail Cache | planned |
+| M1-12c | Reset Songs to Default Theme, Rebuild Search Keys, Clear Thumbnail Cache | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-PROF-03) |
+| M1-12d | Add/Remove Demo Data…: needs songs, media and themes that Sela may ship | planned |
 | M5-07a | Check for Updates…, Getting Started | planned |
 | M2-09 | DVD clips. Playing a film disc needs libraries whose license Sela cannot ship | blocked |
 | M4-12 | Media Store and Premium Media: EasyWorship's own paid service. Sela can only import the files | blocked |
