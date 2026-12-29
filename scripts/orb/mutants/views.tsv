@@ -1,0 +1,33 @@
+src/operator/views.rs	id.filter(|id| self.entry_previewed(*id))	id
+src/operator/views.rs	shown.filter(|_| self.requested_slide() == Some(self.preview_slide))	shown
+src/operator/views.rs	moved.filter(|_| self.views.moved != moved)	moved.filter(|_| true)
+src/operator/views.rs	let last = (end + 2. * SPACE_S - seen).max(0.);	let _ = seen; let last = (end + 2. * SPACE_S - height).max(0.);
+src/operator/views.rs	.filter(|_| self.requested_slide().is_some());	.filter(|_| true);
+src/operator/views.rs	.id((key.clone(), index))	.id(("combined-slide", index))
+src/operator/preview_live.rs	slides[index].background = None;	let _ = &mut slides;
+src/operator/preview_live.rs	self.views.sent(pending.generation, pending.given);	{ let mut given = pending.given; given.item = self.live.clone().unwrap(); self.views.sent(pending.generation, given); }
+src/operator/slide_images.rs	self.look_with(&given.item, &given.options, given.sizing, size)	self.look_with(&given.item, &self.settings.current.copyright, given.sizing, size)
+src/operator/navigation.rs	let new = self.advanced == Some(*id) || shown != Some(*id);	let _ = shown; let new = self.advanced == Some(*id);
+src/operator/navigation.rs	if song.is_some() && self.ready_for_cue() {	if false {
+src/operator/views.rs	from.filter(|id| self.is_contiguous() && self.schedule.get(*id).is_some());	from.filter(|id| self.schedule.get(*id).is_some());
+src/operator/views.rs	from.filter(|id| self.is_contiguous() && self.schedule.get(*id).is_some());	from.filter(|_| self.is_contiguous());
+src/operator/views.rs	if !self.has_no_slides(id) {	if true {
+src/operator/views.rs	(true, Some(first)) if first.2.elapsed() < DOUBLE_CLICK => first,	(true, Some(_)) if false => unreachable!(),             (true, _) if true => (id, slide, Instant::now()),
+src/operator/views.rs	this.views.clicked = None;	
+src/operator/views.rs	(None, None) => self.refuse_changed_slide(),	(None, None) => self.go_live(),
+src/operator/views.rs	self.theme_to_preview(theme, None) && double && beside	{ self.theme_to_preview(theme, None); true } && double && beside
+src/operator/views.rs	if (double || beside && library)	if (double || beside)
+src/operator/views.rs	if !self.is_contiguous() || self.schedule.entries().is_empty() || library.is_some() {	let _ = &library; if !self.is_contiguous() || self.schedule.entries().is_empty() {
+src/operator/views.rs	output.submission(*submission) == SubmissionState::Applied	{ let _ = (output, submission); SubmissionState::Applied == SubmissionState::Applied }
+src/operator/views.rs	&& part.top != top	&& part.top != top && false
+src/operator/views.rs	let library = self.selected_entry.is_none();	let library = true;
+src/operator/navigation.rs	if self.settings.current.hold_schedule || self.view() == WindowView::Combined {	let _ = WindowView::Combined; if self.settings.current.hold_schedule {
+src/operator/resources/themes.rs	|| thumb.language != sela::i18n::language()	
+src/song_library/theme_mode.rs	    sela::i18n::set_language(language);	    let _ = language;
+src/operator/views.rs	&& self.selected_ids().len() < 2)	&& true)
+src/operator/views.rs	if self.go_live_with_media() {	if false {
+src/operator/navigation.rs	self.media_items.stay_off_live();	
+src/operator/polling.rs	if self.live_on_load == Some(selected) {	if false {
+src/operator/resources/media_items.rs	matches!(want.to, MediaUse::Preview | MediaUse::Live)	matches!(want.to, MediaUse::Preview)
+src/operator/item_slides.rs	// The combined view does not take it back to the slide that is live.	if true { return; }
+src/operator/item_slides.rs	self.live_on_load = None;	

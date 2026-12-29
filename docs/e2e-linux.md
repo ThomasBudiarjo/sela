@@ -9,6 +9,12 @@ Windows runs stay in [native-testing.md](native-testing.md); what the owner
 still has to run on Windows and observe in EasyWorship is in
 [parity-pending.md](parity-pending.md).
 
+Tools for work in an orb, in `scripts/orb` (each says at its top how it is called):
+`gatetree.sh` runs the gate on a commit in a worktree of its own, `calm.sh` runs cargo beside
+it, `quiet.sh` repeats a timed script on a calm machine, `mutate.sh` removes one rule at a time
+and runs the tests, `snapall.sh` and `restack.sh` move unfinished work onto a newer commit.
+`mutants/` holds the lists of M1-03b, which never ran, and M1-02f, where 4 of 33 ran.
+
 Files:
 
 - `scripts/native_x11.py`: shared harness (Python standard library plus

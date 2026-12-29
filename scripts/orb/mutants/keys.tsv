@@ -1,0 +1,13 @@
+src/operator/navigation.rs	.filter(|at| *at < item.slides.len())	.filter(|_| true)
+src/operator/navigation.rs	number.checked_sub(1)	Some(number)
+src/operator/navigation.rs	left.filter(|(item, _)| has_place(item))	left.filter(|_| true)
+src/operator/navigation.rs	item.is_deck() && item.slides.len() > 1	item.is_deck()
+src/operator/navigation.rs	            self.go_live_item(item, slide, false);	            self.go_live_item(item, 0, false);
+src/operator/navigation.rs	        self.media_items.stay_off_live();	
+src/operator/navigation.rs	            combined || (entry.version, entry.arrangement) != (item.version, item.chosen)	            combined
+src/operator/navigation.rs	            self.preview = Some(item.clone());	
+src/operator/navigation.rs	!self.hold_go_live_for_check(&item, slide, false)	true
+src/main.rs	    bindings.extend(letters.map(begin));	    let _ = letters.map(begin);
+src/main.rs	(1..=9).map(|digit| begin	(1..=2).map(|digit| begin
+src/main.rs	const LABEL_NUMBERS: u32 = 99;	const LABEL_NUMBERS: u32 = 30;
+src/main.rs	const SLIDE_NUMBERS: usize = 999;	const SLIDE_NUMBERS: usize = 250;
