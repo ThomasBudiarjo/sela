@@ -4,6 +4,10 @@
 //! A countdown to a time of day follows the wall clock, so a corrected clock
 //! corrects it. One that runs for a while counts monotonic time from when its
 //! alert was put up, so a corrected clock does not touch it.
+use crate::{
+    i18n::{Language, Msg},
+    services::{Moment, Part},
+};
 use std::time::Duration;
 
 /// Longest custom clock format.
@@ -90,6 +94,30 @@ impl Format {
             }
         }
     }
+
+    /// Like `text`, with whole days in words in front (EW: "3 days 22:59").
+    fn text_with_days(self, left: i64, language: Language) -> String {
+        let day = i64::from(DAY);
+        if self == Self::MinutesSeconds || left < day {
+            return self.text(left);
+        }
+        let days = left / day;
+        let words = match days {
+            1 => Msg::ClockDay,
+            _ => Msg::ClockDays,
+        };
+        let words = match language {
+            Language::English => words.english(),
+            Language::Indonesian => words.indonesian(),
+        };
+        let time = match self {
+            Self::HoursMinutesLastSeconds => Self::HoursMinutes,
+            format => format,
+        };
+        words
+            .replace("{days}", &days.to_string())
+            .replace("{time}", &time.text(left % day))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +126,8 @@ pub enum Target {
     At(i64),
     /// Seconds after the alert was put up.
     After(u32),
+    /// The start or end of a service; days are named in this language.
+    Service(Part, Moment, Language),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +158,7 @@ impl Timer {
             Self::Countdown { target, .. } => match target {
                 Target::At(second) => (0..=1 << 40).contains(second),
                 Target::After(seconds) => (1..=MAX_SECONDS).contains(seconds),
+                Target::Service(_, moment, _) => moment.is_valid(),
             },
         }
     }
@@ -146,21 +177,29 @@ impl Timer {
                 format,
                 overrun,
             } => {
-                let left = match target {
-                    Target::At(second) => second * 1000 - now.unix_ms,
-                    Target::After(seconds) => i64::from(*seconds) * 1000 - up.as_millis() as i64,
+                let (left, ends) = match target {
+                    Target::At(second) => (second * 1000 - now.unix_ms, true),
+                    Target::After(seconds) => {
+                        (i64::from(*seconds) * 1000 - up.as_millis() as i64, true)
+                    }
+                    Target::Service(part, moment, _) => moment.left(*part, now.unix_ms),
                 };
-                let expired = left <= 0 && !overrun;
+                let over = left <= 0 && !overrun;
+                let expired = over && ends;
                 // A started second counts whole, so zero shows at the end.
-                let whole = if expired {
-                    0
-                } else {
-                    -(-left).div_euclid(1000)
+                let whole = if over { 0 } else { -(-left).div_euclid(1000) };
+                let text = match target {
+                    Target::Service(.., language) => format.text_with_days(whole, *language),
+                    _ => format.text(whole),
+                };
+                let next = match left.rem_euclid(1000) {
+                    0 => 1000,
+                    rest => rest,
                 };
                 Reading {
-                    text: format.text(whole),
+                    text,
                     expired,
-                    next: millis(left - (whole - 1) * 1000).filter(|_| !expired),
+                    next: millis(next).filter(|_| !expired),
                 }
             }
         }
@@ -214,18 +253,64 @@ pub fn clock(pattern: &str, second: u32) -> String {
     text
 }
 
+/// `second` of `date` in `zone`, in seconds since the Unix epoch.
+pub fn moment<Z: chrono::TimeZone>(zone: &Z, date: chrono::NaiveDate, second: u32) -> Option<i64> {
+    let time = date.and_hms_opt(0, 0, 0)? + chrono::Duration::seconds(i64::from(second));
+    // A time the clocks skip is taken an hour later, as they show it.
+    let local = |time| zone.from_local_datetime(&time).earliest();
+    let at = local(time).or_else(|| local(time + chrono::Duration::hours(1)))?;
+    Some(at.timestamp())
+}
+
+/// `h:m` or `h:m:s` of a day, in seconds.
+pub fn time_of_day(text: &str) -> Option<u32> {
+    let seconds = match numbers(text)?[..] {
+        [h, m] if h < 24 && m < 60 => h * 3600 + m * 60,
+        [h, m, s] if h < 24 && m < 60 && s < 60 => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    Some(seconds)
+}
+
+/// `m:s` or `h:m:s`, longer than nothing.
+pub fn length(text: &str) -> Option<u32> {
+    let seconds = match numbers(text)?[..] {
+        [m, s] if s < 60 => m * 60 + s,
+        [h, m, s] if m < 60 && s < 60 => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    (seconds > 0).then_some(seconds)
+}
+
+/// Two or three numbers of up to two digits between colons or dots.
+fn numbers(text: &str) -> Option<Vec<u32>> {
+    let part = |part: &str| {
+        let part = part.trim();
+        let digits = !part.is_empty() && part.len() <= 2;
+        (digits && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    text.split([':', '.']).map(part).collect()
+}
+
+/// `hh:mm:ss`.
+pub fn spelled(seconds: u32) -> String {
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+}
+
 /// The moment a countdown to `second` of the day ends when it is put up at
 /// `now`: today or tomorrow. A time that passed within the last hour is still
 /// today's, so a late start shows how late it is and not 23 hours.
 pub fn target<Z: chrono::TimeZone>(now: &chrono::DateTime<Z>, second: u32) -> Target {
     let zone = now.timezone();
-    let on = |days: i64| {
-        let day = now.date_naive() + chrono::Duration::days(days);
-        let time = day.and_hms_opt(0, 0, 0)? + chrono::Duration::seconds(i64::from(second));
-        // A time the clocks skip is taken an hour later, as they show it.
-        let local = |time| zone.from_local_datetime(&time).earliest();
-        let at = local(time).or_else(|| local(time + chrono::Duration::hours(1)))?;
-        Some(at.timestamp())
+    let on = |days| {
+        moment(
+            &zone,
+            now.date_naive() + chrono::Duration::days(days),
+            second,
+        )
     };
     let late = now.timestamp() - 3600;
     let at = [-1, 0, 1]
@@ -363,5 +448,79 @@ mod tests {
         assert_eq!(ends(after, 0), midnight);
         assert_eq!(ends(after, DAY - 60), at(23, 59).timestamp());
         assert_eq!(Now::of(&at(23, 30)).second, 23 * 3600 + 30 * 60);
+    }
+    #[test]
+    fn a_service_countdown_names_days_and_goes_from_the_start_to_the_end() {
+        // A service of one and a half hours; its last half hour is counted.
+        let moment = Moment {
+            start: 1_000_000,
+            end: 1_005_400,
+        };
+        let timer = |part, format, overrun, language| {
+            let target = Target::Service(part, moment, language);
+            countdown(target, format, overrun)
+        };
+        let read = |timer: &Timer, second: i64| {
+            timer.read(now((1_000_000 + second) * 1000), Duration::ZERO)
+        };
+        let day = i64::from(DAY);
+        let start = timer(
+            Part::Start,
+            Format::HoursMinutesLastSeconds,
+            false,
+            Language::English,
+        );
+        // EW's own picture reads "3 days 22:59".
+        let ahead = -(3 * day + 22 * 3600 + 59 * 60);
+        assert_eq!(read(&start, ahead).text, "3 days 22:59");
+        assert_eq!(read(&start, -day - 30).text, "1 day 00:00");
+        assert_eq!(read(&start, -day + 1).text, "23:59");
+        assert_eq!(read(&start, -59).text, "00:00:59");
+        assert!(read(&start, 0).expired);
+        let days = timer(
+            Part::Start,
+            Format::HoursMinutesSeconds,
+            false,
+            Language::Indonesian,
+        );
+        assert_eq!(read(&days, -2 * day - 1).text, "2 hari 00:00:01");
+
+        let either = |overrun| {
+            let format = Format::MinutesSeconds;
+            timer(Part::Either, format, overrun, Language::English)
+        };
+        let shown = |overrun, second| read(&either(overrun), second).text;
+        assert_eq!(shown(false, -5), "00:05");
+        // Begun, and the end is not counted yet: over, but not at its end.
+        let begun = read(&either(false), 60);
+        assert_eq!((begun.text.as_str(), begun.expired), ("00:00", false));
+        assert_eq!(begun.next, Some(Duration::from_secs(1)));
+        assert_eq!(shown(true, 60), "-01:00");
+        assert_eq!(shown(false, 3600), "30:00");
+        let end = read(&either(false), 5400);
+        assert_eq!((end.text.as_str(), end.expired), ("00:00", true));
+        assert!(!read(&either(true), 5460).expired);
+        assert_eq!(shown(true, 5460), "-01:00");
+    }
+
+    #[test]
+    fn times_are_read_as_people_type_them() {
+        assert_eq!(time_of_day("10:00"), Some(36_000));
+        assert_eq!(time_of_day(" 9.30 "), Some(34_200));
+        assert_eq!(time_of_day("23:59:59"), Some(86_399));
+        for bad in [
+            "", "10", "24:00", "10:60", "10:00:60", "1:2:3:4", "a:b", "-1:00", "100:00",
+        ] {
+            assert_eq!(time_of_day(bad), None, "{bad}");
+        }
+        // Two parts of a length are minutes and seconds.
+        assert_eq!(length("05:00"), Some(300));
+        assert_eq!(length("90:00"), Some(5_400));
+        assert_eq!(length("01:30:00"), Some(5_400));
+        assert_eq!(length("99:59:59"), Some(MAX_SECONDS));
+        for bad in ["00:00", "00:00:00", "5", "05:60", "01:60:00"] {
+            assert_eq!(length(bad), None, "{bad}");
+        }
+        assert_eq!(spelled(5_400), "01:30:00");
     }
 }

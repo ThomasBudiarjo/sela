@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     audience::{compositor, text},
     operator::controls::{
-        DropDown, DropDownEvent, DropDowns, drop_down, drop_down_row, mark_disabled,
+        DropDown, DropDownEvent, DropDowns, drop_down, drop_down_row, mark_disabled, push_button,
     },
     song_library::palette,
 };
@@ -21,6 +21,7 @@ use sela::{
     },
     arrangement::SectionId,
     format::Align,
+    services::Services,
     storage::{Command, Id},
 };
 
@@ -303,13 +304,14 @@ fn count_label(choice: usize) -> SharedString {
 fn draw_preview(
     template: &Template,
     tokens: &[Token],
+    services: &Services,
     automatic: [u8; 3],
     output: Extent,
 ) -> Option<Preview> {
     // More than the preview is wide.
     let still = template.display == Display::Static;
     let kept = if still { usize::MAX } else { 150 };
-    let text = token::example(&template.text, tokens);
+    let text = token::example(&template.text, tokens, services);
     let text: String = text.chars().take(kept).collect();
     let resolved = fonts::shared().resolve(&template.style.format());
     let align = if still { template.align } else { Align::Center };
@@ -798,6 +800,7 @@ impl Operator {
         let automatic = self.settings.current.alerts.look.message.text_color();
         let output = self.slide_extent();
         let tokens = self.alert_templates.tokens.clone();
+        let services = self.services();
         let Some(page) = self.alert_templates.page() else {
             return;
         };
@@ -813,7 +816,7 @@ impl Operator {
         page.pick_ender();
         let draw = cx.background_executor().spawn(async move {
             (!template.text.is_empty())
-                .then(|| draw_preview(&template, &tokens, automatic, output))
+                .then(|| draw_preview(&template, &tokens, &services, automatic, output))
                 .flatten()
         });
         page.drawing = Some(cx.spawn(async move |this, cx| {
@@ -1709,55 +1712,4 @@ fn caption(msg: Msg) -> gpui::Div {
         .text_size(px(TEXT_SMALL))
         .text_color(rgb(MUTED))
         .child(t!(msg))
-}
-
-/// An outlined button of the editor; `on` makes it a toggle.
-fn push_button(
-    id: &'static str,
-    label: &'static str,
-    focus: &FocusHandle,
-    on: Option<bool>,
-    press: impl Fn(&mut Operator, &mut Window, &mut Context<Operator>) + Copy + 'static,
-    cx: &mut Context<Operator>,
-) -> gpui::Stateful<gpui::Div> {
-    let click_focus = focus.clone();
-    let lit = on == Some(true);
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .role(Role::Button)
-        .aria_label(label)
-        .when_some(on, |d, on| {
-            d.aria_toggled(if on { Toggled::True } else { Toggled::False })
-        })
-        .accessibility_id(id)
-        .track_focus(focus)
-        .key_context("SelaControl")
-        .flex_shrink_0()
-        .h(px(CONTROL_H + 2.))
-        .px_2()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS))
-        .border_1()
-        .border_color(rgb(if lit { ACCENT } else { FIELD_BORDER }))
-        .bg(rgb(if lit { SELECTED_ROW } else { FIELD }))
-        .cursor_pointer()
-        .hover(|d| d.bg(rgb(HOVER)))
-        .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
-        .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-            window.prevent_default();
-            press(this, window, cx);
-            cx.notify();
-        }))
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                    click_focus.focus(window, cx);
-                    press(this, window, cx);
-                    cx.notify();
-                }
-            }),
-        )
 }

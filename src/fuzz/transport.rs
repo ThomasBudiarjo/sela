@@ -181,6 +181,18 @@ fn seeds() -> Vec<Vec<u8>> {
                 timers: vec![
                     crate::clocks::Timer::Clock("HH:NN".into()),
                     crate::clocks::Timer::Countdown {
+                        target: crate::clocks::Target::Service(
+                            crate::services::Part::Either,
+                            crate::services::Moment {
+                                start: 1 << 30,
+                                end: (1 << 30) + 5400,
+                            },
+                            crate::i18n::Language::Indonesian,
+                        ),
+                        format: crate::clocks::Format::HoursMinutes,
+                        overrun: true,
+                    },
+                    crate::clocks::Timer::Countdown {
                         target: crate::clocks::Target::After(300),
                         format: crate::clocks::Format::MinutesSeconds,
                         overrun: false,
@@ -189,7 +201,7 @@ fn seeds() -> Vec<Vec<u8>> {
                 until: Some(1),
                 ..crate::alerts::Message::simple(
                     3,
-                    "\u{FFFC}: kids to room 2 in \u{FFFC}".into(),
+                    "\u{FFFC}: kids to room 2 in \u{FFFC} of \u{FFFC}".into(),
                     [255; 3],
                 )
             },

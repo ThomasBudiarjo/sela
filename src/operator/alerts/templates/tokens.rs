@@ -5,7 +5,8 @@ use super::*;
 use crate::operator::controls::check_box;
 use sela::{
     alerts::token::{self, Filled, Kind, Token},
-    clocks::{self, CLOCKS, Format, Now},
+    clocks::{self, CLOCKS, Format, Now, length, spelled, time_of_day},
+    services::{Part, Services},
 };
 
 const TOKEN_W: f32 = 420.;
@@ -13,13 +14,20 @@ const LABEL_W: f32 = 120.;
 /// As wide as the fields.
 const TOKEN_PICK_W: f32 = TOKEN_W - 2. - 2. * DIALOG_PAD - LABEL_W - 8.;
 const TOKEN_LIST_W: f32 = 260.;
-/// EW's types, without its service countdowns.
-const KINDS: [Msg; 4] = [
+/// EW's types, in its order.
+const KINDS: [Msg; 7] = [
     Msg::TokenText,
     Msg::TokenClock,
+    Msg::TokenServiceStart,
+    Msg::TokenServiceEnd,
+    Msg::TokenServiceEither,
     Msg::TokenTime,
     Msg::TokenPeriod,
 ];
+
+/// Place of Countdown to Specific Time in `KINDS`; the timer follows it, the
+/// countdowns to a service come before it.
+const TIME: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TokenPick {
@@ -57,43 +65,6 @@ pub(super) struct FillPage {
     fields: Vec<(Token, Entity<TextInput>)>,
 }
 
-/// `h:m` or `h:m:s` of a day.
-fn time_of_day(text: &str) -> Option<u32> {
-    let seconds = match numbers(text)?[..] {
-        [h, m] if h < 24 && m < 60 => h * 3600 + m * 60,
-        [h, m, s] if h < 24 && m < 60 && s < 60 => h * 3600 + m * 60 + s,
-        _ => return None,
-    };
-    Some(seconds)
-}
-
-/// `m:s` or `h:m:s`, longer than nothing.
-fn length(text: &str) -> Option<u32> {
-    let seconds = match numbers(text)?[..] {
-        [m, s] if s < 60 => m * 60 + s,
-        [h, m, s] if m < 60 && s < 60 => h * 3600 + m * 60 + s,
-        _ => return None,
-    };
-    (seconds > 0).then_some(seconds)
-}
-
-/// Two or three numbers of up to two digits between colons or dots.
-fn numbers(text: &str) -> Option<Vec<u32>> {
-    let part = |part: &str| {
-        let part = part.trim();
-        let digits = !part.is_empty() && part.len() <= 2;
-        (digits && part.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    text.split([':', '.']).map(part).collect()
-}
-
-fn spelled(seconds: u32) -> String {
-    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
-    format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
-}
-
 /// A field as `clean` leaves it, however long.
 fn line(input: &Entity<TextInput>, cx: &App) -> String {
     alerts::clean(input.read(cx).text(), usize::MAX)
@@ -117,7 +88,7 @@ impl TokenPage {
         let Some(kind) = self.kind(cx) else {
             let (message, field) = match self.kind {
                 1 => (Msg::TokenPatternBad, &self.pattern),
-                2 => (Msg::TokenTimeBad, &self.time),
+                TIME => (Msg::TokenTimeBad, &self.time),
                 _ => (Msg::TokenPeriodBad, &self.period),
             };
             return refuse(t!(message).into(), field);
@@ -136,7 +107,12 @@ impl TokenPage {
                 let pattern = known.unwrap_or_else(|| line(&self.pattern, cx));
                 Kind::Clock(Some(pattern).filter(|p| clocks::is_pattern(p))?)
             }
-            2 => Kind::Time {
+            2..TIME => Kind::Service {
+                part: Part::ALL[self.kind - 2],
+                format,
+                overrun,
+            },
+            TIME => Kind::Time {
                 second: time_of_day(self.time.read(cx).text())?,
                 format,
                 overrun,
@@ -179,6 +155,13 @@ fn token_label(pick: TokenPick, choice: usize) -> SharedString {
 }
 
 impl Operator {
+    pub(super) fn services(&self) -> Services {
+        Services {
+            list: self.settings.current.services.clone(),
+            language: i18n::language(),
+        }
+    }
+
     fn token_page(&mut self) -> Option<&mut TokenPage> {
         self.alert_templates.page()?.token.as_deref_mut()
     }
@@ -315,16 +298,21 @@ impl Operator {
                     pattern = own.clone();
                 }
             }
+            Some(Kind::Service {
+                part,
+                format: f,
+                overrun: o,
+            }) => (kind, format, overrun) = (2 + *part as usize, *f, *o),
             Some(Kind::Time {
                 second: at,
                 format: f,
                 overrun: o,
-            }) => (kind, second, format, overrun) = (2, *at, *f, *o),
+            }) => (kind, second, format, overrun) = (TIME, *at, *f, *o),
             Some(Kind::Period {
                 seconds: s,
                 format: f,
                 overrun: o,
-            }) => (kind, seconds, format, overrun) = (3, *s, *f, *o),
+            }) => (kind, seconds, format, overrun) = (TIME + 1, *s, *f, *o),
         }
         let name = stored.as_ref().map_or("", |token| &token.name);
         let name = field(name, 0, "token-name", t!(Msg::CollectionName), cx);
@@ -367,6 +355,7 @@ impl Operator {
     /// What the token would show now. The clock and its zone are read off the
     /// UI thread.
     fn read_sample(&mut self, cx: &mut Context<Self>) {
+        let services = self.services();
         let kind = match &self.alert_templates.editor {
             Some(Editor {
                 page: Page::Edit(page),
@@ -378,7 +367,7 @@ impl Operator {
             return;
         };
         let read = cx.background_executor().spawn(async move {
-            let timer = kind?.timer(&chrono::Local::now())?;
+            let timer = kind?.timer(&services, &chrono::Local::now())?;
             Some(timer.read(Now::local(), Duration::ZERO).text)
         });
         page.reading = Some(cx.spawn(async move |this, cx| {
@@ -602,10 +591,10 @@ impl Operator {
                     })
             }
             countdown => {
-                let time = if countdown == 2 {
-                    &page.time
-                } else {
-                    &page.period
+                let time = match countdown {
+                    2..TIME => None,
+                    TIME => Some(&page.time),
+                    _ => Some(&page.period),
                 };
                 let format = self.token_drop_down(
                     page,
@@ -614,13 +603,19 @@ impl Operator {
                     Msg::TokenFormat,
                     cx,
                 );
-                body.child(row(Msg::TokenAt, input(time)))
+                body.children(time.map(|time| row(Msg::TokenAt, input(time))))
                     .child(row(Msg::TokenFormat, format))
                     .child(self.overrun_box(page, cx))
             }
         };
+        let no_service = (2..TIME).contains(&page.kind) && self.services().list.is_empty();
         let sample = page.sample.clone().filter(|_| page.kind > 0);
-        let body = body.children(sample.map(|text| hint(t!(Msg::TokenSample, text = text))));
+        let sample = if no_service {
+            Some(t!(Msg::TokenNoServices).into())
+        } else {
+            sample.map(|text| t!(Msg::TokenSample, text = text))
+        };
+        let body = body.children(sample.map(hint));
         let body = body.when(page.stored.is_some(), |d| {
             let ask = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 if let Some(page) = this.token_page() {
@@ -741,7 +736,8 @@ impl Operator {
         // The message is measured with its texts; a timer counts as its mark.
         let now = chrono::Utc::now();
         let tokens = &self.alert_templates.tokens;
-        let filled = token::fill(&page.template.text, tokens, &typed, None, &now);
+        let services = self.services();
+        let filled = token::fill(&page.template.text, tokens, &typed, None, &services, &now);
         if filled.text.chars().count() > alerts::MAX_MESSAGE_CHARS {
             let max = alerts::MAX_MESSAGE_CHARS;
             let first = page.fields[0].1.clone();
@@ -791,7 +787,14 @@ impl Operator {
         self.alerts.note = None;
         let format = template.style.format();
         let tokens = self.alert_templates.tokens.clone();
-        if format.font.is_none() && token::used(&template.text, &tokens).is_empty() {
+        let services = self.services();
+        let used = token::used(&template.text, &tokens);
+        let service = |token: &&Token| matches!(token.kind, Kind::Service { .. });
+        if services.list.is_empty() && used.iter().any(service) {
+            self.alerts.note = Some(t!(Msg::TokenNoServices).into());
+            return;
+        }
+        if format.font.is_none() && used.is_empty() {
             let text = template.text.clone();
             let filled = Filled {
                 label: text.clone(),
@@ -804,7 +807,8 @@ impl Operator {
         let session = self.output_session;
         let read = cx.background_executor().spawn(async move {
             let now = chrono::Local::now();
-            let filled = token::fill(&template.text, &tokens, &typed, template.until, &now);
+            let until = template.until;
+            let filled = token::fill(&template.text, &tokens, &typed, until, &services, &now);
             (template, filled, fonts::shared().resolve(&format))
         });
         cx.spawn(async move |this, cx| {
@@ -817,31 +821,5 @@ impl Operator {
             });
         })
         .detach();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_are_read_as_people_type_them() {
-        assert_eq!(time_of_day("10:00"), Some(36_000));
-        assert_eq!(time_of_day(" 9.30 "), Some(34_200));
-        assert_eq!(time_of_day("23:59:59"), Some(86_399));
-        for bad in [
-            "", "10", "24:00", "10:60", "10:00:60", "1:2:3:4", "a:b", "-1:00", "100:00",
-        ] {
-            assert_eq!(time_of_day(bad), None, "{bad}");
-        }
-        // Two parts of a length are minutes and seconds.
-        assert_eq!(length("05:00"), Some(300));
-        assert_eq!(length("90:00"), Some(5_400));
-        assert_eq!(length("01:30:00"), Some(5_400));
-        assert_eq!(length("99:59:59"), Some(clocks::MAX_SECONDS));
-        for bad in ["00:00", "00:00:00", "5", "05:60", "01:60:00"] {
-            assert_eq!(length(bad), None, "{bad}");
-        }
-        assert_eq!(spelled(5_400), "01:30:00");
     }
 }

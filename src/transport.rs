@@ -7,12 +7,14 @@ use crate::{
     clocks::{self, Target, Timer},
     delivery::{Acknowledgment, Command, DeliveryError, Epoch, Lane, Outcome, Payload, Stamp},
     fonts::Face,
+    i18n::Language,
     masks::Layer,
     playback::{AudioState, MediaAction, MediaStatus, PlayState},
     scene::{
         ContentVersion, Extent, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
         RendererCapabilities, VideoSource,
     },
+    services::{Moment, Part},
 };
 use std::{
     io::{self, Read, Write},
@@ -900,6 +902,18 @@ impl<'a> Reader<'a> {
             0 => return Ok(Timer::Clock(self.string(clocks::MAX_PATTERN * 4)?)),
             1 => Target::At(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
             2 => Target::After(self.u32()?),
+            3 => {
+                let pick = |at: u8| usize::from(at);
+                let part = Part::ALL.get(pick(self.byte()?)).ok_or_else(invalid)?;
+                let language = Language::ALL.get(pick(self.byte()?)).ok_or_else(invalid)?;
+                let mut second =
+                    || io::Result::Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()));
+                let moment = Moment {
+                    start: second()?,
+                    end: second()?,
+                };
+                Target::Service(*part, moment, *language)
+            }
             _ => return Err(invalid()),
         };
         Ok(Timer::Countdown {
@@ -1083,6 +1097,11 @@ fn put_timer(bytes: &mut Vec<u8>, timer: &Timer) {
                 Target::After(seconds) => {
                     bytes.push(2);
                     bytes.extend_from_slice(&seconds.to_le_bytes());
+                }
+                Target::Service(part, moment, language) => {
+                    bytes.extend_from_slice(&[3, *part as u8, *language as u8]);
+                    bytes.extend_from_slice(&moment.start.to_le_bytes());
+                    bytes.extend_from_slice(&moment.end.to_le_bytes());
                 }
             }
             bytes.extend_from_slice(&[*format as u8, u8::from(*overrun)]);
@@ -2566,11 +2585,22 @@ mod tests {
             Timer::Clock("\u{1F552}".repeat(clocks::MAX_PATTERN)),
             countdown(Target::At(1 << 33), clocks::Format::HoursMinutes, true),
             countdown(
+                Target::Service(
+                    Part::Either,
+                    Moment {
+                        start: 1 << 32,
+                        end: (1 << 32) + 1,
+                    },
+                    Language::Indonesian,
+                ),
+                clocks::Format::MinutesSeconds,
+                true,
+            ),
+            countdown(
                 Target::After(300),
                 clocks::Format::HoursMinutesSeconds,
                 false,
             ),
-            Timer::Clock("HH:NN".into()),
         ];
         let text =
             "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS - 4) + &alerts::MARK.to_string().repeat(4);

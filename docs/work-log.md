@@ -5472,3 +5472,34 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   computer, a real change of the system clock (tested with given times only). Not
   measured: the time one redraw takes at 3840x2160 in a release build.
 - Next: service intervals (EW8-OBS-097).
+
+### M3-05 — Service intervals (2026-12-29)
+
+- State: M3-05 stays **active**. Options › Service Intervals and the three tokens
+  that count to a service are **implemented-unqualified** on the audience. The page
+  follows EW 8.0.49 as seen in RUN-W07A (its columns and "Add Service Interval") and
+  the manual for the rows (EW8-OBS-097).
+- Code: `src/services.rs` (which service, and when its end is counted; no clock
+  reads), `Target::Service` in `src/clocks.rs`, `src/operator/options/services.rs`.
+  Library schema 12 already had places for the three types.
+- Decisions: services belong to the profile, in `settings.txt`, at most 20. A
+  message keeps the service it was put up for, also when Options changes. It names
+  days in the operator's language, because the output has none. Without a service a
+  message with such a token is refused, so its name never gets on the screen. The
+  rest for EW is in PP-ALERT-06.
+- Not built: the service interval and clock formats of the stage (EW8-OBS-097).
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 927, bins 493, all other
+  suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02` and `songs-browser`
+  `-x11.py` passed.
+- `alerts-x11.py` now also sets a service 3 minutes ahead in Options, finds it in the
+  settings file, and sees the countdown to it change second by second over an
+  unchanged slide.
+- Captures inspected in English and Indonesian: the page empty, with one, two and ten
+  services, a refused time, the list of days, the token page with and without a
+  service, the refusal in the panel, and the audience. At 720x440 the X was cut off;
+  the columns are narrower now and all fit.
+- Not run: Windows, Narrator, comparison with EW, a projector, a change to summer
+  time on a real clock.
+- Next: the stage's service interval, clock formats and places.

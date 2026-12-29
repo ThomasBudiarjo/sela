@@ -34,6 +34,7 @@ pub mod schedule;
 pub mod schedule_file;
 pub mod scripture;
 pub mod search;
+pub mod services;
 pub mod settings;
 pub mod slides;
 pub mod song_order;

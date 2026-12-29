@@ -4,6 +4,7 @@
 use super::{MARK, MAX_TIMERS, Message, clean};
 use crate::{
     clocks::{self, Format, Now, Timer},
+    services::{Part, Services},
     storage::Id,
 };
 use std::time::Duration;
@@ -17,6 +18,12 @@ pub enum Kind {
     Text,
     /// The time of day in this format.
     Clock(String),
+    /// Countdown to the start or end of a service.
+    Service {
+        part: Part,
+        format: Format,
+        overrun: bool,
+    },
     /// Countdown to a time of day, in seconds since midnight.
     Time {
         second: u32,
@@ -36,15 +43,34 @@ impl Kind {
     pub fn expires(&self) -> bool {
         matches!(
             self,
-            Self::Time { overrun: false, .. } | Self::Period { overrun: false, .. }
+            Self::Service { overrun: false, .. }
+                | Self::Time { overrun: false, .. }
+                | Self::Period { overrun: false, .. }
         )
     }
 
-    /// `None` for a blank.
-    pub fn timer<Z: chrono::TimeZone>(&self, now: &chrono::DateTime<Z>) -> Option<Timer> {
+    /// `None` for a blank, and to a service when there is none.
+    pub fn timer<Z: chrono::TimeZone>(
+        &self,
+        services: &Services,
+        now: &chrono::DateTime<Z>,
+    ) -> Option<Timer> {
         Some(match self {
             Self::Text => return None,
             Self::Clock(pattern) => Timer::Clock(pattern.clone()),
+            Self::Service {
+                part,
+                format,
+                overrun,
+            } => Timer::Countdown {
+                target: clocks::Target::Service(
+                    *part,
+                    services.nearest(*part, now)?,
+                    services.language,
+                ),
+                format: *format,
+                overrun: *overrun,
+            },
             Self::Time {
                 second,
                 format,
@@ -78,7 +104,7 @@ impl Token {
     pub fn is_valid(&self) -> bool {
         is_name(&self.name)
             && match &self.kind {
-                Kind::Text => true,
+                Kind::Text | Kind::Service { .. } => true,
                 Kind::Clock(pattern) => clocks::is_pattern(pattern),
                 Kind::Time { second, .. } => *second < clocks::DAY,
                 Kind::Period { seconds, .. } => (1..=clocks::MAX_SECONDS).contains(seconds),
@@ -165,6 +191,7 @@ pub fn fill<Z: chrono::TimeZone>(
     tokens: &[Token],
     typed: &[(Id, String)],
     until: Option<Id>,
+    services: &Services,
     now: &chrono::DateTime<Z>,
 ) -> Filled {
     let mut filled = Filled::default();
@@ -173,7 +200,7 @@ pub fn fill<Z: chrono::TimeZone>(
         filled.label.push_str(before);
         let Some(token) = token else { continue };
         let name = format!("{{{}}}", token.name);
-        match token.kind.timer(now) {
+        match token.kind.timer(services, now) {
             Some(timer) if filled.timers.len() < MAX_TIMERS => {
                 if until == Some(token.id) && token.kind.expires() {
                     filled.until = Some(filled.timers.len() as u8);
@@ -198,8 +225,8 @@ pub fn fill<Z: chrono::TimeZone>(
 }
 
 /// `text` as it would read now, a blank by its name.
-pub fn example(text: &str, tokens: &[Token]) -> String {
-    let filled = fill(text, tokens, &[], None, &chrono::Local::now());
+pub fn example(text: &str, tokens: &[Token], services: &Services) -> String {
+    let filled = fill(text, tokens, &[], None, services, &chrono::Local::now());
     let message = Message {
         timers: filled.timers,
         ..Message::simple(0, filled.text, [0; 3])
@@ -236,7 +263,8 @@ mod tests {
         ];
         let text = "{Clock}: {plate} {Nobody} {{Start} {Clock";
         let typed = [(tokens[0].id, "B 1234 {Clock}".to_owned())];
-        let filled = fill(text, &tokens, &typed, Some(tokens[2].id), &now);
+        let none = Services::default();
+        let filled = fill(text, &tokens, &typed, Some(tokens[2].id), &none, &now);
         // What was typed is not looked at for tokens again.
         assert_eq!(
             filled.text,
@@ -253,15 +281,42 @@ mod tests {
         assert_eq!(names, ["Clock", "Plate", "Start"]);
         // Only a countdown that ends can end the message.
         let overrun = [token(3, "Start", period(300, true))];
-        let filled = fill("{Start}", &overrun, &[], Some(overrun[0].id), &now);
+        let filled = fill("{Start}", &overrun, &[], Some(overrun[0].id), &none, &now);
         assert_eq!((filled.timers.len(), filled.until), (1, None));
+        // Without services a countdown to one stays its name.
+        let service = [token(
+            4,
+            "Sunday",
+            Kind::Service {
+                part: Part::Start,
+                format: Format::HoursMinutes,
+                overrun: false,
+            },
+        )];
+        let text = "In {sunday}";
+        let filled = fill(text, &service, &[], None, &none, &now);
+        assert_eq!(
+            (filled.text.as_str(), filled.timers.len()),
+            ("In {Sunday}", 0)
+        );
+        let some = Services {
+            list: vec![crate::services::Service {
+                day: chrono::Weekday::Sun,
+                start: 36_000,
+                stop: 43_200,
+            }],
+            ..Services::default()
+        };
+        let filled = fill(text, &service, &[], Some(service[0].id), &some, &now);
+        assert_eq!((filled.timers.len(), filled.until), (1, Some(0)));
     }
 
     #[test]
     fn timers_past_the_limit_stay_names() {
         let now = chrono::Utc.with_ymd_and_hms(2026, 12, 27, 9, 0, 0).unwrap();
         let tokens = [token(1, "C", Kind::Clock("hh".into()))];
-        let filled = fill(&"{C}".repeat(MAX_TIMERS + 1), &tokens, &[], None, &now);
+        let text = "{C}".repeat(MAX_TIMERS + 1);
+        let filled = fill(&text, &tokens, &[], None, &Services::default(), &now);
         assert_eq!(filled.timers.len(), MAX_TIMERS);
         assert!(filled.text.ends_with("\u{FFFC}{C}"));
     }

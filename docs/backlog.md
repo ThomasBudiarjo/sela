@@ -1663,8 +1663,10 @@ asked to go on with the suggested order, which puts countdowns after alerts.
 
 Progress (2026-12-29): alert tokens show a clock, a countdown to a time of day or
 a countdown of a given length on the audience (`src/clocks.rs`,
-`src/alerts/token.rs`, [delivery](delivery.md#alerts-lane-m3-04)). The three
-countdowns to a service and its Options page (EW8-OBS-097) are not built.
+`src/alerts/token.rs`, [delivery](delivery.md#alerts-lane-m3-04)). Options ›
+Service Intervals keeps the services of the week, and a token counts to the start,
+the end or either of the nearest one (`src/services.rs`). The stage does not show
+them yet.
 
 Progress (stage-display,
 2026-10-22): the stage process draws local time of day ("HH:MM", chrono
@@ -1679,9 +1681,10 @@ Suspension and the EW clock audit (PP-STG-04) are not tested.
 - [x] Use monotonic elapsed time and explicit wall-clock/timezone conversion where needed.
 - [x] Implement countdown/count-up/time-of-day composition without frame-path polling I/O.
   (Counting up is a countdown that overruns.)
-- [ ] Service intervals: Options page, countdown to service start, end and either
-  (EW8-OBS-097), on the audience and on the stage.
-- [ ] Stage clock formats and place (EW8-OBS-097).
+- [x] Service intervals: Options page, and tokens that count to the start, the end
+  or either (EW8-OBS-097, 2026-12-29).
+- [ ] Service interval on the stage, with its format and place; stage clock formats
+  and place (EW8-OBS-097).
 - [ ] Test pause/resume, midnight, wall-clock correction, sleep/wake, negative/expired
   durations and restart policy with fake clocks and actual suspension.
 - [ ] Inspect audience/stage expiry and warning states without leaking stage-only timers.

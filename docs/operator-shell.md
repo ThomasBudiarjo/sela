@@ -874,9 +874,13 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
   place of Edit Alert while it is open, and the page that asks for Text tokens.
   The arrows light a row of the drop-down and Enter presses it. The panel lists a
   timer by its name and does not count along.
+- `options/services.rs` is Options › Service Intervals: a list of days, two times
+  and an X per row. Up, Down and the small arrows change the part of a time the
+  cursor is in. OK goes to a time it cannot read, from any section.
 - The preview in Edit Alert is drawn at the scale of the output, so its lines
   break where they break on the screen.
 - `controls::drop_down` is the drop-down of these dialogs and of the collection
   editor.
 - Settings: `alert_*` keys in `settings.txt`, written only when they differ from
-  the default, so an older build ignores them.
+  the default, and up to 20 `service=Sun 10:00:00 12:00:00` lines. An older build
+  ignores both.

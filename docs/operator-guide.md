@@ -473,12 +473,18 @@ places it at the cursor; the pencil changes or deletes it.
 | --- | --- |
 | Text | What you type each time you use the message, such as a license plate |
 | Clock | The time of day |
+| Countdown to Service Start, Service End or either | The time left to your nearest service |
 | Countdown to Specific Time | The time left until, say, 10:00 |
 | Countdown Timer | A countdown that starts when you show the message |
 
 For “Service starts in 05:00”, add a countdown, choose **Static** and set the count
 to **Until a token expires**. The message goes away at zero. With **Allow Overrun**
 the time goes on below zero, and the message stays until you remove it.
+
+**Countdowns to a service** need your weekly times. Enter them once in **Edit ›
+Options… › Service Intervals**: press **Add Service Interval**, then choose the day
+and the start and stop time. The countdown to the end begins 15 minutes before it,
+or at a third of the service if that is longer.
 
 Changing or deleting a template does not touch a message that is already up.
 

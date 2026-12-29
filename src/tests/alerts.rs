@@ -536,7 +536,7 @@ fn a_countdown_token_is_made_in_the_editor_and_ends_its_message(cx: &mut TestApp
     cx.simulate_keystrokes("down enter");
     cx.simulate_input("Service {");
     click(&mut cx, "token-type");
-    click(&mut cx, "token-type-3");
+    click(&mut cx, "token-type-6");
     click(&mut cx, "dialog-confirm");
     assert_eq!(
         message(&mut cx).as_deref(),
@@ -646,5 +646,117 @@ fn a_text_token_is_asked_for_and_follows_a_new_name(cx: &mut TestAppContext) {
     tokens(&mut cx, "the token deleted", &[]);
     operator.read_with(&cx, |o, _| {
         assert_eq!(o.alert_templates.list[0].text, "Move {Car plate} please");
+    });
+}
+
+#[gpui::test]
+fn services_are_set_in_options_and_a_message_counts_to_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir, "alerts:1");
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-templates");
+    click(&mut cx, "template-add");
+    cx.simulate_input("Soon");
+    click(&mut cx, "dialog-confirm");
+    cx.simulate_input("Service in ");
+    click(&mut cx, "template-tokens");
+    click(&mut cx, "template-token-add");
+    cx.simulate_input("Start");
+    click(&mut cx, "token-type");
+    click(&mut cx, "token-type-2");
+    // It has a format and Allow Overrun, but no time of its own.
+    assert!(cx.debug_bounds("token-format").is_some());
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "the token saved", |o| {
+        o.alert_templates.settled() && o.alert_templates.tokens.len() == 1
+    });
+    click(&mut cx, "dialog-confirm");
+    saved(&mut cx, &operator, "the template saved", 1);
+    // Without a service nothing goes out, and the panel says why.
+    click(&mut cx, "template-use");
+    let said = note(&mut cx, &operator).unwrap();
+    assert!(said.starts_with("Add a service"), "{said}");
+    operator.read_with(&cx, |o, _| assert!(o.alerts.messages.is_empty()));
+
+    let options = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("alt-e enter");
+        click(cx, "options-section-service-intervals");
+    };
+    options(&mut cx);
+    assert!(cx.debug_bounds("services-none").is_some());
+    click(&mut cx, "service-add");
+    // Sunday 10 to 12; Up goes to Saturday, then to the times.
+    cx.simulate_keystrokes("up tab ctrl-a");
+    cx.simulate_input("9:75");
+    // OK comes back from another section to the time it cannot read.
+    click(&mut cx, "options-section-advanced");
+    click(&mut cx, "dialog-confirm");
+    let message =
+        |cx: &mut VisualTestContext| operator.read_with(cx, |o, _| o.dialog_message.clone());
+    assert!(message(&mut cx).unwrap().starts_with("Type a time of day"));
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("9:30");
+    // The arrows change the part with the cursor: minutes, then hours.
+    cx.simulate_keystrokes("down home up");
+    let time = |cx: &VisualTestContext, id: &str| {
+        let value = operator.read_with(cx, |o, cx| o.service_time_text(id, cx));
+        value.unwrap()
+    };
+    assert_eq!(time(&cx, "service-start-0"), "10:29:00");
+    cx.simulate_keystrokes("tab ctrl-a");
+    cx.simulate_input("10.29");
+    click(&mut cx, "dialog-confirm");
+    assert_eq!(
+        message(&mut cx).as_deref(),
+        Some("The stop time must differ from the start time")
+    );
+    cx.simulate_keystrokes("home");
+    click(&mut cx, "service-stop-0-up");
+    assert_eq!(time(&cx, "service-stop-0"), "11:29:00");
+    // A second one is taken out again, by its X.
+    click(&mut cx, "service-add");
+    click(&mut cx, "service-day-1");
+    click(&mut cx, "service-day-1-2");
+    click(&mut cx, "service-remove-1");
+    click(&mut cx, "dialog-confirm");
+    assert_eq!(dialog(&mut cx, &operator), None);
+    let path = settings::path_in(dir.path());
+    settle(&mut cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&path)
+            .is_ok_and(|text| text.contains("\nservice=Sat 10:29:00 11:29:00\n"))
+    });
+
+    // Cancel keeps what is stored; Esc closes an open list first.
+    options(&mut cx);
+    click(&mut cx, "service-remove-0");
+    click(&mut cx, "service-add");
+    cx.simulate_keystrokes("enter escape");
+    assert_eq!(dialog(&mut cx, &operator), Some(Dialog::Options));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(dialog(&mut cx, &operator), None);
+    operator.read_with(&cx, |o, _| assert_eq!(o.settings.current.services.len(), 1));
+
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-template-0");
+    settle(&mut cx, &operator, "the message running", |o| {
+        running(o) == Some("Service in {Start}")
+    });
+    operator.read_with(&cx, |o, _| {
+        use chrono::{Datelike, TimeZone, Timelike};
+        use sela::clocks::{Target, Timer};
+        let message = &o.alerts.sent.as_ref().unwrap().messages[0];
+        let [
+            Timer::Countdown {
+                target: Target::Service(_, moment, _),
+                ..
+            },
+        ] = &message.timers[..]
+        else {
+            panic!("{:?}", message.timers);
+        };
+        let start = chrono::Local.timestamp_opt(moment.start, 0).unwrap();
+        assert_eq!(start.weekday(), chrono::Weekday::Sat);
+        assert_eq!((start.hour(), start.minute()), (10, 29));
+        assert_eq!(moment.end - moment.start, 3600);
     });
 }

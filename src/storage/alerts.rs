@@ -9,6 +9,7 @@ use crate::{
     },
     clocks::Format,
     format::Align,
+    services::Part,
 };
 
 const ALIGNS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
@@ -19,8 +20,8 @@ const ALIGNS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
 pub(super) const SCHEMA11: &str = "CREATE TABLE alert_templates(id BLOB PRIMARY KEY CHECK(length(id)=16), name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=1024), text TEXT NOT NULL CHECK(length(CAST(text AS BLOB))<=1024), font TEXT CHECK(length(CAST(font AS BLOB))<=128), color BLOB CHECK(length(color)=3), bold INTEGER NOT NULL CHECK(bold IN (0,1)), italic INTEGER NOT NULL CHECK(italic IN (0,1)), underline INTEGER NOT NULL CHECK(underline IN (0,1)), shadow INTEGER NOT NULL CHECK(shadow IN (0,1)), outline INTEGER NOT NULL CHECK(outline IN (0,1)), display INTEGER NOT NULL, align INTEGER NOT NULL, passes INTEGER CHECK(passes BETWEEN 1 AND 9));
 PRAGMA user_version=11;";
 
-// `kind` follows EW's list of types: 0 text, 1 clock, 5 a time of day, 6 a
-// period; 2 to 4 are kept for its service countdowns. `pattern` is a clock's,
+// `kind` follows EW's list of types: 0 text, 1 clock, 2 to 4 the start, the end
+// and either of a service, 5 a time of day, 6 a period. `pattern` is a clock's,
 // `seconds`, `format` (a place in `Format::ALL`) and `overrun` a countdown's.
 pub(super) const SCHEMA12: &str = "CREATE TABLE alert_tokens(id BLOB PRIMARY KEY CHECK(length(id)=16), name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=256), kind INTEGER NOT NULL, pattern TEXT CHECK(length(CAST(pattern AS BLOB))<=256), seconds INTEGER, format INTEGER, overrun INTEGER CHECK(overrun IN (0,1)));
 ALTER TABLE alert_templates ADD COLUMN until BLOB REFERENCES alert_tokens(id) ON DELETE SET NULL;
@@ -44,6 +45,11 @@ impl Repository {
             let kind = match row.get(2)? {
                 0 => Kind::Text,
                 1 => Kind::Clock(row.get(3)?),
+                kind @ 2..=4 => Kind::Service {
+                    part: at(&Part::ALL, kind - 2)?,
+                    format: at(&Format::ALL, row.get(5)?)?,
+                    overrun: row.get(6)?,
+                },
                 kind @ (5 | 6) => {
                     let (seconds, overrun) = (row.get(4)?, row.get(6)?);
                     let format = at(&Format::ALL, row.get(5)?)?;
@@ -101,6 +107,17 @@ impl Repository {
         let (kind, pattern, seconds, format, overrun) = match &token.kind {
             Kind::Text => (0, None, None, None, None),
             Kind::Clock(pattern) => (1, Some(pattern), None, None, None),
+            Kind::Service {
+                part,
+                format,
+                overrun,
+            } => (
+                2 + *part as i64,
+                None,
+                None,
+                Some(*format as i64),
+                Some(*overrun),
+            ),
             Kind::Time {
                 second,
                 format,

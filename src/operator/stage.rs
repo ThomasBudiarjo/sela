@@ -42,6 +42,7 @@ pub(crate) enum OptionsSection {
     #[default]
     MainOutput,
     Foldback,
+    ServiceIntervals,
     Advanced,
 }
 
@@ -528,7 +529,7 @@ impl Operator {
         }
     }
 
-    /// The selectable Options section rows (Main Output, Foldback, Advanced).
+    /// The Options section rows that can be selected.
     pub(crate) fn options_section_focus(
         &mut self,
         section: OptionsSection,

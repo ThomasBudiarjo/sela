@@ -651,6 +651,59 @@ pub(crate) fn drop_down(
         .into_any_element()
 }
 
+/// An outlined button of a page; `on` makes it a toggle.
+pub(crate) fn push_button(
+    id: impl Into<String>,
+    label: &'static str,
+    focus: &FocusHandle,
+    on: Option<bool>,
+    press: impl Fn(&mut Operator, &mut Window, &mut Context<Operator>) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::Stateful<gpui::Div> {
+    let click_focus = focus.clone();
+    let lit = on == Some(true);
+    let id = id.into();
+    let selector = id.clone();
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || selector)
+        .role(Role::Button)
+        .aria_label(label)
+        .when_some(on, |d, on| {
+            d.aria_toggled(if on { Toggled::True } else { Toggled::False })
+        })
+        .accessibility_id(id)
+        .track_focus(focus)
+        .key_context("SelaControl")
+        .flex_shrink_0()
+        .h(px(CONTROL_H + 2.))
+        .px_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(rgb(if lit { ACCENT } else { FIELD_BORDER }))
+        .bg(rgb(if lit { SELECTED_ROW } else { FIELD }))
+        .cursor_pointer()
+        .hover(|d| d.bg(rgb(HOVER)))
+        .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+        .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+            window.prevent_default();
+            press(this, window, cx);
+            cx.notify();
+        }))
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    click_focus.focus(window, cx);
+                    press(this, window, cx);
+                    cx.notify();
+                }
+            }),
+        )
+}
+
 /// One choice in the list of a `drop_down`; `on` marks the current one.
 pub(crate) fn drop_down_row(
     id: String,
@@ -908,6 +961,10 @@ impl Operator {
                     self.proceed(then, window, cx);
                 }
                 Some(Dialog::Options) => {
+                    if !self.check_services(window, cx) {
+                        cx.notify();
+                        return;
+                    }
                     self.apply_options(cx);
                     self.close_dialog(window, cx);
                 }
@@ -940,6 +997,7 @@ impl Operator {
                 )
                 | None => return,
             },
+            Control::DialogCancel if self.close_service_list() => {}
             Control::DialogCancel if self.dialog.is_some() => {
                 if self.dialog == Some(Dialog::UpdateItems) {
                     self.discard_update_review();

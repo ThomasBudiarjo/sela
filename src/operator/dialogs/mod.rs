@@ -132,6 +132,7 @@ impl Operator {
         self.settings.draft = None;
         self.settings.language_draft = None;
         self.settings.song.draft = None;
+        self.settings.services.close();
         self.stage.draft = None;
         self.stage.message_input = None;
         self.profiles.manager = None;

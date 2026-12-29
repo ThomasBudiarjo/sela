@@ -24,7 +24,10 @@ messages a yellow band at the fastest speed. With a song live:
    picked again.
 6. A message with a 12 second countdown token, until the token expires. With the
    operator stopped by SIGSTOP the time goes on and the message ends with it.
-7. In a 720 px window with Indonesian labels every toolbar and panel control
+7. A service that starts in 3 minutes is set in Options. A countdown to its start
+   goes on second by second over an unchanged slide, and the service is in the
+   settings file.
+8. In a 720 px window with Indonesian labels every toolbar and panel control
    lies inside the window.
 """
 
@@ -34,6 +37,7 @@ import os
 import signal
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -256,7 +260,7 @@ def body(session):
     click("template-token-add")
     nx.type_text(window, "Timer")
     click("token-type")
-    click("token-type-3")
+    click("token-type-6")
     click("token-period")
     nx.press(window, "ctrl+a")
     nx.type_text(window, "00:12")
@@ -301,6 +305,65 @@ def body(session):
     nx.wait_until(
         lambda: "alerts-no-messages" in app.controls(window), 10, "an empty panel"
     )
+
+    begins = datetime.now() + timedelta(minutes=3)
+    times = [f"{at:%H:%M:%S}" for at in (begins, begins + timedelta(hours=1))]
+    nx.press(window, "alt+e")
+    nx.press(window, "Return")
+    nx.wait_until(
+        lambda: "options-section-service-intervals" in app.controls(window),
+        10,
+        "Options",
+    )
+    click("options-section-service-intervals")
+    click("service-add")
+    click("service-day-0")
+    click(f"service-day-0-{begins.weekday()}")
+    for field, text in zip(("service-start-0", "service-stop-0"), times, strict=True):
+        click(field)
+        nx.press(window, "ctrl+a")
+        nx.type_text(window, text)
+    session.save(window, "services")
+    click("dialog-confirm")
+    line = f"service={begins:%a} {times[0]} {times[1]}"
+    settings = scratch / "data" / "sela" / "settings.txt"
+    nx.wait_until(
+        lambda: line in settings.read_text().splitlines(), 10, "the stored service"
+    )
+    click("alerts-message-menu")
+    click("alerts-templates")
+    click("template-add")
+    nx.type_text(window, "Worship")
+    click("template-text")
+    nx.type_text(window, "Service in ")
+    click("template-tokens")
+    click("template-token-add")
+    nx.type_text(window, "Service")
+    click("token-type")
+    click("token-type-2")
+    session.save(window, "service-token")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "template-tokens" in app.controls(window), 10, "the service token"
+    )
+    click("template-method")
+    click("template-method-0")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "template-use" in app.controls(window), 10, "the service template"
+    )
+    click("template-use")
+    seen(audience, (False, True), "the service countdown on the audience")
+    session.save(nx.capture(audience), "audience-service")
+    for _ in range(3):
+        before = nx.capture(audience).digest()
+        nx.wait_until(
+            lambda before=before: nx.capture(audience).digest() != before,
+            2,
+            "the next second to the service",
+        )
+    if slide(nx.capture(audience)) != slide(live):
+        raise nx.Failure("the service countdown changed the slide")
     nx.press(window, "ctrl+q")
     if app.wait_exit() != 0:
         raise nx.Failure("the second template run must exit cleanly")

@@ -127,7 +127,8 @@ copies the library, so templates are in it.
 ## Alert tokens (schema 12, M3-05)
 
 Type: `src/alerts/token.rs`. Table: `alert_tokens`, with the type's own columns
-empty for the others. A message mentions a token as `{Name}` in its text; capitals
+empty for the others. A countdown to a service keeps no time of its own: the
+services are `service=` lines in `settings.txt`. A message mentions a token as `{Name}` in its text; capitals
 do not matter, so two names may not differ in them alone.
 
 - A new name goes into every message that has the old one, in the same

@@ -2,8 +2,8 @@
 //! follow the observed EW Options inventory (EW8-OBS-054); Main Output ›
 //! General (language, output monitor), Main Output › Song (Copyright Info,
 //! `song.rs`), Foldback › General (stage output, M3-01/02, drawn by
-//! `stage::foldback_page`) and Advanced (Schedule advance) exist so far, the
-//! rest are marked unavailable.
+//! `stage::foldback_page`), Service Intervals (`services.rs`) and Advanced
+//! (Schedule advance) exist so far, the rest are marked unavailable.
 
 use super::controls::{Look, check_box, dialog_surface, dialog_title};
 use super::stage::OptionsSection;
@@ -12,6 +12,7 @@ use sela::settings::{self, MonitorInfo, Settings};
 use std::sync::Mutex;
 
 mod alerts;
+mod services;
 mod song;
 pub(crate) use song::OptionsTab;
 
@@ -125,6 +126,8 @@ pub(crate) struct SettingsState {
     pub(crate) song: song::SongOptions,
     /// The Alerts tab's drafts (M3-04).
     pub(crate) alerts: alerts::AlertOptions,
+    /// The Service Intervals being edited (M3-05).
+    pub(crate) services: services::ServiceOptions,
 }
 
 impl SettingsState {
@@ -178,6 +181,7 @@ impl SettingsState {
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
+            services: services::ServiceOptions::new(cx),
         };
         state.sync_slot();
         state
@@ -227,7 +231,7 @@ const SECTIONS: [(Msg, &str, bool); 6] = [
     (Msg::SectionMainOutput, "main-output", true),
     (Msg::SectionAlternateOutput, "alternate-output", false),
     (Msg::SectionFoldback, "foldback", true),
-    (Msg::SectionServiceIntervals, "service-intervals", false),
+    (Msg::SectionServiceIntervals, "service-intervals", true),
     (Msg::SectionSlideLabels, "slide-labels", false),
     (Msg::SectionAdvanced, "advanced", true),
 ];
@@ -287,6 +291,7 @@ impl Operator {
                             self.reset_song_options(copyright, cx);
                             self.stage.draft = Some(self.settings.current.stage.clone());
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
+                            self.begin_services(cx);
                         }
                     } else {
                         self.settings.current.recent_schedules = loaded.settings.recent_schedules;
@@ -434,6 +439,7 @@ impl Operator {
         self.settings.language_draft = Some(self.settings.current.language);
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
         self.settings.alerts.draft = Some(self.settings.current.alerts);
+        self.begin_services(cx);
         self.begin_song_options(cx);
         self.open_stage_options();
         self.open_dialog(Dialog::Options, window, cx);
@@ -448,6 +454,7 @@ impl Operator {
         };
         let copyright = self.song_options_draft(cx);
         self.settings.song.draft = None;
+        let services = self.drafted_services(cx);
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();
         if !self.settings.loaded {
@@ -476,12 +483,16 @@ impl Operator {
         let stage_changed = self.apply_stage_options();
         let alerts = alerts.unwrap_or(self.settings.current.alerts);
         let alerts_changed = alerts != self.settings.current.alerts;
+        // Reach the next message with a countdown to a service.
+        let services = services.unwrap_or_else(|| self.settings.current.services.clone());
+        let services_changed = services != self.settings.current.services;
         if !monitor_changed
             && !language_changed
             && !copyright_changed
             && !hold_changed
             && !stage_changed
             && !alerts_changed
+            && !services_changed
         {
             return;
         }
@@ -491,6 +502,7 @@ impl Operator {
         self.settings.current.copyright = copyright;
         self.settings.current.hold_schedule = hold;
         self.settings.current.alerts = alerts;
+        self.settings.current.services = services;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
             if worker.save(self.settings.current.clone()) {
@@ -837,20 +849,24 @@ impl Operator {
             .collect::<Vec<_>>();
         let foldback = self.stage.section == OptionsSection::Foldback;
         let advanced = self.stage.section == OptionsSection::Advanced;
+        let services = self.stage.section == OptionsSection::ServiceIntervals;
         let shown = match self.stage.section {
             OptionsSection::MainOutput => Msg::SectionMainOutput,
             OptionsSection::Foldback => Msg::SectionFoldback,
+            OptionsSection::ServiceIntervals => Msg::SectionServiceIntervals,
             OptionsSection::Advanced => Msg::SectionAdvanced,
         };
         let section_focus = [
             self.options_section_focus(OptionsSection::MainOutput, cx),
             self.options_section_focus(OptionsSection::Foldback, cx),
+            self.options_section_focus(OptionsSection::ServiceIntervals, cx),
             self.options_section_focus(OptionsSection::Advanced, cx),
         ];
         let sections = SECTIONS.map(|(msg, slug, available)| {
             let section = match msg {
                 Msg::SectionMainOutput => Some(OptionsSection::MainOutput),
                 Msg::SectionFoldback => Some(OptionsSection::Foldback),
+                Msg::SectionServiceIntervals => Some(OptionsSection::ServiceIntervals),
                 Msg::SectionAdvanced => Some(OptionsSection::Advanced),
                 _ => None,
             };
@@ -928,7 +944,7 @@ impl Operator {
         };
         // The Song tab belongs to Main Output; the other sections show their
         // own page.
-        let main_output = !foldback && !advanced;
+        let main_output = !foldback && !services && !advanced;
         let song_tab = main_output && self.settings.song.tab == OptionsTab::Song;
         let song_page = song_tab.then(|| self.song_options_page(cx));
         let alerts_tab = main_output && self.settings.song.tab == OptionsTab::Alerts;
@@ -937,6 +953,7 @@ impl Operator {
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
         let foldback_page = foldback.then(|| self.foldback_page(cx));
+        let services_page = services.then(|| self.services_page(cx));
         let advanced_page = advanced.then(|| self.advanced_page(cx));
         let dialog = {
             dialog_surface()
@@ -979,8 +996,8 @@ impl Operator {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                // Advanced has groups instead of tabs.
-                                .when(!advanced, |d| {
+                                // The other two have no tabs.
+                                .when(foldback || main_output, |d| {
                                     d.child(
                                         div()
                                             .h(px(TAB_BAR_H))
@@ -992,6 +1009,9 @@ impl Operator {
                                             .children(tabs),
                                     )
                                 })
+                                .children(services_page.map(|page| {
+                                    div().flex_1().min_h_0().p(px(DIALOG_PAD)).child(page)
+                                }))
                                 .children(advanced_page.map(|page| {
                                     div()
                                         .id("options-advanced")

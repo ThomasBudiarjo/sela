@@ -8,6 +8,7 @@
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::i18n::Language;
 use crate::pane_layout::{self, Layout};
+use crate::services::{MAX_SERVICES, Service};
 use crate::slides::CopyrightOptions;
 use crate::song_order::{SongOrder, SongSort};
 use std::{
@@ -62,6 +63,9 @@ pub struct Settings {
     /// Options › Main Output › Alerts (`alert_*`; written only when not the
     /// default).
     pub alerts: AlertSettings,
+    /// Options › Service Intervals, one `service=` line each, in the order
+    /// they were added.
+    pub services: Vec<Service>,
 }
 
 /// Options › Main Output › Alerts, with the defaults of EW8-OBS-056.
@@ -315,6 +319,10 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.hold_schedule = value == "0";
         } else if key.starts_with("alert_") {
             settings.alerts.accept(key, value);
+        } else if key == "service" {
+            if settings.services.len() < MAX_SERVICES {
+                settings.services.extend(Service::parse(value));
+            }
         } else if key == "stage_enabled" {
             settings.stage.enabled = value == "1";
         } else if key == "stage_monitor" && usable {
@@ -374,6 +382,9 @@ pub fn render(settings: &Settings) -> String {
         text.push_str("advance_schedule=0\n");
     }
     settings.alerts.render(&mut text);
+    for service in &settings.services {
+        text.push_str(&format!("service={}\n", service.render()));
+    }
     if settings.stage.enabled {
         text.push_str("stage_enabled=1\n");
     }
@@ -1208,6 +1219,24 @@ mod tests {
         assert_eq!(parse(&text), Ok(held));
         let odd = parse("sela-settings 1\nadvance_schedule=maybe\n").unwrap();
         assert!(!odd.hold_schedule);
+    }
+
+    #[test]
+    fn services_round_trip_in_their_order_and_bad_lines_are_left_out() {
+        assert!(!render(&Settings::default()).contains("service"));
+        let text = "sela-settings 1\nservice=Sun 17:00:00 19:00:00\n\
+                    service=Sun 25:00:00 26:00:00\nservice=Wed 19:00:00 20:30:00\n";
+        let settings = parse(text).unwrap();
+        let days: Vec<_> = settings
+            .services
+            .iter()
+            .map(|s| s.day.to_string())
+            .collect();
+        assert_eq!(days, ["Sun", "Wed"]);
+        assert_eq!(parse(&render(&settings)), Ok(settings));
+        let many = "service=Sun 10:00:00 12:00:00\n".repeat(MAX_SERVICES + 1);
+        let settings = parse(&format!("sela-settings 1\n{many}")).unwrap();
+        assert_eq!(settings.services.len(), MAX_SERVICES);
     }
 
     #[test]

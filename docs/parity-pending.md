@@ -966,6 +966,17 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   countdown stays 00:00, with overrun it reads -00:01 and never expires; a time
   that passed within the last hour counts as over, any other means tomorrow;
   90:00 for an hour and a half; seconds as 00:00:45; Black stops no countdown.
+- [ ] **PP-ALERT-06 Service countdowns** (EW8-OBS-097). Steps: add two services
+  on one day; record what Add Service Interval puts in, what the arrows change, the
+  order after OK, and what a stop time before the start does. Put up all three
+  countdowns before, during and after a service, with and without Allow Overrun, more
+  than a day ahead, and with no service. Sela now (best guess): Sunday 10:00 to 12:00;
+  the arrows change the part with the cursor; the order stays as entered; an earlier
+  stop is on the next day, the same time is refused. A countdown is about the running
+  service, else the nearest, also one that began within the last hour. Until the end
+  is near, the one to the end waits at its first value and the one to either stays at
+  00:00, or goes on below zero with overrun. "1 day 02:21" in the language of the
+  operator; nn:ss shows no days. Without a service the message is refused.
 - [ ] **PP-COL-01 Collections tree and menus** (EW8-OBS-087/088, M1-04).
   Steps, on a disposable profile: make a folder with two collections and one
   collection beside it; record the order of the rows, the menus of +, the gear

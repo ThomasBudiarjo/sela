@@ -649,8 +649,9 @@ outstanding command of its own like the others.
   draws it again and hands it over; a frame reads no clock. A countdown to a time
   of day follows the wall clock. A countdown of a given length uses monotonic time
   from when the message was put up, and sending the list again does not start it
-  over. Black does not stop either. A message that waits for a timer ends with it
-  for good, also when the clock is set back.
+  over. A countdown to a service carries that service's start and end, chosen when
+  the message is put up. Black does not stop any of them. A message that waits for
+  a timer ends with it for good, also when the clock is set back.
 - **Refusals.** A stage renderer has no alert worker and refuses every list. A list
   for another surface size is refused and the alerts before it stay.
 - Reports are best effort, in a slot of their own beside the video status, so
