@@ -935,7 +935,11 @@ impl Operator {
         self.font_task = None;
         let resolved: Arc<[fonts::Resolved]> = resolved.into();
         let mut replaced = false;
-        for item in [&mut self.live, &mut self.preview].into_iter().flatten() {
+        // A Go Live held for its file check keeps a copy of its item, which would
+        // otherwise go live later and wait for faces nobody resolves again.
+        let held = self.assets.held_item();
+        let shown = [&mut self.live, &mut self.preview].into_iter().flatten();
+        for item in shown.chain(held) {
             // Cues index the resolution by slide, so it must be parallel.
             if item.projected() == projected && item.slides.len() == resolved.len() {
                 replaced = item.resolved.is_some();
@@ -1092,8 +1096,12 @@ impl Operator {
                 self.live_slide = None;
             }
             let entry = item.entry.filter(|_| advance);
+            let replay = self.is_on_air_alone(&item.slides[index]);
             self.live = Some(item);
             self.send(index);
+            if replay {
+                self.restart_video();
+            }
             if let Some(entry) = entry {
                 self.advance_schedule(entry);
             }

@@ -22,6 +22,8 @@ history. Later results supersede their "next" and "not run" notes.
    tokens with clocks, countdowns and service intervals, and the clock and service
    interval of the stage work on Linux (records at the end). Next: PP-ALERT-01..06
    and PP-STG-04 with EW, and a Windows script.
+0. **M2-06 media items**: images and videos are items of their own on Linux (record
+   at the end). Next: the player (M2-03/M2-04), then PP-MED-02 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -345,10 +347,11 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Settings per file, Clear over it, collections, batch import, rename and delete remain; compare with EW (PP-MED-02). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
-| M3-05 | active | Stage clock, and clocks and countdowns as alert tokens on the audience (2026-12-29, Linux only). Service intervals and stage clock formats remain; compare with EW (PP-STG-04, PP-ALERT-05).
+| M3-05 | active | Stage clock, and clocks and countdowns as alert tokens on the audience (2026-12-29, Linux only). Service intervals, and the clock and service interval of the stage (same day). Stage fonts and colors remain; compare with EW (PP-STG-04, PP-ALERT-05/06).
 | M4-03 | implemented-unqualified | KJV/WEB and OSIS/USFX/Zefania import. Row 29 passed. Verify provider, canon and rights limits. |
 | M4-04 | implemented-unqualified | Search, selection, pagination, Go Live and schedule snapshots. Windows reference strip inspected (PP-BIB-09). Verify EW behavior, scripture theme and Options. |
 | M4-06 | implemented-unqualified | Still slides through installed PowerPoint. Fixture and audience inspection passed (row 35). Test PP-PRES-02/03 and failed-save cleanup. PDF outside this mission. |
@@ -5534,3 +5537,36 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, Narrator, comparison with EW, a real stage monitor, a suspended
   computer. Not measured: the time one redraw takes at 3840x2160 in a release build.
 - Next: M2-03/M2-04, video controls.
+
+### M2-06 — Images and videos as items (2026-12-29)
+
+- State: M2-06 is **active**. Until now a video could only play behind the slides of a
+  song, so nobody could simply show a clip or a picture. A row of the Media tab now
+  previews, goes live and joins the Schedule: **implemented-unqualified**.
+- Code: `src/operator/resources/media_items.rs`; details in
+  [media](media.md#images-and-videos-as-items-m2-06). No change to the library
+  schema, schedule files, bundles or the wire.
+- Decisions, from the manual (EW8-OBS-098): the whole picture on black, and a video
+  plays once. It stays on its last frame, and the next Go Live plays it again.
+- Fixed on the way: a Go Live held for its file check kept a copy of its item without
+  fonts. When the fonts landed before the check answered, the item never went on
+  screen, with no message. A double-click on a song with a picture or video that was
+  not in Preview yet takes the same path. Found by
+  `go_live_right_after_a_click_waits_for_the_clicked_video`, which fails without the
+  fix.
+- Not built: Clear over such an item leaves the picture (EW's manual says it hides a
+  foreground, PP-MED-02); settings per file; collections, rename and delete.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 928, bins 497, all other
+  suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02`, `songs-browser` and
+  `video` `-x11.py` passed.
+- The fake renderer of the GPUI tests now keeps a video that two cues share as it is,
+  like the real one. Before, it started every video cue playing, so the test for
+  playing a video again passed without the code it tests.
+- `video-x11.py` now also sends the clip live from its row, waits for its end, goes
+  live again and sees it start over, and adds it to the Schedule.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: an image and a
+  video in Preview, on Live and on the audience, and an image dragged to the Schedule.
+- Not run: Windows, Narrator, comparison with EW, real speakers.
+- Next: M2-03/M2-04, the player: stop, position, volume and mute.

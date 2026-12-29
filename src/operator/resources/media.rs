@@ -103,8 +103,12 @@ impl Operator {
                 } else {
                     name.clone()
                 };
-                let select = move |this: &mut Self| {
+                let drag = MediaDrag(MediaFile::Image(name.clone()));
+                let select = move |this: &mut Self, to: MediaUse| {
                     this.selected_image = this.images.get(index).cloned();
+                    if let Some(file) = this.selected_media() {
+                        this.want_media(file, to);
+                    }
                 };
                 div()
                     .id(("image", index))
@@ -128,7 +132,7 @@ impl Operator {
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
-                        select(this);
+                        select(this, MediaUse::Preview);
                         cx.notify();
                     }))
                     .on_click(
@@ -139,14 +143,18 @@ impl Operator {
                                 return;
                             }
                             this.image_rows[index].focus(window, cx);
-                            select(this);
+                            select(this, MediaUse::clicked(event));
                             cx.notify();
                         }),
                     )
+                    .on_drag(drag, |drag, grabbed, _, cx| {
+                        let text = drag.0.title().to_owned().into();
+                        cx.new(|_| DragLabel { text, grabbed })
+                    })
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            select(this);
+                            select(this, MediaUse::Preview);
                             // The menu takes the keys and the focus, not the row
                             // (SC2-FOCUS-02).
                             window.prevent_default();

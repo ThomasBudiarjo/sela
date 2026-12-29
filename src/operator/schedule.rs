@@ -480,6 +480,7 @@ impl Operator {
                     .hover(|d| d.bg(rgb(HOVER)))
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
+                    .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
                     .drag_over::<EntryDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
@@ -527,6 +528,10 @@ impl Operator {
                     // Dropping a library song on a row inserts it before the row.
                     .on_drop(cx.listener(move |this, drag: &SongDrag, _, cx| {
                         this.drop_songs(index, drag);
+                        cx.notify();
+                    }))
+                    .on_drop(cx.listener(move |this, drag: &MediaDrag, _, cx| {
+                        this.want_media(drag.0.clone(), resources::MediaUse::Add(index));
                         cx.notify();
                     }))
                     .on_drop(cx.listener(move |this, drag: &EntryDrag, _, cx| {
@@ -620,6 +625,7 @@ impl Operator {
                     .flex_col()
                     .bg(rgb(SURFACE))
                     .drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(DROP_TARGET)))
+                    .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(DROP_TARGET)))
                     .on_drag_move::<EntryDrag>(cx.listener(
                         |this, event: &DragMoveEvent<EntryDrag>, window, cx| {
                             this.drag_over_list(event, window, cx);
@@ -627,6 +633,10 @@ impl Operator {
                     ))
                     .on_drop(cx.listener(|this, drag: &SongDrag, _, cx| {
                         this.drop_songs(usize::MAX, drag);
+                        cx.notify();
+                    }))
+                    .on_drop(cx.listener(|this, drag: &MediaDrag, _, cx| {
+                        this.want_media(drag.0.clone(), resources::MediaUse::Add(usize::MAX));
                         cx.notify();
                     }))
                     .on_drop(cx.listener(|this, drag: &EntryDrag, _, cx| {

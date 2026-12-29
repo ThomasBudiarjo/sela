@@ -320,6 +320,14 @@ Common Windows prerequisites are listed once in
 
 ## Media and images
 
+- [ ] **PP-MED-02 Images and videos as items** (EW8-OBS-098/099, M2-06). Steps:
+  click, double-click and drag a video and an image from the Media tab; record the
+  Schedule row, Preview, the player and its buttons, the end of the video, a second
+  Go Live, and Black, Clear and Logo over it. Sela now (best guess): a click previews,
+  a double-click goes live, a drag or Add to Schedule adds; the whole picture on
+  black; a video plays once, holds its last frame, and starts over on the next Go
+  Live. Clear leaves the picture (EW's manual says it hides a foreground). Re-run:
+  `video-x11.py` step 8, `cargo test --bin sela tests::media_items`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

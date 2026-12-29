@@ -740,6 +740,17 @@ defaults are EW8-OBS-056.
 | EW8-OBS-097 | documented-only | **Service intervals** (pages "Service Intervals" and "Foldback Alerts and Clocks"). Options › Service Intervals lists Day, Start Time and Stop Time on a 24-hour clock, with Add and an X per row. The countdown to the end begins at the greater of 15 minutes and a third of the service. Foldback has a clock and a service interval, each with font, background color, place and format; the preview reads "3 days 22:59". |
 | EW8-OBS-095 | documented-only | **Outputs.** Both kinds show on every output where Options enables them. Foldback has message alerts of its own. |
 
+### Images and videos as items (manual pages, read 2026-12-29)
+
+Pages: Adding and Using Videos, Editing Videos, Inspector Format, Live Area
+(help.easyworship.com, © 2026) and the support answer "Timeline of video playing".
+Not observed in 8.0.49.
+
+| ID | Status | Fact |
+| --- | --- | --- |
+| EW8-OBS-098 | documented-only | **On its own.** A video is dragged from Videos to the Schedule, or goes live by a double-click or Go Live. On its own it is a foreground: Aspect Ratio Auto is Maintain (Stretch for a background), Repeating Auto is off (on for a background), and it starts from the beginning each time. Media Usage, Repeating and Aspect Ratio are also in the row's right-click menu and in Video Properties, with start and end position, volume 0 to 100 and Mute. |
+| EW8-OBS-099 | documented-only | **Player.** Only a video played as a foreground shows player controls and the time remaining. The Live Area picture has a speaker and a volume slider under the output for any slide. Ctrl+C (Clear) hides text and foreground elements. |
+
 ### Profiles (PP-AUTO-10)
 
 - The Profiles menu lists the profiles (check mark on the current one), then

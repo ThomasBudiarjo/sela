@@ -877,6 +877,8 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - `options/services.rs` is Options › Service Intervals: a list of days, two times
   and an X per row. Up, Down and the small arrows change the part of a time the
   cursor is in. OK goes to a time it cannot read, from any section.
+- `resources/media_items.rs` turns a row of the Media tab into an item
+  ([media](media.md#images-and-videos-as-items-m2-06)).
 - `options/foldback.rs` is Options › Foldback › Alerts and Clocks: the clock and the
   service interval of the stage. Its rows are inert while Foldback is off, and OK
   goes to a custom format it cannot use.

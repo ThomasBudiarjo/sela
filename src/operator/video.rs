@@ -15,6 +15,7 @@
 //! labels are UNOBSERVED best guesses (docs/reference-observations.md,
 //! "Video playback best guesses").
 use super::*;
+use resources::{MediaFile, MediaUse};
 use sela::{
     background::{Aspect, VideoRef},
     media::backend::Availability,
@@ -273,6 +274,18 @@ impl Operator {
             Plan::Video(video, aspect, repeat) => Some((video.clone(), aspect, repeat)),
             _ => None,
         }
+    }
+
+    /// `slide` is a video of its own, and the one on screen. The renderer keeps
+    /// a video that two cues share running, but going live with this one again
+    /// means playing it again (EW8-OBS-098).
+    pub(crate) fn is_on_air_alone(&self, slide: &Slide) -> bool {
+        slide.text.is_empty()
+            && matches!(
+                (background::plan(slide.background.as_ref()), self.live_video()),
+                (Plan::Video(video, aspect, false), Some((on_air, shape, false)))
+                    if *video == on_air && aspect == shape
+            )
     }
 
     /// Video pins wanted soon, most urgent first: a deferred cue, the live
@@ -843,8 +856,12 @@ impl Operator {
                 let selected = self.video.selected.as_ref() == Some(&listed.name);
                 let label = videos::stem(&listed.name).to_owned();
                 let thumb = self.video.list_thumb(listed);
-                let select = move |this: &mut Self| {
+                let drag = MediaDrag(MediaFile::Video(listed.name.clone()));
+                let select = move |this: &mut Self, to: MediaUse| {
                     this.video.selected = this.video.listed.get(index).map(|l| l.name.clone());
+                    if let Some(file) = this.selected_media() {
+                        this.want_media(file, to);
+                    }
                 };
                 div()
                     .id(("video", index))
@@ -869,7 +886,7 @@ impl Operator {
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                         window.prevent_default();
-                        select(this);
+                        select(this, MediaUse::Preview);
                         cx.notify();
                     }))
                     .on_click(
@@ -878,10 +895,14 @@ impl Operator {
                                 return;
                             }
                             this.video.rows[index].focus(window, cx);
-                            select(this);
+                            select(this, MediaUse::clicked(event));
                             cx.notify();
                         }),
                     )
+                    .on_drag(drag, |drag, grabbed, _, cx| {
+                        let text = drag.0.title().to_owned().into();
+                        cx.new(|_| DragLabel { text, grabbed })
+                    })
                     .child(
                         div()
                             .debug_selector(move || format!("video-thumb-{index}"))
@@ -922,6 +943,7 @@ impl Operator {
                 )
                 .when(importing, |d| mark_disabled(d).text_color(rgb(DISABLED))),
             )
+            .child(self.media_add_button(cx))
             .when(importing, |d| {
                 d.child(self.button(
                     Control::CancelVideoImport,

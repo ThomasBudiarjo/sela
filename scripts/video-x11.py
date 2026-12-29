@@ -37,7 +37,10 @@ in order:
 7. Next (Bridge, missing video): the slide shows black behind its text with
    the warning "Background video ‘sela-missing’ is missing; showing black";
    the transport row goes away.
-8. Live output off: the audience process and every FFmpeg child it started
+8. The clip on its own (M2-06): a double-click on its row shows it without
+   text, it plays once and reports "Ended", Go Live plays it from the start
+   again, and Add to Schedule adds a row with its name.
+9. Live output off: the audience process and every FFmpeg child it started
    end (no `ffmpeg` left among the run's processes).
 
 X11 differences: on the default xvfb display the audience is the 624x351
@@ -397,14 +400,39 @@ def body(session: nx.Session) -> str:
     )
     summary["ffmpeg_while_live"] = len(ffmpeg_pids(app))
 
-    # 8. Live output off ends the audience and its FFmpeg children.
+    # 8. The clip on its own, straight from its row: no text, played once.
+    press_control("Media")
+    row = control("video-0")
+    nx.double_click(operator, *row.center)
+    control("video-transport")
+    wait_position("Playing", "the clip on its own playing")
+    alone = nx.capture(screen)
+    session.save(alone, "08-video-item")
+    if alone.count(NAVY, 24) < 1000 or alone.ink_box(threshold=235) is not None:
+        raise nx.Failure("the clip on its own is not the plain video")
+    wait_position("Ended", "the end of a video that plays once", timeout=20)
+    last = box_x(nx.capture(screen))
+    press_control("go-live")
+    wait_position("Playing", "the second Go Live playing")
+    again = box_x(nx.capture(screen))
+    summary["box_at_end_and_again"] = [last, again]
+    if last is None or again is None or again > last - 100:
+        raise nx.Failure(f"Go Live did not start it over (box {last} then {again})")
+    session.save(operator, "08b-operator-video-item")
+    press_control("add-to-schedule")
+    added = control("schedule-item-1")
+    if "sela-motion" not in added.name:
+        raise nx.Failure(f"the Schedule names the clip {added.name!r}")
+
+    # 9. Live output off ends the audience and its FFmpeg children.
     press_control("live-output")
     nx.wait_until(lambda: app.audience(0) is None, 10, "the audience to close")
     nx.wait_until(lambda: not ffmpeg_pids(app), 10, "every FFmpeg child to end")
-    session.save(operator, "08-off")
+    session.save(operator, "09-off")
     return (
         "video background plays under the lyrics, loops, pauses, plays, restarts, "
         "runs on under Black and Clear, substitutes black for a missing file, "
+        "plays once as an item of its own and again on the next Go Live, "
         "and its FFmpeg children end with Live output"
     )
 

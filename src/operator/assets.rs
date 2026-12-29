@@ -130,6 +130,10 @@ impl Assets {
         self.report.as_ref().is_some_and(attention)
     }
 
+    pub(crate) fn held_item(&mut self) -> Option<&mut Item> {
+        self.held.as_mut().map(|held| &mut held.item)
+    }
+
     /// A newer explicit Live command supersedes a Go Live waiting on its check.
     pub(crate) fn drop_held(&mut self) {
         self.held = None;
@@ -228,7 +232,7 @@ impl Operator {
     /// the keys then drive Live and the Schedule moves on (EW8-OBS-081, -082).
     /// A double-click in Preview does neither (`go_live`).
     pub(crate) fn go_live_requested(&mut self) {
-        if self.go_live_advanced() {
+        if self.go_live_with_media() || self.go_live_advanced() {
             return;
         }
         self.start_go_live(true);

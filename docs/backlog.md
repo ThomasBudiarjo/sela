@@ -1508,6 +1508,14 @@ Acceptance: bounded steady-state resources under load with audience priority.
 
 Depends on: M2-03, M2-04, M2-05. Tests: U, I, N.
 
+Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
+item of its own. The Media tab previews it, sends it live and adds it to the Schedule
+([media](media.md#images-and-videos-as-items-m2-06)).
+
+- [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
+- [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-02).
+- [ ] Media Usage, Repeating, Aspect Ratio, volume and start/end position per file
+  (EW8-OBS-098).
 - [ ] Finish observed media tabs, collections, batch import, rename/delete and
   sequence/playlist workflows with progress and cancellation.
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.

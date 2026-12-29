@@ -840,6 +840,7 @@ impl Operator {
             Control::Arrangement => self.cycle_arrangement(),
             Control::OpenSchedule => self.open_schedule(window, cx),
             Control::SaveSchedule => self.save_schedule(cx),
+            Control::AddToSchedule if !self.collapsed && self.tab == 2 => self.add_media(),
             Control::AddToSchedule if !self.collapsed && self.tab == 3 => {
                 self.add_presentation();
             }

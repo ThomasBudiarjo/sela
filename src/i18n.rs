@@ -327,6 +327,8 @@ pub enum Msg {
     NoProfileImages,
     NoProfileImport,
     SelectImageFirst,
+    SelectMediaFirst,
+    MediaNotUsable,
     ImagesNoProfile,
     ImagesNoProfileHint,
     ImagesEmptyTitle,
@@ -1536,6 +1538,8 @@ impl Msg {
         Msg::NoProfileImages,
         Msg::NoProfileImport,
         Msg::SelectImageFirst,
+        Msg::SelectMediaFirst,
+        Msg::MediaNotUsable,
         Msg::ImagesNoProfile,
         Msg::ImagesNoProfileHint,
         Msg::ImagesEmptyTitle,
@@ -2752,6 +2756,8 @@ impl Msg {
             Self::NoProfileImages => "No profile folder; images are unavailable",
             Self::NoProfileImport => "No profile folder; images cannot be imported",
             Self::SelectImageFirst => "Select an image first",
+            Self::SelectMediaFirst => "Select an image or a video first",
+            Self::MediaNotUsable => "“{name}” cannot be shown: {error}",
             Self::ImagesNoProfile => "Images · no profile",
             Self::ImagesNoProfileHint => {
                 "Launch Sela without arguments to use the default profile."
@@ -4240,6 +4246,8 @@ impl Msg {
             Self::NoProfileImages => "Tidak ada folder profil; gambar tidak tersedia",
             Self::NoProfileImport => "Tidak ada folder profil; gambar tidak dapat diimpor",
             Self::SelectImageFirst => "Pilih gambar terlebih dahulu",
+            Self::SelectMediaFirst => "Pilih gambar atau video terlebih dahulu",
+            Self::MediaNotUsable => "“{name}” tidak dapat ditampilkan: {error}",
             Self::ImagesNoProfile => "Gambar · tidak ada profil",
             Self::ImagesNoProfileHint => "Jalankan Sela tanpa argumen untuk memakai profil bawaan.",
             Self::ImagesEmptyTitle => "Gambar",
@@ -5592,7 +5600,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1192);
+        assert_eq!(Msg::ALL.len(), 1194);
     }
 
     #[test]

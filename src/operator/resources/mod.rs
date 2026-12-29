@@ -5,6 +5,7 @@ use super::*;
 mod collection_editor;
 mod collections;
 mod media;
+mod media_items;
 mod presentations;
 mod scriptures;
 mod song_search;
@@ -13,6 +14,7 @@ mod songs;
 mod themes;
 
 pub(crate) use collections::{CollectionJob, CollectionState, bind_collection_keys};
+pub(crate) use media_items::{MediaFile, MediaItems, MediaUse};
 pub(crate) use presentations::PresentationsTab;
 #[cfg(test)]
 pub(crate) use scriptures::translation_label;

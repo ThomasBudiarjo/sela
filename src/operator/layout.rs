@@ -546,6 +546,7 @@ impl Render for Operator {
                                         cx,
                                     ))
                                 })
+                                .child(self.media_add_button(cx))
                                 .child(
                                     self.button(
                                         Control::UseAsLogo,

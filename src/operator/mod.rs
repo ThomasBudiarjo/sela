@@ -87,14 +87,14 @@ pub(super) use options::{MonitorSlot, SettingsConfig};
 use options::{RecentChange, SettingsState};
 pub(super) use profiles::{HeldProfiles, ProfileRegistry};
 #[cfg(test)]
-pub(crate) use resources::ScriptureTab;
-#[cfg(test)]
 pub(crate) use resources::translation_label;
 use resources::{
     ClearSongSearch, DeleteSongRow, ExtendFirstSongRow, ExtendLastSongRow, ExtendNextSongRow,
     ExtendPreviousSongRow, FirstSongRow, LastSongRow, NextSongRow, PageDownSongRow, PageUpSongRow,
     PreviousSongRow, SelectAllSongRows, SongSearch, SongSelection, TAB_IDS, TABS,
 };
+#[cfg(test)]
+pub(crate) use resources::{MediaUse, ScriptureTab};
 pub(super) use stage::StageLauncher;
 
 const POLL: Duration = Duration::from_millis(16);
@@ -137,6 +137,10 @@ struct SongDrag {
     version: Version,
     title: String,
 }
+
+/// A row of the Media tab dragged towards the Schedule.
+#[derive(Clone)]
+struct MediaDrag(resources::MediaFile);
 
 /// A schedule entry dragged to a new position.
 #[derive(Clone, Copy)]
@@ -313,6 +317,8 @@ pub(crate) enum Request {
     Themes(resources::ThemeJob),
     /// Reading or changing the song collections (M1-04).
     Collections(resources::CollectionJob),
+    /// Storing an image or video as an item.
+    MediaItem(resources::MediaFile),
     /// Reading or changing the alert templates (M3-04).
     AlertTemplates(alerts::TemplateJob),
 }
@@ -532,6 +538,7 @@ pub(super) struct Operator {
     pub(super) alert_templates: alerts::AlertTemplates,
     /// Profile videos, thumbnails, pin checks and the Live transport (M2).
     pub(super) video: video::VideoState,
+    pub(super) media_items: resources::MediaItems,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
     /// The profile list and a switch in progress (M1-12b).
@@ -786,6 +793,7 @@ impl Operator {
             stage: Default::default(),
             alerts: alerts::AlertsState::new(cx),
             alert_templates: alerts::AlertTemplates::new(cx),
+            media_items: resources::MediaItems::start(profile_for_video.clone()),
             video: video::VideoState::start(profile_for_video, visited.clone()),
             profiles: profiles::ProfilesState::new(visited),
             config,

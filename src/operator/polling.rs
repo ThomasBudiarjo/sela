@@ -16,6 +16,7 @@ impl Operator {
             | self.poll_assistant(cx);
         changed |= self.poll_autosave(cx);
         changed |= self.poll_videos(cx);
+        changed |= self.poll_media_items();
         changed |= self.poll_cues();
         if let Some(output) = &mut self.output {
             changed |= output.poll(Instant::now());
@@ -219,6 +220,7 @@ impl Operator {
         let mut rescan = false;
         let mut deleted_at = None;
         let mut import_reply = None;
+        let mut media_reply = None;
         if let Some(reply) = self.worker.as_mut().and_then(Worker::poll) {
             changed = true;
             if matches!((&self.request, &reply), (Some(Request::Song(_)), Ok(_)))
@@ -347,6 +349,12 @@ impl Operator {
                     self.presentations.set_list(list);
                 }
                 (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
+                (Some(Request::MediaItem(file)), Ok(Reply::Imported(songs))) => {
+                    media_reply = Some((file, Ok(songs)));
+                }
+                (Some(Request::MediaItem(file)), Err(error)) => {
+                    media_reply = Some((file, Err(error)));
+                }
                 (Some(Request::Song(version)), Err(error)) => {
                     self.drop_waiting_go_live(version);
                     // An earlier error of another kind still needs the list.
@@ -392,6 +400,16 @@ impl Operator {
                 Some(job)
             } else if let Some(command) = self.search.take_command(self.collections.scope()) {
                 Some((command, Request::Search))
+            } else if let Some((file, song)) = self.media_items.take_read() {
+                // No library song has this version: it is always its own.
+                let none = Version {
+                    id: storage::Id([0; 16]),
+                    revision: 0,
+                };
+                Some((
+                    storage::Command::ImportSongs(vec![(none, song)]),
+                    Request::MediaItem(file),
+                ))
             } else if let Some(song) = self.presentations.take_save() {
                 Some((
                     storage::Command::SavePresentation(song),
@@ -437,6 +455,12 @@ impl Operator {
                         self.presentation_saved(Err(error));
                         changed = true;
                     }
+                    Err(error) if matches!(request, Request::MediaItem(_)) => {
+                        if let Request::MediaItem(file) = request {
+                            media_reply = Some((file, Err(error)));
+                        }
+                        changed = true;
+                    }
                     Err(error) if matches!(request, Request::DeleteSong(..)) => {
                         self.song_message =
                             Some((t!(Msg::DeleteQueueFull, error = format!("{error:?}")), true));
@@ -477,6 +501,9 @@ impl Operator {
                     }
                 }
             }
+        }
+        if let Some((file, reply)) = media_reply {
+            self.media_stored(file, reply);
         }
         if let Some((job, reply)) = import_reply {
             self.song_import_reply(job, reply);

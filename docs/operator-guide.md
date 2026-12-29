@@ -286,9 +286,18 @@ copied into the profile. Originals stay where they are.
 - **Cancel** stops an import. Nothing is added.
 - **Use As Logo Background**, or a right-click on an image, sets the logo.
 
-Images and videos are not schedule items. You cannot add them to the schedule
-from this tab, or delete or rename them here. Use them as a logo or a
-background. A theme has the same background controls as the steps below.
+| Task | How |
+| --- | --- |
+| Preview | Click a row |
+| Go live | Double-click a row, or use **Go Live** after a click |
+| Add to the schedule | Press **Add to Schedule**, or drag the row onto the Schedule pane |
+
+The whole picture shows, with black around it if its shape differs from the
+screen's. A video plays once and stays on its last frame. **Go Live** again plays it
+from the start.
+
+You cannot delete or rename a file here. To use one behind the words of a song,
+follow the steps below. A theme has the same background controls.
 
 1. In the Song Editor, press **Format** and open the **Slide** tab.
 2. In **BACKGROUND**, open the fill menu and choose **Media Fill**. **Color

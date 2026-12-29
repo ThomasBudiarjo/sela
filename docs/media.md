@@ -370,6 +370,27 @@ separate decode (`media::audio`, video-playback; "Audio of video
 backgrounds" below). Looping is `DecodeOptions::looping` (video-playback). Each frame allocates its buffer; pooling waits for a
 profile showing it matters.
 
+## Images and videos as items (M2-06)
+
+A row of the Media tab becomes an item through `src/operator/resources/media_items.rs`:
+
+1. A worker (`sela-media-items`, latest wins) pins the file's bytes, as the Song
+   Editor does, and makes a song of one slide without text. The file is its
+   background: `Aspect::Maintain`, and a video with Repeating off (EW8-OBS-098).
+2. `Repository::import_hidden` stores the song. It is never listed or searched, and
+   its id comes from its content, so the same file is stored once.
+3. What was asked for follows: Preview, Go Live, or a Schedule row at the drop.
+
+Schedule files, bundles, autosave, the file checks and the stage therefore treat it
+as a song with a background, and their formats are unchanged.
+
+- Preview and Go Live give way to a newer selection. Go Live pressed before Preview
+  shows the clicked row waits for it, so the item before it never goes on screen.
+- Going live again with the video on screen restarts it. The renderer keeps a
+  video that two cues share running, which is right for slides over one background.
+- Clear leaves the picture on screen, because to the renderer it is a background
+  (open, PP-MED-02).
+
 ## Video backgrounds and playback (M2-02, M2-03, M2-05 basic)
 
 video-playback stream, 2026-10-23. EasyWorship sources: EW8-OBS-032 (Slide

@@ -30,6 +30,7 @@ mod ew_library_import;
 mod focus_modality;
 mod layout_startup;
 mod media_backend;
+mod media_items;
 mod navigation;
 mod pending_go_live;
 mod presentations;
@@ -93,6 +94,7 @@ fn fake_audience_child() {
     let mut scenes = 0u64;
     // The applied scene's video, as the renderer would report it.
     let mut video: Option<(sela::scene::ContentVersion, sela::playback::PlayState)> = None;
+    let mut playing = None;
     // A reader thread, so a held transport command can be released on time.
     let (frames_tx, frames) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -232,13 +234,19 @@ fn fake_audience_child() {
                         Err(DeliveryError::RenderFailed)
                     }
                     Payload::Scene(cue)
-                        if matches!(
-                            cue.background(),
-                            sela::scene::PreparedBackground::Video { .. }
-                        ) =>
+                        if let sela::scene::PreparedBackground::Video { version, source } =
+                            cue.background() =>
                     {
                         scenes += 1;
-                        video = Some((cue.version(), sela::playback::PlayState::Playing));
+                        // Mirrors the renderer: a video that two cues share
+                        // stays as it is, paused or not.
+                        let next = Some((*version, source.clone()));
+                        let state = match video {
+                            Some((_, state)) if playing == next => state,
+                            _ => sela::playback::PlayState::Playing,
+                        };
+                        playing = next;
+                        video = Some((cue.version(), state));
                         report = video;
                         Ok(())
                     }
