@@ -3,7 +3,7 @@ use super::*;
 impl Operator {
     pub(crate) fn poll(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.poll_library(cx)
-            | self.poll_images(cx)
+            | self.poll_images()
             | self.take_next_logo()
             | self.poll_preflight()
             | self.poll_settings(cx)
@@ -46,7 +46,7 @@ impl Operator {
         self.output_extent = None;
     }
 
-    pub(crate) fn poll_images(&mut self, cx: &App) -> bool {
+    pub(crate) fn poll_images(&mut self) -> bool {
         let mut changed = false;
         let mut retry = false;
         // Two replies are buffered at most; bound the loop anyway.
@@ -91,7 +91,7 @@ impl Operator {
                         self.selected_image = None;
                     }
                     self.images = listed;
-                    self.search_media(cx);
+                    self.list_media();
                 }
                 Ok(images::Reply::Images(Err(error))) => {
                     self.media_message =

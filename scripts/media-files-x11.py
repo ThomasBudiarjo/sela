@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Linux/X11 native check: several files into the Media tab at once, and
-deleting one while another is live (M2-06, EW8-OBS-100/101).
+deleting one while another is live, and a collection (M2-06, EW8-OBS-100..102).
 
 Built on the shared harness (scripts/native_x11.py, docs/e2e-linux.md).
 
@@ -16,8 +16,10 @@ field leaves only the names that match.
 
 "Blue" then goes live. Its own menu refuses to delete it. "Green" is deleted
 from its menu: No keeps it, Yes removes the file from the profile and selects
-its neighbour. The audience picture stays the same pixel for pixel, and the
-next start lists what is left.
+its neighbour. "Blue" and "Red" are then dragged to the collection "Easter",
+and "Blue" is taken out of it, which keeps the file. A second collection finds
+"Red" by a rule. The audience picture stays the same pixel for pixel, and the
+next start lists what is left, in the collections too.
 
 X11 differences: the chooser is the GTK one of xdg-desktop-portal-gtk.
 Dropping files from a file manager is covered by a GPUI test only.
@@ -190,6 +192,56 @@ def body(session):
     if (stored / "Green.png").exists():
         raise nx.Failure("Yes must remove the file from the profile")
     session.save(window, "deleted")
+
+    def tree():
+        found = [
+            (int(aid[15:]), control.name)
+            for aid, control in app.controls(window).items()
+            if re.fullmatch(r"collection-row-\d+", aid)
+        ]
+        return [name for _, name in sorted(found)]
+
+    def make(name):
+        click("collection-add")
+        click("collection-new")
+        nx.type_text(window, name)
+        nx.press(window, "enter")
+        expect(f"{name} in the tree", lambda: name in tree(), True)
+
+    make("Easter")
+    expect("an empty collection", images, [])
+    click("media-category-images")
+    for name in ("Red", "Blue"):
+        tile = app.control(f"image-{images().index(name)}", window)
+        nx.drag(
+            window,
+            tile.center,
+            app.control(f"collection-row-{tree().index('Easter')}", window).center,
+        )
+        expect("the message", lambda: says("media-message"), "Added to “Easter”")
+    click(f"collection-row-{tree().index('Easter')}")
+    expect("both pictures in Easter", images, ["Blue", "Red"])
+    session.save(window, "collection")
+    click("image-0")
+    nx.press(window, "delete")
+    time.sleep(0.4)
+    session.save(window, "asks-to-take-out")
+    click("dialog-confirm")
+    expect("one picture in Easter", images, ["Red"])
+    if not (stored / "Blue.png").is_file():
+        raise nx.Failure("a picture taken out must stay in the profile")
+
+    make("Ruled")
+    row = app.control(f"collection-row-{tree().index('Ruled')}", window)
+    nx.double_click(window, *row.center)
+    time.sleep(0.4)
+    click("collection-match")
+    # Name, Match, All, the media types, field and condition come before the text.
+    nx.press(window, "tab", "tab", "tab", "tab", "tab")
+    nx.type_text(window, "RED")
+    session.save(window, "rules")
+    nx.press(window, "enter")
+    expect("the picture of the rule", images, ["Red"])
     if app.audience(5) != (renderer, audience):
         raise nx.Failure("the audience renderer must be the same process")
     if nx.capture_stable(audience).digest() != live.digest():
@@ -202,6 +254,10 @@ def body(session):
     app, window = start("next")
     click("Media")
     expect("the rest after a restart", images, ["Blue", "Red"])
+    expect("the collections after a restart", tree, ["Easter", "Ruled"])
+    for name in ("Easter", "Ruled"):
+        click(f"collection-row-{tree().index(name)}")
+        expect(f"the picture in {name}", images, ["Red"])
     nx.press(window, "ctrl+q")
     app.wait_exit()
     return {"notes": notes}

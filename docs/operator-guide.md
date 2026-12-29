@@ -298,7 +298,18 @@ The pictures in the list are cut to one shape. On Live the whole picture shows, 
 screen's. A video plays once and stays on its last frame. **Go Live** again plays it
 from the start.
 
-To delete a file, right-click it and choose **Delete**, or press Delete. Sela first
+**Collections.** The tree under **Videos** and **Images** groups files, as in
+[Songs](#songs-and-importing). One collection can hold images and videos.
+
+| Task | How |
+| --- | --- |
+| New collection or folder | **+** under the tree |
+| Put a file in | Drag its picture from **Images** or **Videos** onto the collection |
+| Take a file out | Open the collection, select the file, press `Delete`. The file stays in the profile |
+| Fill by rules | Double-click the collection and turn on **Match**, for example **Title** contains "Christmas". **In these media types** limits it to images or videos |
+
+To delete a file, open **Images** or **Videos**, right-click it and choose **Delete**, or
+press `Delete`. Sela first
 tells you which songs, presentations and themes show it, and whether the open schedule
 does. They show black afterwards. The file that is live and the logo cannot be deleted.
 **Open File Location** shows the file in its folder. **Refresh** reads the folder again.

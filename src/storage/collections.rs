@@ -1,10 +1,12 @@
-//! Song collections in the library (schema 10, M1-04). Every write returns
+//! Collections in the library: of songs (schema 10, M1-04), of images and
+//! videos (schema 13, M2-06). Every write returns
 //! the whole new list, so the caller never shows a half-applied state.
 use super::*;
 use crate::collections::{
-    Collection, Field, Kind, MAX_COLLECTIONS, MAX_RULES, Matcher, Matching, Rule, SongText, Test,
-    under,
+    Collection, Field, Kind, MAX_COLLECTIONS, MAX_RULES, Matcher, Matching, MediaTypes, Rule,
+    Shelf, SongText, Test, under,
 };
+use rusqlite::Transaction;
 use std::collections::HashSet;
 
 // `matching`: 0 the songs in `collection_songs`, 1 all rules, 2 any rule.
@@ -16,6 +18,14 @@ CREATE TABLE collection_rules(collection BLOB NOT NULL REFERENCES collections(id
 CREATE TABLE collection_songs(collection BLOB NOT NULL REFERENCES collections(id) ON DELETE CASCADE, song BLOB NOT NULL REFERENCES songs(id), PRIMARY KEY(collection,song)) WITHOUT ROWID;
 CREATE INDEX collection_songs_song ON collection_songs(song);
 PRAGMA user_version=10;";
+
+// `shelf` and `types` are places in `Shelf::ALL` and `MediaTypes::ALL`. Files
+// have no row of their own in the library, so they are kept by name; one that
+// is not in the profile's folder is not shown.
+pub(super) const SCHEMA13: &str = "ALTER TABLE collections ADD COLUMN shelf INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE collections ADD COLUMN types INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE collection_media(collection BLOB NOT NULL REFERENCES collections(id) ON DELETE CASCADE, video INTEGER NOT NULL CHECK(video IN (0,1)), name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=1024), PRIMARY KEY(collection,video,name)) WITHOUT ROWID;
+PRAGMA user_version=13;";
 
 pub(super) fn at<T: Copy>(all: &[T], place: i64) -> Result<T> {
     usize::try_from(place)
@@ -44,9 +54,9 @@ fn rules_of(db: &Connection, id: Id) -> Result<Vec<Rule>> {
 impl Repository {
     /// Every folder and collection, in no particular order.
     pub fn collections(&self) -> Result<Vec<Collection>> {
-        let mut statement = self
-            .db
-            .prepare_cached("SELECT id,parent,folder,name,matching FROM collections LIMIT ?")?;
+        let mut statement = self.db.prepare_cached(
+            "SELECT id,parent,folder,name,matching,shelf,types FROM collections LIMIT ?",
+        )?;
         let mut rows = statement.query(params![MAX_COLLECTIONS as i64 + 1])?;
         let mut list = Vec::new();
         while let Some(row) = rows.next()? {
@@ -54,16 +64,18 @@ impl Repository {
             let kind = if row.get(2)? {
                 Kind::Folder
             } else {
-                Kind::Songs {
+                Kind::Items {
                     matching: at(
                         &[None, Some(Matching::All), Some(Matching::Any)],
                         row.get(4)?,
                     )?,
                     rules: rules_of(&self.db, id)?,
+                    types: at(&MediaTypes::ALL, row.get(6)?)?,
                 }
             };
             let collection = Collection {
                 id,
+                shelf: at(&Shelf::ALL, row.get(5)?)?,
                 parent: row.get::<_, Option<_>>(1)?.map(read_id).transpose()?,
                 name: row.get(3)?,
                 kind,
@@ -80,34 +92,44 @@ impl Repository {
     }
 
     /// Creates or changes a folder or collection. Its parent must be a folder
-    /// outside it, and a folder stays a folder.
+    /// of the same tab outside it. A folder stays a folder, and in its tab.
     pub fn save_collection(&mut self, collection: &Collection) -> Result<Vec<Collection>> {
         if !collection.is_valid() {
             return Err(Error::Invalid);
         }
         let list = self.collections()?;
         let old = list.iter().find(|c| c.id == collection.id);
-        if old.is_some_and(|old| old.is_folder() != collection.is_folder()) {
+        if old.is_some_and(|old| {
+            old.is_folder() != collection.is_folder() || old.shelf != collection.shelf
+        }) {
             return Err(Error::Invalid);
         }
         if let Some(parent) = collection.parent {
             let folder = list.iter().find(|c| c.id == parent).ok_or(Error::Missing)?;
-            if !folder.is_folder() || under(&list, collection.id).contains(&parent) {
+            if !folder.is_folder()
+                || folder.shelf != collection.shelf
+                || under(&list, collection.id).contains(&parent)
+            {
                 return Err(Error::Invalid);
             }
         }
         if old.is_none() && list.len() >= MAX_COLLECTIONS {
             return Err(Error::Budget);
         }
-        let (matching, rules) = match &collection.kind {
-            Kind::Folder => (0, &[][..]),
-            Kind::Songs { matching, rules } => (
+        let (matching, rules, types) = match &collection.kind {
+            Kind::Folder => (0, &[][..], MediaTypes::All),
+            Kind::Items {
+                matching,
+                rules,
+                types,
+            } => (
                 match matching {
                     None => 0,
                     Some(Matching::All) => 1,
                     Some(Matching::Any) => 2,
                 },
                 &rules[..],
+                *types,
             ),
         };
         let id = &collection.id.0[..];
@@ -116,13 +138,15 @@ impl Repository {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Not INSERT OR REPLACE: that deletes the row and, with it, its songs.
         tx.execute(
-            "INSERT INTO collections VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET parent=?2,name=?4,matching=?5",
+            "INSERT INTO collections(id,parent,folder,name,matching,shelf,types) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET parent=?2,name=?4,matching=?5,types=?7",
             params![
                 id,
                 collection.parent.map(|p| p.0.to_vec()),
                 collection.is_folder(),
                 collection.name.trim(),
-                matching
+                matching,
+                collection.shelf as i64,
+                types as i64
             ],
         )?;
         tx.execute("DELETE FROM collection_rules WHERE collection=?", [id])?;
@@ -143,7 +167,7 @@ impl Repository {
     }
 
     /// Deletes a collection, or a folder with all its collections. Songs stay
-    /// in the library.
+    /// in the library, and files in the profile.
     pub fn delete_collection(&mut self, id: Id) -> Result<Vec<Collection>> {
         if self
             .db
@@ -161,19 +185,7 @@ impl Repository {
         if songs.len() > MAX_COLLECTION_BATCH {
             return Err(Error::Invalid);
         }
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let picked: Option<bool> = tx
-            .query_row(
-                "SELECT folder=0 AND matching=0 FROM collections WHERE id=?",
-                [&id.0[..]],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if !picked.ok_or(Error::Missing)? {
-            return Err(Error::Invalid);
-        }
+        let tx = self.change_picked(id, Shelf::Songs)?;
         {
             let mut change = tx.prepare(if put {
                 "INSERT OR IGNORE INTO collection_songs SELECT ?1,id FROM songs WHERE id=?2 AND deleted=0 AND kind=0"
@@ -186,6 +198,70 @@ impl Repository {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// A change to what was put into a collection without rules.
+    fn change_picked(&mut self, id: Id, shelf: Shelf) -> Result<Transaction<'_>> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let picked: Option<bool> = tx
+            .query_row(
+                "SELECT folder=0 AND matching=0 AND shelf=?2 FROM collections WHERE id=?1",
+                params![&id.0[..], shelf as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if !picked.ok_or(Error::Missing)? {
+            return Err(Error::Invalid);
+        }
+        Ok(tx)
+    }
+
+    /// Puts a file into a media collection without rules (`put`) or takes it
+    /// out. One that is already there changes nothing.
+    pub fn change_collection_media(&mut self, id: Id, file: &MediaFile, put: bool) -> Result<()> {
+        let tx = self.change_picked(id, Shelf::Media)?;
+        let video = matches!(file, MediaFile::Video(_));
+        tx.execute(
+            if put {
+                "INSERT OR IGNORE INTO collection_media VALUES(?,?,?)"
+            } else {
+                "DELETE FROM collection_media WHERE collection=? AND video=? AND name=?"
+            },
+            params![&id.0[..], video, file.name()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The files put into a media collection, or into any without rules under
+    /// a folder. `collections::MediaFilter` adds what rules find.
+    pub fn collection_media(&self, id: Id) -> Result<HashSet<MediaFile>> {
+        let list = self.collections()?;
+        if !list.iter().any(|c| c.id == id) {
+            return Err(Error::Missing);
+        }
+        let under = under(&list, id);
+        let mut files = HashSet::new();
+        for collection in list
+            .iter()
+            .filter(|c| c.is_picked() && under.contains(&c.id))
+        {
+            let mut statement = self
+                .db
+                .prepare_cached("SELECT video,name FROM collection_media WHERE collection=?")?;
+            let mut rows = statement.query([&collection.id.0[..]])?;
+            while let Some(row) = rows.next()? {
+                let name = row.get(1)?;
+                files.insert(if row.get(0)? {
+                    MediaFile::Video(name)
+                } else {
+                    MediaFile::Image(name)
+                });
+            }
+        }
+        Ok(files)
     }
 
     /// The current songs of a collection, or of every collection under a
@@ -201,11 +277,12 @@ impl Repository {
         for collection in list.iter().filter(|c| under.contains(&c.id)) {
             match &collection.kind {
                 Kind::Folder => {}
-                Kind::Songs {
+                Kind::Items {
                     matching: Some(matching),
                     rules,
+                    ..
                 } => matchers.extend(Matcher::new(*matching, rules)),
-                Kind::Songs { matching: None, .. } => {
+                Kind::Items { matching: None, .. } => {
                     let mut statement = self.db.prepare_cached("SELECT c.song FROM collection_songs c JOIN songs s ON s.id=c.song WHERE c.collection=? AND s.deleted=0 AND s.kind=0")?;
                     let mut rows = statement.query([&collection.id.0[..]])?;
                     while let Some(row) = rows.next()? {
@@ -275,6 +352,7 @@ mod tests {
     fn folder(id: u8, parent: Option<u8>, name: &str) -> Collection {
         Collection {
             id: Id([id; 16]),
+            shelf: Shelf::Songs,
             parent: parent.map(|p| Id([p; 16])),
             name: name.into(),
             kind: Kind::Folder,
@@ -283,9 +361,10 @@ mod tests {
 
     fn picked(id: u8, parent: Option<u8>, name: &str) -> Collection {
         Collection {
-            kind: Kind::Songs {
+            kind: Kind::Items {
                 matching: None,
                 rules: Vec::new(),
+                types: MediaTypes::All,
             },
             ..folder(id, parent, name)
         }
@@ -293,13 +372,14 @@ mod tests {
 
     fn ruled(id: u8, parent: Option<u8>, name: &str, text: &str) -> Collection {
         Collection {
-            kind: Kind::Songs {
+            kind: Kind::Items {
                 matching: Some(Matching::All),
                 rules: vec![Rule {
                     field: Field::Words,
                     test: Test::Contains,
                     text: text.into(),
                 }],
+                types: MediaTypes::All,
             },
             ..folder(id, parent, name)
         }
@@ -415,6 +495,82 @@ mod tests {
     }
 
     #[test]
+    fn media_collections_keep_files_by_kind_and_name_apart_from_songs() {
+        let (_dir, path, mut repo) = library();
+        let star = repo.save_song(None, song("Star", "", "x")).unwrap();
+        let media = |collection: Collection| Collection {
+            shelf: Shelf::Media,
+            ..collection
+        };
+        let ruled = Collection {
+            kind: Kind::Items {
+                matching: Some(Matching::Any),
+                rules: vec![Rule {
+                    field: Field::FileName,
+                    test: Test::Is,
+                    text: "a.png".into(),
+                }],
+                types: MediaTypes::Videos,
+            },
+            ..media(folder(4, Some(1), "Rules"))
+        };
+        for collection in [
+            media(folder(1, None, "Backgrounds")),
+            media(picked(2, Some(1), "Crosses")),
+            media(picked(3, None, "Elsewhere")),
+            ruled.clone(),
+            picked(5, None, "Songs"),
+        ] {
+            repo.save_collection(&collection).unwrap();
+        }
+        let id = |n: u8| Id([n; 16]);
+        // The same name as an image and as a video are two files.
+        let image = MediaFile::Image("Cross.png".into());
+        let video = MediaFile::Video("Cross.png".into());
+        repo.change_collection_media(id(2), &image, true).unwrap();
+        repo.change_collection_media(id(2), &image, true).unwrap();
+        repo.change_collection_media(id(3), &video, true).unwrap();
+        for (to, error) in [
+            (1, Error::Invalid),
+            (4, Error::Invalid),
+            (5, Error::Invalid),
+            (9, Error::Missing),
+        ] {
+            assert_eq!(
+                repo.change_collection_media(id(to), &image, true),
+                Err(error)
+            );
+        }
+        assert_eq!(
+            repo.change_collection_songs(id(2), &[star.id], true),
+            Err(Error::Invalid)
+        );
+        // A tree never crosses from one tab into the other.
+        for wrong in [
+            picked(6, Some(1), "Songs in a media folder"),
+            Collection {
+                parent: None,
+                ..picked(2, None, "Now songs")
+            },
+        ] {
+            assert_eq!(repo.save_collection(&wrong), Err(Error::Invalid));
+        }
+        drop(repo);
+        let mut repo = Repository::open(&path).unwrap();
+        assert!(repo.collections().unwrap().contains(&ruled));
+        let one = HashSet::from([image.clone()]);
+        assert_eq!(repo.collection_media(id(1)).unwrap(), one);
+        assert_eq!(
+            repo.collection_media(id(3)).unwrap(),
+            HashSet::from([video])
+        );
+        repo.change_collection_media(id(2), &image, false).unwrap();
+        assert!(repo.collection_media(id(1)).unwrap().is_empty());
+        repo.delete_collection(id(1)).unwrap();
+        assert_eq!(repo.collections().unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_search_in_a_collection_finds_its_songs_behind_many_others() {
         let (_dir, _path, mut repo) = library();
         // More better hits outside the collection than one search returns.
@@ -444,7 +600,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
+            .execute_batch("DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
             .unwrap();
         v
     }
@@ -490,6 +646,63 @@ mod tests {
         assert_eq!(
             library_schema(&dir.path().join("library.schema9-backup")),
             Ok(9)
+        );
+    }
+
+    /// A schema 12 library with a song collection: a current one without what
+    /// media collections added.
+    fn schema12(path: &std::path::Path) -> Version {
+        let mut repo = Repository::open(path).unwrap();
+        let v = repo.save_song(None, song("Twelve", "", "x")).unwrap();
+        repo.save_collection(&picked(1, None, "Kept")).unwrap();
+        repo.change_collection_songs(Id([1; 16]), &[v.id], true)
+            .unwrap();
+        drop(repo);
+        Connection::open(path)
+            .unwrap()
+            .execute_batch("DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; PRAGMA user_version=12;")
+            .unwrap();
+        v
+    }
+
+    #[test]
+    fn schema12_migration_keeps_song_collections_behind_a_verified_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        let v = schema12(&path);
+        let repo = Repository::open(&path).unwrap();
+        assert_eq!(library_schema(&path), Ok(newest_schema()));
+        assert_eq!(repo.collections().unwrap(), [picked(1, None, "Kept")]);
+        assert_eq!(repo.collection_songs(Id([1; 16])).unwrap(), set(&[v]));
+        let backup = dir.path().join("library.schema12-backup");
+        assert_eq!(library_schema(&backup), Ok(12));
+    }
+
+    #[test]
+    fn schema12_migration_abort_keeps_schema12_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA13";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 13 abort hook did not run");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        schema12(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::collections::tests::schema12_migration_abort_keeps_schema12_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(library_schema(&path), Ok(12));
+        assert_eq!(
+            library_schema(&dir.path().join("library.schema12-backup")),
+            Ok(12)
         );
     }
 

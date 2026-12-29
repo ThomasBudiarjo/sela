@@ -4,7 +4,7 @@ use super::*;
 use crate::background::{Background, Fill};
 
 /// A file of the profile's Images or Videos folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MediaFile {
     Image(String),
     Video(String),

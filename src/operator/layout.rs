@@ -433,14 +433,7 @@ impl Render for Operator {
                             .gap_1()
                             .border_t_1()
                             .border_color(rgb(BORDER))
-                            // Under the tree, as wide as it is.
-                            .child(
-                                div()
-                                    .w(px(left - SPACE_XS))
-                                    .flex_shrink_0()
-                                    .px_1()
-                                    .child(self.collection_add(cx)),
-                            )
+                            .child(self.collection_foot(left, cx))
                             .child(self.button(
                                 Control::NewSongButton,
                                 "open-library",
@@ -493,7 +486,7 @@ impl Render for Operator {
                 })
                 .when(self.tab == 3, |d| d.child(self.presentation_footer(cx)))
                 .when(self.tab == 4, |d| d.child(self.theme_footer(cx)))
-                .when(self.tab == 2, |d| d.child(self.media_footer(cx)))
+                .when(self.tab == 2, |d| d.child(self.media_footer(left, cx)))
             })
             .children(self.media_menu_popup(cx))
             .when(self.new_menu, |d| {

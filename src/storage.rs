@@ -30,7 +30,7 @@ mod alerts;
 mod collections;
 mod media;
 use alerts::{SCHEMA11, SCHEMA12};
-use collections::SCHEMA10;
+use collections::{SCHEMA10, SCHEMA13};
 pub use media::{MediaFile, MediaUsers};
 
 const APP: i64 = 0x53454c41;
@@ -336,8 +336,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const CURRENT: i64 = 12;
+const SCHEMA_VERSIONS: [i64; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+const CURRENT: i64 = 13;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -805,6 +805,7 @@ impl Repository {
             tx.execute_batch(SCHEMA10)?;
             tx.execute_batch(SCHEMA11)?;
             tx.execute_batch(SCHEMA12)?;
+            tx.execute_batch(SCHEMA13)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -963,6 +964,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 13 && upgrade {
+            tx.execute_batch(SCHEMA13)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA13").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -1008,6 +1016,10 @@ impl Repository {
         if version >= 12 || upgrade {
             tx.prepare("SELECT id,name,kind,pattern,seconds,format,overrun FROM alert_tokens")?;
             tx.prepare("SELECT until FROM alert_templates")?;
+        }
+        if version >= 13 || upgrade {
+            tx.prepare("SELECT shelf,types FROM collections")?;
+            tx.prepare("SELECT collection,video,name FROM collection_media")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -2018,14 +2030,17 @@ pub enum Command {
     SetDefaultTheme(Option<ThemeId>),
     /// Names a theme for these songs (by id); replies with the theme set.
     SetSongTheme(Vec<Id>, Option<ThemeId>),
-    /// Folders and collections of songs (M1-04); every change to one replies
-    /// with the list as well.
+    /// Folders and collections of songs (M1-04) and media (M2-06); every
+    /// change to one replies with the list as well.
     Collections,
     SaveCollection(Collection),
     DeleteCollection(Id),
     /// Puts songs into a collection (`true`) or takes them out.
     ChangeCollectionSongs(Id, Vec<Id>, bool),
     CollectionSongs(Id),
+    /// Puts a file into a media collection (`true`) or takes it out.
+    ChangeCollectionMedia(Id, MediaFile, bool),
+    CollectionMedia(Id),
     /// What shows this image or video (`Repository::media_users`).
     MediaUsers(MediaFile, Vec<Version>),
     /// Alert templates (M3-04); every change replies with the list as well.
@@ -2062,6 +2077,7 @@ pub enum Reply {
     ThemeGone(ThemeSet),
     Collections(Vec<Collection>),
     CollectionSongs(HashSet<Id>),
+    CollectionMedia(HashSet<MediaFile>),
     MediaUsers(MediaUsers),
     AlertBook(Book),
 }
@@ -2115,6 +2131,11 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             repo.collections().map(Reply::Collections)
         }
         Command::CollectionSongs(id) => repo.collection_songs(id).map(Reply::CollectionSongs),
+        Command::ChangeCollectionMedia(id, file, put) => {
+            repo.change_collection_media(id, &file, put)?;
+            repo.collections().map(Reply::Collections)
+        }
+        Command::CollectionMedia(id) => repo.collection_media(id).map(Reply::CollectionMedia),
         Command::MediaUsers(file, schedule) => {
             repo.media_users(&file, &schedule).map(Reply::MediaUsers)
         }
@@ -2897,7 +2918,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=13").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=14").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3152,7 +3173,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=13", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=14", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5470,7 +5491,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -5527,7 +5548,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v

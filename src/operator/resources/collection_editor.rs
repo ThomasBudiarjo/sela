@@ -1,4 +1,4 @@
-//! Edit Song Collection and Edit Folder (M1-04), laid out as in EasyWorship's
+//! Edit Song Collection, Edit Media Collection and Edit Folder (M1-04, M2-06), laid out as in EasyWorship's
 //! manual: a name, then Match All/Any and one row per rule with − and +.
 use super::*;
 use crate::{
@@ -12,7 +12,7 @@ use sela::arrangement::SectionId;
 use sela::{
     collections::{
         Collection, Field, Kind, MAX_NAME_CHARS, MAX_RULE_BYTES, MAX_RULES, Matcher, Matching,
-        Rule, Test,
+        MediaTypes, Rule, Shelf, Test,
     },
     storage::{Command, Id},
 };
@@ -20,8 +20,8 @@ use std::sync::LazyLock;
 
 /// Tab stops per rule row: field, test, text, − and +.
 const RULE_STOPS: isize = 5;
-const NAME_TAB: isize = DIALOG_TAB_INDEX - RULE_STOPS * MAX_RULES as isize - 3;
-const RULES_TAB: isize = NAME_TAB + 3;
+const NAME_TAB: isize = DIALOG_TAB_INDEX - RULE_STOPS * MAX_RULES as isize - 4;
+const RULES_TAB: isize = NAME_TAB + 4;
 
 /// Accessibility ids of the rule texts; `TextInput` keeps a static one.
 static RULE_IDS: LazyLock<Vec<String>> = LazyLock::new(|| {
@@ -34,6 +34,7 @@ static RULE_IDS: LazyLock<Vec<String>> = LazyLock::new(|| {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pick {
     Matching,
+    Types,
     Field(usize),
     Test(usize),
 }
@@ -46,6 +47,7 @@ struct RuleRow {
 
 pub(crate) struct Editor {
     id: Id,
+    shelf: Shelf,
     parent: Option<Id>,
     new: bool,
     folder: bool,
@@ -53,6 +55,7 @@ pub(crate) struct Editor {
     /// The Match box: rules fill the collection.
     on: bool,
     matching: Matching,
+    types: MediaTypes,
     /// Never empty.
     rules: Vec<RuleRow>,
     /// The buttons' focus, by distance from `NAME_TAB`.
@@ -78,6 +81,7 @@ fn field_label(field: Field) -> &'static str {
         Field::Administrator => Msg::MenuSortAdministrator,
         Field::Words => Msg::RuleWords,
         Field::Any => Msg::RuleAnyField,
+        Field::FileName => Msg::RuleFileName,
     })
 }
 
@@ -85,6 +89,14 @@ fn test_label(test: Test) -> &'static str {
     t!(match test {
         Test::Contains => Msg::RuleContains,
         Test::Is => Msg::RuleIs,
+    })
+}
+
+fn types_label(types: MediaTypes) -> &'static str {
+    t!(match types {
+        MediaTypes::All => Msg::RulesAllTypes,
+        MediaTypes::Images => Msg::ImagesEmptyTitle,
+        MediaTypes::Videos => Msg::VideosHeader,
     })
 }
 
@@ -110,9 +122,13 @@ fn rule_row(rule: Option<&Rule>, cx: &mut App) -> RuleRow {
 
 impl Editor {
     fn open(collection: &Collection, new: bool, cx: &mut App) -> Self {
-        let (matching, rules) = match &collection.kind {
-            Kind::Folder => (None, &[][..]),
-            Kind::Songs { matching, rules } => (*matching, &rules[..]),
+        let (matching, rules, types) = match &collection.kind {
+            Kind::Folder => (None, &[][..], MediaTypes::All),
+            Kind::Items {
+                matching,
+                rules,
+                types,
+            } => (*matching, &rules[..], *types),
         };
         let mut rows: Vec<_> = rules.iter().map(|rule| rule_row(Some(rule), cx)).collect();
         if rows.is_empty() {
@@ -129,12 +145,14 @@ impl Editor {
         });
         let mut editor = Self {
             id: collection.id,
+            shelf: collection.shelf,
             parent: collection.parent,
             new,
             folder: collection.is_folder(),
             name,
             on: matching.is_some(),
             matching: matching.unwrap_or(Matching::All),
+            types,
             rules: rows,
             focus: (0..DIALOG_TAB_INDEX - NAME_TAB)
                 .map(|at| cx.focus_handle().tab_index(NAME_TAB + at).tab_stop(true))
@@ -163,6 +181,7 @@ impl Editor {
     fn focus_of(&self, pick: Pick) -> &FocusHandle {
         match pick {
             Pick::Matching => &self.focus[2],
+            Pick::Types => &self.focus[3],
             Pick::Field(rule) => self.stop(rule, 0),
             Pick::Test(rule) => self.stop(rule, 1),
         }
@@ -175,10 +194,18 @@ impl Editor {
                 [Matching::All, Matching::Any].map(matching_label).to_vec(),
                 usize::from(self.matching == Matching::Any),
             ),
-            Pick::Field(rule) => (
-                Field::ALL.map(field_label).to_vec(),
-                self.rules[rule].field as usize,
+            Pick::Types => (
+                MediaTypes::ALL.map(types_label).to_vec(),
+                self.types as usize,
             ),
+            Pick::Field(rule) => {
+                let fields = self.shelf.fields();
+                let current = self.rules[rule].field;
+                (
+                    fields.iter().map(|&field| field_label(field)).collect(),
+                    fields.iter().position(|&f| f == current).unwrap_or(0),
+                )
+            }
             Pick::Test(rule) => (
                 Test::ALL.map(test_label).to_vec(),
                 self.rules[rule].test as usize,
@@ -195,7 +222,8 @@ impl Editor {
                     Matching::Any
                 }
             }
-            Pick::Field(rule) => self.rules[rule].field = Field::ALL[choice],
+            Pick::Types => self.types = MediaTypes::ALL[choice],
+            Pick::Field(rule) => self.rules[rule].field = self.shelf.fields()[choice],
             Pick::Test(rule) => self.rules[rule].test = Test::ALL[choice],
         }
     }
@@ -224,14 +252,16 @@ impl Editor {
             .collect();
         Collection {
             id: self.id,
+            shelf: self.shelf,
             parent: self.parent,
             name: self.name.read(cx).text().trim().to_owned(),
             kind: if self.folder {
                 Kind::Folder
             } else {
-                Kind::Songs {
+                Kind::Items {
                     matching: self.on.then_some(self.matching),
                     rules,
+                    types: self.types,
                 }
             },
         }
@@ -239,6 +269,13 @@ impl Editor {
 }
 
 impl Operator {
+    #[cfg(test)]
+    pub(crate) fn collection_rule(&self, rule: usize) -> Entity<TextInput> {
+        self.collections.editor.as_ref().unwrap().rules[rule]
+            .text
+            .clone()
+    }
+
     pub(crate) fn new_collection(
         &mut self,
         parent: Option<Id>,
@@ -248,6 +285,7 @@ impl Operator {
     ) {
         let collection = Collection {
             id: SectionId::allocate().0,
+            shelf: self.shelf(),
             parent,
             name: t!(if folder {
                 Msg::CollectionNewFolder
@@ -258,9 +296,10 @@ impl Operator {
             kind: if folder {
                 Kind::Folder
             } else {
-                Kind::Songs {
+                Kind::Items {
                     matching: None,
                     rules: Vec::new(),
+                    types: MediaTypes::All,
                 }
             },
         };
@@ -305,9 +344,10 @@ impl Operator {
                 t!(Msg::ProfileNameTooLong, max = MAX_NAME_CHARS),
                 &editor.name,
             ))
-        } else if let Kind::Songs {
+        } else if let Kind::Items {
             matching: Some(matching),
             rules,
+            ..
         } = &collection.kind
             && Matcher::new(*matching, rules).is_none()
         {
@@ -339,7 +379,7 @@ impl Operator {
             self.close_dialog(window, cx);
         }
         self.select_collection(Some(id), cx);
-        self.collections.focus.focus(window, cx);
+        self.focus_tree(window, cx);
     }
 
     /// Esc and Cancel: an open drop-down first, then the dialog.
@@ -589,6 +629,22 @@ impl Operator {
                         .child(self.rule_sign(editor, index, true, cx))
                 }))
         });
+        let types = (on && editor.shelf == Shelf::Media).then(|| {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .child(div().child(t!(Msg::RulesTypes)))
+                .child(self.pick_button(
+                    editor,
+                    Pick::Types,
+                    "collection-types".into(),
+                    Msg::RulesTypes,
+                    180.,
+                    cx,
+                ))
+        });
         div()
             .flex_1()
             .min_h_0()
@@ -596,12 +652,16 @@ impl Operator {
             .flex_col()
             .gap_2()
             .child(first)
+            .children(types)
             .when(!on, |d| {
                 d.child(
                     div()
                         .text_size(px(TEXT_SMALL))
                         .text_color(rgb(MUTED))
-                        .child(t!(Msg::RulesOffHint)),
+                        .child(t!(match editor.shelf {
+                            Shelf::Songs => Msg::RulesOffHint,
+                            Shelf::Media => Msg::RulesOffMediaHint,
+                        })),
                 )
             })
             .children(rows)
@@ -617,6 +677,7 @@ impl Operator {
             (true, true) => Msg::CollectionNewFolder,
             (true, false) => Msg::CollectionEditFolder,
             (false, true) => Msg::CollectionNew,
+            (false, false) if editor.shelf == Shelf::Media => Msg::CollectionMediaEditHeading,
             (false, false) => Msg::CollectionEditHeading,
         });
         let panel = dialog_surface()

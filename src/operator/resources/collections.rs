@@ -1,13 +1,13 @@
-//! The Songs tab's collections (M1-04): the tree beside the list, its menus,
-//! and the songs of the selected folder or collection. Layout and words follow
-//! EasyWorship's manual ("Collections"; docs/reference-observations.md,
-//! EW8-OBS-087..091).
+//! The collections of Songs (M1-04) and Media (M2-06): the tree beside the
+//! list, its menus, and what the selected folder or collection holds. Layout
+//! and words follow EasyWorship's manual ("Collections"; docs/
+//! reference-observations.md, EW8-OBS-087..091 and 102).
 use super::super::controls::menu_surface;
 use super::*;
 use crate::ui::icons;
 use gpui::Anchor;
 use sela::{
-    collections::{self, Collection, Kind},
+    collections::{self, Collection, Kind, MediaFilter, Shelf},
     storage::{Command, Id},
 };
 
@@ -51,6 +51,20 @@ pub(crate) enum CollectionJob {
         name: String,
         at: Option<usize>,
     },
+    Media(Id),
+    MediaPut(String),
+    MediaTaken {
+        from: Id,
+        file: MediaFile,
+        name: String,
+    },
+}
+
+impl CollectionJob {
+    /// It only reads.
+    fn asks(&self) -> bool {
+        matches!(self, Self::Load | Self::Songs(_) | Self::Media(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,32 +83,47 @@ impl CollectionMenu {
     }
 }
 
-/// The question before songs leave a collection.
+/// The question before songs or a file leave a collection.
 pub(crate) struct Taking {
     from: Id,
     pub(crate) songs: Vec<(Version, String)>,
+    /// Instead of songs, in the Media tab.
+    file: Option<MediaFile>,
     /// "Permanently delete from the library too", for one song.
     delete: bool,
     delete_row: FocusHandle,
 }
 
+/// The tree of one tab.
+struct Tree {
+    /// Without one, Songs shows all songs, and Media its open category.
+    selected: Option<Id>,
+    /// On the selected row, or the first one.
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
 pub(crate) struct CollectionState {
+    /// Those of every tab.
     pub(crate) list: Vec<Collection>,
     /// The list has to be read from the library.
     stale: bool,
-    pub(crate) selected: Option<Id>,
+    /// By `Shelf`.
+    trees: [Tree; 2],
     /// Folders whose content is hidden.
     closed: HashSet<Id>,
-    /// The songs of `selected`; `None` until the library has answered.
+    /// What the selected row of Songs holds; `None` until the library has
+    /// answered.
     pub(super) songs: Option<Arc<HashSet<Id>>>,
     songs_stale: bool,
-    /// The catalog without the songs outside `selected`.
+    /// The catalog without the songs outside the selected row.
     rows: Vec<(Version, String)>,
+    /// What the selected row of Media holds; `None` until the library has
+    /// answered.
+    pub(super) media: Option<MediaFilter>,
+    media_stale: bool,
     /// One change waiting for the storage worker.
     change: Option<(Command, CollectionJob)>,
-    /// Always on the selected row.
-    pub(crate) focus: FocusHandle,
-    scroll: ScrollHandle,
     pub(crate) menu: Option<CollectionMenu>,
     pub(crate) taking: Option<Taking>,
     pub(crate) editor: Option<collection_editor::Editor>,
@@ -107,14 +136,18 @@ impl CollectionState {
         Self {
             list: Vec::new(),
             stale: true,
-            selected: None,
+            trees: Shelf::ALL.map(|_| Tree {
+                selected: None,
+                focus: cx.focus_handle().tab_index(TREE_TAB_INDEX).tab_stop(true),
+                scroll: ScrollHandle::new(),
+            }),
             closed: HashSet::new(),
             songs: None,
             songs_stale: false,
             rows: Vec::new(),
+            media: None,
+            media_stale: false,
             change: None,
-            focus: cx.focus_handle().tab_index(TREE_TAB_INDEX).tab_stop(true),
-            scroll: ScrollHandle::new(),
             menu: None,
             taking: None,
             editor: None,
@@ -122,22 +155,46 @@ impl CollectionState {
         }
     }
 
+    pub(crate) fn selected(&self, shelf: Shelf) -> Option<Id> {
+        self.trees[shelf as usize].selected
+    }
+
+    pub(crate) fn focused(&self, window: &Window) -> bool {
+        self.trees.iter().any(|tree| tree.focus.is_focused(window))
+    }
+
     /// The rows of the selected folder or collection; `None` for All Songs.
     pub(crate) fn rows(&self) -> Option<&[(Version, String)]> {
-        self.selected.map(|_| &self.rows[..])
+        self.selected(Shelf::Songs).map(|_| &self.rows[..])
     }
 
     pub(crate) fn get(&self, id: Id) -> Option<&Collection> {
         self.list.iter().find(|c| c.id == id)
     }
 
-    fn current(&self) -> Option<&Collection> {
-        self.get(self.selected?)
+    pub(super) fn current(&self, shelf: Shelf) -> Option<&Collection> {
+        self.get(self.selected(shelf)?)
+    }
+
+    /// Shows another row of a tab, or none. What it holds is asked for.
+    pub(super) fn show(&mut self, shelf: Shelf, id: Option<Id>) {
+        self.trees[shelf as usize].selected = id;
+        match shelf {
+            Shelf::Songs => {
+                self.songs = None;
+                self.songs_stale = id.is_some();
+                self.rows.clear();
+            }
+            Shelf::Media => {
+                self.media = None;
+                self.media_stale = id.is_some();
+            }
+        }
     }
 
     /// The library changed: `rows` follow now, the rules' answer comes later.
     pub(crate) fn catalog_changed(&mut self, catalog: &[(Version, String)]) {
-        self.songs_stale = self.selected.is_some();
+        self.songs_stale = self.selected(Shelf::Songs).is_some();
         self.filter(catalog);
     }
 
@@ -147,7 +204,7 @@ impl CollectionState {
 
     /// The songs a search looks through; `None` is all of them.
     pub(crate) fn scope(&self) -> Option<Arc<HashSet<Id>>> {
-        self.selected.and(self.songs.clone())
+        self.selected(Shelf::Songs).and(self.songs.clone())
     }
 
     fn filter(&mut self, catalog: &[(Version, String)]) {
@@ -161,14 +218,12 @@ impl CollectionState {
         };
     }
 
-    /// The tree as shown: `None` is All Songs, then id and depth.
-    fn tree(&self) -> Vec<(Option<Id>, usize)> {
-        std::iter::once((None, 0))
-            .chain(
-                collections::rows(&self.list, &self.closed)
-                    .into_iter()
-                    .map(|(index, depth)| (Some(self.list[index].id), depth)),
-            )
+    /// The tree as shown: in Songs `None` for All Songs, then id and depth.
+    fn tree(&self, shelf: Shelf) -> Vec<(Option<Id>, usize)> {
+        let rows = collections::rows(&self.list, shelf, &self.closed).into_iter();
+        let all = (shelf == Shelf::Songs).then_some((None, 0));
+        all.into_iter()
+            .chain(rows.map(|(index, depth)| (Some(self.list[index].id), depth)))
             .collect()
     }
 
@@ -196,41 +251,65 @@ impl CollectionState {
 }
 
 impl Operator {
-    /// Shows a folder's or collection's songs; `None` shows all songs.
+    /// Whose collections the open tab shows.
+    pub(crate) fn shelf(&self) -> Shelf {
+        if self.tab == 2 {
+            Shelf::Media
+        } else {
+            Shelf::Songs
+        }
+    }
+
+    fn tree(&self) -> &Tree {
+        &self.collections.trees[self.shelf() as usize]
+    }
+
+    pub(super) fn focus_tree(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tree().focus.focus(window, cx);
+    }
+
+    /// Under the list of the tab.
+    fn collection_message(&mut self, shelf: Shelf, message: Option<(String, bool)>) {
+        match shelf {
+            Shelf::Songs => self.song_message = message,
+            Shelf::Media => self.media_message = message.map(|(message, _)| message),
+        }
+    }
+
+    /// Shows what a folder or collection holds; `None` shows all songs.
     pub(crate) fn select_collection(&mut self, id: Option<Id>, cx: &mut Context<Self>) {
-        let state = &mut self.collections;
-        if state.selected != id {
-            state.selected = id;
-            state.songs = None;
-            state.songs_stale = id.is_some();
-            state.rows.clear();
-            self.search.rescope();
-            self.song_message = None;
-            self.song_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        let shelf = self.shelf();
+        if self.collections.selected(shelf) != id {
+            self.collections.show(shelf, id);
+            self.collection_message(shelf, None);
+            match shelf {
+                Shelf::Songs => {
+                    self.search.rescope();
+                    self.song_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                }
+                Shelf::Media => {
+                    self.media_grid.scroll_to_top();
+                    self.list_media();
+                }
+            }
             // Asks the library now, not at the next tick.
             self.poll(cx);
         }
-        let place = self
-            .collections
-            .tree()
-            .iter()
-            .position(|(row, _)| *row == id);
+        let tree = self.collections.tree(shelf);
+        let place = tree.iter().position(|(row, _)| *row == id);
         if let Some(place) = place {
-            self.collections.scroll.scroll_to_item(tree_child(place));
+            self.tree().scroll.scroll_to_item(tree_child(shelf, place));
         }
         cx.notify();
     }
 
     fn step_collection(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let tree = self.collections.tree();
-        let at = tree
-            .iter()
-            .position(|(id, _)| *id == self.collections.selected)
-            .unwrap_or(0);
-        let next = if forward {
-            (at + 1).min(tree.len() - 1)
-        } else {
-            at.saturating_sub(1)
+        let selected = self.tree().selected;
+        let tree = self.collections.tree(self.shelf());
+        let next = match tree.iter().position(|(id, _)| *id == selected) {
+            None => 0,
+            Some(at) if forward => (at + 1).min(tree.len() - 1),
+            Some(at) => at.saturating_sub(1),
         };
         self.select_collection(tree[next].0, cx);
     }
@@ -238,6 +317,7 @@ impl Operator {
     /// Opens or closes the folder `id`. One that hides the selected row takes
     /// the selection.
     fn fold(&mut self, id: Id, close: bool, cx: &mut Context<Self>) {
+        let selected = self.tree().selected;
         let state = &mut self.collections;
         if !state.get(id).is_some_and(Collection::is_folder) {
             return;
@@ -248,8 +328,7 @@ impl Operator {
             state.closed.remove(&id);
         }
         let hidden = close
-            && state
-                .selected
+            && selected
                 .is_some_and(|s| s != id && collections::under(&state.list, id).contains(&s));
         if hidden {
             self.select_collection(Some(id), cx);
@@ -265,7 +344,7 @@ impl Operator {
     /// Right opens the selected folder; Left closes it, or goes to the folder
     /// the row is in.
     fn fold_selected(&mut self, close: bool, cx: &mut Context<Self>) {
-        let Some(row) = self.collections.current() else {
+        let Some(row) = self.collections.current(self.shelf()) else {
             return;
         };
         let (id, parent) = (row.id, row.parent);
@@ -277,10 +356,10 @@ impl Operator {
         }
     }
 
-    /// The selected collection, when songs can be taken out of it.
+    /// The selected collection, when songs or files can be taken out of it.
     pub(crate) fn picked_collection(&self) -> Option<Id> {
         self.collections
-            .current()
+            .current(self.shelf())
             .filter(|c| c.is_picked())
             .map(|c| c.id)
     }
@@ -309,23 +388,49 @@ impl Operator {
         if songs.is_empty() {
             return;
         }
+        self.ask_taking(from, songs, None, window, cx);
+    }
+
+    /// Delete on a tile, or from its menu: out of the collection while one is
+    /// shown, else out of the profile.
+    pub(super) fn ask_delete_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match (self.picked_collection(), self.selected_media()) {
+            (Some(from), Some(file)) => self.ask_taking(from, Vec::new(), Some(file), window, cx),
+            _ => self.delete_media(window, cx),
+        }
+    }
+
+    fn ask_taking(
+        &mut self,
+        from: Id,
+        songs: Vec<(Version, String)>,
+        file: Option<MediaFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_dialog(Dialog::TakeSongs, window, cx);
         self.collections.taking = Some(Taking {
             from,
             songs,
+            file,
             delete: false,
             delete_row: cx.focus_handle().tab_index(DIALOG_TAB_INDEX).tab_stop(true),
         });
     }
 
-    /// The check box under the question.
+    /// Under the question: a check box, or where the file stays.
     pub(crate) fn taking_body(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let taking = self
-            .collections
-            .taking
-            .as_ref()
-            .filter(|t| t.songs.len() == 1)?;
-        Some(
+        let taking = self.collections.taking.as_ref()?;
+        if taking.file.is_some() {
+            return Some(
+                div()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(MUTED))
+                    .child(t!(Msg::CollectionMediaNote))
+                    .into_any_element(),
+            );
+        }
+        (taking.songs.len() == 1).then(|| {
             div()
                 // Its box lines up with the title.
                 .ml(px(-SPACE_S))
@@ -341,14 +446,26 @@ impl Operator {
                     },
                     cx,
                 ))
-                .into_any_element(),
-        )
+                .into_any_element()
+        })
     }
 
     pub(crate) fn confirm_taking(&mut self) {
         let Some(taking) = self.collections.taking.take() else {
             return;
         };
+        if let Some(file) = taking.file {
+            let job = CollectionJob::MediaTaken {
+                from: taking.from,
+                file: file.clone(),
+                name: self.collection_name(taking.from),
+            };
+            self.change_collections(
+                Command::ChangeCollectionMedia(taking.from, file, false),
+                job,
+            );
+            return;
+        }
         if let (true, [(version, _)]) = (taking.delete, &taking.songs[..]) {
             self.queue_delete(*version);
             return;
@@ -384,20 +501,36 @@ impl Operator {
         songs
     }
 
+    /// The name of a collection that takes what is dropped on it; says why
+    /// another one does not.
+    fn takes_drop(&mut self, id: Id) -> Option<String> {
+        let target = self.collections.get(id)?;
+        let name = target.name.clone();
+        if target.is_picked() {
+            return Some(name);
+        }
+        let refusal = if target.is_folder() {
+            Msg::CollectionFolderDrop
+        } else {
+            Msg::CollectionRulesDrop
+        };
+        self.collection_message(self.shelf(), Some((t!(refusal, name = name), true)));
+        None
+    }
+
+    fn drop_media_on_collection(&mut self, id: Id, file: MediaFile) {
+        if let Some(name) = self.takes_drop(id) {
+            self.change_collections(
+                Command::ChangeCollectionMedia(id, file, true),
+                CollectionJob::MediaPut(name),
+            );
+        }
+    }
+
     fn drop_on_collection(&mut self, id: Id, drag: &SongDrag) {
-        let Some(target) = self.collections.get(id) else {
+        let Some(name) = self.takes_drop(id) else {
             return;
         };
-        let name = target.name.clone();
-        if !target.is_picked() {
-            let refusal = if target.is_folder() {
-                Msg::CollectionFolderDrop
-            } else {
-                Msg::CollectionRulesDrop
-            };
-            self.song_message = Some((t!(refusal, name = name), true));
-            return;
-        }
         let songs = self.dragged_songs(drag);
         let count = songs.len();
         let ids = songs.into_iter().map(|(v, _)| v.id).collect();
@@ -411,11 +544,10 @@ impl Operator {
     /// another is on its way.
     pub(crate) fn change_collections(&mut self, command: Command, job: CollectionJob) -> bool {
         let free = self.worker.is_some() && !self.collections_busy();
+        let busy = (!free).then(|| (t!(Msg::CollectionBusy).into(), true));
+        self.collection_message(self.shelf(), busy);
         if free {
-            self.song_message = None;
             self.collections.change = Some((command, job));
-        } else {
-            self.song_message = Some((t!(Msg::CollectionBusy).into(), true));
         }
         free
     }
@@ -427,34 +559,30 @@ impl Operator {
         !state.stale
             && state.change.is_none()
             && !state.songs_stale
+            && !state.media_stale
             && !matches!(self.request, Some(Request::Collections(_)))
     }
 
     pub(crate) fn collections_busy(&self) -> bool {
         self.collections.change.is_some()
-            || matches!(
-                &self.request,
-                Some(Request::Collections(
-                    CollectionJob::Saved(_)
-                        | CollectionJob::Deleted
-                        | CollectionJob::Put { .. }
-                        | CollectionJob::Taken { .. }
-                ))
-            )
+            || matches!(&self.request, Some(Request::Collections(job)) if !job.asks())
     }
 
-    /// The next storage request: a change, then the list, then the songs of
-    /// the selected row.
+    /// The next storage request: a change, then the list, then what the
+    /// selected rows hold.
     pub(crate) fn take_collection_job(&mut self) -> Option<(Command, Request)> {
         let state = &mut self.collections;
         let (command, job) = if let Some(change) = state.change.take() {
             change
         } else if std::mem::take(&mut state.stale) {
             (Command::Collections, CollectionJob::Load)
-        } else {
-            let id = state.selected.filter(|_| state.songs_stale)?;
+        } else if let Some(id) = state.selected(Shelf::Songs).filter(|_| state.songs_stale) {
             state.songs_stale = false;
             (Command::CollectionSongs(id), CollectionJob::Songs(id))
+        } else {
+            let id = state.selected(Shelf::Media).filter(|_| state.media_stale)?;
+            state.media_stale = false;
+            (Command::CollectionMedia(id), CollectionJob::Media(id))
         };
         Some((command, Request::Collections(job)))
     }
@@ -469,17 +597,27 @@ impl Operator {
         match reply {
             Ok(Reply::CollectionSongs(songs)) => {
                 // One that was asked for before another row was selected is late.
-                if matches!(job, CollectionJob::Songs(id) if Some(id) == self.collections.selected)
-                {
+                let selected = self.collections.selected(Shelf::Songs);
+                if matches!(job, CollectionJob::Songs(id) if Some(id) == selected) {
                     self.collections.songs = Some(Arc::new(songs));
                     self.collections.filter(&self.catalog);
                     self.search.refresh();
                     self.drop_hidden_selection();
                 }
             }
+            Ok(Reply::CollectionMedia(files)) => {
+                if let CollectionJob::Media(id) = job
+                    && Some(id) == self.collections.selected(Shelf::Media)
+                {
+                    let filter = MediaFilter::new(&self.collections.list, id, files);
+                    self.collections.media = Some(filter);
+                    self.list_media();
+                }
+            }
             Ok(Reply::Collections(list)) => {
                 self.collections.list = list;
-                self.collections.songs_stale = self.collections.selected.is_some();
+                self.collections.songs_stale = self.collections.selected(Shelf::Songs).is_some();
+                self.collections.media_stale = self.collections.selected(Shelf::Media).is_some();
                 return self.collections_changed(job);
             }
             Ok(_) => {}
@@ -489,15 +627,35 @@ impl Operator {
     }
 
     fn collections_changed(&mut self, job: CollectionJob) -> Option<usize> {
-        let gone = self.collections.selected.is_some() && self.collections.current().is_none();
-        if gone {
-            self.collections.selected = None;
-            self.collections.songs = None;
-            self.collections.songs_stale = false;
-            self.search.rescope();
+        for shelf in Shelf::ALL {
+            let selected = self.collections.selected(shelf).is_some();
+            if selected && self.collections.current(shelf).is_none() {
+                self.collections.show(shelf, None);
+                match shelf {
+                    Shelf::Songs => self.search.rescope(),
+                    Shelf::Media => self.list_media(),
+                }
+            }
         }
         match job {
-            CollectionJob::Load | CollectionJob::Songs(_) | CollectionJob::Deleted => {}
+            CollectionJob::Load
+            | CollectionJob::Songs(_)
+            | CollectionJob::Media(_)
+            | CollectionJob::Deleted => {}
+            CollectionJob::MediaPut(name) => {
+                self.media_message = Some(t!(Msg::CollectionPutOne, name = name));
+            }
+            CollectionJob::MediaTaken { from, file, name } => {
+                self.media_message = Some(t!(Msg::CollectionTakenOne, name = name));
+                if self.collections.selected(Shelf::Media) == Some(from) {
+                    // The tile leaves now, not with the library's next answer.
+                    self.preview_neighbour(&file);
+                    if let Some(shown) = &mut self.collections.media {
+                        shown.forget(&file);
+                    }
+                    self.list_media();
+                }
+            }
             CollectionJob::Saved(id) => {
                 self.collections.reveal(id);
                 self.collections.saved(id);
@@ -527,7 +685,7 @@ impl Operator {
                     },
                     false,
                 ));
-                if self.collections.selected == Some(from) {
+                if self.collections.selected(Shelf::Songs) == Some(from) {
                     // The rows leave now, not with the library's next answer.
                     let taken: HashSet<Id> = songs.iter().map(|v| v.id).collect();
                     self.collections
@@ -551,19 +709,28 @@ impl Operator {
             }
             error => t!(Msg::CollectionFailed, error = format!("{error:?}")),
         };
-        if let CollectionJob::Songs(_) = job {
-            // Named, not shown as an endless wait.
-            self.collections.songs = Some(Arc::default());
-            self.collections.filter(&self.catalog);
-        }
+        // Named, not shown as an endless wait.
+        let shelf = match &job {
+            CollectionJob::Songs(_) => {
+                self.collections.songs = Some(Arc::default());
+                self.collections.filter(&self.catalog);
+                Shelf::Songs
+            }
+            CollectionJob::Media(id) => {
+                let filter = MediaFilter::new(&[], *id, HashSet::new());
+                self.collections.media = Some(filter);
+                Shelf::Media
+            }
+            _ => self.shelf(),
+        };
         match &mut self.collections.editor {
             Some(_) if matches!(job, CollectionJob::Saved(_)) => {
                 self.dialog_message = Some(message);
             }
-            _ => self.song_message = Some((message, true)),
+            _ => self.collection_message(shelf, Some((message, true))),
         }
         // Whatever happened, show what the library holds.
-        self.collections.stale = !matches!(job, CollectionJob::Load | CollectionJob::Songs(_));
+        self.collections.stale = !job.asks();
     }
 
     /// Deselects a library song that the shown list does not have; Preview
@@ -582,15 +749,23 @@ impl Operator {
 
     /// Text in place of the list when it has no rows.
     pub(crate) fn empty_collection(&self) -> Option<gpui::AnyElement> {
-        let current = self.collections.current()?;
-        if self.collections.songs.is_none() {
+        let shelf = self.shelf();
+        let current = self.collections.current(shelf)?;
+        let answered = match shelf {
+            Shelf::Songs => self.collections.songs.is_some(),
+            Shelf::Media => self.collections.media.is_some(),
+        };
+        if !answered {
             // The answer comes within a few frames.
             return Some(div().size_full().into_any_element());
         }
         let hint = match &current.kind {
             Kind::Folder => t!(Msg::CollectionFolderEmpty),
-            Kind::Songs { matching: None, .. } => t!(Msg::CollectionEmpty),
-            Kind::Songs { .. } => t!(Msg::CollectionRulesEmpty),
+            Kind::Items { matching: None, .. } => match shelf {
+                Shelf::Songs => t!(Msg::CollectionEmpty),
+                Shelf::Media => t!(Msg::CollectionMediaEmpty),
+            },
+            Kind::Items { .. } => t!(Msg::CollectionRulesEmpty),
         };
         Some(empty_detail(current.name.clone(), hint))
     }
@@ -637,7 +812,7 @@ impl Operator {
         cx: &mut Context<Self>,
     ) {
         self.select_collection(id, cx);
-        let origin = self.collections.focus.clone();
+        let origin = self.tree().focus.clone();
         self.open_collection_menu(id, Some(position), origin, window, cx);
     }
 
@@ -657,7 +832,7 @@ impl Operator {
             return;
         };
         self.dismiss_popup_menus(true, window, cx);
-        let on = menu.target.or(self.collections.selected);
+        let on = menu.target.or(self.tree().selected);
         match control {
             Control::CollectionNewFolder | Control::CollectionNew => {
                 let parent = self.collections.place(on);
@@ -682,6 +857,9 @@ impl Operator {
             return String::new();
         };
         let name = self.collection_name(taking.from);
+        if let Some(file) = &taking.file {
+            return t!(Msg::CollectionTakeOne, title = file.title(), name = name);
+        }
         match &taking.songs[..] {
             [(_, title)] => t!(
                 Msg::CollectionTakeOne,
@@ -701,6 +879,13 @@ impl Operator {
         }
     }
 
+    pub(crate) fn collection_delete_note(&self) -> &'static str {
+        match self.shelf() {
+            Shelf::Songs => t!(Msg::CollectionDeleteNote),
+            Shelf::Media => t!(Msg::CollectionMediaNote),
+        }
+    }
+
     pub(crate) fn delete_collection(&mut self, id: Id) {
         self.change_collections(Command::DeleteCollection(id), CollectionJob::Deleted);
     }
@@ -709,7 +894,7 @@ impl Operator {
         let menu = self
             .collections
             .menu
-            .filter(|_| self.tab == 0 && !self.collapsed)?;
+            .filter(|_| matches!(self.tab, 0 | 2) && !self.collapsed)?;
         let items = self.popup_items().iter().map(|control| {
             let (id, label) = match control {
                 Control::CollectionNewFolder => ("collection-new-folder", Msg::CollectionNewFolder),
@@ -763,8 +948,18 @@ impl Operator {
     // -----------------------------------------------------------------------
     // Tree
 
+    /// Under the tree, as wide as it is.
+    pub(crate) fn collection_foot(&self, tree: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .w(px(tree - SPACE_XS))
+            .flex_shrink_0()
+            .px_1()
+            .child(self.collection_add(cx))
+            .into_any_element()
+    }
+
     /// The + button at the foot of the tree, with its menu above it.
-    pub(crate) fn collection_add(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn collection_add(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let menu = self
             .collections
             .menu
@@ -792,18 +987,26 @@ impl Operator {
             .into_any_element()
     }
 
+    /// The header, and the rows or that there are none.
+    pub(crate) fn media_collections(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut children = vec![collections_header().into_any_element()];
+        let tree = self.collections.tree(Shelf::Media);
+        if tree.is_empty() {
+            children.push(no_collections().into_any_element());
+        }
+        for (index, (id, depth)) in tree.into_iter().enumerate() {
+            children.push(self.collection_row(index, id, depth, cx));
+        }
+        children
+    }
+
+    pub(crate) fn tree_scroll(&self) -> &ScrollHandle {
+        &self.tree().scroll
+    }
+
     /// Songs › All Songs, then the folders and collections.
     pub(crate) fn collection_sidebar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let header = |msg: Msg| {
-            div()
-                .flex_shrink_0()
-                .px_1()
-                .text_size(px(TEXT_SMALL))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTED))
-                .child(t!(msg))
-        };
-        let tree = self.collections.tree();
+        let tree = self.collections.tree(Shelf::Songs);
         let mut rows = tree
             .iter()
             .enumerate()
@@ -818,22 +1021,15 @@ impl Operator {
             .accessibility_id("collection-tree")
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(&self.collections.scroll)
+            .track_scroll(self.tree_scroll())
             .flex()
             .flex_col()
             .gap(px(1.))
             // The order `tree_child` counts on.
-            .child(header(Msg::TabSongs))
+            .child(tree_header(Msg::TabSongs))
             .children(rows)
-            .child(header(Msg::CollectionsHeader).mt_2())
-            .when(rest.is_empty(), |d| {
-                d.child(
-                    div()
-                        .px_1()
-                        .text_color(rgb(MUTED))
-                        .child(t!(Msg::NoCollections)),
-                )
-            })
+            .child(collections_header())
+            .when(rest.is_empty(), |d| d.child(no_collections()))
             .children(rest)
             .into_any_element()
     }
@@ -846,10 +1042,13 @@ impl Operator {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let collection = id.and_then(|id| self.collections.get(id));
-        let selected = self.collections.selected == id;
+        let shelf = self.shelf();
+        let tree = self.tree();
+        let selected = tree.selected == id;
+        let holds_focus = selected || (index == 0 && tree.selected.is_none());
         let folder = collection.is_some_and(Collection::is_folder);
         let open = folder && !id.is_some_and(|id| self.collections.closed.contains(&id));
-        let takes_songs = collection.is_some_and(Collection::is_picked);
+        let takes = collection.is_some_and(Collection::is_picked);
         let name: SharedString = match collection {
             Some(collection) => collection.name.clone().into(),
             None => t!(Msg::AllSongs).into(),
@@ -869,7 +1068,7 @@ impl Operator {
             .aria_level(depth + 1)
             .when(folder, |d| d.aria_expanded(open))
             .accessibility_id(format!("collection-row-{index}"))
-            .when(selected, |d| d.track_focus(&self.collections.focus))
+            .when(holds_focus, |d| d.track_focus(&tree.focus))
             .key_context("SelaControl SelaCollections")
             .flex_shrink_0()
             .h(px(ROW_H))
@@ -885,8 +1084,9 @@ impl Operator {
                 false => d.hover(|d| d.bg(rgb(HOVER))),
             })
             .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
-            .when(takes_songs, |d| {
+            .when(takes, |d| {
                 d.drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
+                    .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(FOCUS_BG)))
             })
             .on_action(cx.listener(|this, _: &MenuNext, _, cx| this.step_collection(true, cx)))
             .on_action(cx.listener(|this, _: &MenuPrevious, _, cx| this.step_collection(false, cx)))
@@ -907,12 +1107,11 @@ impl Operator {
             )
             .on_action(
                 cx.listener(move |this, _: &OpenCollectionMenu, window, cx| {
-                    let position = this
-                        .collections
-                        .scroll
-                        .bounds_for_item(tree_child(index))
+                    let scroll = this.tree_scroll();
+                    let position = scroll
+                        .bounds_for_item(tree_child(shelf, index))
                         .map(|bounds| {
-                            let offset = this.collections.scroll.offset();
+                            let offset = scroll.offset();
                             bounds.bottom_left() + point(px(16.), offset.y)
                         })
                         .unwrap_or_default();
@@ -932,7 +1131,7 @@ impl Operator {
                     if matches!(event, gpui::ClickEvent::Keyboard(_)) || event.is_right_click() {
                         return;
                     }
-                    this.collections.focus.focus(window, cx);
+                    this.focus_tree(window, cx);
                     this.select_collection(id, cx);
                     if event.click_count() == 2
                         && let Some(id) = id
@@ -944,6 +1143,10 @@ impl Operator {
             .when_some(id, |d, id| {
                 d.on_drop(cx.listener(move |this, drag: &SongDrag, _, cx| {
                     this.drop_on_collection(id, drag);
+                    cx.notify();
+                }))
+                .on_drop(cx.listener(move |this, drag: &MediaDrag, _, cx| {
+                    this.drop_media_on_collection(id, drag.0.clone());
                     cx.notify();
                 }))
             })
@@ -983,8 +1186,34 @@ impl Operator {
     }
 }
 
-/// The place of tree row `index` among the scrolling element's children,
-/// which also hold a header before All Songs and one after it.
-fn tree_child(index: usize) -> usize {
-    index + if index == 0 { 1 } else { 2 }
+fn tree_header(msg: Msg) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .px_1()
+        .text_size(px(TEXT_SMALL))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(MUTED))
+        .child(t!(msg))
+}
+
+fn collections_header() -> gpui::Div {
+    tree_header(Msg::CollectionsHeader).mt_2()
+}
+
+fn no_collections() -> gpui::Div {
+    div()
+        .px_1()
+        .text_color(rgb(MUTED))
+        .child(t!(Msg::NoCollections))
+}
+
+/// The place of tree row `index` among the scrolling element's children. In
+/// Songs a header is before All Songs and one after it; in Media the
+/// categories and two headers come first.
+fn tree_child(shelf: Shelf, index: usize) -> usize {
+    match shelf {
+        Shelf::Songs if index == 0 => 1,
+        Shelf::Songs => index + 2,
+        Shelf::Media => index + 3,
+    }
 }

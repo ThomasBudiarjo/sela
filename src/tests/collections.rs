@@ -79,7 +79,7 @@ fn stored(library: &std::path::Path) -> Vec<Collection> {
 fn selected_name(cx: &VisualTestContext, operator: &Entity<Operator>) -> Option<String> {
     operator.read_with(cx, |o, _| {
         o.collections
-            .get(o.collections.selected?)
+            .get(o.collections.selected(o.shelf())?)
             .map(|c| c.name.clone())
     })
 }
@@ -238,7 +238,10 @@ fn rules_fill_a_collection_and_follow_the_library(cx: &mut TestAppContext) {
     click(&mut cx, "dialog-confirm");
     idle(&mut cx, &operator);
     assert_eq!(shown(&cx, &operator), ["Anchor", "Bethlehem", "Candle"]);
-    let Kind::Songs { matching, rules } = &stored(&path)[0].kind else {
+    let Kind::Items {
+        matching, rules, ..
+    } = &stored(&path)[0].kind
+    else {
         panic!("a collection");
     };
     assert_eq!(*matching, Some(Matching::Any));
@@ -367,7 +370,7 @@ fn rule_rows_keep_their_text_and_order(cx: &mut TestAppContext) {
     assert_eq!(dialog(&cx, &operator), Some(Dialog::EditCollection));
     click(&mut cx, "dialog-confirm");
     idle(&mut cx, &operator);
-    let Kind::Songs { rules, .. } = &stored(&path)[0].kind else {
+    let Kind::Items { rules, .. } = &stored(&path)[0].kind else {
         panic!("a collection");
     };
     let texts: Vec<_> = rules.iter().map(|r| r.text.as_str()).collect();

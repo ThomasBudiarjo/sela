@@ -92,6 +92,7 @@ pub enum Msg {
     CollectionNew,
     CollectionEditFolder,
     CollectionEditHeading,
+    CollectionMediaEditHeading,
     CollectionName,
     CollectionNameEmpty,
     CollectionNoRule,
@@ -100,7 +101,10 @@ pub enum Msg {
     RulesAll,
     RulesAny,
     RulesOfTheFollowing,
+    RulesTypes,
+    RulesAllTypes,
     RulesOffHint,
+    RulesOffMediaHint,
     RuleField,
     RuleTest,
     RuleText,
@@ -108,6 +112,7 @@ pub enum Msg {
     RuleRemove,
     RuleWords,
     RuleAnyField,
+    RuleFileName,
     RuleContains,
     RuleIs,
     MenuRemove,
@@ -117,7 +122,9 @@ pub enum Msg {
     CollectionDelete,
     CollectionDeleteFolder,
     CollectionDeleteNote,
+    CollectionMediaNote,
     CollectionEmpty,
+    CollectionMediaEmpty,
     CollectionFolderEmpty,
     CollectionRulesEmpty,
     CollectionFolderDrop,
@@ -1334,6 +1341,7 @@ impl Msg {
         Msg::CollectionNew,
         Msg::CollectionEditFolder,
         Msg::CollectionEditHeading,
+        Msg::CollectionMediaEditHeading,
         Msg::CollectionName,
         Msg::CollectionNameEmpty,
         Msg::CollectionNoRule,
@@ -1342,7 +1350,10 @@ impl Msg {
         Msg::RulesAll,
         Msg::RulesAny,
         Msg::RulesOfTheFollowing,
+        Msg::RulesTypes,
+        Msg::RulesAllTypes,
         Msg::RulesOffHint,
+        Msg::RulesOffMediaHint,
         Msg::RuleField,
         Msg::RuleTest,
         Msg::RuleText,
@@ -1350,6 +1361,7 @@ impl Msg {
         Msg::RuleRemove,
         Msg::RuleWords,
         Msg::RuleAnyField,
+        Msg::RuleFileName,
         Msg::RuleContains,
         Msg::RuleIs,
         Msg::MenuRemove,
@@ -1359,7 +1371,9 @@ impl Msg {
         Msg::CollectionDelete,
         Msg::CollectionDeleteFolder,
         Msg::CollectionDeleteNote,
+        Msg::CollectionMediaNote,
         Msg::CollectionEmpty,
+        Msg::CollectionMediaEmpty,
         Msg::CollectionFolderEmpty,
         Msg::CollectionRulesEmpty,
         Msg::CollectionFolderDrop,
@@ -2553,6 +2567,7 @@ impl Msg {
             Self::CollectionNew => "New Collection",
             Self::CollectionEditFolder => "Edit Folder",
             Self::CollectionEditHeading => "Edit Song Collection",
+            Self::CollectionMediaEditHeading => "Edit Media Collection",
             Self::CollectionName => "Name",
             Self::CollectionNameEmpty => "Type a name",
             Self::CollectionNoRule => "Type what the rule looks for, or turn Match off",
@@ -2561,8 +2576,13 @@ impl Msg {
             Self::RulesAll => "All",
             Self::RulesAny => "Any",
             Self::RulesOfTheFollowing => "of the following rules",
+            Self::RulesTypes => "In these media types",
+            Self::RulesAllTypes => "All Media Types",
             Self::RulesOffHint => {
                 "Drag songs from All Songs onto the collection. Turn on Match to fill it by rules instead."
+            }
+            Self::RulesOffMediaHint => {
+                "Drag images and videos onto the collection. Turn on Match to fill it by rules instead."
             }
             Self::RuleField => "Field",
             Self::RuleTest => "Condition",
@@ -2571,6 +2591,7 @@ impl Msg {
             Self::RuleRemove => "Remove this rule",
             Self::RuleWords => "Words",
             Self::RuleAnyField => "Any Field",
+            Self::RuleFileName => "File Name",
             Self::RuleContains => "contains",
             Self::RuleIs => "is",
             Self::MenuRemove => "Remove",
@@ -2580,10 +2601,12 @@ impl Msg {
             Self::CollectionDelete => "Delete the collection “{name}”?",
             Self::CollectionDeleteFolder => "Delete the folder “{name}” and all its collections?",
             Self::CollectionDeleteNote => "The songs stay in the library.",
+            Self::CollectionMediaNote => "The files stay in Images and Videos.",
             Self::CollectionEmpty => "Drag songs here from All Songs",
-            Self::CollectionFolderEmpty => "The collections in this folder have no songs",
-            Self::CollectionRulesEmpty => "No song matches its rules",
-            Self::CollectionFolderDrop => "“{name}” is a folder. Drop the song on a collection",
+            Self::CollectionMediaEmpty => "Drag files here from Images and Videos",
+            Self::CollectionFolderEmpty => "The collections in this folder are empty",
+            Self::CollectionRulesEmpty => "Nothing matches its rules",
+            Self::CollectionFolderDrop => "“{name}” is a folder. Drop it on a collection",
             Self::CollectionRulesDrop => "“{name}” is filled by its rules",
             Self::CollectionBusy => "Still saving the last change. Try again",
             Self::CollectionPutOne => "Added to “{name}”",
@@ -4062,6 +4085,7 @@ impl Msg {
             Self::CollectionNew => "Koleksi Baru",
             Self::CollectionEditFolder => "Ubah Folder",
             Self::CollectionEditHeading => "Ubah Koleksi Lagu",
+            Self::CollectionMediaEditHeading => "Ubah Koleksi Media",
             Self::CollectionName => "Nama",
             Self::CollectionNameEmpty => "Ketik nama",
             Self::CollectionNoRule => "Ketik apa yang dicari aturan ini, atau matikan Cocokkan",
@@ -4070,16 +4094,22 @@ impl Msg {
             Self::RulesAll => "Semua",
             Self::RulesAny => "Salah satu",
             Self::RulesOfTheFollowing => "aturan berikut",
+            Self::RulesTypes => "Pada jenis media",
+            Self::RulesAllTypes => "Semua Jenis Media",
             Self::RulesOffHint => {
                 "Seret lagu dari Semua Lagu ke koleksi ini. Nyalakan Cocokkan agar terisi sendiri lewat aturan."
             }
-            Self::RuleField => "Bagian lagu",
+            Self::RulesOffMediaHint => {
+                "Seret gambar dan video ke koleksi ini. Nyalakan Cocokkan agar terisi sendiri lewat aturan."
+            }
+            Self::RuleField => "Bagian",
             Self::RuleTest => "Syarat",
             Self::RuleText => "Teks yang dicari",
             Self::RuleAdd => "Tambah aturan di bawah",
             Self::RuleRemove => "Hapus aturan ini",
             Self::RuleWords => "Lirik",
             Self::RuleAnyField => "Semua Bagian",
+            Self::RuleFileName => "Nama Berkas",
             Self::RuleContains => "berisi",
             Self::RuleIs => "sama dengan",
             Self::MenuRemove => "Keluarkan",
@@ -4089,10 +4119,12 @@ impl Msg {
             Self::CollectionDelete => "Hapus koleksi “{name}”?",
             Self::CollectionDeleteFolder => "Hapus folder “{name}” beserta semua koleksinya?",
             Self::CollectionDeleteNote => "Lagunya tetap ada di pustaka.",
+            Self::CollectionMediaNote => "Berkasnya tetap ada di Gambar dan Video.",
             Self::CollectionEmpty => "Seret lagu ke sini dari Semua Lagu",
-            Self::CollectionFolderEmpty => "Koleksi di folder ini belum berisi lagu",
-            Self::CollectionRulesEmpty => "Tidak ada lagu yang cocok dengan aturannya",
-            Self::CollectionFolderDrop => "“{name}” adalah folder. Lepaskan lagu di sebuah koleksi",
+            Self::CollectionMediaEmpty => "Seret berkas ke sini dari Gambar dan Video",
+            Self::CollectionFolderEmpty => "Koleksi di folder ini masih kosong",
+            Self::CollectionRulesEmpty => "Tidak ada yang cocok dengan aturannya",
+            Self::CollectionFolderDrop => "“{name}” adalah folder. Lepaskan di sebuah koleksi",
             Self::CollectionRulesDrop => "“{name}” terisi lewat aturannya",
             Self::CollectionBusy => "Perubahan terakhir masih disimpan. Coba lagi",
             Self::CollectionPutOne => "Ditambahkan ke “{name}”",
@@ -5686,7 +5718,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1215);
+        assert_eq!(Msg::ALL.len(), 1222);
     }
 
     #[test]

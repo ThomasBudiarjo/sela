@@ -1,7 +1,6 @@
 //! Resource library tabs under the show panes.
 
 use super::*;
-use sela::videos;
 
 mod collection_editor;
 mod collections;

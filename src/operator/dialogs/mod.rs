@@ -365,7 +365,7 @@ impl Operator {
                     .child(if matches!(dialog, Dialog::DeleteSong(_)) {
                         t!(Msg::DialogDeleteNote)
                     } else {
-                        t!(Msg::CollectionDeleteNote)
+                        self.collection_delete_note()
                     })
                     .into_any_element(),
             ),
@@ -375,7 +375,7 @@ impl Operator {
         // (SC2-A11Y-01).
         let description = match dialog {
             Dialog::DeleteSong(_) => Some(t!(Msg::DialogDeleteNote).to_string()),
-            Dialog::DeleteCollection(_) => Some(t!(Msg::CollectionDeleteNote).to_string()),
+            Dialog::DeleteCollection(_) => Some(self.collection_delete_note().to_string()),
             Dialog::DeleteMedia => Some(self.delete_media_notes().join(" ")),
             Dialog::FileError => self.file_error.clone(),
             _ => None,

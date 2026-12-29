@@ -20,6 +20,7 @@ use super::*;
 use crate::ui::icons;
 use sela::{
     background::{Aspect, VideoRef},
+    collections::Shelf,
     media::backend::Availability,
     playback::{AudioState, MediaAction, MediaStatus, PlayState, clock_text},
     videos::{self, Checked, Listed, Lru, Substitute, ThumbKey},
@@ -459,7 +460,7 @@ impl Operator {
                     self.video.checked.retain(|_| false);
                     self.video.wanted_checks.clear();
                     self.video.listed = listed;
-                    self.search_media(cx);
+                    self.list_media();
                     retry = true;
                 }
                 Ok(videos::Reply::Videos(Err(error))) => {
@@ -886,7 +887,8 @@ impl Operator {
     /// Media tab sidebar: the Videos and Images categories.
     pub(crate) fn media_sidebar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut entry = |control: Control, id: &'static str, msg: Msg, category: Category| {
-            let active = self.video.category == category;
+            let active = self.video.category == category
+                && self.collections.selected(Shelf::Media).is_none();
             self.button(control, id, t!(msg), cx)
                 .aria_selected(active)
                 .w_full()
@@ -898,12 +900,24 @@ impl Operator {
                 })
         };
         div()
+            .id("media-sidebar")
+            .role(Role::Tree)
+            .aria_label(t!(Msg::CollectionsHeader))
+            .accessibility_id("collection-tree")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(self.tree_scroll())
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(1.))
+            // The order `tree_child` counts on.
             .child(
                 div()
+                    .flex_shrink_0()
+                    .px_1()
+                    .text_size(px(TEXT_SMALL))
                     .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(MUTED))
                     .child(t!(Msg::MediaHeader)),
             )
             .child(
@@ -912,6 +926,7 @@ impl Operator {
                     .role(Role::TabList)
                     .aria_label(t!(Msg::MediaHeader))
                     .accessibility_id("media-categories")
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .child(entry(
@@ -927,18 +942,7 @@ impl Operator {
                         Category::Images,
                     )),
             )
-            .child(
-                div()
-                    .mt_3()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t!(Msg::CollectionsHeader)),
-            )
-            .child(
-                div()
-                    .mt_2()
-                    .text_color(rgb(MUTED))
-                    .child(t!(Msg::NoCollections)),
-            )
+            .children(self.media_collections(cx))
             .into_any_element()
     }
 }

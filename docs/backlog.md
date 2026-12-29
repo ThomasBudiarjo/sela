@@ -472,9 +472,9 @@ M1-01a/b are locally merged as prerequisites to the UI-first exception:
 worker exist. Verified online backup and fresh-profile restore include live WAL
 and actual process-abort tests. M1-06b adds schema-2 section IDs/arrangements and
 transactional schema-1 upgrade gated by verified backup, including actual aborted
-migration rollback. The current schema is 10 (`src/storage/collections.rs`, `SCHEMA10`),
-including metadata, search labels, themes, the presentation discriminator and
-song collections.
+migration rollback. The current schema is 13 (`src/storage/collections.rs`, `SCHEMA13`),
+including metadata, search labels, themes, the presentation discriminator, song and
+media collections, alert templates and tokens.
 Verify upgrade recovery on real volumes and power loss. M0-10 remains open.
 
 - [ ] Define songs, revisions, arrangements, themes, schedules and asset references;
@@ -571,7 +571,7 @@ B/C/L-in-search best guess), 061, 064, 065 (context menu, sort, delete confirm).
 
 - [ ] Implement observed resource tabs, list/grid sizing, sorting, context actions,
   collections/folders and selection behavior; audit any missing browser controls.
-  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media, Presentations, Scriptures and Themes have implementations. Song collections, folders and rules are built (2026-12-29, implemented-unqualified, PP-COL-01..03). Open: My Collections, the gear menu, collections in the other tabs (media: M2-06), per-tab controls and grid sizing.)
+  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media, Presentations, Scriptures and Themes have implementations. Song collections, folders and rules are built (2026-12-29, implemented-unqualified, PP-COL-01..03). Open: My Collections, the gear menu, collections in Presentations, Scriptures and Themes (Media has them, M2-06), per-tab controls and grid sizing.)
 - [ ] Add asynchronous, cancellable search with result generations to reject
   stale queries; implement empty/loading/error states without list selection drift.
 - [ ] Virtualize large lists and bound thumbnail requests/cache ownership.
@@ -1519,7 +1519,7 @@ Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
 item of its own. The Media tab previews it, sends it live and adds it to the Schedule
 ([media](media.md#images-and-videos-as-items-m2-06)). Several files are imported at once,
 from the file dialog or dropped on the list, and a file can be deleted. Files are tiles
-with pictures, a search field and arrow keys.
+with pictures, a search field and arrow keys, and can be grouped in collections.
 
 - [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
 - [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-03).
@@ -1529,7 +1529,9 @@ with pictures, a search field and arrow keys.
   that was refused; delete, after naming what shows the file (EW8-OBS-100, PP-MED-04).
 - [x] Tiles with pictures of images and videos, search by name, arrow keys (EW8-OBS-101,
   PP-MED-05).
-- [ ] Finish observed media tabs: collections, titles of their own (EW's rename) and
+- [x] Folders and collections of images and videos, filled by dragging or by rules
+  (EW8-OBS-102, PP-MED-06).
+- [ ] Finish observed media tabs: titles of their own (EW's rename) and
   sequence/playlist workflows.
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.

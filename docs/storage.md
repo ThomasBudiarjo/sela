@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 12 uses `application_id=0x53454c41`, `user_version=12`, foreign keys on,
+Current schema 13 uses `application_id=0x53454c41`, `user_version=13`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,9 +70,9 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 12. Existing schema 1 to 11 upgrades only after
-the verified backup gate documented below, straight to schema 12 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema11-backup`, N = the
+Fresh schema 0 initializes schema 13. Existing schema 1 to 12 upgrades only after
+the verified backup gate documented below, straight to schema 13 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema12-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
@@ -80,14 +80,16 @@ adds [song collections](#song-collections-schema-10-m1-04) in three new tables
 and changes no existing row. Schema 11 adds
 [alert templates](#alert-templates-schema-11-m3-04) in one new table, and schema 12
 their [tokens](#alert-tokens-schema-12-m3-05) in another, with one new column in the
-first. Neither changes an existing row. A schema-0 database
+first. Schema 13 adds [media collections](#media-collections-schema-13-m2-06): one new
+table, and two new columns in `collections`. None of the three changes what an existing
+row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 12 remain
+Backup verification never invokes upgrading open. Versions above 13 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -109,6 +111,20 @@ songs of every collection under it.
 Limits: 512 folders and collections, 80 characters a name, 16 rules each, 400
 bytes a rule text. A profile backup copies the library, so collections are in it.
 A standalone schedule does not carry them.
+
+## Media collections (schema 13, M2-06)
+
+Media collections use the tables above. `collections.shelf` says which tab a row
+belongs to (Songs, which every older row gets, or Media), and `collections.types` which
+files its rules look at (all, images, videos). A folder holds only rows of its own tab.
+
+`collection_media` holds the files put in by hand, by kind and file name: a file has no
+row or ID of its own in the library. A name that is not in the profile's folder is not
+shown, and a new file with the name of a deleted one is in its collections again. The files of a rule-filled collection are worked out in the operator from the
+listed names, without the storage worker.
+
+The limits of song collections hold for both tabs together. A profile backup copies the
+library, so media collections are in it.
 
 ## Alert templates (schema 11, M3-04)
 

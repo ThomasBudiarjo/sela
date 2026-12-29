@@ -6,7 +6,7 @@
 use super::super::controls::menu_surface;
 use super::super::video::Category;
 use super::*;
-use sela::{storage::MediaUsers, videos};
+use sela::{collections::Shelf, storage::MediaUsers, videos};
 use std::collections::VecDeque;
 
 /// Most files waiting to be copied in.
@@ -93,7 +93,7 @@ impl Operator {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.import_media(paths, cx);
+                this.import_media(paths);
                 cx.notify();
             });
         })
@@ -103,7 +103,7 @@ impl Operator {
     /// Copies files into the profile one after another: videos by their
     /// extension, anything else as an image. More of them join an import that
     /// is running.
-    pub(crate) fn import_media(&mut self, paths: Vec<PathBuf>, cx: &App) {
+    pub(crate) fn import_media(&mut self, paths: Vec<PathBuf>) {
         let is_video = |path: &PathBuf| videos::extension(&file_name(path)).is_some();
         if paths.is_empty() {
             return;
@@ -114,7 +114,8 @@ impl Operator {
         } else if !paths.iter().any(is_video) {
             self.video.category = Category::Images;
         }
-        self.search_media(cx);
+        self.collections.show(Shelf::Media, None);
+        self.list_media();
         let files = &mut self.media_files;
         if !files.busy() {
             files.total = 0;
@@ -257,16 +258,18 @@ impl Operator {
     }
 
     /// The two lists share their message; it is about the one that was open.
-    pub(crate) fn show_media_category(&mut self, category: Category, cx: &App) {
-        if self.video.category != category {
+    pub(crate) fn show_media_category(&mut self, category: Category) {
+        let collection = self.collections.selected(Shelf::Media).is_some();
+        if self.video.category != category || collection {
             self.media_grid.scroll_to_top();
             if !self.media_files.busy() {
                 self.media_message = None;
                 self.media_files.notes.clear();
             }
         }
+        self.collections.show(Shelf::Media, None);
         self.video.category = category;
-        self.search_media(cx);
+        self.list_media();
     }
 
     /// Why this file must stay: the audience sees it, or may at any moment.
@@ -389,22 +392,34 @@ impl Operator {
         }
         self.media_files.notes.clear();
         self.media_message = Some(t!(Msg::MediaDeleted, name = file.title()));
-        // Its neighbour takes its place in the list and in Preview.
-        if self.selected_media().as_ref() == Some(file) {
-            let rows = self.media_shown();
-            let at = rows.iter().position(|row| row == file);
-            let next = at.and_then(|at| rows.get(at + 1).or(rows.get(at.checked_sub(1)?)));
-            match next.cloned() {
-                Some(next) => self.select_media(next, MediaUse::Preview),
-                None => match file {
-                    MediaFile::Image(_) => self.selected_image = None,
-                    MediaFile::Video(_) => self.video.selected = None,
-                },
-            }
-        }
+        self.preview_neighbour(file);
         match file {
             MediaFile::Image(_) => self.submit_image_job(images::Job::Scan),
             MediaFile::Video(_) => self.video.rescan(),
+        }
+    }
+
+    /// The next tile takes the place of one that leaves, also in Preview.
+    pub(crate) fn preview_neighbour(&mut self, leaving: &MediaFile) {
+        if self.selected_media().as_ref() != Some(leaving) {
+            return;
+        }
+        let tiles = self.media_shown();
+        let at = tiles.iter().position(|tile| tile == leaving);
+        let next = at.and_then(|at| {
+            let before = || tiles.get(at.checked_sub(1)?);
+            tiles.get(at + 1).or_else(before)
+        });
+        match (next.cloned(), leaving) {
+            (Some(next), _) => {
+                self.video.category = match next {
+                    MediaFile::Image(_) => Category::Images,
+                    MediaFile::Video(_) => Category::Videos,
+                };
+                self.select_media(next, MediaUse::Preview);
+            }
+            (None, MediaFile::Image(_)) => self.selected_image = None,
+            (None, MediaFile::Video(_)) => self.video.selected = None,
         }
     }
 
@@ -427,7 +442,7 @@ impl Operator {
         match control {
             Control::MediaMenuImport => self.prompt_media_import(cx),
             Control::ImageMenuLogo => self.use_as_logo(),
-            Control::MediaMenuDelete => self.delete_media(window, cx),
+            Control::MediaMenuDelete => self.ask_delete_media(window, cx),
             Control::MediaMenuLocation => {
                 if let (Some(profile), Some(file)) = (&self.profile, self.selected_media()) {
                     cx.reveal_path(&match file {
@@ -509,7 +524,7 @@ impl Operator {
             .child(list)
             .when(self.profile.is_some(), |d| {
                 d.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
-                    this.import_media(dropped.paths().to_vec(), cx);
+                    this.import_media(dropped.paths().to_vec());
                     cx.notify();
                 }))
                 .child(
@@ -526,8 +541,9 @@ impl Operator {
             .into_any_element()
     }
 
-    /// Under both lists: import, the Schedule, the logo, and what happened.
-    pub(crate) fn media_footer(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Under both lists: a new collection under the tree, `tree` wide, then
+    /// import, the Schedule, the logo, and what happened.
+    pub(crate) fn media_footer(&self, tree: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let images = self.video.category == Category::Images;
         let importing = self.media_files.busy();
         let import = if images {
@@ -581,6 +597,7 @@ impl Operator {
                     .gap_1()
                     .border_t_1()
                     .border_color(rgb(BORDER))
+                    .child(self.collection_foot(tree, cx))
                     .child(import.when(importing, |d| mark_disabled(d).text_color(rgb(DISABLED))))
                     .when(importing, |d| {
                         d.child(self.button(

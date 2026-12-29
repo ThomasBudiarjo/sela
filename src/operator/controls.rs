@@ -784,7 +784,7 @@ impl Operator {
                 if self.collapsed
                     && (self.controls.resources_focused(window)
                         || self.song_rows.values().any(|f| f.is_focused(window))
-                        || self.collections.focus.is_focused(window)
+                        || self.collections.focused(window)
                         || self.media_grid.focused(window)
                         || self.presentations.row_focused(window))
                 {
@@ -822,13 +822,13 @@ impl Operator {
             Control::ImportPresentation => self.prompt_presentation(cx),
             Control::DeletePresentation => self.delete_presentation(window, cx),
             Control::MediaVideos if !self.collapsed && self.tab == 2 => {
-                self.show_media_category(video::Category::Videos, cx);
+                self.show_media_category(video::Category::Videos);
                 // Videos imported elsewhere (the Song Editor's Select
                 // Media…) show up without a restart.
                 self.video.rescan();
             }
             Control::MediaImages if !self.collapsed && self.tab == 2 => {
-                self.show_media_category(video::Category::Images, cx);
+                self.show_media_category(video::Category::Images);
             }
             Control::VideoPlayPause => self.toggle_video_playback(),
             Control::VideoRestart => self.restart_video(),
@@ -936,7 +936,7 @@ impl Operator {
             | Control::ProfileNew
             | Control::ProfileSwitch
             | Control::ProfileEdit => self.manage_profiles(control, window, cx),
-            Control::CollectionAdd if !self.collapsed && self.tab == 0 => {
+            Control::CollectionAdd if !self.collapsed && matches!(self.tab, 0 | 2) => {
                 self.toggle_collection_menu(window, cx);
             }
             Control::CollectionNewFolder

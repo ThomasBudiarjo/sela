@@ -228,8 +228,8 @@ fn cancelling_an_import_of_many_leaves_the_rest_out(cx: &mut TestAppContext) {
         })
         .collect();
     click(&mut cx, "Media");
-    operator.update(&mut cx, |o, cx| {
-        o.import_media(picked, cx);
+    operator.update(&mut cx, |o, _| {
+        o.import_media(picked);
         o.cancel_import();
     });
     settle(&mut cx, &operator, "ended", |o| !o.media_files.busy());
@@ -422,4 +422,103 @@ fn tiles_show_their_pictures_and_answer_search_and_arrows(cx: &mut TestAppContex
     click(&mut cx, "media-search-clear");
     cx.run_until_parked();
     assert!(cx.debug_bounds("video-0").is_some());
+}
+
+#[gpui::test]
+fn images_and_videos_share_a_collection_and_rules_find_them(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let images = sela::images::images_dir(dir.path());
+    std::fs::create_dir_all(&images).unwrap();
+    for name in ["Cross.png", "Lamb.png", "Zeal.png"] {
+        std::fs::write(images.join(name), png(4, 3, [1, 2, 3, 255])).unwrap();
+    }
+    // Lists "motion".
+    let (library, _) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library.clone(), Arc::new(|| Ok(located())));
+    videos(&mut cx, &operator);
+    let tiles = |cx: &VisualTestContext| -> Vec<String> {
+        let shown = operator.read_with(cx, |o, _| o.media_shown());
+        shown.iter().map(|file| file.title().to_owned()).collect()
+    };
+    let idle = |cx: &mut VisualTestContext| {
+        settle(cx, &operator, "collections", |o| o.collections_settled());
+        cx.run_until_parked();
+    };
+    let says = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.media_message.clone());
+
+    click(&mut cx, "collection-add");
+    click(&mut cx, "collection-new");
+    cx.simulate_input("Easter");
+    click(&mut cx, "dialog-confirm");
+    idle(&mut cx);
+    assert!(tiles(&cx).is_empty(), "its row is selected, and it is new");
+
+    // Dragged in from both lists, and shown together by title.
+    click(&mut cx, "media-category-videos");
+    drag(&mut cx, "video-0", "collection-row-0");
+    idle(&mut cx);
+    assert_eq!(says(&cx).as_deref(), Some("Added to “Easter”"));
+    click(&mut cx, "media-category-images");
+    assert_eq!(tiles(&cx), ["Cross", "Lamb", "Zeal"]);
+    for image in ["image-0", "image-2"] {
+        drag(&mut cx, image, "collection-row-0");
+        idle(&mut cx);
+    }
+    click(&mut cx, "collection-row-0");
+    idle(&mut cx);
+    assert_eq!(tiles(&cx), ["Cross", "motion", "Zeal"]);
+    assert!(
+        operator.read_with(&cx, |o, _| o.songs().len()) == 2,
+        "Songs shows all songs still"
+    );
+
+    // Delete takes the file out, and its neighbour takes its place.
+    click(&mut cx, "image-0");
+    settle(&mut cx, &operator, "preview", |o| previewed(o, "Cross"));
+    cx.simulate_keystrokes("delete");
+    assert_eq!(
+        operator.read_with(&cx, |o, _| o.dialog.clone()),
+        Some(Dialog::TakeSongs)
+    );
+    click(&mut cx, "dialog-confirm");
+    idle(&mut cx);
+    assert_eq!(tiles(&cx), ["motion", "Zeal"]);
+    settle(&mut cx, &operator, "neighbour", |o| previewed(o, "motion"));
+    assert!(images.join("Cross.png").exists(), "still in the profile");
+
+    // A rule: file names with an "m", among images only.
+    click(&mut cx, "collection-add");
+    click(&mut cx, "collection-new");
+    cx.simulate_input("Rules");
+    click(&mut cx, "collection-match");
+    click(&mut cx, "collection-types");
+    click(&mut cx, "collection-types-1");
+    click(&mut cx, "collection-rule-field-0");
+    click(&mut cx, "collection-rule-field-0-1");
+    let rule = operator.read_with(&cx, |o, _| o.collection_rule(0));
+    rule.update(&mut cx, |text, cx| text.set_text("m", cx).unwrap());
+    click(&mut cx, "dialog-confirm");
+    idle(&mut cx);
+    assert_eq!(tiles(&cx), ["Lamb"], "not the video");
+    // A file that comes in later is found without a question to the library.
+    std::fs::write(images.join("Palm.png"), png(4, 3, [9, 9, 9, 255])).unwrap();
+    operator.update(&mut cx, |o, _| o.submit_image_job(sela::images::Job::Scan));
+    settle(&mut cx, &operator, "found", |o| o.media_shown().len() == 2);
+    drag(&mut cx, "image-0", "collection-row-1");
+    assert_eq!(says(&cx).as_deref(), Some("“Rules” is filled by its rules"));
+
+    // An import shows the library again. Songs has none of these rows.
+    let outside = dir.path().join("New.png");
+    std::fs::write(&outside, png(4, 3, [5, 5, 5, 255])).unwrap();
+    operator.update(&mut cx, |o, _| o.import_media(vec![outside]));
+    settle(&mut cx, &operator, "imported", |o| !o.media_files.busy());
+    settle(&mut cx, &operator, "listed", |o| o.media_shown().len() == 5);
+    click(&mut cx, "Songs");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("collection-row-0").is_some(), "All Songs");
+    assert!(cx.debug_bounds("collection-row-1").is_none());
+    let repository = Repository::open(&library).unwrap();
+    let list = repository.collections().unwrap();
+    let easter = list.iter().find(|c| c.name == "Easter").unwrap();
+    assert_eq!(repository.collection_media(easter.id).unwrap().len(), 2);
 }

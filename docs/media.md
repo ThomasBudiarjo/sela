@@ -604,6 +604,13 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 - Preview shows a tile's picture at once and the exact one when it is ready. Without it
   the slide was black for 0.1 s (1920x1080) to 0.3 s (2560x1440) after each step. A
   missing or replaced file is still black.
+- Collections (EW8-OBS-102, 2026-12-29): a tree of folders and collections under Videos
+  and Images, with the menus and dialogs of [song collections](storage.md#media-collections-schema-13-m2-06).
+  A collection shows its images and videos together, by title. A tile is dragged onto a
+  collection to put it in. Rules look in the title, the file name or both, among all files,
+  images or videos; a file that comes in later joins by itself. Delete in a collection
+  without rules asks to take the file out of it, and in every other list to delete the
+  file. An import, or a click on Videos or Images, leaves the collection.
 - Import takes several files at once (M2-06, 2026-12-29), from the file dialog or
   dropped from a file manager anywhere on the list. `media_files::MediaFiles` hands
   them one by one to the image or video worker, by extension, and keeps at most 4,096

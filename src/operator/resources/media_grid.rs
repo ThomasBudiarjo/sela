@@ -5,6 +5,7 @@
 use super::super::video::Category;
 use super::*;
 use sela::{
+    collections::Shelf,
     import::batch::title_key,
     videos::{Listed, ThumbKey},
 };
@@ -57,9 +58,10 @@ pub(crate) struct MediaGrid {
     /// The tiles in view.
     drawn: Range<usize>,
     pub(crate) search: Entity<TextInput>,
-    /// The files shown, as places in the list of the open category. `None`
-    /// while nothing is searched for.
-    found: Option<Vec<usize>>,
+    /// What is searched for, as `title_key` writes it.
+    query: String,
+    /// The files shown, as places in the list of their category.
+    shown: Vec<(Category, usize)>,
     _typed: Subscription,
 }
 
@@ -68,8 +70,13 @@ impl MediaGrid {
         let search = cx.new(|cx| {
             TextInput::new("", false, MAX_QUERY_BYTES, SEARCH_TAB, cx).expect("empty text is valid")
         });
-        let typed = cx.observe(&search, |this, _, cx| {
-            this.search_media(cx);
+        let typed = cx.observe(&search, |this, search, cx| {
+            let query = title_key(search.read(cx).text());
+            if this.media_grid.query != query {
+                this.media_grid.query = query;
+                this.media_grid.scroll_to_top();
+                this.list_media();
+            }
             cx.notify();
         });
         Self {
@@ -79,7 +86,8 @@ impl MediaGrid {
             columns: 1,
             drawn: 0..0,
             search,
-            found: None,
+            query: String::new(),
+            shown: Vec::new(),
             _typed: typed,
         }
     }
@@ -94,7 +102,8 @@ impl MediaGrid {
 
     /// Tiles whose pictures are wanted, most urgent first: those in view, then
     /// up to `PICTURE_MARGIN` past each edge.
-    fn wanted(&self, tiles: usize) -> impl Iterator<Item = usize> {
+    fn wanted(&self) -> impl Iterator<Item = usize> {
+        let tiles = self.shown.len();
         let (first, end) = (self.drawn.start.min(tiles), self.drawn.end.min(tiles));
         let after = end..(end + PICTURE_MARGIN).min(tiles);
         let before = first.saturating_sub(PICTURE_MARGIN)..first;
@@ -104,61 +113,63 @@ impl MediaGrid {
 }
 
 impl Operator {
-    fn media_listed(&self) -> &[Listed] {
-        match self.video.category {
-            Category::Images => &self.images,
-            Category::Videos => &self.video.listed,
-        }
+    /// The tile at `index`: its file, and what the folder says of it.
+    fn media_at(&self, index: usize) -> Option<(MediaFile, &Listed)> {
+        let &(category, place) = self.media_grid.shown.get(index)?;
+        self.listed_media(category, place)
     }
 
-    /// The tile at `index`, counted among those shown.
-    fn media_at(&self, index: usize) -> Option<&Listed> {
-        let place = match &self.media_grid.found {
-            Some(found) => *found.get(index)?,
-            None => index,
-        };
-        self.media_listed().get(place)
-    }
-
-    fn media_count(&self) -> usize {
-        let found = self.media_grid.found.as_ref();
-        found.map_or(self.media_listed().len(), Vec::len)
-    }
-
-    fn media_file(&self, listed: &Listed) -> MediaFile {
-        match self.video.category {
-            Category::Images => MediaFile::Image(listed.name.clone()),
-            Category::Videos => MediaFile::Video(listed.name.clone()),
+    fn listed_media(&self, category: Category, place: usize) -> Option<(MediaFile, &Listed)> {
+        match category {
+            Category::Images => {
+                let listed = self.images.get(place)?;
+                Some((MediaFile::Image(listed.name.clone()), listed))
+            }
+            Category::Videos => {
+                let listed = self.video.listed.get(place)?;
+                Some((MediaFile::Video(listed.name.clone()), listed))
+            }
         }
     }
 
     /// The files shown, in order.
     pub(crate) fn media_shown(&self) -> Vec<MediaFile> {
-        let tiles = (0..self.media_count()).filter_map(|index| self.media_at(index));
-        tiles.map(|listed| self.media_file(listed)).collect()
+        let tiles = (0..self.media_grid.shown.len()).filter_map(|index| self.media_at(index));
+        tiles.map(|(file, _)| file).collect()
     }
 
-    /// Takes the search text again: it changed, or the list did.
-    pub(crate) fn search_media(&mut self, cx: &App) {
-        let wanted = title_key(self.media_grid.search.read(cx).text());
-        let found = (!wanted.is_empty()).then(|| {
-            let listed = self.media_listed().iter().enumerate();
-            listed
-                .filter(|(_, file)| title_key(videos::stem(&file.name)).contains(&wanted))
-                .map(|(place, _)| place)
-                .collect()
-        });
-        if self.media_grid.found != found {
-            self.media_grid.found = found;
-            self.media_grid.scroll_to_top();
+    /// Works out the tiles again: the search, the folder, the category or the
+    /// collection changed.
+    pub(crate) fn list_media(&mut self) {
+        let collection = self.collections.selected(Shelf::Media).is_some();
+        let mut shown = Vec::new();
+        for (category, count) in [
+            (Category::Images, self.images.len()),
+            (Category::Videos, self.video.listed.len()),
+        ] {
+            shown.extend((0..count).filter_map(|place| {
+                let (file, _) = self.listed_media(category, place)?;
+                let listed = if collection {
+                    self.collections.media.as_ref()?.has(&file)
+                } else {
+                    self.video.category == category
+                };
+                let query = &self.media_grid.query;
+                (listed && (query.is_empty() || title_key(file.title()).contains(query)))
+                    .then(|| (file.title().to_lowercase(), (category, place)))
+            }));
         }
+        if collection {
+            // Images and videos together, by title.
+            shown.sort_by(|(a, _), (b, _)| a.cmp(b));
+        }
+        self.media_grid.shown = shown.into_iter().map(|(_, tile)| tile).collect();
     }
 
     pub(crate) fn clear_media_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.media_grid.search.update(cx, |input, cx| {
             let _ = input.set_text("", cx);
         });
-        self.search_media(cx);
         let field = self.media_grid.search.read(cx).focus_handle(cx);
         field.focus(window, cx);
     }
@@ -168,12 +179,11 @@ impl Operator {
         if self.collapsed || self.tab != 2 {
             return Vec::new();
         }
-        let wanted = self.media_grid.wanted(self.media_count());
-        let listed = wanted.filter_map(|index| self.media_at(index).cloned());
-        match self.video.category {
-            Category::Images => listed.map(ThumbKey::Image).collect(),
-            Category::Videos => listed.map(ThumbKey::File).collect(),
-        }
+        let wanted = self.media_grid.wanted();
+        let tiles = wanted.filter_map(|index| self.media_at(index));
+        tiles
+            .map(|(file, listed)| picture_key(&file, listed))
+            .collect()
     }
 
     /// The picture of an image of the profile, if the Media tab has made it.
@@ -183,24 +193,31 @@ impl Operator {
     }
 
     fn choose_tile(&mut self, index: usize, to: MediaUse) {
-        if let Some(listed) = self.media_at(index) {
-            self.select_media(self.media_file(listed), to);
+        if let Some((file, _)) = self.media_at(index) {
+            // In a collection the tiles are of both kinds.
+            self.video.category = match file {
+                MediaFile::Image(_) => Category::Images,
+                MediaFile::Video(_) => Category::Videos,
+            };
+            self.select_media(file, to);
         }
     }
 
     /// The tile the keys are about: the one with the focus, else the selected.
     fn tile_cursor(&self, window: &Window) -> Option<usize> {
-        let mut tiles = self.media_grid.tiles.iter().take(self.media_count());
+        let mut tiles = self
+            .media_grid
+            .tiles
+            .iter()
+            .take(self.media_grid.shown.len());
         let focused = tiles.position(|tile| tile.is_focused(window));
         focused.or_else(|| self.selected_tile())
     }
 
     fn selected_tile(&self) -> Option<usize> {
         let selected = self.selected_media()?;
-        (0..self.media_count()).find(|&index| {
-            let listed = self.media_at(index);
-            listed.is_some_and(|listed| self.media_file(listed) == selected)
-        })
+        let mut tiles = (0..self.media_grid.shown.len()).filter_map(|index| self.media_at(index));
+        tiles.position(|(file, _)| file == selected)
     }
 
     /// An arrow key: the tile it points to gets the focus and goes to Preview,
@@ -208,7 +225,7 @@ impl Operator {
     fn step_tile(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.tile_cursor(window);
         let to = from.map_or(Some(0), |from| from.checked_add_signed(by));
-        if let Some(to) = to.filter(|&to| to < self.media_count()) {
+        if let Some(to) = to.filter(|&to| to < self.media_grid.shown.len()) {
             self.choose_tile(to, MediaUse::Preview);
             let row = to / self.media_grid.columns;
             let scroll = &self.media_grid.scroll;
@@ -229,14 +246,26 @@ impl Operator {
             };
             return empty_detail(t!(title), t!(Msg::ImagesNoProfileHint));
         }
-        if self.media_listed().is_empty() {
+        let collection = self.collections.selected(Shelf::Media).is_some();
+        let nothing = self.media_grid.shown.is_empty();
+        if collection && nothing && self.media_grid.query.is_empty() {
+            return self
+                .empty_collection()
+                .unwrap_or_else(|| div().into_any_element());
+        }
+        let listed = if images {
+            self.images.len()
+        } else {
+            self.video.listed.len()
+        };
+        if listed == 0 && !collection {
             return if images {
                 empty_detail(t!(Msg::ImagesEmptyTitle), t!(Msg::ImagesEmptyHint))
             } else {
                 empty_detail(t!(Msg::VideosHeader), t!(Msg::VideosEmptyHint))
             };
         }
-        let list = if self.media_count() == 0 {
+        let list = if nothing {
             div()
                 .id("media-no-results")
                 .debug_selector(|| "media-no-results".into())
@@ -267,22 +296,26 @@ impl Operator {
     }
 
     fn media_tiles(&mut self, width: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let count = self.media_count();
         let grid = &mut self.media_grid;
+        let count = grid.shown.len();
         grid.tiles.resize_with(count.max(grid.tiles.len()), || {
             cx.focus_handle().tab_index(IMAGE_TAB_INDEX)
         });
         grid.columns = ((width - 2. * TILE_PAD) / TILE_W).max(1.) as usize;
         let columns = grid.columns;
-        let (kind, name) = match self.video.category {
-            Category::Images => ("image", Msg::ImagesEmptyTitle),
-            Category::Videos => ("video", Msg::VideosHeader),
+        let (id, name) = match self.collections.current(Shelf::Media) {
+            Some(collection) => ("media-list", collection.name.clone()),
+            None => match self.video.category {
+                Category::Images => ("image-list", t!(Msg::ImagesEmptyTitle).into()),
+                Category::Videos => ("video-list", t!(Msg::VideosHeader).into()),
+            },
         };
         let rows = uniform_list(
             "media-rows",
             count.div_ceil(columns),
             cx.processor(move |this, rows: Range<usize>, _, cx| {
-                let drawn = rows.start * columns..(rows.end * columns).min(this.media_count());
+                let drawn =
+                    rows.start * columns..(rows.end * columns).min(this.media_grid.shown.len());
                 this.media_grid.drawn = drawn.clone();
                 let selected = this.selected_tile();
                 // One stop for Tab; the arrow keys go on from there.
@@ -292,7 +325,7 @@ impl Operator {
                     let tiles = row * columns..((row + 1) * columns).min(drawn.end);
                     let tiles = tiles.filter_map(|index| {
                         let selected = selected == Some(index);
-                        this.media_tile(kind, index, selected, index == stop, cx)
+                        this.media_tile(index, selected, index == stop, cx)
                     });
                     div().flex().h(px(TILE_H)).children(tiles)
                 })
@@ -303,11 +336,11 @@ impl Operator {
         .size_full()
         .p(px(TILE_PAD));
         div()
-            .id(format!("{kind}-list"))
-            .debug_selector(move || format!("{kind}-list"))
+            .id(id)
+            .debug_selector(move || id.into())
             .role(Role::List)
-            .aria_label(t!(name))
-            .accessibility_id(format!("{kind}-list"))
+            .aria_label(name)
+            .accessibility_id(id)
             .track_focus(&self.media_grid.list)
             .key_context("SelaControl SelaMediaTile")
             .on_action(cx.listener(|this, _: &NextMediaTile, window, cx| {
@@ -325,7 +358,7 @@ impl Operator {
             .on_action(cx.listener(|this, _: &DeleteMediaTile, window, cx| {
                 if let Some(index) = this.tile_cursor(window) {
                     this.choose_tile(index, MediaUse::Preview);
-                    this.delete_media(window, cx);
+                    this.ask_delete_media(window, cx);
                 }
             }))
             .flex_1()
@@ -336,14 +369,17 @@ impl Operator {
 
     fn media_tile(
         &self,
-        kind: &'static str,
         index: usize,
         selected: bool,
         tab_stop: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
-        let listed = self.media_at(index)?.clone();
-        let file = self.media_file(&listed);
+        let (file, listed) = self.media_at(index)?;
+        let picture = self.video.picture(&picture_key(&file, listed));
+        let kind = match file {
+            MediaFile::Image(_) => "image",
+            MediaFile::Video(_) => "video",
+        };
         let title = file.title().to_owned();
         let logo = self.logo.as_ref().map(|logo| logo.name.as_str());
         let label = if matches!(&file, MediaFile::Image(name) if logo == Some(name)) {
@@ -351,10 +387,6 @@ impl Operator {
         } else {
             title
         };
-        let picture = self.video.picture(&match file {
-            MediaFile::Image(_) => ThumbKey::Image(listed),
-            MediaFile::Video(_) => ThumbKey::File(listed),
-        });
         let handle = self.media_grid.tiles[index].clone().tab_stop(tab_stop);
         let focus = handle.clone();
         let tile = div()
@@ -364,7 +396,7 @@ impl Operator {
             .aria_label(label.clone())
             .aria_selected(selected)
             .aria_position_in_set(index)
-            .aria_size_of_set(self.media_count())
+            .aria_size_of_set(self.media_grid.shown.len())
             .accessibility_id(format!("{kind}-{index}"))
             .track_focus(&handle)
             .key_context("SelaControl SelaMediaTile")
@@ -430,5 +462,12 @@ impl Operator {
                     .child(label),
             );
         Some(tile)
+    }
+}
+
+fn picture_key(file: &MediaFile, listed: &Listed) -> ThumbKey {
+    match file {
+        MediaFile::Image(_) => ThumbKey::Image(listed.clone()),
+        MediaFile::Video(_) => ThumbKey::File(listed.clone()),
     }
 }

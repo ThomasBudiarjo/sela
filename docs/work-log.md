@@ -24,8 +24,9 @@ history. Later results supersede their "next" and "not run" notes.
    and PP-STG-04 with EW, and a Windows script.
 0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
    own, with Stop, a position slider, volume and Mute; several files come in at once and
-   can be deleted; the Media tab shows tiles with a search, on Linux (records at the
-   end). Next: media collections, titles of their own, then PP-MED-03/04 and PP-VP-07 with EW, and a listen on Windows.
+   can be deleted; the Media tab shows tiles with a search, and collections, on Linux
+   (records at the end). Next: titles of their own, then PP-MED-03..06 and PP-VP-07 with
+   EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -349,7 +350,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (32 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. 2026-12-29: pictures of images on a thread of their own, and a virtual Media grid. Open: next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys. Settings per file, Clear over an item, collections and rename remain; compare with EW (PP-MED-03/04/05). |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. Settings per file, Clear over an item and rename remain; compare with EW (PP-MED-03..06). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
@@ -5682,4 +5683,36 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - With `--test-threads=1` it passed 10 of 10 under gdb. The audience process opens its
   only instance at startup, before any cue or video, so this cannot happen in Sela.
 - `Compositor::shared` gives every test of a process the same device. Under gdb, with
-  threads as before, the tests now passed 13 of 13 runs.
+  threads as before, the tests now passed 15 of 15 runs.
+
+### M2-06 — Media collections (2026-12-29)
+
+- State: M2-06 stays **active**. **Implemented-unqualified**: folders and collections of
+  images and videos in a tree under Videos and Images, filled by dragging or by rules
+  (EW8-OBS-102).
+- Code: `Shelf`, `MediaTypes` and `MediaFilter` in `src/collections.rs`; schema 13 in
+  `src/storage/collections.rs`; the tree, menus, removal and edit dialogs of Songs now serve
+  both tabs (`resources/collections.rs`, `collection_editor.rs`); `media_grid.rs`.
+- Decisions: a file is kept by kind and name, because it has no ID in the library. A
+  collection shows images and videos together by title. Rules are worked out in memory, so
+  an imported file appears in its collection without a question to the library. Delete in a
+  collection without rules takes the file out; it never deletes the file from there. An
+  import leaves the collection, so the new files are in sight.
+- Not built, known difference: the rule field Directory, because Sela reads no folders
+  inside Images and Videos. Also not built: My Collections, the gear menu, choosing several
+  tiles at once.
+- Fixed: after the first file of a list was deleted, no neighbour was selected
+  (`preview_neighbour`, from "Several files at once").
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets` (lib 933,
+  bins 505, all other suites) passed. X11 scripts, all exit 0: alerts, live-output,
+  schedule, collections, stage-display, profiles, scenario-s01, scenario-s02,
+  songs-browser, video, media-files.
+- Native run: with a picture live, two pictures dragged into a collection, one taken out
+  and a second collection filled by a rule left the audience pixels and process unchanged,
+  and both collections were there after a restart.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: the tree, a drag,
+  a mixed collection, the menus, the rules with their drop-downs, and taking a file out.
+- Not run: Windows, Narrator, comparison with EW, a very large number of files in one
+  collection.
+- Next: titles of their own for media files (EW's rename).

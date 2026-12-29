@@ -349,6 +349,17 @@ Common Windows prerequisites are listed once in
   keys move and preview; Page Down is still Next. Known differences: no list view, sort
   menu or count of items. Re-run: `media-files-x11.py`,
   `cargo test --bin sela tests::media_items`.
+- [ ] **PP-MED-06 Media collections** (EW8-OBS-102, M2-06). Steps, on a disposable
+  profile: make a folder and a collection in Media; drag an image and a video onto it, and
+  several at once if they can be selected; record the order of the files, what Delete asks
+  inside it, and what it says for a file that is live. Open Edit…, turn Match on and record
+  the media types, fields and conditions; import a file that fits the rules. Delete a file
+  from the profile and look in its collection. Sela now (best guess): images and videos
+  together by title; one file at a time; Delete asks to take the file out, No is the
+  default; the types are All, Images and Videos; the fields Title, File Name and Any Field.
+  Known differences: no Directory field, because Sela does not read folders inside
+  Images and Videos; no My Collections, no gear menu, no feeds or audio. Re-run:
+  `media-files-x11.py`, `cargo test --bin sela tests::media_items`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images
@@ -1015,7 +1026,7 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   sorted by name; the + menu has New Folder and New Collection, a row also
   Edit… and Delete; Left and Right fold; rows cannot be dragged; every folder
   is open and All Songs is selected after a restart. Known differences: no My
-  Collections, no gear menu, and only the Songs tab has collections.
+  Collections, no gear menu, and only Songs and Media have collections.
   Re-run: `cargo test --bin sela tests::collections`, `collections-x11.py`.
 - [ ] **PP-COL-02 Rules** (EW8-OBS-089, M1-04). Steps: open Edit… on a
   collection and turn Match on; record the conditions offered for each field;

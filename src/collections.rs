@@ -1,13 +1,17 @@
-//! Song collections (M1-04): folders and collections as a tree, and the rules
-//! that fill a collection by itself. Framework independent; `storage` keeps
-//! them in the library and works out which songs each one holds.
+//! Collections of songs (M1-04) and of images and videos (M2-06): folders and
+//! collections as a tree, and the rules that fill a collection by itself.
+//! Framework independent; `storage` keeps them in the library.
 //!
-//! From EasyWorship's manual (help.easyworship.com, "Collections" and "Song,
-//! Scripture, Presentation and Theme Collections"): folders hold folders and
+//! From EasyWorship's manual (help.easyworship.com, "Collections", "Song,
+//! Scripture, Presentation and Theme Collections" and "Media Collections"):
+//! each resource tab has a tree of its own. For songs, folders hold folders and
 //! collections but no songs, a folder shows the songs of every collection
 //! under it, and a collection either holds the songs put into it or, with
 //! Match on, the songs its rules find.
-use crate::{import::batch::title_key, storage::Id};
+use crate::{
+    import::batch::title_key,
+    storage::{Id, MediaFile},
+};
 use std::collections::HashSet;
 
 /// Most folders and collections in one library.
@@ -19,6 +23,54 @@ pub const MAX_RULES: usize = 16;
 /// Longest text of a rule, in bytes.
 pub const MAX_RULE_BYTES: usize = 400;
 
+/// The resource tab a folder or collection belongs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shelf {
+    #[default]
+    Songs,
+    Media,
+}
+
+impl Shelf {
+    pub const ALL: [Shelf; 2] = [Self::Songs, Self::Media];
+
+    /// What rules can look at, in the order of EasyWorship's list for songs.
+    pub fn fields(self) -> &'static [Field] {
+        match self {
+            Self::Songs => &[
+                Field::Title,
+                Field::Author,
+                Field::Copyright,
+                Field::Administrator,
+                Field::Words,
+                Field::Any,
+            ],
+            Self::Media => &[Field::Title, Field::FileName, Field::Any],
+        }
+    }
+}
+
+/// The files a media collection's rules look among.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MediaTypes {
+    #[default]
+    All,
+    Images,
+    Videos,
+}
+
+impl MediaTypes {
+    pub const ALL: [MediaTypes; 3] = [Self::All, Self::Images, Self::Videos];
+
+    fn has(self, file: &MediaFile) -> bool {
+        match self {
+            Self::All => true,
+            Self::Images => matches!(file, MediaFile::Image(_)),
+            Self::Videos => matches!(file, MediaFile::Video(_)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Title,
@@ -27,17 +79,19 @@ pub enum Field {
     Administrator,
     Words,
     Any,
+    FileName,
 }
 
 impl Field {
-    /// The order of EasyWorship's list.
-    pub const ALL: [Field; 6] = [
+    /// By their number in the library.
+    pub const ALL: [Field; 7] = [
         Self::Title,
         Self::Author,
         Self::Copyright,
         Self::Administrator,
         Self::Words,
         Self::Any,
+        Self::FileName,
     ];
 }
 
@@ -67,18 +121,21 @@ pub enum Matching {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Folder,
-    Songs {
-        /// `None`: the songs put into it. Otherwise the songs `rules` find.
+    Items {
+        /// `None`: what was put into it. Otherwise what `rules` find.
         matching: Option<Matching>,
         /// Kept while `matching` is off, so turning it on brings them back.
         rules: Vec<Rule>,
+        /// Only for `Shelf::Media`.
+        types: MediaTypes,
     },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collection {
     pub id: Id,
-    /// The folder it is in; `None` at the top.
+    pub shelf: Shelf,
+    /// The folder it is in, of the same shelf; `None` at the top.
     pub parent: Option<Id>,
     pub name: String,
     pub kind: Kind,
@@ -89,9 +146,9 @@ impl Collection {
         self.kind == Kind::Folder
     }
 
-    /// Songs can be put into it and taken out of it.
+    /// Songs or files can be put into it and taken out of it.
     pub fn is_picked(&self) -> bool {
-        matches!(self.kind, Kind::Songs { matching: None, .. })
+        matches!(self.kind, Kind::Items { matching: None, .. })
     }
 
     /// Within the limits, and one line each.
@@ -99,11 +156,14 @@ impl Collection {
         let line = |text: &str| !text.contains(char::is_control);
         let rules_ok = match &self.kind {
             Kind::Folder => true,
-            Kind::Songs { rules, .. } => {
+            Kind::Items { rules, types, .. } => {
                 rules.len() <= MAX_RULES
-                    && rules
-                        .iter()
-                        .all(|rule| rule.text.len() <= MAX_RULE_BYTES && line(&rule.text))
+                    && (self.shelf == Shelf::Media || *types == MediaTypes::All)
+                    && rules.iter().all(|rule| {
+                        rule.text.len() <= MAX_RULE_BYTES
+                            && line(&rule.text)
+                            && self.shelf.fields().contains(&rule.field)
+                    })
             }
         };
         let name = self.name.trim();
@@ -121,7 +181,19 @@ pub struct SongText<'a> {
     pub words: &'a str,
 }
 
-/// Rules made ready to test many songs. Case, punctuation and line breaks
+impl<'a> SongText<'a> {
+    fn fields(&self) -> [(Field, &'a str); 5] {
+        [
+            (Field::Title, self.title),
+            (Field::Author, self.author),
+            (Field::Copyright, self.copyright),
+            (Field::Administrator, self.administrator),
+            (Field::Words, self.words),
+        ]
+    }
+}
+
+/// Rules made ready to test many songs or files. Case, punctuation and line breaks
 /// make no difference, as when an import looks for duplicates.
 pub struct Matcher {
     matching: Matching,
@@ -148,22 +220,18 @@ impl Matcher {
     }
 
     pub fn matches(&self, song: SongText<'_>) -> bool {
-        // In `Field::ALL` order; each is folded once, when first needed.
-        let raw = [
-            song.title,
-            song.author,
-            song.copyright,
-            song.administrator,
-            song.words,
-        ];
-        let mut folded: [Option<String>; 5] = Default::default();
+        self.finds(song.fields())
+    }
+
+    fn finds<const N: usize>(&self, raw: [(Field, &str); N]) -> bool {
+        // Each is folded once, when first needed.
+        let mut folded = [const { None::<String> }; N];
         let mut holds = |(field, test, wanted): &(Field, Test, String)| {
-            let (from, to) = match field {
-                Field::Any => (0, raw.len()),
-                field => (*field as usize, *field as usize + 1),
-            };
-            (from..to).any(|at| {
-                let text = folded[at].get_or_insert_with(|| title_key(raw[at]));
+            (0..N).any(|at| {
+                if *field != Field::Any && *field != raw[at].0 {
+                    return false;
+                }
+                let text = folded[at].get_or_insert_with(|| title_key(raw[at].1));
                 match test {
                     Test::Contains => text.contains(wanted.as_str()),
                     Test::Is => text == wanted,
@@ -177,11 +245,51 @@ impl Matcher {
     }
 }
 
-/// The rows of the tree: place in `list` and depth. Names sort without
+/// Whether a file is in the shown folder or collection: `under` is that and
+/// everything below it, `picked` the files that were put into any of them.
+pub struct MediaFilter {
+    picked: HashSet<MediaFile>,
+    rules: Vec<(MediaTypes, Matcher)>,
+}
+
+impl MediaFilter {
+    pub fn new(list: &[Collection], shown: Id, picked: HashSet<MediaFile>) -> Self {
+        let under = under(list, shown);
+        let rules = list.iter().filter(|c| under.contains(&c.id));
+        let rules = rules.filter_map(|collection| match &collection.kind {
+            Kind::Items {
+                matching: Some(matching),
+                rules,
+                types,
+            } => Some((*types, Matcher::new(*matching, rules)?)),
+            _ => None,
+        });
+        Self {
+            picked,
+            rules: rules.collect(),
+        }
+    }
+
+    /// It was taken out; `storage` follows.
+    pub fn forget(&mut self, file: &MediaFile) {
+        self.picked.remove(file);
+    }
+
+    pub fn has(&self, file: &MediaFile) -> bool {
+        self.picked.contains(file)
+            || self.rules.iter().any(|(types, matcher)| {
+                types.has(file)
+                    && matcher.finds([(Field::Title, file.title()), (Field::FileName, file.name())])
+            })
+    }
+}
+
+/// The rows of one tab's tree: place in `list` and depth. Names sort without
 /// regard to case, folders among collections; what is in a folder of `closed`
 /// is left out.
-pub fn rows(list: &[Collection], closed: &HashSet<Id>) -> Vec<(usize, usize)> {
+pub fn rows(list: &[Collection], shelf: Shelf, closed: &HashSet<Id>) -> Vec<(usize, usize)> {
     let mut order: Vec<usize> = (0..list.len()).collect();
+    order.retain(|&index| list[index].shelf == shelf);
     order.sort_by_cached_key(|&index| (list[index].name.to_lowercase(), list[index].id.0));
     let children = |parent: Option<Id>, depth: usize| {
         order
@@ -254,7 +362,7 @@ mod tests {
         ] {
             assert!(finds(field, text), "{field:?}");
             assert!(finds(Field::Any, text), "{field:?} through Any Field");
-            for other in Field::ALL {
+            for &other in Shelf::Songs.fields() {
                 assert_eq!(
                     finds(other, text),
                     other == field || other == Field::Any,
@@ -300,6 +408,7 @@ mod tests {
     fn node(id: u8, parent: Option<u8>, name: &str) -> Collection {
         Collection {
             id: Id([id; 16]),
+            shelf: Shelf::Songs,
             parent: parent.map(|p| Id([p; 16])),
             name: name.into(),
             kind: Kind::Folder,
@@ -318,7 +427,7 @@ mod tests {
         ];
         let shown = |closed: &[u8]| {
             let closed = closed.iter().map(|id| Id([*id; 16])).collect();
-            rows(&list, &closed)
+            rows(&list, Shelf::Songs, &closed)
                 .into_iter()
                 .map(|(index, depth)| (list[index].name.as_str(), depth))
                 .collect::<Vec<_>>()
@@ -343,13 +452,80 @@ mod tests {
     }
 
     #[test]
+    fn media_rules_look_at_names_and_only_among_the_chosen_types() {
+        let media = |id, parent, types, matching, rules: &[Rule]| Collection {
+            shelf: Shelf::Media,
+            kind: Kind::Items {
+                matching,
+                rules: rules.to_vec(),
+                types,
+            },
+            ..node(id, parent, "Media")
+        };
+        let cross = rule(Field::Title, Test::Contains, "cross");
+        let png = rule(Field::FileName, Test::Contains, "png");
+        let folder = Collection {
+            shelf: Shelf::Media,
+            ..node(1, None, "All")
+        };
+        let list = [
+            folder,
+            media(
+                2,
+                Some(1),
+                MediaTypes::Videos,
+                Some(Matching::All),
+                std::slice::from_ref(&cross),
+            ),
+            media(
+                3,
+                Some(1),
+                MediaTypes::All,
+                Some(Matching::All),
+                &[cross.clone(), png],
+            ),
+            media(4, None, MediaTypes::All, None, &[cross]),
+        ];
+        assert!(list.iter().all(Collection::is_valid));
+        let files = [
+            MediaFile::Image("Cross.png".into()),
+            MediaFile::Image("Crossing.jpg".into()),
+            MediaFile::Video("Cross.png.mp4".into()),
+            MediaFile::Video("Water.mp4".into()),
+        ];
+        let shown = |id, picked: &[usize]| {
+            let picked = picked.iter().map(|&at| files[at].clone()).collect();
+            let filter = MediaFilter::new(&list, Id([id; 16]), picked);
+            (0..files.len())
+                .filter(|&at| filter.has(&files[at]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(2, &[]), [2]);
+        assert_eq!(shown(3, &[]), [0, 2]);
+        assert_eq!(shown(1, &[3]), [0, 2, 3], "the folder shows all of it");
+        // Rules that are off find nothing.
+        assert_eq!(shown(4, &[1]), [1]);
+        // A song field, or a type on a song collection, is not one of these.
+        let words = rule(Field::Words, Test::Contains, "x");
+        assert!(!media(5, None, MediaTypes::All, None, &[words]).is_valid());
+        let song = Collection {
+            shelf: Shelf::Songs,
+            ..media(5, None, MediaTypes::Images, None, &[])
+        };
+        assert!(!song.is_valid());
+        // Each tab has its own rows.
+        assert!(rows(&list, Shelf::Songs, &HashSet::new()).is_empty());
+        assert_eq!(rows(&list, Shelf::Media, &HashSet::new()).len(), 4);
+    }
+
+    #[test]
     fn folders_that_contain_each_other_end_and_are_not_shown() {
         let list = [
             node(1, Some(2), "A"),
             node(2, Some(1), "B"),
             node(3, None, "C"),
         ];
-        assert_eq!(rows(&list, &HashSet::new()), [(2, 0)]);
+        assert_eq!(rows(&list, Shelf::Songs, &HashSet::new()), [(2, 0)]);
         assert_eq!(under(&list, Id([1; 16])).len(), 2);
     }
 }

@@ -878,6 +878,9 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
   cursor is in. OK goes to a time it cannot read, from any section.
 - `resources/media_grid.rs` draws the tiles of the Media tab, their search and keys
   ([media](media.md#media-tab-and-editor)).
+- `resources/collections.rs` draws the tree of Songs and of Media: one `Tree` for each
+  `Shelf`, with its own selection and open folders. `collection_editor.rs` is the dialog
+  of both.
 - `resources/media_items.rs` turns a row of the Media tab into an item
   ([media](media.md#images-and-videos-as-items-m2-06)).
 - `options/foldback.rs` is Options › Foldback › Alerts and Clocks: the clock and the
