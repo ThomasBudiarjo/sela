@@ -472,6 +472,7 @@ impl Operator {
             logo_requested,
             logo_sent,
             stage,
+            alerts,
             media_backend,
             cue_preparer,
             pending_cues,
@@ -530,6 +531,7 @@ impl Operator {
         self.profiles.logo_expected = self.image_worker.is_some();
         self.profiles.next_logo = self.image_worker.is_none().then_some(None);
         self.stage = stage;
+        self.alerts = alerts;
         self.media_backend = media_backend;
         self.cue_preparer = cue_preparer;
         self.pending_cues = pending_cues;

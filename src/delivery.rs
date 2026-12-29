@@ -1,5 +1,6 @@
 //! Bounded, single-owner command/acknowledgment model; not an IPC transport.
 use crate::{
+    alerts::AlertList,
     masks::Layer,
     playback::MediaAction,
     scene::{ContentVersion, PreparedCue},
@@ -19,15 +20,17 @@ pub struct Stamp {
 /// Reserved capacity: one outstanding command per lane. Masks use Safety so a
 /// slide still being prepared never delays them; video transport has its own
 /// lane so an unacknowledged Play/Pause/Restart never delays a mask (M2-03).
+/// Alerts have theirs, so drawing a long message delays neither (M3-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
     Cue,
     Safety,
     Transport,
+    Alerts,
 }
 
 /// One outstanding command per lane, so at most this many in flight.
-const LANES: usize = 3;
+const LANES: usize = 4;
 
 impl Lane {
     fn index(self) -> usize {
@@ -35,18 +38,20 @@ impl Lane {
             Self::Cue => 0,
             Self::Safety => 1,
             Self::Transport => 2,
+            Self::Alerts => 3,
         }
     }
 
     /// Slides travel on Cue (or Safety, the diagnostic replacement lane),
-    /// the logo on Cue, masks on Safety and transport only on Transport, so
-    /// neither scenes nor masks can borrow the transport slot or the reverse.
+    /// the logo on Cue, masks on Safety, transport only on Transport and
+    /// alerts only on Alerts, so no kind can borrow another's slot.
     pub fn carries(self, payload: &Payload) -> bool {
         match payload {
             Payload::Scene(_) => matches!(self, Self::Cue | Self::Safety),
             Payload::Logo(_) => self == Self::Cue,
             Payload::Mask(_) => self == Self::Safety,
             Payload::Media(_) => self == Self::Transport,
+            Payload::Alerts(_) => self == Self::Alerts,
         }
     }
 }
@@ -61,13 +66,15 @@ pub enum Payload {
     /// A transport command for the applied scene's video (M2-03), on the
     /// Transport lane. Nothing to prepare; it never replaces the scene.
     Media(MediaAction),
+    /// Every alert wanted over the scene (M3-04); it never replaces the scene.
+    Alerts(Arc<AlertList>),
 }
 
 impl Payload {
     pub fn cue(&self) -> Option<&Arc<PreparedCue>> {
         match self {
             Self::Scene(cue) | Self::Logo(cue) => Some(cue),
-            Self::Mask(_) | Self::Media(_) => None,
+            Self::Mask(_) | Self::Media(_) | Self::Alerts(_) => None,
         }
     }
 }
@@ -172,6 +179,7 @@ enum Sent {
     Logo(ContentVersion),
     Mask(Layer),
     Media,
+    Alerts,
 }
 
 struct Pending {
@@ -183,7 +191,7 @@ struct Pending {
     accepted: bool,
 }
 
-/// One outstanding command per lane (cue, safety, transport), including
+/// One outstanding command per lane (cue, safety, transport, alerts), including
 /// in-flight commands awaiting terminal acknowledgment. Submission cannot grow
 /// a side queue.
 pub struct Delivery {
@@ -254,6 +262,16 @@ impl Delivery {
         self.submit_payload(Payload::Media(action), Lane::Transport, now, deadline)
     }
 
+    /// Replaces the alerts shown over the scene, on their own lane.
+    pub fn submit_alerts(
+        &mut self,
+        list: Arc<AlertList>,
+        now: Instant,
+        deadline: Instant,
+    ) -> Result<Stamp, DeliveryError> {
+        self.submit_payload(Payload::Alerts(list), Lane::Alerts, now, deadline)
+    }
+
     fn submit_payload(
         &mut self,
         payload: Payload,
@@ -288,6 +306,7 @@ impl Delivery {
             Payload::Logo(cue) => Sent::Logo(cue.version()),
             Payload::Mask(layer) => Sent::Mask(*layer),
             Payload::Media(_) => Sent::Media,
+            Payload::Alerts(_) => Sent::Alerts,
         };
         self.pending.push_back(Pending {
             stamp,
@@ -401,7 +420,7 @@ impl Delivery {
                             self.confirmed_mask = (ack.stamp.sequence, layer);
                         }
                     }
-                    Sent::Media => {}
+                    Sent::Media | Sent::Alerts => {}
                 }
                 self.counters.applied = self.counters.applied.saturating_add(1);
             }
@@ -440,6 +459,7 @@ pub struct RendererSession {
     pending: VecDeque<Command>,
     applied: Option<Arc<PreparedCue>>,
     logo: Option<Arc<PreparedCue>>,
+    alerts: Option<Arc<AlertList>>,
     layer: Layer,
     applied_stamps: [Option<Stamp>; LANES],
 }
@@ -452,6 +472,7 @@ impl RendererSession {
             pending: VecDeque::with_capacity(LANES),
             applied: None,
             logo: None,
+            alerts: None,
             layer: Layer::None,
             applied_stamps: [None; LANES],
         }
@@ -534,16 +555,19 @@ impl RendererSession {
         self.pending.get(self.next()?)
     }
 
-    /// Oldest first, except that a mask goes ahead of transport commands
-    /// accepted before it: they touch only the applied video, never the
-    /// layer, so the mask does not wait behind them. A mask still waits for
+    /// Oldest first, except that a mask goes ahead of transport commands and
+    /// alerts accepted before it: they touch only the applied video or the
+    /// overlay, never the layer, so the mask does not wait behind them. A mask still waits for
     /// an earlier slide or logo, which a transport command must not pass
     /// (a Pause meant for the applied video would reach the next one).
     fn next(&self) -> Option<usize> {
         if self.pending.is_empty() {
             return None;
         }
-        let first_other = self.pending.iter().position(|c| c.lane != Lane::Transport);
+        let first_other = self
+            .pending
+            .iter()
+            .position(|c| !matches!(c.lane, Lane::Transport | Lane::Alerts));
         Some(match first_other {
             Some(at) if matches!(self.pending[at].payload, Payload::Mask(_)) => at,
             _ => 0,
@@ -554,6 +578,9 @@ impl RendererSession {
     }
     pub fn logo(&self) -> Option<&Arc<PreparedCue>> {
         self.logo.as_ref()
+    }
+    pub fn alerts(&self) -> Option<&Arc<AlertList>> {
+        self.alerts.as_ref()
     }
     pub fn layer(&self) -> Layer {
         self.layer
@@ -578,6 +605,7 @@ impl RendererSession {
                 Payload::Logo(cue) => self.logo = Some(cue),
                 Payload::Mask(layer) => self.layer = layer,
                 Payload::Media(_) => {}
+                Payload::Alerts(list) => self.alerts = Some(list),
             }
             Outcome::Applied
         };

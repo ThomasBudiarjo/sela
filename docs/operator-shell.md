@@ -825,9 +825,10 @@ font and the separate Resources header.
 - **Focus.** The focus fill shows only while the keyboard is in use. In dialogs
   the focused button also keeps a ring after a click, because Enter presses it;
   the first focus is still the choice that changes nothing.
-- **Toolbar.** Icons (`assets/icons`, original) leave below 1180 px. Web, Remote
-  and Alerts, which do nothing yet, leave below 920 px, so Live always fits the
-  720 px minimum.
+- **Toolbar.** Icons (`assets/icons`, original) leave below 1180 px. Below
+  920 px Web and Remote, which do nothing yet, and the dividers leave too and the
+  buttons move closer, so Live always fits the 720 px minimum, also with
+  Indonesian labels.
 - **Resources** has one bar: tabs left; Quit, Reset layout, warnings and the
   fold arrow right. The output state moved out of it; the Live pane has it.
 - **Waits.** A wait is named only after 600 ms (`src/ui/wait.rs`, clocks in
@@ -848,3 +849,21 @@ Upstream patterns read at `a84689073d296dfd39987bc7dd478e43ef76d83a`:
 `crates/gpui/src/elements/svg.rs` (icon data and tint) and
 `crates/gpui/src/elements/div.rs` (`focus_visible`). No GPL application code or
 icons were copied.
+
+## M3-04: Alerts panel
+
+Implemented-unqualified, from the manual (EW8-OBS-092..095). `src/operator/
+alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
+
+- The panel hangs under its button and is not modal: slides and masks stay in
+  reach. Menus go over it. It is not drawn while a dialog is open and returns
+  after it, because deferred elements are painted over dialogs.
+- Its controls share one tab position right after **Alerts**, so the keyboard
+  order of the others does not depend on it.
+- Typed text stays in its field until Add or OK. A call over the limit is refused
+  and stays in the field.
+- The panel shows what the renderer reports: which message runs, how many passes
+  are left, and which calls have ended. How alerts travel is in
+  [delivery.md](delivery.md#alerts-lane-m3-04).
+- Settings: `alert_*` keys in `settings.txt`, written only when they differ from
+  the default, so an older build ignores them.

@@ -41,7 +41,10 @@ Files:
   the audience output runs, then makes, renames and deletes one in Profiles
   Manager… (Windows counterpart `profiles-windows.py`). `collections-x11.py`
   (M1-04, no Windows counterpart yet): makes a folder and collections, drags
-  songs in, fills one by a rule and deletes while a song is live. `bundle-x11.py` (M1-13, S04, docs/bundle.md;
+  songs in, fills one by a rule and deletes while a song is live. `alerts-x11.py`
+  (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
+  under Clear and Black, with a stopped operator, and the stage beside them.
+  `bundle-x11.py` (M1-13, S04, docs/bundle.md;
   Windows counterpart `bundle-windows.py`): two private profiles, the
   package and backup checked with Python's `zipfile`; result lines are read
   through their AccessKit ids `bundle-result-<n>` and `preflight-package-<n>`

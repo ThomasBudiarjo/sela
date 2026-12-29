@@ -5,8 +5,9 @@ use crate::ui::icons;
 
 /// The operator needs this width for the toolbar icons beside their labels.
 const TOOLBAR_ICONS_W: f32 = 1180.;
-/// Below this width the entries that do nothing yet leave the toolbar, so the
-/// Live button at its right end always fits.
+/// Below this width the entries that do nothing yet and the dividers leave the
+/// toolbar and the buttons move closer, so the Live button at its right end
+/// always fits, also with Indonesian labels.
 const TOOLBAR_INERT_W: f32 = 920.;
 
 impl Operator {
@@ -710,6 +711,7 @@ impl Render for Operator {
             .children(self.options_overlay(cx))
             .children(self.import_overlay(window, cx))
             .children(self.stage_message_overlay(cx))
+            .children(self.alert_message_overlay(cx))
             .children(self.profiles_overlay(cx))
             .children(self.collection_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
@@ -748,14 +750,16 @@ impl Operator {
         let icons = self.shell_width(window) >= TOOLBAR_ICONS_W;
         let shown = |data: &'static [u8]| icons.then_some(data);
         let roomy = self.shell_width(window) >= TOOLBAR_INERT_W;
+        let pad = if roomy { SPACE_S } else { SPACE_XS };
         let inert = |msg, data| {
             roomy.then(|| toolbar_inert(msg, icons.then(|| icons::icon(data, INACTIVE))))
         };
         let tool = |control, id, msg: Msg, data, cx: &mut Context<Self>| {
             self.look_button(control, id, t!(msg), Look::Plain, shown(data), cx)
-                .px_2()
+                .px(px(pad))
                 .text_color(rgb(TEXT))
         };
+        let divider = || roomy.then(toolbar_divider);
         let on = self.output.is_some();
         let toggled = |on| if on { Toggled::True } else { Toggled::False };
         div()
@@ -796,7 +800,7 @@ impl Operator {
                 icons::SAVE,
                 cx,
             ))
-            .child(toolbar_divider())
+            .children(divider())
             .children(inert(Msg::ToolbarWeb, icons::WEB))
             .children(inert(Msg::ToolbarRemote, icons::REMOTE))
             .child(
@@ -811,23 +815,23 @@ impl Operator {
                 .when(self.assistant.open, |d| d.bg(rgb(SELECTED_ROW))),
             )
             .child(div().flex_1())
-            .child(self.look_button(
-                Control::GoLive,
-                "go-live",
-                t!(Msg::ToolbarGoLive),
-                if on && self.preview.is_some() {
-                    Look::Primary
-                } else {
-                    Look::Secondary
-                },
-                shown(icons::GO_LIVE),
-                cx,
-            ))
-            .children(
-                inert(Msg::ToolbarAlerts, icons::ALERTS)
-                    .map(|d| d.debug_selector(|| "Alerts".into())),
+            .child(
+                self.look_button(
+                    Control::GoLive,
+                    "go-live",
+                    t!(Msg::ToolbarGoLive),
+                    if on && self.preview.is_some() {
+                        Look::Primary
+                    } else {
+                        Look::Secondary
+                    },
+                    shown(icons::GO_LIVE),
+                    cx,
+                )
+                .when(!roomy, |d| d.px_2()),
             )
-            .child(toolbar_divider())
+            .child(self.alerts_button(shown(icons::ALERTS), pad, cx))
+            .children(divider())
             .children(
                 [
                     (
@@ -854,10 +858,10 @@ impl Operator {
                 ]
                 .map(|(control, id, msg, mask, data)| {
                     self.mask_button(control, id, t!(msg), mask, shown(data), cx)
-                        .px_2()
+                        .px(px(pad))
                 }),
             )
-            .child(toolbar_divider())
+            .children(divider())
             .child(
                 self.look_button(
                     Control::LiveOutput,
@@ -871,6 +875,7 @@ impl Operator {
                     None,
                     cx,
                 )
+                .when(!roomy, |d| d.px_2())
                 .aria_toggled(toggled(on)),
             )
     }

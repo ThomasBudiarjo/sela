@@ -148,13 +148,13 @@ fn fake_output_child() {
             let mut applied_scene = false;
             let ack = session
                 .present(Instant::now(), |payload| match payload {
-                    Payload::Mask(_) | Payload::Logo(_) if stage_role => {
+                    Payload::Mask(_) | Payload::Logo(_) | Payload::Alerts(_) if stage_role => {
                         Err(DeliveryError::RenderFailed)
                     }
                     Payload::Mask(Layer::Logo) if session_has_no_logo() => {
                         Err(DeliveryError::RenderFailed)
                     }
-                    Payload::Mask(_) | Payload::Logo(_) => Ok(()),
+                    Payload::Mask(_) | Payload::Logo(_) | Payload::Alerts(_) => Ok(()),
                     // No video plays on either fake output.
                     Payload::Media(_) => Err(DeliveryError::RenderFailed),
                     Payload::Scene(cue) => {
@@ -675,6 +675,18 @@ fn the_stage_message_is_private_until_ok_and_never_reaches_the_audience(cx: &mut
     wait_for_panel(&mut rig, "chorus keeps the message", |p| {
         p[0] == "Signal Hymn · Chorus" && p[4] == "Two minutes"
     });
+    // Nor does the support report, while the message is up (M3-04).
+    rig.cx.simulate_keystrokes("alt-h");
+    click(&mut rig.cx, "bar-help-logs");
+    settle(&mut rig.cx, &operator, "report read", |o| {
+        o.diagnostics_text().is_some()
+    });
+    operator.read_with(&rig.cx, |o, _| {
+        let text = o.diagnostics_text().unwrap();
+        assert!(text.contains("output stage: Connected"), "{text}");
+        assert!(!text.contains("Two minutes"), "{text}");
+    });
+    rig.cx.simulate_keystrokes("escape");
     // Cancel discards a new draft; Clear removes the message.
     click(&mut rig.cx, "bar-live");
     click(&mut rig.cx, "bar-live-stage-message");

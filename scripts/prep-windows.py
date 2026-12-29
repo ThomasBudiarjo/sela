@@ -86,7 +86,7 @@ def main() -> int:
         time.sleep(1.0)
         run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", "tab", "enter")
         time.sleep(1.5)  # faces resolve off the UI thread
-        run.keys(*["shift+tab"] * 17, "enter")  # Live output on
+        run.keys(*["shift+tab"] * 18, "enter")  # Live output on
         found = lo.audience(app.process.pid, 15)
         if not found:
             raise nw.Failure("no audience window")
@@ -117,8 +117,9 @@ def main() -> int:
         )
         summary["audience_monitor"] = resolved
         time.sleep(1.5)
-        # Live output -> Go Live, Previous, Next, Logo, Black, Clear, Normalize.
-        run.keys(*["tab"] * 7, "enter")
+        # Live output -> Go Live, Alerts, Previous, Next, Logo, Black,
+        # Clear, Normalize.
+        run.keys(*["tab"] * 8, "enter")
         time.sleep(0.3)
         run.save(operator, "operator-before")
 

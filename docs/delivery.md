@@ -615,3 +615,35 @@ a_slide_cannot_be_submitted_on_the_transport_lane}`,
 (fake renderer mode `hold-media:<ms>`), and the fuzz check that every decoded
 command sits on a lane its payload may use. Native: `scripts/video-windows.py`
 gains a Black-during-Pause step (not run here).
+
+## Alerts lane (M3-04)
+
+Public alerts (`src/alerts.rs`) are drawn over the scene and must delay neither a
+slide nor a mask, so they have a fourth lane, `Lane::Alerts`, with one
+outstanding command of its own like the others.
+
+| Kind | Lane | Content |
+| --- | --- | --- |
+| 10 ALERTS (version 2) | 3 Alerts only | The whole wanted list: revision, surface size, look, up to 8 nursery calls and 8 messages, Hide, and one jump with its turn. At most 8 KiB |
+| 11 ALERT REPORT | renderer to operator | The list's revision, the running message, finished passes per message, ended calls |
+
+- **The renderer owns time.** `alerts::Player` counts passes and call lifetimes
+  there, so a finite alert ends on time while the operator hangs. Time stands
+  still under Black, because nobody can see the alert.
+- **Lists, not changes.** The operator sends all it wants and the newest list
+  replaces one still waiting. Progress is kept by id, and ids are not reused in a
+  session: sending a list again neither restarts an alert nor revives an ended
+  one. A new renderer starts with none.
+- **Order.** A mask goes ahead of alerts accepted before it, like it does for
+  transport.
+- **Preparation.** The `audience-alerts` thread draws the texts and uploads them;
+  unchanged texts are reused. Each frame then writes at most 2 KiB of positions.
+  Only a moving message asks for a frame every time.
+- **Refusals.** A stage renderer has no alert worker and refuses every list. A list
+  for another surface size is refused and the alerts before it stay.
+- Reports are best effort, in a slot of their own beside the video status, so
+  neither replaces the other.
+
+Tests: `alerts::tests`, `delivery::tests`, `transport::tests`, `audience::tests`,
+both state fuzzers, `tests/output_process.rs`, GPUI `tests::alerts`, and
+`scripts/alerts-x11.py`, which stops the operator with SIGSTOP.

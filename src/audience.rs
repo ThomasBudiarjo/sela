@@ -16,6 +16,7 @@ mod timing;
 #[path = "audience/video.rs"]
 pub mod video;
 use sela::{
+    alerts,
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
     masks::Layer,
     playback::{MediaStatus, PlayState},
@@ -174,6 +175,12 @@ struct Audience {
     clock_slot: Arc<Mutex<Option<Arc<StageFrame>>>>,
     clock_results: Option<Receiver<ClockResult>>,
     logo_ready: Option<(Extent, compositor::ReadyComposition)>,
+    /// Alerts over the scene (M3-04): their worker, the drawn list waiting
+    /// for its command's turn, and the one that is up.
+    alert_jobs: Option<SyncSender<Frame>>,
+    alert_results: Option<Receiver<AlertCompletion>>,
+    alerts_ready: Option<(Stamp, DrawnAlerts)>,
+    alerts: Alerts,
     detached: bool,
     reported: Option<Extent>,
     resized_at: Instant,
@@ -188,6 +195,76 @@ struct Completion {
     lane: Lane,
     took: Duration,
     result: Result<Prepared, PreparationFailure>,
+}
+/// The alert worker's answer to one list.
+struct AlertCompletion {
+    stamp: Stamp,
+    result: Result<(Command, DrawnAlerts), PreparationFailure>,
+}
+/// One line of alert text on the GPU: its size and its tiles, left to right.
+struct DrawnText {
+    size: (u32, u32),
+    tiles: Vec<(u32, compositor::Tile)>,
+}
+/// Every text of one alert list, in list order. A text that did not change
+/// is shared with the list before it.
+struct DrawnAlerts {
+    solid: Arc<DrawnText>,
+    separator: Arc<DrawnText>,
+    nursery: Vec<Arc<DrawnText>>,
+    messages: Vec<Arc<DrawnText>>,
+}
+/// The alerts of this session and how far they are.
+#[derive(Default)]
+struct Alerts {
+    player: alerts::Player,
+    drawn: Option<DrawnAlerts>,
+    /// When their time last moved on.
+    at: Option<Instant>,
+    reported: Option<alerts::Report>,
+}
+impl Alerts {
+    fn apply(&mut self, list: Arc<alerts::AlertList>, drawn: DrawnAlerts) {
+        let sizes = alerts::Sizes {
+            nursery: drawn.nursery.iter().map(|t| t.size).collect(),
+            separator: drawn.separator.size,
+            messages: drawn.messages.iter().map(|t| t.size).collect(),
+        };
+        self.player.apply(list, sizes);
+        self.drawn = Some(drawn);
+    }
+    /// Black covers alerts too, and a list drawn for another surface size
+    /// waits for the operator's next one.
+    fn visible(&self, layer: Layer, surface: Extent) -> bool {
+        layer != Layer::Black && self.player.list().is_some_and(|l| l.extent == surface)
+    }
+    fn quads(&self) -> Vec<compositor::Quad<'_>> {
+        let Some(drawn) = &self.drawn else {
+            return Vec::new();
+        };
+        let mut quads = Vec::new();
+        for placed in self.player.place() {
+            let text = match placed.tile {
+                alerts::Tile::Solid => &drawn.solid,
+                alerts::Tile::Separator => &drawn.separator,
+                alerts::Tile::Nursery(at) => &drawn.nursery[at],
+                alerts::Tile::Message(at) => &drawn.messages[at],
+            };
+            let [mut x, y, width, height] = placed.rect;
+            for (slice, tile) in &text.tiles {
+                // The solid pixel is stretched over its box.
+                let share = *slice as f32 / text.size.0 as f32;
+                quads.push(compositor::Quad {
+                    tile,
+                    rect: [x, y, width * share, height],
+                    color: placed.color,
+                    opacity: f32::from(placed.opacity) / 100.,
+                });
+                x += width * share;
+            }
+        }
+        quads
+    }
 }
 type Prepared = (
     Command,
@@ -248,6 +325,8 @@ enum Forward {
     Queued,
     /// Masks have nothing to prepare; the caller admits them directly.
     Mask(Frame),
+    /// Alerts have their own worker.
+    Alerts(Frame),
 }
 // One bounded backpressure slot; never admit/reject a later stamp ahead of
 // already queued preparation. Retaining Frame also retains its original deadline.
@@ -271,6 +350,9 @@ fn forward_preparation(
     frame.command_lane()?;
     if frame.is_mask() {
         return Ok(Forward::Mask(frame));
+    }
+    if frame.is_alerts() {
+        return Ok(Forward::Alerts(frame));
     }
     match jobs.try_send(frame) {
         Ok(()) => Ok(Forward::Queued),
@@ -410,6 +492,125 @@ fn prepare_frame(
         )
         .map_err(|_| PreparationFailure::Upload)?;
     Ok((command, ready, None, None))
+}
+/// Draws the texts of alert lists. Keeps the texts of the last list, so a
+/// change of one alert draws only that one.
+struct AlertPainter {
+    compositor: Arc<compositor::Compositor>,
+    solid: Option<Arc<DrawnText>>,
+    /// Text, size in bits, result; bounded by one list plus its separator.
+    drawn: Vec<(String, u32, Arc<DrawnText>)>,
+}
+impl AlertPainter {
+    fn paint(&mut self, list: &alerts::AlertList) -> Result<DrawnAlerts, PreparationFailure> {
+        const SEPARATOR: &str = ", ";
+        let nursery = alerts::nursery_size(list.extent);
+        let message = alerts::message_size(list.extent);
+        let wanted: Vec<(&str, f32)> = std::iter::once((SEPARATOR, nursery))
+            .chain(list.nursery.iter().map(|n| (n.text.as_str(), nursery)))
+            .chain(list.messages.iter().map(|m| (m.text.as_str(), message)))
+            .collect();
+        let mut next = Vec::with_capacity(wanted.len());
+        for size in [nursery, message] {
+            let missing: Vec<&str> = wanted
+                .iter()
+                .filter(|(text, s)| *s == size && self.find(text, size).is_none())
+                .map(|(text, _)| *text)
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            let strips = text::strips(sela::fonts::BUNDLED_BOLD, &missing, size)
+                .map_err(|_| PreparationFailure::Resource)?;
+            for (text, strip) in missing.into_iter().zip(strips) {
+                let drawn = self.upload(strip.width, strip.height, &strip.coverage)?;
+                next.push((text.to_owned(), size.to_bits(), drawn));
+            }
+        }
+        let solid = match &self.solid {
+            Some(solid) => solid.clone(),
+            None => self.solid.insert(self.upload(1, 1, &[255])?).clone(),
+        };
+        self.compositor
+            .finish_tiles()
+            .map_err(|_| PreparationFailure::Upload)?;
+        self.drawn.append(&mut next);
+        let mut texts = Vec::with_capacity(wanted.len());
+        for (text, size) in &wanted {
+            texts.push(self.find(text, *size).ok_or(PreparationFailure::Resource)?);
+        }
+        self.drawn.retain(|(text, size, _)| {
+            wanted
+                .iter()
+                .any(|(wanted, s)| wanted == text && s.to_bits() == *size)
+        });
+        let messages = texts.split_off(1 + list.nursery.len());
+        let nursery = texts.split_off(1);
+        Ok(DrawnAlerts {
+            solid,
+            separator: texts.remove(0),
+            nursery,
+            messages,
+        })
+    }
+    fn find(&self, text: &str, size: f32) -> Option<Arc<DrawnText>> {
+        self.drawn
+            .iter()
+            .find(|(t, s, _)| t == text && *s == size.to_bits())
+            .map(|(_, _, drawn)| drawn.clone())
+    }
+    fn upload(
+        &self,
+        width: u32,
+        height: u32,
+        coverage: &[u8],
+    ) -> Result<Arc<DrawnText>, PreparationFailure> {
+        let tiles = self
+            .compositor
+            .tiles(width, height, coverage)
+            .map_err(|_| PreparationFailure::Resource)?;
+        Ok(Arc::new(DrawnText {
+            size: (width, height),
+            tiles,
+        }))
+    }
+}
+/// Draws alert lists apart from slides, so neither waits for the other.
+fn alert_worker(
+    jobs: Receiver<Frame>,
+    caps: RendererCapabilities,
+    compositor: Arc<compositor::Compositor>,
+    results: SyncSender<AlertCompletion>,
+    wake: EventLoopProxy<()>,
+) {
+    let mut painter = AlertPainter {
+        compositor,
+        solid: None,
+        drawn: Vec::new(),
+    };
+    while let Ok(frame) = jobs.recv() {
+        let Ok(stamp) = frame.command_stamp() else {
+            break;
+        };
+        let result = frame
+            .into_command(Instant::now(), caps)
+            .map_err(|_| PreparationFailure::Resource)
+            .and_then(|command| {
+                let Payload::Alerts(list) = command.payload() else {
+                    return Err(PreparationFailure::Resource);
+                };
+                let drawn = painter.paint(list)?;
+                Ok((command, drawn))
+            });
+        let fatal = matches!(result, Err(PreparationFailure::Upload));
+        if results.send(AlertCompletion { stamp, result }).is_err() {
+            break;
+        }
+        let _ = wake.send_event(());
+        if fatal {
+            break;
+        }
+    }
 }
 /// Routing guard (M3-02): stage content never reaches an audience renderer,
 /// and a stage renderer never shows an audience slide or logo in place of
@@ -567,6 +768,7 @@ impl Audience {
         if self.config.retain_on_disconnect {
             self.detached = true;
             self.ready.clear();
+            self.alerts_ready = None;
             self.waiting = None;
         } else {
             el.exit();
@@ -806,6 +1008,24 @@ impl ApplicationHandler for Audience {
         if spawned.is_err() {
             return self.fail(el, "cannot start preparation worker".into());
         }
+        // A stage renderer has no alert worker, so it refuses every list.
+        if !stage_role {
+            let (jobs, work) = mpsc::sync_channel::<Frame>(1);
+            let (results, completions) = mpsc::sync_channel(1);
+            let (painter, wake) = (compositor.clone(), self.wake.clone());
+            let caps = RendererCapabilities {
+                max_texture_dimension: max,
+            };
+            if std::thread::Builder::new()
+                .name("audience-alerts".into())
+                .spawn(move || alert_worker(work, caps, painter, results, wake))
+                .is_err()
+            {
+                return self.fail(el, "cannot start alert worker".into());
+            }
+            self.alert_jobs = Some(jobs);
+            self.alert_results = Some(completions);
+        }
         self.compositor = Some(compositor);
         self.caps = RendererCapabilities {
             max_texture_dimension: max,
@@ -887,7 +1107,10 @@ impl ApplicationHandler for Audience {
                     let logo = logo_ready.as_ref().map(|(_, r)| r);
                     let mut extent = None;
                     let mut sent = false;
+                    let alerts = &mut self.alerts;
+                    let alerts_ready = &mut self.alerts_ready;
                     if let Some(ack) = self.session.present(Instant::now(), |payload| {
+                        let mut next_layer = layer;
                         let choice = match payload {
                             Payload::Scene(cue) | Payload::Logo(cue) => {
                                 if cue.extent() != surface {
@@ -927,7 +1150,28 @@ impl ApplicationHandler for Audience {
                                     logo,
                                 )
                             }
+                            Payload::Alerts(list) => {
+                                // Refused lists leave the alerts before
+                                // them up; the scene is redrawn unchanged.
+                                let drawn = alerts_ready
+                                    .take_if(|(s, _)| *s == stamp)
+                                    .filter(|_| list.extent == surface);
+                                let Some((_, drawn)) = drawn else {
+                                    return Err(DeliveryError::RenderFailed);
+                                };
+                                alerts.apply(list.clone(), drawn);
+                                draw(
+                                    shown(
+                                        layer,
+                                        fits(applied_ready, surface),
+                                        fits(logo_ready, surface),
+                                    ),
+                                    scene,
+                                    logo,
+                                )
+                            }
                             Payload::Mask(next) => {
+                                next_layer = *next;
                                 if *next == Layer::Logo && fits(logo_ready, surface) != Some(true) {
                                     return Err(DeliveryError::RenderFailed);
                                 }
@@ -943,9 +1187,16 @@ impl ApplicationHandler for Audience {
                             }
                         };
                         if let Some(choice) = choice {
+                            let overlay = if alerts.visible(next_layer, surface) {
+                                alerts.quads()
+                            } else {
+                                Vec::new()
+                            };
                             compositor.submit_native(
                                 &frame.texture.create_view(&Default::default()),
+                                surface,
                                 choice,
+                                &overlay,
                             );
                             g.window.pre_present_notify();
                             frame.present();
@@ -993,13 +1244,23 @@ impl ApplicationHandler for Audience {
                         fits(&self.logo_ready, surface),
                     );
                     let mut sent = true;
-                    if self.applied_ready.is_none() && self.session.layer() == Layer::None {
+                    let overlay = if self.alerts.visible(self.session.layer(), surface) {
+                        self.alerts.quads()
+                    } else {
+                        Vec::new()
+                    };
+                    if self.applied_ready.is_none()
+                        && self.session.layer() == Layer::None
+                        && overlay.is_empty()
+                    {
                         g.clear(frame);
                     } else if let Some(choice) = draw(choice, scene, logo) {
-                        self.compositor
-                            .as_ref()
-                            .unwrap()
-                            .submit_native(&frame.texture.create_view(&Default::default()), choice);
+                        self.compositor.as_ref().unwrap().submit_native(
+                            &frame.texture.create_view(&Default::default()),
+                            surface,
+                            choice,
+                            &overlay,
+                        );
                         g.window.pre_present_notify();
                         frame.present();
                     } else {
@@ -1045,6 +1306,7 @@ impl ApplicationHandler for Audience {
         }
         self.report_media();
         let now = Instant::now();
+        let alerts_due = self.run_alerts(now);
         let settling =
             self.config.report_surface && self.gpu.as_ref().map(Gpu::extent) != self.reported;
         if self.redraw_wanted || self.session.pending().is_some() {
@@ -1067,6 +1329,9 @@ impl ApplicationHandler for Audience {
         } else {
             self.refresh_at
         };
+        if let Some(due) = alerts_due {
+            wake_at = wake_at.min(due.max(self.next));
+        }
         if let Some(lifetime) = self.config.lifetime {
             wake_at = wake_at.min(self.start + lifetime);
         }
@@ -1105,6 +1370,33 @@ impl Audience {
                 .offer_status(Frame::status(self.config.epoch, status));
             self.reported_media = Some((status, now));
         }
+    }
+    /// Moves the alerts' time on while they can be seen, asks for a redraw
+    /// when they changed and tells the operator. Runs on without one.
+    /// Returns when the next change is due.
+    fn run_alerts(&mut self, now: Instant) -> Option<Instant> {
+        let surface = self.gpu.as_ref()?.extent();
+        let last = self.alerts.at.replace(now);
+        if !self.alerts.visible(self.session.layer(), surface) {
+            return None;
+        }
+        let player = &mut self.alerts.player;
+        let changed =
+            player.advance(last.map_or(Duration::ZERO, |at| now.saturating_duration_since(at)));
+        let moving = player.moving();
+        self.redraw_wanted |= changed || moving;
+        let due = if moving {
+            Some(self.next)
+        } else {
+            player.next_expiry().map(|left| now + left)
+        };
+        let report = player.report();
+        if !self.detached && self.alerts.reported != Some(report) {
+            self.alerts.reported = Some(report);
+            self.pipes
+                .offer_status(Frame::alert_report(self.config.epoch, report));
+        }
+        due
     }
     /// Stage only: the scene applied with `stamp` becomes the clock's base.
     fn apply_stage(&mut self, stamp: Stamp) {
@@ -1161,6 +1453,48 @@ impl Audience {
             Err(_) => self.session.reject_preparation(stamp, lane),
         }
     }
+    /// Hands an alert list to its worker, or refuses it: a stage renderer has
+    /// none, and a controller that sends a second one early gets Busy.
+    fn forward_alerts(&mut self, frame: Frame) -> Option<sela::delivery::Acknowledgment> {
+        // forward_preparation already validated the stamp and lane.
+        let stamp = frame.command_stamp().unwrap();
+        let Some(jobs) = &self.alert_jobs else {
+            return Some(self.session.reject_preparation(stamp, Lane::Alerts));
+        };
+        jobs.try_send(frame)
+            .is_err()
+            .then(|| self.session.reject_overload(stamp, Lane::Alerts))
+    }
+    /// Err means the event loop is exiting.
+    fn poll_alerts(&mut self, el: &ActiveEventLoop) -> Result<(), ()> {
+        let Some(results) = &self.alert_results else {
+            return Ok(());
+        };
+        let Ok(AlertCompletion { stamp, result }) = results.try_recv() else {
+            return Ok(());
+        };
+        let ack = match result {
+            Ok((command, drawn)) => {
+                let ack = self.session.accept(command, Instant::now());
+                if ack.outcome == Outcome::Accepted
+                    && !self.ready.iter().any(|(s, _, _)| *s == ack.stamp)
+                {
+                    self.ready.push_back((ack.stamp, None, None));
+                    self.alerts_ready = Some((ack.stamp, drawn));
+                }
+                ack
+            }
+            Err(PreparationFailure::Resource) => {
+                self.session.reject_preparation(stamp, Lane::Alerts)
+            }
+            Err(PreparationFailure::Upload) => {
+                el.exit();
+                return Err(()); // GPU uncertainty retires the session, as for slides.
+            }
+        };
+        self.send(el, Frame::acknowledgment(ack));
+        Ok(())
+    }
     /// Err means the event loop is exiting.
     fn poll_session(&mut self, el: &ActiveEventLoop) -> Result<(), ()> {
         // Only completed uploads cross into the native session; failures never
@@ -1206,6 +1540,10 @@ impl Audience {
                 }
             }
         }
+        self.poll_alerts(el)?;
+        if self.detached {
+            return Ok(());
+        }
         // Hard per-tick work limit; pipe flood cannot monopolize frame scheduling.
         for _ in 0..2 {
             match forward_preparation(
@@ -1220,6 +1558,14 @@ impl Audience {
                     self.send(el, Frame::acknowledgment(ack));
                     if self.detached {
                         return Ok(());
+                    }
+                }
+                Ok(Forward::Alerts(frame)) => {
+                    if let Some(ack) = self.forward_alerts(frame) {
+                        self.send(el, Frame::acknowledgment(ack));
+                        if self.detached {
+                            return Ok(());
+                        }
                     }
                 }
                 Err(_) => {
@@ -1315,7 +1661,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         caps: RendererCapabilities {
             max_texture_dimension: 0,
         },
-        ready: VecDeque::with_capacity(3),
+        ready: VecDeque::with_capacity(4),
         applied_ready: None,
         applied_video: None,
         video_dirty: Arc::default(),
@@ -1325,6 +1671,10 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         clock_slot: Arc::default(),
         clock_results: None,
         logo_ready: None,
+        alert_jobs: None,
+        alert_results: None,
+        alerts_ready: None,
+        alerts: Alerts::default(),
         detached: false,
         reported: None,
         resized_at: start,
@@ -1677,6 +2027,57 @@ mod tests {
         .unwrap();
         assert!(admits(&slide, false) && !admits(&slide, true));
         assert!(admits(&stage, true) && !admits(&stage, false));
+    }
+
+    #[test]
+    fn the_longest_message_is_drawn_and_unchanged_texts_are_reused() {
+        let compositor = match compositor::Compositor::new(wgpu::Backends::all()) {
+            Ok(compositor) => Arc::new(compositor),
+            Err(error) => {
+                assert!(std::env::var_os("SELA_REQUIRE_GPU").is_none(), "{error}");
+                eprintln!("no GPU adapter ({error})");
+                return;
+            }
+        };
+        let mut painter = AlertPainter {
+            compositor,
+            solid: None,
+            drawn: Vec::new(),
+        };
+        let extent = Extent {
+            width: 3840,
+            height: 2160,
+        };
+        let message = |id, text: String| alerts::Message {
+            id,
+            text,
+            passes: 3,
+        };
+        let long = "W".repeat(alerts::MAX_MESSAGE_CHARS);
+        let mut list = alerts::AlertList {
+            revision: 1,
+            extent,
+            look: Default::default(),
+            nursery: Vec::new(),
+            messages: vec![message(1, long)],
+            hidden: false,
+            jump: None,
+        };
+        assert!(list.is_valid());
+        let first = painter.paint(&list).ok().expect("drawn");
+        let text = &first.messages[0];
+        // 200 wide letters of 119 pixels.
+        assert!((20_000..30_000).contains(&text.size.0), "{:?}", text.size);
+        let sum: u32 = text.tiles.iter().map(|(width, _)| *width).sum();
+        assert_eq!(sum, text.size.0);
+
+        // One more message in front: only the new text is drawn.
+        list.messages.insert(0, message(2, "New".into()));
+        let second = painter.paint(&list).ok().expect("drawn");
+        assert!(Arc::ptr_eq(&second.messages[1], &first.messages[0]));
+        list.messages.pop();
+        painter.paint(&list).ok().expect("drawn");
+        assert_eq!(painter.drawn.len(), 2, "the separator and one message");
     }
 
     #[test]

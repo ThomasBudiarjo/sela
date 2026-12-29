@@ -20,6 +20,7 @@
 //! - once the wires and queues are drained, the delivery state matches the
 //!   renderer exactly (or the session is disconnected and claims nothing).
 use super::config;
+use crate::alerts::{AlertList, Look};
 use crate::delivery::{
     Acknowledgment, Command, Delivery, DeliveryError, Epoch, Lane, LiveState, Outcome, Payload,
     RendererSession, Stamp,
@@ -58,6 +59,23 @@ enum Submit {
     Logo(u64),
     Mask(Layer),
     Media(MediaAction),
+    Alerts(u64),
+}
+
+/// An empty list: it takes every alert down.
+fn alerts(revision: u64) -> Arc<AlertList> {
+    Arc::new(AlertList {
+        revision,
+        extent: Extent {
+            width: 640,
+            height: 360,
+        },
+        look: Look::default(),
+        nursery: Vec::new(),
+        messages: Vec::new(),
+        hidden: false,
+        jump: None,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -112,6 +130,7 @@ fn submit() -> impl Strategy<Value = Submit> {
             Just(MediaAction::Restart)
         ]
         .prop_map(Submit::Media),
+        1 => (1u64..8).prop_map(Submit::Alerts),
     ]
 }
 
@@ -161,6 +180,7 @@ fn duplicate(command: &Command) -> Command {
         Payload::Logo(cue) => Payload::Logo(cue.clone()),
         Payload::Mask(layer) => Payload::Mask(*layer),
         Payload::Media(action) => Payload::Media(*action),
+        Payload::Alerts(list) => Payload::Alerts(list.clone()),
     };
     Command::from_wire(command.stamp(), command.lane(), payload, command.deadline())
 }
@@ -215,6 +235,7 @@ impl World {
             Payload::Logo(cue) => format!("logo {:?}", cue.version()),
             Payload::Mask(layer) => format!("mask {layer:?}"),
             Payload::Media(action) => format!("media {action:?}"),
+            Payload::Alerts(list) => format!("alerts {}", list.revision),
         }
     }
 
@@ -289,11 +310,16 @@ impl World {
                     }
                     Submit::Mask(layer) => self.delivery.submit_mask(*layer, now, deadline),
                     Submit::Media(action) => self.delivery.submit_media(*action, now, deadline),
+                    Submit::Alerts(revision) => {
+                        self.delivery
+                            .submit_alerts(alerts(*revision), now, deadline)
+                    }
                 };
                 let lane = match what {
                     Submit::Scene(_) | Submit::Logo(_) => Lane::Cue,
                     Submit::Mask(_) => Lane::Safety,
                     Submit::Media(_) => Lane::Transport,
+                    Submit::Alerts(_) => Lane::Alerts,
                 };
                 let busy = self.outstanding.iter().any(|(_, l)| *l == lane);
                 match result {

@@ -1,6 +1,7 @@
 //! Bounded local pipe diagnostic. Version 1 colors and version 2 owned resources.
 //! Blocking reads/writes belong to two workers, not the native frame thread.
 use crate::{
+    alerts::{self, AlertList, Backing, Corner, Edge, Jump, Look, Message, Nursery, Report},
     delivery::{Acknowledgment, Command, DeliveryError, Epoch, Lane, Outcome, Payload, Stamp},
     masks::Layer,
     playback::{AudioState, MediaAction, MediaStatus, PlayState},
@@ -38,6 +39,14 @@ const MEDIA: u8 = 8;
 /// Version 1 only, renderer to operator: the applied scene's video state
 /// (M2-03). Best effort, latest wins; never a receipt.
 const STATUS: u8 = 9;
+/// Version 2 only: stamp, lane, budget, then the whole alert list (M3-04).
+/// Always on the Alerts lane (byte 3); a stage renderer refuses it.
+const ALERTS: u8 = 10;
+/// Version 1 only, renderer to operator: how far the alerts are. Best effort,
+/// latest wins, like STATUS.
+const ALERT_REPORT: u8 = 11;
+/// Every text at its bound fits: 8 x 200 and 8 x 12 characters of 4 bytes.
+const MAX_ALERT_BODY: usize = 8 * 1024;
 const MAX_BODY: usize = 65;
 pub const MAX_RESOURCE_BODY: usize = crate::scene::MAX_SCENE_BYTES + 160;
 
@@ -52,6 +61,7 @@ fn length(kind: u8) -> io::Result<usize> {
         SURFACE => Ok(24),
         MASK | MEDIA => Ok(30),
         STATUS => Ok(50),
+        ALERT_REPORT => Ok(37),
         _ => Err(invalid()),
     }
 }
@@ -86,14 +96,18 @@ impl Frame {
             return Err(invalid());
         }
         if bytes[4] == 2 {
-            if !matches!(bytes[5], COMMAND | LOGO | STAGE) || bytes[6..8] != [0, 0] {
+            if !matches!(bytes[5], COMMAND | LOGO | STAGE | ALERTS) || bytes[6..8] != [0, 0] {
                 return Err(invalid());
             }
             let received_at = Instant::now();
             let mut size = [0; 4];
             reader.read_exact(&mut size)?;
             let size = u32::from_le_bytes(size) as usize;
-            if !(67..=MAX_RESOURCE_BODY).contains(&size) {
+            let bounds = match bytes[5] {
+                ALERTS => 29..=MAX_ALERT_BODY,
+                _ => 67..=MAX_RESOURCE_BODY,
+            };
+            if !bounds.contains(&size) {
                 return Err(invalid());
             }
             let mut owned = vec![0; HEADER + size];
@@ -137,6 +151,7 @@ impl Frame {
         let cue = match command.payload() {
             Payload::Mask(layer) => return Self::mask(command, *layer, now),
             Payload::Media(action) => return Self::media(command, *action, now),
+            Payload::Alerts(list) => return Self::alerts(command, list, now),
             Payload::Logo(cue) => return Self::resource_command(command, cue, LOGO, now),
             Payload::Scene(cue) if cue.stage().is_some() => {
                 return Self::resource_command(command, cue, STAGE, now);
@@ -207,6 +222,53 @@ impl Frame {
             MediaAction::Restart => 2,
         };
         Ok(f)
+    }
+    fn alerts(command: &Command, list: &AlertList, now: Instant) -> io::Result<Self> {
+        if !list.is_valid() {
+            return Err(invalid());
+        }
+        let budget = budget(command, now)?;
+        let mut f = Self::new(COMMAND);
+        f.bytes[4] = 2;
+        f.bytes[5] = ALERTS;
+        f.bytes[6..8].fill(0);
+        f.bytes.truncate(HEADER + 29);
+        let b = &mut f.bytes[HEADER..];
+        put_stamp(b, command.stamp());
+        b[24] = lane_byte(command.lane());
+        b[25..29].copy_from_slice(&budget.to_le_bytes());
+        put_alerts(&mut f.bytes, list);
+        f.len = f.bytes.len();
+        Ok(f)
+    }
+    /// How far the renderer is with the alerts (renderer epoch first).
+    pub fn alert_report(epoch: Epoch, report: Report) -> Self {
+        let mut f = Self::new(ALERT_REPORT);
+        let b = &mut f.bytes[HEADER..];
+        b[..16].copy_from_slice(&epoch.0.to_le_bytes());
+        b[16..24].copy_from_slice(&report.revision.to_le_bytes());
+        b[24..28].copy_from_slice(&report.current.to_le_bytes());
+        b[28] = report.expired;
+        b[29..37].copy_from_slice(&report.done);
+        f
+    }
+    pub fn is_alert_report(&self) -> bool {
+        self.bytes[4] == 1 && self.bytes[5] == ALERT_REPORT
+    }
+    pub fn into_alert_report(self) -> io::Result<(Epoch, Report)> {
+        if !self.is_alert_report() {
+            return Err(invalid());
+        }
+        let b = &self.bytes[HEADER..];
+        Ok((
+            Epoch(u128::from_le_bytes(b[..16].try_into().unwrap())),
+            Report {
+                revision: u64::from_le_bytes(b[16..24].try_into().unwrap()),
+                current: u32::from_le_bytes(b[24..28].try_into().unwrap()),
+                expired: b[28],
+                done: b[29..37].try_into().unwrap(),
+            },
+        ))
     }
     /// The renderer's video report for the operator (renderer epoch first).
     pub fn status(epoch: Epoch, status: MediaStatus) -> Self {
@@ -347,7 +409,10 @@ impl Frame {
         Ok(f)
     }
     fn is_command_kind(&self) -> bool {
-        matches!(self.bytes[5], COMMAND | MASK | LOGO | STAGE | MEDIA)
+        matches!(
+            self.bytes[5],
+            COMMAND | MASK | LOGO | STAGE | MEDIA | ALERTS
+        )
     }
     pub fn command_stamp(&self) -> io::Result<Stamp> {
         if !self.is_command_kind() {
@@ -369,6 +434,11 @@ impl Frame {
     /// renderer's preparation worker.
     pub fn is_mask(&self) -> bool {
         self.bytes[4] == 1 && matches!(self.bytes[5], MASK | MEDIA)
+    }
+    /// Alerts are drawn on their own worker, so a slide in preparation and an
+    /// alert never wait for each other.
+    pub fn is_alerts(&self) -> bool {
+        self.bytes[4] == 2 && self.bytes[5] == ALERTS
     }
     /// Relative budget starts after v1 read, or before v2 length/body transfer.
     /// Queue/preparation delay never restarts it; pre-header transit is excluded.
@@ -414,6 +484,20 @@ impl Frame {
                 stamp,
                 lane,
                 Payload::Media(action),
+                deadline,
+            ));
+        }
+        if self.bytes[5] == ALERTS {
+            let list = Reader(&b[29..self.len - HEADER]).alerts()?;
+            if list.extent.width > caps.max_texture_dimension
+                || list.extent.height > caps.max_texture_dimension
+            {
+                return Err(invalid());
+            }
+            return Ok(Command::from_wire(
+                stamp,
+                lane,
+                Payload::Alerts(Arc::new(list)),
                 deadline,
             ));
         }
@@ -621,6 +705,7 @@ fn lane_byte(lane: Lane) -> u8 {
         Lane::Cue => 0,
         Lane::Safety => 1,
         Lane::Transport => 2,
+        Lane::Alerts => 3,
     }
 }
 /// The lanes each command kind may use (`Lane::carries`). MEDIA moved from
@@ -631,6 +716,7 @@ fn lane_of(kind: u8, byte: u8) -> io::Result<Lane> {
         (COMMAND | LOGO | STAGE, 0) => Ok(Lane::Cue),
         (COMMAND | MASK, 1) => Ok(Lane::Safety),
         (MEDIA, 2) => Ok(Lane::Transport),
+        (ALERTS, 3) => Ok(Lane::Alerts),
         _ => Err(invalid()),
     }
 }
@@ -700,6 +786,82 @@ impl<'a> Reader<'a> {
             show_next: flags & 2 != 0,
         };
         Ok((panel, (version, font, face_index)))
+    }
+    /// The rest of an ALERTS body; see `put_alerts`.
+    fn alerts(&mut self) -> io::Result<AlertList> {
+        let revision = u64::from_le_bytes(self.take(8)?.try_into().unwrap());
+        let extent = Extent {
+            width: self.u32()?,
+            height: self.u32()?,
+        };
+        let nursery = self.backing()?;
+        let corner = *Corner::ALL
+            .get(usize::from(self.byte()?))
+            .ok_or_else(invalid)?;
+        let message = self.backing()?;
+        let edge = match self.byte()? {
+            0 => Edge::Top,
+            1 => Edge::Bottom,
+            _ => return Err(invalid()),
+        };
+        let speed = self.byte()?;
+        let hidden = match self.byte()? {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid()),
+        };
+        // Turn 0 is no jump.
+        let (turn, id) = (self.u32()?, self.u32()?);
+        let count = usize::from(self.byte()?);
+        if count > alerts::MAX_NURSERY {
+            return Err(invalid());
+        }
+        let mut calls = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (id, millis) = (self.u32()?, self.u32()?);
+            calls.push(Nursery {
+                id,
+                lifetime: (millis > 0).then(|| Duration::from_millis(u64::from(millis))),
+                text: self.string(alerts::MAX_NURSERY_CHARS * 4)?,
+            });
+        }
+        let count = usize::from(self.byte()?);
+        if count > alerts::MAX_MESSAGES {
+            return Err(invalid());
+        }
+        let mut messages = Vec::with_capacity(count);
+        for _ in 0..count {
+            messages.push(Message {
+                id: self.u32()?,
+                passes: self.byte()?,
+                text: self.string(alerts::MAX_MESSAGE_CHARS * 4)?,
+            });
+        }
+        let list = AlertList {
+            revision,
+            extent,
+            look: Look {
+                nursery,
+                corner,
+                message,
+                edge,
+                speed,
+            },
+            nursery: calls,
+            messages,
+            hidden,
+            jump: (turn > 0).then_some(Jump { turn, id }),
+        };
+        if !self.0.is_empty() || !list.is_valid() {
+            return Err(invalid());
+        }
+        Ok(list)
+    }
+    fn backing(&mut self) -> io::Result<Backing> {
+        Ok(Backing {
+            color: self.take(3)?.try_into().unwrap(),
+            opacity: self.byte()?,
+        })
     }
     /// One optional styled text; see `put_text`.
     fn text(&mut self) -> io::Result<Option<crate::scene::OwnedText>> {
@@ -793,6 +955,35 @@ fn put_stage(bytes: &mut Vec<u8>, stage: &crate::scene::PreparedStage) {
         put_blob(bytes, field.as_bytes());
     }
 }
+/// Revision, extent, look, hidden, jump, then each nursery call and message
+/// behind its count. `list` is valid, so every count and length fits.
+fn put_alerts(bytes: &mut Vec<u8>, list: &AlertList) {
+    let look = &list.look;
+    bytes.extend_from_slice(&list.revision.to_le_bytes());
+    bytes.extend_from_slice(&list.extent.width.to_le_bytes());
+    bytes.extend_from_slice(&list.extent.height.to_le_bytes());
+    bytes.extend_from_slice(&look.nursery.color);
+    bytes.extend_from_slice(&[look.nursery.opacity, look.corner as u8]);
+    bytes.extend_from_slice(&look.message.color);
+    bytes.extend_from_slice(&[look.message.opacity, look.edge as u8, look.speed]);
+    bytes.push(u8::from(list.hidden));
+    let jump = list.jump.unwrap_or(Jump { turn: 0, id: 0 });
+    bytes.extend_from_slice(&jump.turn.to_le_bytes());
+    bytes.extend_from_slice(&jump.id.to_le_bytes());
+    bytes.push(list.nursery.len() as u8);
+    for call in &list.nursery {
+        let millis = call.lifetime.map_or(0, |l| l.as_millis().max(1) as u32);
+        bytes.extend_from_slice(&call.id.to_le_bytes());
+        bytes.extend_from_slice(&millis.to_le_bytes());
+        put_blob(bytes, call.text.as_bytes());
+    }
+    bytes.push(list.messages.len() as u8);
+    for message in &list.messages {
+        bytes.extend_from_slice(&message.id.to_le_bytes());
+        bytes.push(message.passes);
+        put_blob(bytes, message.text.as_bytes());
+    }
+}
 /// Tag 0 for no text, else tag 2 and the styled text.
 fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
     let Some(text) = text else {
@@ -852,7 +1043,7 @@ fn get_stamp(b: &[u8]) -> Stamp {
     }
 }
 
-/// Two bounded workers. At most two inbound and four outbound owned frames,
+/// Two bounded workers. At most two inbound and six outbound owned frames,
 /// plus one executing per worker. No unbounded event/log queue. Dropping this
 /// handle does not join potentially stuck OS I/O: owner must terminate/reap the
 /// child and retire its pipes before creating another session.
@@ -906,13 +1097,15 @@ pub struct PipeWorkers {
     outgoing: SyncSender<Frame>,
     incoming: Receiver<Frame>,
     failed: Arc<AtomicBool>,
-    /// One best-effort status frame, latest wins; written between queued
-    /// frames, never in place of a receipt.
-    status: Arc<std::sync::Mutex<Option<Frame>>>,
+    /// Best-effort reports, one per kind (video, alerts), latest wins;
+    /// written between queued frames, never in place of a receipt.
+    status: Arc<std::sync::Mutex<[Option<Frame>; 2]>>,
 }
 
 /// How often the writer looks at the status slot while no frame is queued.
 const STATUS_TICK: Duration = Duration::from_millis(50);
+/// Frames waiting for the writer: more than one command per lane.
+const OUTGOING: usize = 6;
 impl PipeWorkers {
     pub fn new(
         reader: impl Read + Send + 'static,
@@ -927,11 +1120,11 @@ impl PipeWorkers {
         writer: impl Write + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
-        let (outgoing, writes) = mpsc::sync_channel::<Frame>(4);
+        let (outgoing, writes) = mpsc::sync_channel::<Frame>(OUTGOING);
         let (reads, incoming) = mpsc::sync_channel(2);
         let failed = Arc::new(AtomicBool::new(false));
         let failure = failed.clone();
-        let status: Arc<std::sync::Mutex<Option<Frame>>> = Arc::default();
+        let status: Arc<std::sync::Mutex<[Option<Frame>; 2]>> = Arc::default();
         let pending_status = status.clone();
         std::thread::Builder::new()
             .name("cue-pipe-write".into())
@@ -943,8 +1136,11 @@ impl PipeWorkers {
                         Err(mpsc::RecvTimeoutError::Timeout) => None,
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
-                    let status = pending_status.lock().ok().and_then(|mut slot| slot.take());
-                    for frame in frame.into_iter().chain(status) {
+                    let status = pending_status
+                        .lock()
+                        .map(|mut slots| std::mem::take(&mut *slots))
+                        .unwrap_or_default();
+                    for frame in frame.into_iter().chain(status.into_iter().flatten()) {
                         if frame.write(&mut writer).is_err() {
                             failure.store(true, Ordering::Release);
                             return;
@@ -970,11 +1166,12 @@ impl PipeWorkers {
             status,
         })
     }
-    /// Offers a status frame; it replaces any status not yet written, never
+    /// Offers a report; it replaces one of its kind not yet written, never
     /// blocks and never takes a receipt's queue slot.
     pub fn offer_status(&self, frame: Frame) {
-        if let Ok(mut slot) = self.status.lock() {
-            *slot = Some(frame);
+        if let Ok(mut slots) = self.status.lock() {
+            let slot = usize::from(frame.is_alert_report());
+            slots[slot] = Some(frame);
         }
     }
     /// Full receipt queue is fatal to a session, not a reason to block rendering
@@ -1279,7 +1476,7 @@ mod tests {
         .unwrap();
         workers.try_send(Frame::ready(Epoch(42), 2048)).unwrap();
         waiting.recv_timeout(Duration::from_secs(2)).unwrap();
-        for _ in 0..4 {
+        for _ in 0..OUTGOING {
             workers.try_send(Frame::ready(Epoch(42), 2048)).unwrap();
         }
         for _ in 0..1000 {
@@ -2244,6 +2441,142 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "status written");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn alert_lists_round_trip_and_out_of_bounds_lists_are_refused() {
+        let now = Instant::now();
+        let caps = RendererCapabilities {
+            max_texture_dimension: 2048,
+        };
+        let list = AlertList {
+            revision: 0x0102_0304_0506,
+            extent: Extent {
+                width: 1920,
+                height: 1080,
+            },
+            look: Look {
+                nursery: Backing {
+                    color: [1, 2, 3],
+                    opacity: 40,
+                },
+                corner: Corner::BottomLeft,
+                message: Backing {
+                    color: [4, 5, 6],
+                    opacity: 70,
+                },
+                edge: Edge::Top,
+                speed: 9,
+            },
+            // Every count and text at its bound still fits one frame.
+            nursery: (1..=8)
+                .map(|id| Nursery {
+                    id,
+                    text: "\u{1F6BC}".repeat(alerts::MAX_NURSERY_CHARS),
+                    lifetime: (id > 1).then(|| Duration::from_millis(u64::from(id) * 1500)),
+                })
+                .collect(),
+            messages: (9..=16)
+                .map(|id| Message {
+                    id,
+                    text: "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS),
+                    passes: id as u8,
+                })
+                .collect(),
+            hidden: true,
+            jump: Some(Jump { turn: 77, id: 12 }),
+        };
+        let encode = |list: &AlertList| {
+            let mut d = Delivery::new(Epoch(42));
+            d.submit_alerts(Arc::new(list.clone()), now, now + Duration::from_secs(2))
+                .unwrap();
+            Frame::command(&d.take_next().unwrap(), now)
+        };
+        let decode = |bytes: &[u8]| Frame::read(bytes)?.into_command(now, caps);
+        let bytes = wire(&encode(&list).unwrap());
+        let frame = Frame::read(&bytes[..]).unwrap();
+        assert!(frame.is_alerts() && !frame.is_mask());
+        let command = decode(&bytes).unwrap();
+        assert_eq!(command.lane(), Lane::Alerts);
+        let Payload::Alerts(got) = command.payload() else {
+            panic!("alerts");
+        };
+        assert_eq!(**got, list);
+
+        for cut in 0..bytes.len() {
+            assert!(decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        // Stream wire: 8-byte header, 4-byte length, 29 bytes of command,
+        // then revision (8), extent (8), nursery box (4), corner, message box
+        // (4), edge, speed, hidden, jump (8) and the nursery count.
+        let look = 8 + 4 + 29 + 16;
+        for (at, value, what) in [
+            (8 + 24, 1, "another lane"),
+            (look + 3, 101, "nursery opacity"),
+            (look + 4, 4, "corner"),
+            (look + 10, 0, "speed"),
+            (look + 11, 2, "hidden"),
+            (look + 20, 9, "nursery count"),
+        ] {
+            let mut bad = bytes.clone();
+            bad[at + if at == 8 + 24 { 4 } else { 0 }] = value;
+            assert!(decode(&bad).is_err(), "{what}");
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        let size = (trailing.len() - 12) as u32;
+        trailing[8..12].copy_from_slice(&size.to_le_bytes());
+        assert!(decode(&trailing).is_err(), "trailing bytes");
+        let mut same = list.clone();
+        same.messages[0].id = 1;
+        assert!(encode(&same).is_err(), "an id used twice is not even sent");
+        let small = RendererCapabilities {
+            max_texture_dimension: 1024,
+        };
+        assert!(frame.into_command(now, small).is_err());
+    }
+
+    #[test]
+    fn alert_reports_round_trip_and_do_not_displace_a_video_report() {
+        let report = Report {
+            revision: 9,
+            current: 70_000,
+            expired: 0b101,
+            done: [1, 2, 3, 4, 5, 6, 7, 8],
+        };
+        let bytes = wire(&Frame::alert_report(Epoch(42), report));
+        let read = || Frame::read(&bytes[..]).unwrap();
+        assert_eq!(read().into_alert_report().unwrap(), (Epoch(42), report));
+        assert!(read().into_status().is_err());
+
+        #[derive(Clone, Default)]
+        struct Shared(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let written = Shared::default();
+        let workers = PipeWorkers::new(io::empty(), written.clone()).unwrap();
+        let status = MediaStatus {
+            scene: ContentVersion { id: 1, revision: 1 },
+            state: PlayState::Playing,
+            position: Duration::ZERO,
+            duration: None,
+            audio: AudioState::None,
+        };
+        workers.offer_status(Frame::status(Epoch(42), status));
+        workers.offer_status(Frame::alert_report(Epoch(42), report));
+        let end = Instant::now() + Duration::from_secs(5);
+        let both = 2 * HEADER + 50 + 37;
+        while written.0.lock().unwrap().len() < both {
+            assert!(Instant::now() < end, "both reports are written");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }

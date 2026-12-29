@@ -2,6 +2,7 @@
 // Unsafe code is listed and justified in docs/security.md; new unsafe code
 // needs an explicit allow and an entry there.
 #![deny(unsafe_code)]
+pub mod alerts;
 pub mod arrangement;
 pub mod arrangement_edit;
 pub mod assistant;

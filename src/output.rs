@@ -1,6 +1,7 @@
 //! Operator-side owner of one audience renderer process session. No GPUI types.
 //! Spawning, pipe I/O and reaping run on threads; `poll` never blocks.
 use crate::{
+    alerts::{AlertList, Report},
     delivery::{
         Acknowledgment, Counters, Delivery, DeliveryError, Epoch, Lane, LiveState, Outcome, Stamp,
     },
@@ -119,6 +120,12 @@ pub struct Supervisor {
     media_in_flight: Option<(Stamp, MediaAction)>,
     media_rejected: Option<(MediaAction, DeliveryError)>,
     media_status: Option<MediaStatus>,
+    /// Alerts (M3-04): the newest wanted list, the one in flight on the
+    /// Alerts lane and the renderer's latest report.
+    wanted_alerts: Option<Arc<AlertList>>,
+    alerts_in_flight: Option<(Stamp, u64)>,
+    alerts_rejected: Option<(u64, DeliveryError)>,
+    alert_report: Option<Report>,
 }
 
 impl Supervisor {
@@ -160,6 +167,10 @@ impl Supervisor {
             media_in_flight: None,
             media_rejected: None,
             media_status: None,
+            wanted_alerts: None,
+            alerts_in_flight: None,
+            alerts_rejected: None,
+            alert_report: None,
         };
         if spawned.is_err() {
             this.lose(Loss::Spawn);
@@ -262,6 +273,29 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Replaces the alerts over the scene; a newer list replaces one not yet
+    /// sent. The extent must equal the reported surface extent, like a cue.
+    pub fn set_alerts(&mut self, list: Arc<AlertList>, now: Instant) -> Result<(), Refusal> {
+        let Status::Connected { extent, .. } = self.status else {
+            return Err(Refusal::NotConnected);
+        };
+        if list.extent != extent {
+            return Err(Refusal::WrongExtent);
+        }
+        self.alerts_rejected = None;
+        self.wanted_alerts = Some(list);
+        self.pump(now);
+        Ok(())
+    }
+    /// How far the renderer is with the list named in the report.
+    pub fn alert_report(&self) -> Option<Report> {
+        self.alert_report
+    }
+    /// The most recent refused list; the alerts before it stay up.
+    pub fn alerts_rejected(&self) -> Option<(u64, DeliveryError)> {
+        self.alerts_rejected
+    }
+
     /// Accepted while starting, so the operator's masks carry into a new
     /// session; sent once the renderer reports its surface.
     pub fn set_mask(&mut self, layer: Layer, now: Instant) -> Result<(), Refusal> {
@@ -346,6 +380,7 @@ impl Supervisor {
                 self.media_pending(),
                 self.media_rejected,
             ),
+            (self.alert_report, self.alerts_rejected),
         )
     }
 
@@ -426,6 +461,13 @@ impl Supervisor {
             {
                 self.wanted_logo = None;
             }
+            if self
+                .wanted_alerts
+                .as_ref()
+                .is_some_and(|w| w.extent != extent)
+            {
+                self.wanted_alerts = None;
+            }
         } else if frame.is_acknowledgment() {
             let ack = frame.into_acknowledgment().map_err(|_| Loss::Protocol)?;
             self.acknowledge(ack, now)?;
@@ -435,6 +477,12 @@ impl Supervisor {
                 return Err(Loss::Protocol);
             }
             self.media_status = Some(status);
+        } else if frame.is_alert_report() {
+            let (epoch, report) = frame.into_alert_report().map_err(|_| Loss::Protocol)?;
+            if epoch != self.epoch {
+                return Err(Loss::Protocol);
+            }
+            self.alert_report = Some(report);
         } else {
             return Err(Loss::Protocol);
         }
@@ -475,6 +523,11 @@ impl Supervisor {
         {
             self.media_in_flight = None;
             settle(&mut self.media_rejected, action, ack.outcome);
+        } else if let Some((stamp, revision)) = self.alerts_in_flight
+            && stamp == ack.stamp
+        {
+            self.alerts_in_flight = None;
+            settle(&mut self.alerts_rejected, revision, ack.outcome);
         }
         Ok(())
     }
@@ -503,6 +556,16 @@ impl Supervisor {
         {
             match self.delivery.submit_media(action, now, deadline) {
                 Ok(stamp) if self.send(now) => self.media_in_flight = Some((stamp, action)),
+                Ok(_) => return,
+                Err(error) => return self.lose(Loss::Delivery(error)),
+            }
+        }
+        if self.alerts_in_flight.is_none()
+            && let Some(list) = self.wanted_alerts.take()
+        {
+            let revision = list.revision;
+            match self.delivery.submit_alerts(list, now, deadline) {
+                Ok(stamp) if self.send(now) => self.alerts_in_flight = Some((stamp, revision)),
                 Ok(_) => return,
                 Err(error) => return self.lose(Loss::Delivery(error)),
             }
@@ -562,6 +625,9 @@ impl Supervisor {
         self.wanted_media = None;
         self.media_in_flight = None;
         self.media_status = None;
+        self.wanted_alerts = None;
+        self.alerts_in_flight = None;
+        self.alert_report = None;
         self.spawning = None;
         self.pipes = None;
         if let Some(child) = self.child.take() {

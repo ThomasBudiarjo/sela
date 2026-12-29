@@ -5,6 +5,7 @@
 //! Unknown keys are ignored so a newer build's file still loads; an unknown
 //! (newer) version is treated as unreadable rather than guessed at.
 
+use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::i18n::Language;
 use crate::pane_layout::{self, Layout};
 use crate::slides::CopyrightOptions;
@@ -58,7 +59,128 @@ pub struct Settings {
     /// Options › Advanced › "Advance Schedule after Go Live is pressed" is
     /// off (`advance_schedule=0`, written only then; EW default: on).
     pub hold_schedule: bool,
+    /// Options › Main Output › Alerts (`alert_*`; written only when not the
+    /// default).
+    pub alerts: AlertSettings,
 }
+
+/// Options › Main Output › Alerts, with the defaults of EW8-OBS-056.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlertSettings {
+    pub nursery: bool,
+    pub message: bool,
+    pub look: Look,
+    /// "Automatically Remove After" is on, and its seconds.
+    pub auto_remove: bool,
+    pub remove_after: u16,
+}
+
+/// Bounds of `AlertSettings::remove_after`, in seconds.
+pub const REMOVE_AFTER: std::ops::RangeInclusive<u16> = 5..=99 * 60 + 59;
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            nursery: true,
+            message: true,
+            look: Look::default(),
+            auto_remove: true,
+            remove_after: 60,
+        }
+    }
+}
+
+impl AlertSettings {
+    /// Takes one `alert_*` line; a value out of bounds keeps the default.
+    fn accept(&mut self, key: &str, value: &str) {
+        let backing = |backing: &mut Backing| {
+            let Some((color, opacity)) = value.split_once(',') else {
+                return;
+            };
+            let number = u32::from_str_radix(color, 16)
+                .ok()
+                .filter(|_| color.len() == 6);
+            let opacity = opacity.parse().ok().filter(|o: &u8| *o <= 100);
+            if let (Some(number), Some(opacity)) = (number, opacity) {
+                let [_, r, g, b] = number.to_be_bytes();
+                *backing = Backing {
+                    color: [r, g, b],
+                    opacity,
+                };
+            }
+        };
+        match key {
+            "alert_nursery" => self.nursery = value != "0",
+            "alert_message" => self.message = value != "0",
+            "alert_nursery_box" => backing(&mut self.look.nursery),
+            "alert_message_box" => backing(&mut self.look.message),
+            "alert_corner" => {
+                if let Some(at) = CORNERS.iter().position(|code| *code == value) {
+                    self.look.corner = Corner::ALL[at];
+                }
+            }
+            "alert_edge" if value == "top" => self.look.edge = Edge::Top,
+            "alert_speed" => {
+                if let Some(speed) = value.parse().ok().filter(|s| (1..=MAX_SPEED).contains(s)) {
+                    self.look.speed = speed;
+                }
+            }
+            "alert_remove" => self.auto_remove = value != "0",
+            "alert_remove_after" => {
+                if let Some(secs) = value.parse().ok().filter(|s| REMOVE_AFTER.contains(s)) {
+                    self.remove_after = secs;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, text: &mut String) {
+        let default = Self::default();
+        let mut line = |changed: bool, key: &str, value: String| {
+            if changed {
+                text.push_str(&format!("{key}={value}\n"));
+            }
+        };
+        let backing = |b: Backing| {
+            let [r, g, bl] = b.color;
+            format!("{r:02x}{g:02x}{bl:02x},{}", b.opacity)
+        };
+        let (look, was) = (self.look, default.look);
+        line(!self.nursery, "alert_nursery", "0".into());
+        line(!self.message, "alert_message", "0".into());
+        line(
+            look.nursery != was.nursery,
+            "alert_nursery_box",
+            backing(look.nursery),
+        );
+        line(
+            look.message != was.message,
+            "alert_message_box",
+            backing(look.message),
+        );
+        line(
+            look.corner != was.corner,
+            "alert_corner",
+            CORNERS[look.corner as usize].into(),
+        );
+        line(look.edge != was.edge, "alert_edge", "top".into());
+        line(
+            look.speed != was.speed,
+            "alert_speed",
+            look.speed.to_string(),
+        );
+        line(!self.auto_remove, "alert_remove", "0".into());
+        line(
+            self.remove_after != default.remove_after,
+            "alert_remove_after",
+            self.remove_after.to_string(),
+        );
+    }
+}
+
+/// `alert_corner` values, in `Corner::ALL` order.
+const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /// Options › Foldback › General (EW8-OBS-056: "Enable support for Foldback
 /// Output" plus its own monitor) and Sela's stage content switches.
@@ -191,6 +313,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.live_text = value == "1";
         } else if key == "advance_schedule" {
             settings.hold_schedule = value == "0";
+        } else if key.starts_with("alert_") {
+            settings.alerts.accept(key, value);
         } else if key == "stage_enabled" {
             settings.stage.enabled = value == "1";
         } else if key == "stage_monitor" && usable {
@@ -249,6 +373,7 @@ pub fn render(settings: &Settings) -> String {
     if settings.hold_schedule {
         text.push_str("advance_schedule=0\n");
     }
+    settings.alerts.render(&mut text);
     if settings.stage.enabled {
         text.push_str("stage_enabled=1\n");
     }
@@ -1083,5 +1208,38 @@ mod tests {
         assert_eq!(parse(&text), Ok(held));
         let odd = parse("sela-settings 1\nadvance_schedule=maybe\n").unwrap();
         assert!(!odd.hold_schedule);
+    }
+
+    #[test]
+    fn alert_settings_round_trip_and_bad_values_keep_the_default() {
+        assert!(!render(&Settings::default()).contains("alert_"));
+        let alerts = AlertSettings {
+            nursery: false,
+            message: false,
+            look: Look {
+                nursery: Backing {
+                    color: [0x01, 0xab, 0xff],
+                    opacity: 0,
+                },
+                corner: Corner::BottomLeft,
+                message: Backing {
+                    color: [250, 204, 21],
+                    opacity: 75,
+                },
+                edge: Edge::Top,
+                speed: 10,
+            },
+            auto_remove: false,
+            remove_after: 605,
+        };
+        let settings = Settings {
+            alerts,
+            ..Settings::default()
+        };
+        assert_eq!(parse(&render(&settings)).unwrap(), settings);
+        let bad = "sela-settings 1\nalert_nursery_box=12345,50\n\
+                   alert_message_box=102030,101\nalert_corner=middle\n\
+                   alert_edge=left\nalert_speed=0\nalert_remove_after=4\nalert_new=1\n";
+        assert_eq!(parse(bad).unwrap(), Settings::default());
     }
 }

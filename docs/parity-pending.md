@@ -97,8 +97,9 @@ Common Windows prerequisites are listed once in
   (M2-03/M2-04). Re-run: none yet (stream `video-playback`).
 - [ ] **PP-MASK-05 Masks with several outputs and alerts** (EW8-OBS-020, W03
   outputs). Steps: repeat single-mask and masked-apply cases with alternate or
-  foldback output enabled and with an alert showing. Sela now: one audience
-  output, no alerts. Re-run: none yet (stream `stage-display`).
+  foldback output enabled and with an alert showing. Sela now (best guess):
+  Black covers alerts and stops their clock; they stay over Clear and Logo.
+  Re-run: `alerts-x11.py`.
 - [ ] **PP-MASK-06 Transition durations** (EW8-OBS-020). Steps: measure the
   slide and mask transitions with a camera or frame capture (Options ›
   Transitions shows 00:500 blends). Sela now: cuts only. Re-run: none yet.
@@ -924,6 +925,28 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   character and ends in "…" (dropped when not even that fits). Re-run:
   `cargo test --lib a_long_license_line_is_cut`, `songs-browser-windows.py`.
 
+- [ ] **PP-ALERT-01 Alerts panel** (EW8-OBS-092/093, M3-04). Steps, with Live
+  on: open Alerts and record its controls and size; whether a click outside,
+  Esc or a second press closes it, and whether slides can be changed while it is
+  open; add calls until it refuses one; press Hide and record its new label.
+  Repeat with Live off. Sela now (best guess): a panel under the button that
+  stays open until Esc or the button; 8 calls of 12 characters and 8 messages of
+  200; Hide becomes Show, hides messages only and pauses their count; nothing
+  can be added while Live is off. Re-run:
+  `cargo test --bin sela tests::alerts`, `alerts-x11.py`.
+- [ ] **PP-ALERT-02 Alerts on the screen** (EW8-OBS-056/093). Steps: at
+  1920x1080 capture one and three calls, and a short and a long message, in each
+  Screen Location; time one pass at the lowest, middle and highest Scroll Speed;
+  record the default colors and fonts and where a call goes when a message runs
+  on the same edge. Sela now (best guess): white on a black box, a call 7% and a
+  message 5.5% of the height, calls in one box with commas, clear of the
+  message; ten speeds, 2.5% to 25% of the width a second, 5 by default.
+- [ ] **PP-ALERT-03 Order, Priority and session** (EW8-OBS-093). Steps: run three
+  messages; press Priority and Next on each; change a slide; turn Live off and
+  on; quit and start again. Record which message runs and what comes back.
+  Sela now (best guess): one message at a time in list order; Priority and Next
+  start theirs at once and the others follow; a slide change does not touch
+  them; they end with Live and never return by themselves.
 - [ ] **PP-COL-01 Collections tree and menus** (EW8-OBS-087/088, M1-04).
   Steps, on a disposable profile: make a folder with two collections and one
   collection beside it; record the order of the rows, the menus of +, the gear

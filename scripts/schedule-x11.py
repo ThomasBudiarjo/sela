@@ -110,7 +110,7 @@ def body(session: nx.Session) -> str:
     session.save(operator, "operator-saved")
 
     # Focus returned to schedule Up: back to Live output and turn it on.
-    keys(*["shift+tab"] * 11, "enter")
+    keys(*["shift+tab"] * 12, "enter")
     found = app.audience(15)
     if not found:
         raise nx.Failure(f"no audience window within 15s: {app.log()}")

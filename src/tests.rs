@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alerts;
 mod arrangement_rendering;
 mod assistant;
 mod autosave_health;
@@ -102,11 +103,30 @@ fn fake_audience_child() {
         }
     });
     let mut held: Option<Instant> = None;
+    // `alerts:<rate>` plays alerts like the renderer, that much faster; a
+    // nursery call "crash" ends the process.
+    let alert_rate = mode
+        .strip_prefix("alerts:")
+        .map(|rate| rate.parse::<u32>().unwrap());
+    let mut player = sela::alerts::Player::default();
+    let (mut played, mut reported) = (Instant::now(), None);
     loop {
+        if let Some(rate) = alert_rate {
+            player.advance(std::mem::replace(&mut played, Instant::now()).elapsed() * rate);
+            let report = player.report();
+            if reported.replace(report) != Some(report) {
+                Frame::alert_report(epoch, report).write(out()).unwrap();
+            }
+        }
         let frame = match held {
             Some(due) => match frames.recv_timeout(due.saturating_duration_since(Instant::now())) {
                 Ok(frame) => Some(frame),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None if alert_rate.is_some() => match frames.recv_timeout(Duration::from_millis(5)) {
+                Ok(frame) => Some(frame),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             },
             None => match frames.recv() {
@@ -154,6 +174,21 @@ fn fake_audience_child() {
                     // Mirrors the renderer: a Logo mask needs a logo to draw.
                     Payload::Mask(Layer::Logo) if !has_logo => Err(DeliveryError::RenderFailed),
                     Payload::Mask(_) | Payload::Logo(_) => Ok(()),
+                    Payload::Alerts(_) if mode == "reject-alerts" => {
+                        Err(DeliveryError::RenderFailed)
+                    }
+                    Payload::Alerts(list) => {
+                        if list.nursery.iter().any(|call| call.text == "crash") {
+                            std::process::exit(0);
+                        }
+                        let sizes = sela::alerts::Sizes {
+                            nursery: vec![(40, 20); list.nursery.len()],
+                            separator: (8, 20),
+                            messages: vec![(160, 20); list.messages.len()],
+                        };
+                        player.apply(list.clone(), sizes);
+                        Ok(())
+                    }
                     // Only an applied video can be controlled.
                     Payload::Media(action) => {
                         use sela::playback::{MediaAction, PlayState};
@@ -518,6 +553,7 @@ fn keyboard_traversal_and_activation(cx: &mut TestAppContext) {
         Control::NewMenu,
         Control::LiveOutput,
         Control::GoLive,
+        Control::Alerts,
         Control::Previous,
         Control::Next,
         Control::Logo,
@@ -625,10 +661,10 @@ fn collapsed_traversal_reset_and_rejection(cx: &mut TestAppContext) {
     let b = cx.debug_bounds("collapse-resources").unwrap();
     cx.simulate_click(b.center(), Default::default());
     assert_control(&mut cx, &operator, Control::CollapseResources);
-    // 2 → 9 → Live output, Go Live, Previous, Next → Logo, Black, Clear →
-    // Open, Save → schedule Up, Down, Remove → Assistant → 0 (Options lives in
+    // 2 → 9 → Live output, Go Live, Alerts, Previous, Next → Logo, Black,
+    // Clear → Open, Save → schedule Up, Down, Remove → Assistant → 0 (Options lives in
     // Edit › now).
-    cx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter");
+    cx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter");
     assert_control(&mut cx, &operator, Control::ResetLayout);
     assert!(!operator.read_with(&cx, |o, _| o.collapsed));
     assert!(operator.read_with(&cx, |o, _| o.output.is_none()));
@@ -636,18 +672,6 @@ fn collapsed_traversal_reset_and_rejection(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("tab enter space ctrl-q");
     cx.update(|window, cx| assert!(!operator.read(cx).focus.contains_focused(window, cx)));
     assert_eq!(seen.get(), 0);
-    assert_eq!(
-        original,
-        operator.read_with(&cx, |o, _| (o.tab, o.ratios, o.collapsed))
-    );
-    // The unavailable Alerts label has neither a focus handle nor an activation route.
-    let bounds = cx.debug_bounds("Alerts").unwrap();
-    cx.simulate_click(bounds.center(), Default::default());
-    cx.update(|window, cx| {
-        assert!(operator.read(cx).focus.is_focused(window));
-        assert!(!window.is_action_available(&ActivateControl, cx));
-    });
-    cx.simulate_keystrokes("enter space");
     assert_eq!(
         original,
         operator.read_with(&cx, |o, _| (o.tab, o.ratios, o.collapsed))

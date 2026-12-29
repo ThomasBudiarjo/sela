@@ -17,16 +17,18 @@ pub(crate) enum OptionsTab {
     #[default]
     General,
     Song,
+    Alerts,
 }
 
 impl OptionsTab {
     /// Every choosable tab, in strip order (one focus handle each).
-    const ALL: [OptionsTab; 2] = [Self::General, Self::Song];
+    const ALL: [OptionsTab; 3] = [Self::General, Self::Song, Self::Alerts];
 
     fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
             Self::Song => "song",
+            Self::Alerts => "alerts",
         }
     }
 
@@ -171,8 +173,8 @@ impl Operator {
         }
     }
 
-    /// The Main Output tab strip: General and Song can be chosen, the other
-    /// observed tabs are shown as not available yet.
+    /// The Main Output tab strip: General, Song and Alerts can be chosen, the
+    /// other observed tabs are shown as not available yet.
     pub(crate) fn options_tabs(
         &mut self,
         tabs: &[(Msg, &'static str, bool)],
@@ -205,6 +207,7 @@ impl Operator {
                     .accessibility_id(match tab {
                         OptionsTab::General => "options-tab-general",
                         OptionsTab::Song => "options-tab-song",
+                        OptionsTab::Alerts => "options-tab-alerts",
                     })
                     .track_focus(&handle)
                     .key_context("SelaControl")

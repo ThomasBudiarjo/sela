@@ -196,34 +196,15 @@ pub fn fill(
     )
 }
 
-/// Glyph and underline coverage in an exact box, aligned and vertically placed
-/// by the style. Overflow rules are identical in every placement, so no
-/// alignment can hide oversized text.
-pub fn glyph_coverage(
-    font: &[u8],
-    face_index: u32,
-    text: &str,
-    width: u32,
-    height: u32,
-    font_size: f32,
-    style: &TextStyle,
-) -> Result<Vec<u8>, TextError> {
-    if font.len() > MAX_FONT_FILE
-        || text.len() > MAX_TEXT_BYTES
-        || text.split('\n').count() > MAX_LINES
-        || !font_size.is_finite()
-        || !(1.0..=MAX_FONT_SIZE).contains(&font_size)
-        || width == 0
-        || height == 0
-        || width > MAX_SIDE
-        || height > MAX_SIDE
-    {
-        return Err(TextError::Bounds);
-    }
-    let len = (width as usize)
-        .checked_mul(height as usize)
-        .filter(|len| *len <= MAX_AREA)
-        .ok_or(TextError::Bounds)?;
+/// A font system that holds exactly the requested face.
+struct OneFace {
+    fonts: FontSystem,
+    id: cosmic_text::fontdb::ID,
+    family: String,
+    weight: cosmic_text::fontdb::Weight,
+}
+
+fn one_face(font: &[u8], face_index: u32) -> Result<OneFace, TextError> {
     // Reject oversized collections BEFORE fontdb's per-face allocation.
     if font.get(..4) == Some(b"ttcf") && fonts::collection_faces(font).is_none() {
         return Err(TextError::InvalidFont);
@@ -252,6 +233,109 @@ pub fn glyph_coverage(
     let weight = info.weight;
     let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
     fonts.get_font(id, weight).ok_or(TextError::InvalidFont)?;
+    Ok(OneFace {
+        fonts,
+        id,
+        family,
+        weight,
+    })
+}
+
+/// One line of text at its natural width: one coverage byte per pixel.
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+pub struct Strip {
+    pub width: u32,
+    pub height: u32,
+    pub coverage: Vec<u8>,
+}
+
+/// Rasters each text as one line in the same face and size (alerts, M3-04).
+/// A character the face lacks is drawn as a stand-in (`stage::covered`).
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+pub fn strips(font: &[u8], texts: &[&str], font_size: f32) -> Result<Vec<Strip>, TextError> {
+    let OneFace {
+        mut fonts,
+        id: _,
+        family,
+        weight,
+    } = one_face(font, 0)?;
+    let height = (font_size * LINE_HEIGHT).ceil() as u32;
+    let mut attrs = Attrs::new();
+    attrs.family = Family::Name(&family);
+    attrs.weight = weight;
+    let mut cache = SwashCache::new();
+    let mut strips = Vec::with_capacity(texts.len());
+    for text in texts {
+        let text = sela::stage::covered(text, font, 0).ok_or(TextError::InvalidFont)?;
+        let mut buffer = Buffer::new_empty(Metrics::new(font_size, height as f32));
+        buffer.set_size(None, Some(height as f32));
+        buffer.set_wrap(Wrap::None);
+        buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut fonts, false);
+        let width = buffer
+            .layout_runs()
+            .next()
+            .map_or(0., |run| run.line_w)
+            .ceil()
+            .max(1.) as u32;
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .filter(|len| *len <= MAX_AREA)
+            .ok_or(TextError::Bounds)?;
+        let mut coverage = vec![0u8; len];
+        let white = Color::rgb(255, 255, 255);
+        buffer.draw(&mut fonts, &mut cache, white, |x, y, w, h, color| {
+            let a = u32::from(color.a());
+            for row in y.max(0)..(y + h as i32).min(height as i32) {
+                for col in x.max(0)..(x + w as i32).min(width as i32) {
+                    let dst = &mut coverage[row as usize * width as usize + col as usize];
+                    *dst = (a + (u32::from(*dst) * (255 - a) + 127) / 255) as u8;
+                }
+            }
+        });
+        strips.push(Strip {
+            width,
+            height,
+            coverage,
+        });
+    }
+    Ok(strips)
+}
+
+/// Glyph and underline coverage in an exact box, aligned and vertically placed
+/// by the style. Overflow rules are identical in every placement, so no
+/// alignment can hide oversized text.
+pub fn glyph_coverage(
+    font: &[u8],
+    face_index: u32,
+    text: &str,
+    width: u32,
+    height: u32,
+    font_size: f32,
+    style: &TextStyle,
+) -> Result<Vec<u8>, TextError> {
+    if font.len() > MAX_FONT_FILE
+        || text.len() > MAX_TEXT_BYTES
+        || text.split('\n').count() > MAX_LINES
+        || !font_size.is_finite()
+        || !(1.0..=MAX_FONT_SIZE).contains(&font_size)
+        || width == 0
+        || height == 0
+        || width > MAX_SIDE
+        || height > MAX_SIDE
+    {
+        return Err(TextError::Bounds);
+    }
+    let len = (width as usize)
+        .checked_mul(height as usize)
+        .filter(|len| *len <= MAX_AREA)
+        .ok_or(TextError::Bounds)?;
+    let OneFace {
+        mut fonts,
+        id,
+        family,
+        weight,
+    } = one_face(font, face_index)?;
     let line_height = font_size * LINE_HEIGHT;
     let mut buffer = Buffer::new_empty(Metrics::new(font_size, line_height));
     buffer.set_size(Some(width as f32), Some(height as f32));

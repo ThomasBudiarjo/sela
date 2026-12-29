@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M1-04**. Audit baseline
+**2026-12-29 · Windows technical preview · M3-04**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -18,6 +18,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-04 collections** (owner asked to continue features): folders,
    collections and rules work in the Songs tab on Linux (record at the end).
    Next: a Windows script, then PP-COL-01..03 with EW.
+0. **M3-04 alerts**: nursery calls, scrolling messages and their Options page work
+   on Linux (record at the end). Next: PP-ALERT-01..03 with EW, a Windows
+   script, then templates.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -343,7 +346,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
-| M3-04 | active | Only private stage messages exercised (row 30). Remaining overlay types, targeting and interruption rules need observation and qualification. |
+| M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls and simple message alerts built (2026-12-29), Linux only. Templates, tokens, fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..03). |
 | M3-05 | implemented-unqualified | Stage clock only. Test midnight, time changes, suspend and PP-STG-04. Other timers outside this mission. |
 | M4-03 | implemented-unqualified | KJV/WEB and OSIS/USFX/Zefania import. Row 29 passed. Verify provider, canon and rights limits. |
 | M4-04 | implemented-unqualified | Search, selection, pagination, Go Live and schedule snapshots. Windows reference strip inspected (PP-BIB-09). Verify EW behavior, scripture theme and Options. |
@@ -5344,3 +5347,54 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   EW.
 - Next: M3-04 public alerts (the grey Alerts button), or `collections-windows.py`
   when a Windows run is wanted.
+
+### M3-04 — Nursery and message alerts (2026-12-29)
+
+- State: M3-04 stays **active**; nursery calls, simple message alerts and
+  Options › Main Output › Alerts are **implemented-unqualified** on the audience
+  output. Built from EasyWorship's manual (EW8-OBS-092..095) and the Options page
+  of EW8-OBS-056, not from 8.0.49.
+- Code: `src/alerts.rs` (model and `Player`), `Lane::Alerts` in `src/delivery.rs`,
+  wire kinds 10 and 11 in `src/transport.rs`, the alert worker and overlay in
+  `src/audience.rs` and `src/audience/compositor.rs`, the panel in
+  `src/operator/alerts.rs`, the page in `src/operator/options/alerts.rs`.
+  Design: [delivery](delivery.md#alerts-lane-m3-04) and
+  [operator shell](operator-shell.md#m3-04-alerts-panel).
+- Decisions: the renderer counts passes and time, so an alert ends while the
+  operator hangs; Black covers alerts and stops their time, Clear and Logo leave
+  them up; Hide hides messages only; alerts end with Live output and never return
+  by themselves; they carry over a profile switch; the stage refuses them; 8
+  calls of 12 characters and 8 messages of 200. Black boxes and speed 5 are
+  Sela's defaults. The questions to settle with EW are PP-ALERT-01..03 and
+  PP-MASK-05.
+- Found while testing and fixed: Enter in the call field did nothing, because the
+  field keeps Enter to itself; the panel would have been painted over dialogs;
+  the toolbar pushed Live out of a 720 px window; "Bottom Right" and
+  "Berikutnya" were cut off.
+- Also changed: the Options dialog is 560 px high (was 520) and shows the whole
+  Alerts page. Below 920 px the toolbar has no dividers and less padding.
+- Tab order: Alerts is a new stop after Go Live (28 tabs to the first song, was
+  27). The scripts that count tabs were changed; the Windows ones among them
+  (`live-output`, `schedule`, `menu-bar`, `prep`, `slide-tiles`, and
+  `operator-menu` through the shared constant) were not run since.
+- Not built: alert templates, formatting, tokens, static display, the two font
+  menus, alerts on the stage and on an alternate output.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 899, bins 485, all other
+  suites) passed. `alerts` (new), `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02` and
+  `songs-browser` `-x11.py` passed. New tests include seven in `tests::alerts`,
+  the check that an active stage message stays out of the support report, and
+  two on the GPU: the longest message at 3840x2160, and a line wider than one
+  texture drawn without a seam.
+- Native run on Xvfb (`alerts-x11.py`): typing changed no audience pixel; with the
+  operator stopped by SIGSTOP both alerts ended on the audience; the stage showed
+  neither color; turning Live off and on brought nothing back.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: panel
+  empty, filled, hidden and under Black, dialog, Options page, menu over the
+  panel, and the audience with a slide, Clear, Black and another look.
+- Not run: alerts over a Logo on a real output, Windows (no `alerts-windows.py`
+  yet), Narrator, comparison with EW, a
+  projector. Not measured: frame pacing of a moving message on a real GPU.
+- Next: PP-ALERT-01..03 with EW and a Windows script when a Windows run is
+  wanted; else alert templates, or the countdown timers of M3-05 their tokens need.

@@ -157,6 +157,40 @@ fn seeds() -> Vec<Vec<u8>> {
             audio: crate::playback::AudioState::Playing,
         },
     )));
+    // Alerts (kind 10) and the renderer's report about them (kind 11).
+    let alerts = crate::alerts::AlertList {
+        revision: 4,
+        extent,
+        look: crate::alerts::Look::default(),
+        nursery: vec![crate::alerts::Nursery {
+            id: 1,
+            text: "12".into(),
+            lifetime: Some(Duration::from_secs(60)),
+        }],
+        messages: vec![crate::alerts::Message {
+            id: 2,
+            text: "Lights on, B 1234".into(),
+            passes: 3,
+        }],
+        hidden: false,
+        jump: Some(crate::alerts::Jump { turn: 1, id: 2 }),
+    };
+    let alerts = Command::from_wire(
+        stamp(),
+        Lane::Alerts,
+        Payload::Alerts(Arc::new(alerts)),
+        deadline,
+    );
+    seeds.push(encoded(&Frame::command(&alerts, now).unwrap()));
+    seeds.push(encoded(&Frame::alert_report(
+        Epoch(7),
+        crate::alerts::Report {
+            revision: 4,
+            current: 2,
+            expired: 1,
+            done: [1, 0, 0, 0, 0, 0, 0, 0],
+        },
+    )));
     seeds
 }
 
@@ -172,6 +206,7 @@ fn check(bytes: &[u8]) {
         let _ = frame.command_stamp();
         let _ = frame.command_lane();
         let _ = frame.is_mask();
+        let _ = frame.is_alerts();
         let (ready, surface, ack) = (
             frame.is_ready(),
             frame.is_surface(),
@@ -193,6 +228,11 @@ fn check(bytes: &[u8]) {
         if frame.is_status() {
             let _ = Frame::read(Cursor::new(&written)).unwrap().into_status();
         }
+        if frame.is_alert_report() {
+            let _ = Frame::read(Cursor::new(&written))
+                .unwrap()
+                .into_alert_report();
+        }
         if let Ok(command) = frame.into_command(Instant::now(), CAPS) {
             assert!(
                 command.lane().carries(command.payload()),
@@ -207,6 +247,9 @@ fn check(bytes: &[u8]) {
                 if let crate::scene::PreparedBackground::Video { source, .. } = cue.background() {
                     assert!(source.is_valid(), "only playable local paths become cues");
                 }
+            }
+            if let Payload::Alerts(list) = command.payload() {
+                assert!(list.is_valid(), "alerts within their bounds");
             }
             // What was accepted is sent on unchanged by the same encoder.
             let _ = Frame::command(&command, Instant::now());

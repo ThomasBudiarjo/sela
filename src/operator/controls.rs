@@ -23,6 +23,8 @@ pub(crate) enum Control {
     NewSongItem,
     LiveOutput,
     GoLive,
+    /// Opens the Alerts panel (M3-04).
+    Alerts,
     Previous,
     Next,
     Logo,
@@ -76,6 +78,14 @@ pub(crate) enum Control {
     CollectionNew,
     CollectionEdit,
     CollectionDelete,
+    /// The buttons inside the Alerts panel (M3-04).
+    AlertAdd,
+    AlertNew,
+    AlertHide,
+    AlertMore,
+    AlertFewer,
+    AlertPriority,
+    AlertNext,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -87,7 +97,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 57] = [
+    pub(crate) const ALL: [Control; 65] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -101,6 +111,7 @@ impl Control {
         Self::NewSongItem,
         Self::LiveOutput,
         Self::GoLive,
+        Self::Alerts,
         Self::Previous,
         Self::Next,
         Self::Logo,
@@ -145,9 +156,20 @@ impl Control {
         Self::CollectionNew,
         Self::CollectionEdit,
         Self::CollectionDelete,
+        Self::AlertAdd,
+        Self::AlertNew,
+        Self::AlertHide,
+        Self::AlertMore,
+        Self::AlertFewer,
+        Self::AlertPriority,
+        Self::AlertNext,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
+
+    /// Everything in the Alerts panel, right after the button that opens it
+    /// and in the order it is drawn.
+    pub(crate) const PANEL_TAB: isize = 2 * (Self::Alerts as isize + 1) + 1;
 
     /// Resource tab buttons, in `TABS` order.
     pub(crate) const TABS: [Control; 5] = [
@@ -201,6 +223,13 @@ impl Control {
     pub(crate) fn tab_position(self) -> isize {
         match self {
             Self::NewSchedule => 2 * 11 + 1,
+            Self::AlertAdd
+            | Self::AlertNew
+            | Self::AlertHide
+            | Self::AlertMore
+            | Self::AlertFewer
+            | Self::AlertPriority
+            | Self::AlertNext => Self::PANEL_TAB,
             Self::ProfileAdd => DIALOG_TAB_INDEX - 2,
             Self::ProfileDelete => DIALOG_TAB_INDEX - 1,
             Self::ProfileNew => DIALOG_TAB_INDEX,
@@ -486,6 +515,14 @@ impl Operator {
             Control::LiveOutput => self.toggle_output(),
             Control::Assistant => self.toggle_assistant(window, cx),
             Control::GoLive => self.go_live_requested(),
+            Control::Alerts => self.toggle_alerts(window, cx),
+            Control::AlertAdd => self.add_nursery_alert(window, cx),
+            Control::AlertNew => self.open_alert_message(window, cx),
+            Control::AlertHide
+            | Control::AlertMore
+            | Control::AlertFewer
+            | Control::AlertPriority
+            | Control::AlertNext => self.steer_alerts(control),
             Control::Previous => self.step_live(false),
             Control::Next => self.step_live(true),
             Control::Logo => self.toggle_mask(Mask::Logo),
@@ -595,6 +632,9 @@ impl Operator {
             Control::DialogConfirm if self.dialog == Some(Dialog::StageMessage) => {
                 self.confirm_stage_message(window, cx);
             }
+            Control::DialogConfirm if self.dialog == Some(Dialog::AlertMessage) => {
+                self.confirm_alert_message(window, cx);
+            }
             Control::ProfileAdd
             | Control::ProfileDelete
             | Control::ProfileNew
@@ -674,6 +714,7 @@ impl Operator {
                     Dialog::Preflight
                     | Dialog::FileError
                     | Dialog::StageMessage
+                    | Dialog::AlertMessage
                     | Dialog::Profiles
                     | Dialog::EditCollection
                     | Dialog::Bundle
@@ -696,6 +737,9 @@ impl Operator {
                 }
                 if self.dialog == Some(Dialog::Recovery) {
                     self.decline_recovery();
+                }
+                if self.dialog == Some(Dialog::AlertMessage) {
+                    self.alerts.message_input = None;
                 }
                 if self.dialog == Some(Dialog::Presentation) {
                     self.cancel_presentation();

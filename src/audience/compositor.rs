@@ -168,10 +168,39 @@ pub struct Image<'a> {
     pub rgba: &'a [u8],
 }
 
+/// Coverage of one overlay text, or a solid pixel, ready to draw.
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+pub struct Tile {
+    bindings: wgpu::BindGroup,
+}
+
+/// One overlay rectangle: `tile`'s coverage in `color`, blended over what is
+/// below it. `rect` is x, y, width, height in surface pixels.
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+pub struct Quad<'a> {
+    pub tile: &'a Tile,
+    pub rect: [f32; 4],
+    pub color: [u8; 3],
+    /// 0 to 1.
+    pub opacity: f32,
+}
+
+/// Most quads one frame draws; the rest are left out.
+const MAX_QUADS: usize = 64;
+/// Clip-space corners, then linear color and opacity.
+const QUAD_BYTES: usize = 32;
+/// Widest overlay texture; longer lines become several.
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+const MAX_TILE: u32 = 4096;
+
 pub struct Compositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    overlay: wgpu::RenderPipeline,
+    /// The quads of the frame being drawn; only the event loop writes it.
+    quads: wgpu::Buffer,
+    smooth: wgpu::Sampler,
     info: wgpu::AdapterInfo,
 }
 
@@ -273,6 +302,32 @@ struct Placement { rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f }
 }
 "#;
 
+const OVERLAY_SHADER: &str = r#"
+@group(0) @binding(0) var coverage: texture_2d<f32>;
+@group(0) @binding(1) var smooth_edge: sampler;
+struct Out {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) color: vec4f,
+}
+@vertex fn vs(
+    @builtin(vertex_index) i: u32,
+    @location(0) corners: vec4f,
+    @location(1) color: vec4f,
+) -> Out {
+    let uv = vec2f(f32(i & 1u), f32(i >> 1u));
+    var out: Out;
+    out.position = vec4f(mix(corners.xy, corners.zw, uv), 0, 1);
+    out.uv = uv;
+    out.color = color;
+    return out;
+}
+@fragment fn fs(in: Out) -> @location(0) vec4f {
+    let covered = textureSample(coverage, smooth_edge, in.uv).r;
+    return vec4f(in.color.rgb, in.color.a * covered);
+}
+"#;
+
 impl Compositor {
     pub fn new(backends: wgpu::Backends) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -325,12 +380,125 @@ impl Compositor {
             multiview_mask: None,
             cache: None,
         });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("overlay"),
+            source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
+        });
+        let overlay = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("overlay"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: QUAD_BYTES as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let quads = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("overlay quads"),
+            size: (MAX_QUADS * QUAD_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Self {
             device,
             queue,
             pipeline,
+            overlay,
+            quads,
+            smooth,
             info,
         }
+    }
+
+    /// Uploads one-byte coverage as overlay tiles, each at most `MAX_TILE`
+    /// wide, left to right. Worker only; `finish_tiles` bounds the staging.
+    #[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+    pub fn tiles(&self, width: u32, height: u32, coverage: &[u8]) -> Result<Vec<(u32, Tile)>> {
+        if width == 0 || height == 0 || coverage.len() != width as usize * height as usize {
+            return Err("overlay coverage does not match its size".into());
+        }
+        let most = MAX_TILE.min(self.device.limits().max_texture_dimension_2d);
+        if height > most {
+            return Err("overlay is too high".into());
+        }
+        let mut tiles = Vec::new();
+        for left in (0..width).step_by(most as usize) {
+            let slice = most.min(width - left);
+            let texture = self.texture(
+                Extent {
+                    width: slice,
+                    height,
+                },
+                wgpu::TextureFormat::R8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            );
+            self.queue.write_texture(
+                texture.as_image_copy(),
+                coverage,
+                wgpu::TexelCopyBufferLayout {
+                    offset: u64::from(left),
+                    bytes_per_row: Some(width),
+                    rows_per_image: Some(height),
+                },
+                texture.size(),
+            );
+            let view = texture.create_view(&Default::default());
+            let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.overlay.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.smooth),
+                    },
+                ],
+            });
+            tiles.push((slice, Tile { bindings }));
+        }
+        Ok(tiles)
+    }
+
+    /// Flushes the staged tiles and waits for them, on the worker.
+    #[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+    pub fn finish_tiles(&self) -> Result<()> {
+        let upload = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(upload),
+            timeout: Some(Duration::from_secs(2)),
+        })?;
+        Ok(())
     }
 
     pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
@@ -550,9 +718,38 @@ impl Compositor {
         })
     }
 
-    /// Nonblocking encode/submit boundary. No upload, wait, map or readback.
+    /// Nonblocking encode/submit boundary. No texture upload, wait, map or
+    /// readback; the only write is the overlay's quads, at most 2 KiB.
     #[allow(dead_code)] // Native entry point, unused by offscreen examples.
-    pub fn submit_native(&self, view: &wgpu::TextureView, draw: Draw<'_>) {
+    pub fn submit_native(
+        &self,
+        view: &wgpu::TextureView,
+        surface: Extent,
+        draw: Draw<'_>,
+        overlay: &[Quad<'_>],
+    ) {
+        let overlay = &overlay[..overlay.len().min(MAX_QUADS)];
+        if !overlay.is_empty() {
+            let mut bytes = Vec::with_capacity(overlay.len() * QUAD_BYTES);
+            let (width, height) = (surface.width as f32, surface.height as f32);
+            for quad in overlay {
+                let [x, y, w, h] = quad.rect;
+                let [r, g, b] = quad.color.map(linear);
+                for value in [
+                    x / width * 2. - 1.,
+                    1. - y / height * 2.,
+                    (x + w) / width * 2. - 1.,
+                    1. - (y + h) / height * 2.,
+                    r,
+                    g,
+                    b,
+                    quad.opacity,
+                ] {
+                    bytes.extend_from_slice(&value.to_ne_bytes());
+                }
+            }
+            self.queue.write_buffer(&self.quads, 0, &bytes);
+        }
         let bindings = match draw {
             Draw::Scene(ready) => Some(&ready.bindings),
             Draw::Background(ready) => Some(&ready.background_only),
@@ -576,6 +773,14 @@ impl Compositor {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, bindings, &[]);
                 pass.draw(0..3, 0..1);
+            }
+            if !overlay.is_empty() {
+                pass.set_pipeline(&self.overlay);
+                pass.set_vertex_buffer(0, self.quads.slice(..));
+                for (at, quad) in (0u32..).zip(overlay) {
+                    pass.set_bind_group(0, &quad.tile.bindings, &[]);
+                    pass.draw(0..4, at..at + 1);
+                }
             }
         }
         self.queue.submit([encoder.finish()]);
@@ -1173,5 +1378,56 @@ mod tests {
         let plain = Blend::plain();
         assert_eq!(plain.fill.rgb, [1., 1., 1.]);
         assert_eq!((plain.outline.opacity, plain.shadow.opacity), (0., 0.));
+    }
+
+    /// A long alert is wider than one texture: its slices must meet without a
+    /// gap or a doubled column, and each keep its own part of the text.
+    #[test]
+    fn a_line_wider_than_one_texture_is_drawn_without_a_seam() {
+        let compositor = match Compositor::new(wgpu::Backends::all()) {
+            Ok(compositor) => compositor,
+            Err(error) => {
+                assert!(std::env::var_os("SELA_REQUIRE_GPU").is_none(), "{error}");
+                eprintln!("no GPU adapter ({error})");
+                return;
+            }
+        };
+        // Lit but for the last column of the first slice and the third of the
+        // second one.
+        let (width, height) = (MAX_TILE + 6, 2);
+        let mut row = vec![255; width as usize];
+        row[MAX_TILE as usize - 1] = 0;
+        row[MAX_TILE as usize + 2] = 0;
+        let tiles = compositor.tiles(width, height, &row.repeat(2)).unwrap();
+        compositor.finish_tiles().unwrap();
+        let widths: Vec<u32> = tiles.iter().map(|(width, _)| *width).collect();
+        assert_eq!(widths, [MAX_TILE, 6]);
+        // The surface shows columns MAX_TILE - 4 to MAX_TILE + 3.
+        let surface = Extent {
+            width: 8,
+            height: 2,
+        };
+        let mut x = 4. - MAX_TILE as f32;
+        let mut quads = Vec::new();
+        for (width, tile) in &tiles {
+            quads.push(Quad {
+                tile,
+                rect: [x, 0., *width as f32, 2.],
+                color: [255, 255, 255],
+                opacity: 1.,
+            });
+            x += *width as f32;
+        }
+        let target = compositor.texture(
+            surface,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = target.create_view(&Default::default());
+        compositor.submit_native(&view, surface, Draw::Black, &quads);
+        let pixels = compositor.read_texture(&target).unwrap();
+        let first: Vec<u8> = pixels[..32].iter().step_by(4).copied().collect();
+        assert_eq!(first, [255, 255, 255, 0, 255, 255, 0, 255]);
+        assert_eq!(pixels[..32], pixels[32..], "both rows");
     }
 }

@@ -53,6 +53,8 @@ pub(crate) enum Dialog {
     Profiles,
     /// Live › Stage Message…; drawn by `stage_message_overlay`.
     StageMessage,
+    /// Alerts › Add simple message alert…; drawn by `alert_message_overlay`.
+    AlertMessage,
     /// A standalone schedule or profile backup job: progress with Cancel,
     /// then its result (M1-13).
     Bundle,
@@ -261,6 +263,7 @@ impl Operator {
             Dialog::Options
             | Dialog::ImportSongs
             | Dialog::StageMessage
+            | Dialog::AlertMessage
             | Dialog::Profiles
             | Dialog::EditCollection => {
                 return None;
@@ -295,6 +298,7 @@ impl Operator {
             Dialog::EditCollection
             | Dialog::Options
             | Dialog::StageMessage
+            | Dialog::AlertMessage
             | Dialog::Profiles
             | Dialog::Preflight
             | Dialog::FileError

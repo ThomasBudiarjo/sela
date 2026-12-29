@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Linux/X11 native check: public alerts over the audience output (M3-04) with
+the real renderer, next to a stage output that must never show them.
+
+Built on the shared harness (scripts/native_x11.py, docs/e2e-linux.md).
+
+Usage: python3 scripts/alerts-x11.py [--display :122 | --kind xvfb|dual]
+       [--binary target/debug/sela] [--seed .../seed_library] [--out DIR] [--build]
+
+The profile gives nursery calls a blue box that goes after 12 seconds, and
+messages a yellow band at the fastest speed. With a song live:
+
+1. Typing a call changes no audience pixel; Enter puts it in its corner and
+   leaves the slide alone. A message moves along the bottom edge.
+2. Clear takes the slide and leaves the alerts. Black covers everything, and
+   both are back after it. The stage shows neither color at any time.
+3. The operator process is stopped with SIGSTOP: the message ends its last
+   pass and the call its time on the audience all the same. After SIGCONT the
+   panel is empty.
+4. Live off and on again brings no alert back.
+5. In a 720 px window with Indonesian labels every toolbar and panel control
+   lies inside the window.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_x11 as nx
+
+BLUE = (29, 78, 216)
+YELLOW = (250, 204, 21)
+SETTINGS = """sela-settings 1
+stage_enabled=1
+alert_nursery_box=1d4ed8,100
+alert_message_box=facc15,100
+alert_speed=10
+alert_remove_after=12
+"""
+
+
+def body(session):
+    def start(name, settings):
+        scratch = session.temp()
+        profile = scratch / "data" / "sela"
+        profile.mkdir(parents=True)
+        nx.seed_library(profile / "library.sqlite", seed=session.args.seed)
+        (profile / "settings.txt").write_text(settings)
+        env = {"SELA_STAGE_MONITOR": "window"}
+        app = session.app([], name=name, scratch=scratch, portal=False, env=env)
+        return app, app.window()
+
+    def click(aid):
+        nx.click(window, *app.control(aid, window).center)
+        time.sleep(0.3)
+
+    def seen(wid, wanted, what, timeout=10):
+        """Waits until `wid` shows (blue box, yellow band) as `wanted`."""
+
+        def probe():
+            image = nx.capture(wid)
+            colors = [image.count(c, tolerance=12) > 50 for c in (BLUE, YELLOW)]
+            return image if colors == list(wanted) else None
+
+        return nx.wait_until(probe, timeout, what)
+
+    def slide(image):
+        """The middle of the picture, clear of both alerts."""
+        third = image.height // 3
+        return image.crop(0, third, image.width, third).digest()
+
+    app, window = start("alerts", SETTINGS)
+    nx.resize(window, 1280, 800)
+    nx.wait_until(lambda: "song-0" in app.controls(window), 15, "the song list")
+    click("live-output")
+    _, audience = app.audience(20) or (0, 0)
+    _, stage = app.stage(20) or (0, 0)
+    if not audience or not stage:
+        raise nx.Failure(f"both outputs must open: {app.log()}")
+    click("song-0")
+    time.sleep(1)
+    click("go-live")
+    time.sleep(1.5)
+    live = nx.capture_stable(audience)
+    if live.brightest() < 200:
+        raise nx.Failure("no slide on the audience output")
+
+    click("alerts")
+    nx.type_text(window, "214")
+    time.sleep(0.5)
+    if nx.capture(audience).digest() != live.digest():
+        raise nx.Failure("typing a nursery call changed the audience")
+    session.save(window, "typed")
+    nx.press(window, "enter")
+    called = seen(audience, (True, False), "the call on the audience")
+    if slide(called) != slide(live):
+        raise nx.Failure("the call changed the slide")
+    click("alerts-new-message")
+    nx.type_text(window, "Please move the blue car")
+    if nx.capture(audience).count(YELLOW, tolerance=12):
+        raise nx.Failure("typing a message changed the audience")
+    nx.press(window, "enter")
+    both = seen(audience, (True, True), "the message on the audience")
+    session.save(both, "audience-both")
+    session.save(window, "panel")
+    time.sleep(0.5)
+    if nx.capture(audience).digest() == both.digest():
+        raise nx.Failure("the message does not move")
+
+    click("mask-clear")
+    cleared = seen(audience, (True, True), "alerts over Clear")
+    nx.wait_until(
+        lambda: slide(nx.capture(audience)) != slide(live), 5, "the slide cleared"
+    )
+    session.save(cleared, "audience-clear")
+    click("mask-black")
+    black = seen(audience, (False, False), "Black over the alerts")
+    if black.brightest() > 8:
+        raise nx.Failure("Black is not black")
+    if nx.capture(stage).count(BLUE, tolerance=12):
+        raise nx.Failure("the stage shows a public alert")
+    click("mask-black")
+    seen(audience, (True, True), "the alerts back after Black")
+    click("mask-clear")
+
+    # The renderer keeps time while the operator hangs.
+    click("alerts-fewer")
+    click("alerts-fewer")
+    os.kill(app.pid, signal.SIGSTOP)
+    try:
+        for _ in range(10):
+            on_stage = nx.capture(stage)
+            for color in (BLUE, YELLOW):
+                if on_stage.count(color, tolerance=12) > 50:
+                    raise nx.Failure("the stage shows a public alert")
+            time.sleep(0.1)
+        ended = seen(audience, (False, False), "both alerts ended", 30)
+    finally:
+        os.kill(app.pid, signal.SIGCONT)
+    if slide(ended) != slide(live):
+        raise nx.Failure("the slide did not survive the alerts")
+    nx.wait_until(
+        lambda: (
+            "alerts-no-nursery" in (found := app.controls(window))
+            and "alerts-no-messages" in found
+        ),
+        10,
+        "an empty panel after the stall",
+    )
+
+    click("alerts-nursery-input")
+    nx.type_text(window, "77")
+    nx.press(window, "enter")
+    seen(audience, (True, False), "a new call")
+    click("live-output")
+    time.sleep(1)
+    click("live-output")
+    _, audience = app.audience(20) or (0, 0)
+    end = time.monotonic() + 3
+    while time.monotonic() < end:
+        if nx.capture(audience).count(BLUE, tolerance=12):
+            raise nx.Failure("an alert of the old session came back")
+        time.sleep(0.2)
+    nx.press(window, "ctrl+q")
+    if app.wait_exit() != 0:
+        raise nx.Failure("the first run must exit cleanly")
+    session.close_app(app)
+
+    app, window = start("indonesian", SETTINGS + "language=id\n")
+    nx.resize(window, 1280, 800)
+    nx.wait_until(lambda: "song-0" in app.controls(window), 15, "the song list")
+    click("live-output")
+    if not app.audience(20):
+        raise nx.Failure(f"no audience output: {app.log()}")
+    click("song-0")
+    click("alerts")
+    nx.type_text(window, "214")
+    nx.press(window, "enter")
+    width, _ = nx.resize(window, 720, 440)
+    time.sleep(0.5)
+    session.save(window, "narrow-indonesian")
+    found = app.controls(window)
+    inside = [
+        "new-menu",
+        "assistant",
+        "go-live",
+        "mask-clear",
+        "live-output",
+        "alerts-panel",
+        "alerts-hide",
+        "alerts-next",
+    ]
+    edges = {aid: (found[aid].x, found[aid].x + found[aid].width) for aid in inside}
+    out = {aid: e for aid, e in edges.items() if e[0] < 0 or e[1] > width}
+    panel = edges["alerts-panel"]
+    if out or edges["alerts-next"][1] > panel[1]:
+        raise nx.Failure(f"controls outside the window or panel: {edges}")
+    nx.press(window, "ctrl+q")
+    app.wait_exit()
+    return {"narrow": edges}
+
+
+if __name__ == "__main__":
+    sys.exit(nx.main(body, __doc__, "alerts"))

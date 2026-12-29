@@ -731,3 +731,52 @@ fn a_slide_cannot_be_submitted_on_the_transport_lane() {
     let now = Instant::now();
     let _ = Delivery::new(EPOCH).submit(cue(3), Lane::Transport, now, now + Duration::from_secs(3));
 }
+
+fn alerts(sequence: u64, now: Instant) -> Command {
+    let list = AlertList {
+        revision: sequence,
+        extent: crate::scene::Extent {
+            width: 640,
+            height: 360,
+        },
+        look: Default::default(),
+        nursery: Vec::new(),
+        messages: Vec::new(),
+        hidden: false,
+        jump: None,
+    };
+    Command {
+        payload: Payload::Alerts(Arc::new(list)),
+        ..command(sequence, 0, Lane::Alerts, now)
+    }
+}
+
+#[test]
+fn alerts_never_hold_back_a_mask_or_a_slide_and_a_refused_list_keeps_the_last() {
+    let now = Instant::now();
+    let mut renderer = RendererSession::new(EPOCH);
+    for command in [
+        alerts(1, now),
+        mask(2, Layer::Black, now),
+        command(3, 7, Lane::Cue, now),
+    ] {
+        assert_eq!(renderer.accept(command, now).outcome, Outcome::Accepted);
+    }
+    let order: Vec<_> = std::iter::from_fn(|| renderer.present(now, |_| Ok(())))
+        .map(|ack| ack.stamp.sequence)
+        .collect();
+    assert_eq!(order, [2, 1, 3]);
+    renderer.accept(alerts(4, now), now);
+    let refused = renderer.present(now, |_| Err(DeliveryError::RenderFailed));
+    assert_eq!(
+        refused.unwrap().outcome,
+        Outcome::Rejected(DeliveryError::RenderFailed)
+    );
+    assert_eq!(renderer.alerts().unwrap().revision, 1);
+    assert_eq!(renderer.applied().unwrap().version().revision, 7);
+    // Alerts only travel on their own lane, and nothing else uses it.
+    assert!(!Lane::Cue.carries(alerts(5, now).payload()));
+    assert!(!Lane::Safety.carries(alerts(5, now).payload()));
+    assert!(!Lane::Alerts.carries(&Payload::Mask(Layer::Black)));
+    assert!(!Lane::Alerts.carries(&Payload::Scene(cue(7))));
+}

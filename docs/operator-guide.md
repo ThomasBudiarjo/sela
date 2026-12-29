@@ -67,8 +67,7 @@ label in a colored bar above its text. Press **Slides** to go back. Each pane ke
 both. A line too long for the pane ends in "…"; the slide itself is complete.
 
 Some controls are shown but not built yet. They are grey and do nothing:
-**Web**, **Remote** and **Alerts** in the toolbar (hidden in a narrow window)
-and the grey sections and tabs in **Options**. There is no remote control.
+**Web** and **Remote** in the toolbar (hidden in a narrow window) and the grey sections and tabs in **Options**. There is no remote control.
 
 | Menu | Rows that work | Grey rows |
 | --- | --- | --- |
@@ -108,6 +107,8 @@ Information** draws the strip under songs that have copyright text. **Show on
 first displayed slide only** limits it to one slide. **License Info** adds your
 license text, such as a CCLI license number, as a further line. Changes apply
 from the next slide sent to Live.
+
+**Main Output › Alerts** sets the look of [alerts](#alerts).
 
 ## Songs and importing
 
@@ -430,6 +431,32 @@ its way, or waiting for Live output. Pale red means the output confirmed it.
 - A menu or a dialog such as **Options** is open. Press `Esc` first. A dialog
   blocks the toolbar as well.
 - The Song Editor's close prompt is open. Answer it first.
+
+## Alerts
+
+**Alerts** in the toolbar opens a small panel. Alerts show over the slide on the
+audience output, so Live output must be on. Slides, Black and the other controls
+keep working while the panel is open. `Esc` or **Alerts** closes it.
+
+| Task | How |
+| --- | --- |
+| Call a parent | Type a number or name in **Nursery Alert** and press `Enter` or **Add**. It shows in a corner for one minute |
+| Take a call away | Press the **✕** beside it |
+| Send a message | **Add simple message alert…**, type one line, press **OK**. It crosses the screen three times |
+| Show it more or fewer times | Select it, then **+** or **−** |
+| Change the order | **Priority** starts the selected message now. **Next** starts the one after it |
+| Stop messages for a moment | **Hide**, then **Show**. Nursery calls stay |
+
+- Nobody sees what you type until you press **Add** or **OK**.
+- A red dot on **Alerts** means something is up or waiting.
+- Black covers alerts and stops their time. They stay over Clear and Logo.
+- They end when you turn Live output off, or if the output is lost, and do not
+  come back.
+- At most 8 calls of 12 characters and 8 messages of 200 characters at a time.
+- The stage display never shows them. For the band, use a stage message.
+
+Colors, opacity, place, speed and the time a call stays are in **Edit ›
+Options… › Main Output › Alerts**. A change reaches alerts that are already up.
 
 ## Before every service
 

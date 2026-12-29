@@ -11,6 +11,7 @@ use super::*;
 use sela::settings::{self, MonitorInfo, Settings};
 use std::sync::Mutex;
 
+mod alerts;
 mod song;
 pub(crate) use song::OptionsTab;
 
@@ -122,6 +123,8 @@ pub(crate) struct SettingsState {
     _monitor_scan: Option<Task<()>>,
     /// Main Output tab choice and the Song tab's copyright drafts.
     pub(crate) song: song::SongOptions,
+    /// The Alerts tab's drafts (M3-04).
+    pub(crate) alerts: alerts::AlertOptions,
 }
 
 impl SettingsState {
@@ -174,6 +177,7 @@ impl SettingsState {
                 .tab_stop(true),
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
+            alerts: alerts::AlertOptions::new(cx),
         };
         state.sync_slot();
         state
@@ -234,7 +238,7 @@ const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
     (Msg::OptionsTabScripture, "scripture", false),
     (Msg::TabPresentations, "presentations", false),
     (Msg::OptionsTabTransitions, "transitions", false),
-    (Msg::ToolbarAlerts, "alerts", false),
+    (Msg::ToolbarAlerts, "alerts", true),
 ];
 
 /// Foldback tabs (EW8-OBS-056: General, Song, Scripture, Alerts and Clocks);
@@ -282,6 +286,7 @@ impl Operator {
                             let copyright = self.settings.current.copyright.clone();
                             self.reset_song_options(copyright, cx);
                             self.stage.draft = Some(self.settings.current.stage.clone());
+                            self.settings.alerts.draft = Some(self.settings.current.alerts);
                         }
                     } else {
                         self.settings.current.recent_schedules = loaded.settings.recent_schedules;
@@ -428,6 +433,7 @@ impl Operator {
         self.settings.draft = Some(self.settings.current.output_monitor.clone());
         self.settings.language_draft = Some(self.settings.current.language);
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
+        self.settings.alerts.draft = Some(self.settings.current.alerts);
         self.begin_song_options(cx);
         self.open_stage_options();
         self.open_dialog(Dialog::Options, window, cx);
@@ -442,6 +448,8 @@ impl Operator {
         };
         let copyright = self.song_options_draft(cx);
         self.settings.song.draft = None;
+        // Alerts on the output follow at once (`poll_alerts`).
+        let alerts = self.settings.alerts.draft.take();
         if !self.settings.loaded {
             self.settings.language_draft = None;
             self.settings.hold_draft = None;
@@ -466,11 +474,14 @@ impl Operator {
         // Reaches the next Go Live; the Schedule selection stays as it is.
         let hold_changed = hold != self.settings.current.hold_schedule;
         let stage_changed = self.apply_stage_options();
+        let alerts = alerts.unwrap_or(self.settings.current.alerts);
+        let alerts_changed = alerts != self.settings.current.alerts;
         if !monitor_changed
             && !language_changed
             && !copyright_changed
             && !hold_changed
             && !stage_changed
+            && !alerts_changed
         {
             return;
         }
@@ -479,6 +490,7 @@ impl Operator {
         self.settings.current.language = language;
         self.settings.current.copyright = copyright;
         self.settings.current.hold_schedule = hold;
+        self.settings.current.alerts = alerts;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
             if worker.save(self.settings.current.clone()) {
@@ -919,6 +931,8 @@ impl Operator {
         let main_output = !foldback && !advanced;
         let song_tab = main_output && self.settings.song.tab == OptionsTab::Song;
         let song_page = song_tab.then(|| self.song_options_page(cx));
+        let alerts_tab = main_output && self.settings.song.tab == OptionsTab::Alerts;
+        let alerts_page = alerts_tab.then(|| self.alert_options_page(cx));
         let slow = self.waits.options.slow();
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
@@ -932,7 +946,7 @@ impl Operator {
                 .aria_label(t!(Msg::OptionsTitle))
                 .accessibility_id("options-dialog")
                 .w(px(720.))
-                .h(px(520.))
+                .h(px(560.))
                 .child(
                     dialog_title(t!(Msg::OptionsTitle))
                         .h(px(44.))
@@ -996,6 +1010,15 @@ impl Operator {
                                         .p(px(DIALOG_PAD))
                                         .child(page)
                                 }))
+                                .children(alerts_page.map(|page| {
+                                    div()
+                                        .id("options-alerts")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
                                 .children(foldback_page.map(|page| {
                                     div()
                                         .id("options-foldback")
@@ -1009,7 +1032,7 @@ impl Operator {
                                         .gap(px(6.))
                                         .children(page)
                                 }))
-                                .when(main_output && !song_tab, |d| {
+                                .when(main_output && !song_tab && !alerts_tab, |d| {
                                     d.child(
                                         div()
                                             .id("options-general")

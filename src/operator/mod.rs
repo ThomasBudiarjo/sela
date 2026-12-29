@@ -37,6 +37,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alerts;
 mod assets;
 pub(crate) mod assistant;
 mod autosave;
@@ -523,6 +524,8 @@ pub(super) struct Operator {
     pub(super) scripture: resources::ScriptureTab,
     /// Stage (Foldback) output session, message and Options draft (M3-01/02).
     pub(super) stage: stage::StageState,
+    /// The Alerts panel and what it has on the output (M3-04).
+    pub(super) alerts: alerts::AlertsState,
     /// Profile videos, thumbnails, pin checks and the Live transport (M2).
     pub(super) video: video::VideoState,
     /// The assistant panel and its running turn (M6-01).
@@ -777,6 +780,7 @@ impl Operator {
             autosave,
             scripture,
             stage: Default::default(),
+            alerts: alerts::AlertsState::new(cx),
             video: video::VideoState::start(profile_for_video, visited.clone()),
             profiles: profiles::ProfilesState::new(visited),
             config,
@@ -847,6 +851,7 @@ impl Operator {
         resources::bind_scripture_keys(cx);
         resources::bind_collection_keys(cx);
         assistant::bind_keys(cx);
+        alerts::bind_keys(cx);
     }
 }
 

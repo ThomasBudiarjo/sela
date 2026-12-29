@@ -265,13 +265,13 @@ def main() -> int:
 
         # 4. Preview the first catalog song and its first slide. Focus is
         #    still on the Go Live button from step 1 (menus and clicks never
-        #    move it): 15 tabs reach the first song row, then the preview's
+        #    move it): 16 tabs reach the first song row, then the preview's
         #    first slide (mirrors scripts/live-output-windows.py).
-        keys(operator, *["tab"] * 15, "enter", "tab", "enter")
+        keys(operator, *["tab"] * 16, "enter", "tab", "enter")
         time.sleep(0.5)
 
         # 5. Live output on, Go Live, then the Live menu drives the masks.
-        keys(operator, *["shift+tab"] * 17, "enter")
+        keys(operator, *["shift+tab"] * 18, "enter")
         found = lo.audience(app.process.pid, 15)
         if not found:
             raise nw.Failure(f"no audience window within 15s: {app.log()}")

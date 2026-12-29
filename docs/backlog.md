@@ -1626,16 +1626,28 @@ The private stage message exists in `src/operator/stage.rs`. Row 30
 exercised stage and audience placement. Keep public alerts, timed overlays
 and the full recipient isolation matrix separate (PP-STG-07).
 
+The first slice of public alerts is **implemented-unqualified** (2026-12-29):
+nursery calls, simple scrolling messages and Options › Main Output › Alerts, on
+the audience output (`src/alerts.rs`, `src/operator/alerts.rs`,
+[delivery](delivery.md#alerts-lane-m3-04)).
+
 - [ ] Observe compose/show/hide, presets, recipients, priority, duration and mask
-  interaction for message and nursery alerts.
-- [ ] Implement bounded overlay commands with explicit output targeting and acknowledgment.
-- [ ] Define interruption/dismissal/replacement rules and keep typing private until sent.
-- [ ] Test simultaneous alerts, long text, rapid replacement, output loss, mask
+  interaction for message and nursery alerts. (From the manual only,
+  EW8-OBS-092..095; open with 8.0.49: PP-ALERT-01..03, PP-MASK-05.)
+- [x] Implement bounded overlay commands with explicit output targeting and acknowledgment.
+- [x] Define interruption/dismissal/replacement rules and keep typing private until sent.
+- [x] Test simultaneous alerts, long text, rapid replacement, output loss, mask
   transitions and timeout/expiry while operator UI stalls.
-- [ ] Verify private speaker alerts cannot appear on public outputs by default.
+- [x] Verify private speaker alerts cannot appear on public outputs by default.
   Include a regression test that an active private stage message stays
-  out of saved reports. `src/operator/diagnostics.rs` currently collects
-  supervisor status and counters separately from the operator status line.
+  out of saved reports.
+- [ ] Alert templates with formatting, display methods and tokens
+  (EW8-OBS-094); tokens need the timers of M3-05.
+- [ ] Font menus of the Options page; alerts now use the bundled bold face.
+- [ ] Alerts on the stage (Foldback › Alerts and Clocks) and on the alternate
+  output (M3-03).
+- [ ] Windows run (`alerts-windows.py`, not written) and a look on a projector:
+  text size at a distance, smoothness of a moving message at 60 Hz.
 
 Acceptance: only intended recipients see an applied alert; stale alerts do not reappear.
 
