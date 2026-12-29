@@ -127,7 +127,9 @@ fn submit() -> impl Strategy<Value = Submit> {
         1 => prop_oneof![
             Just(MediaAction::Play),
             Just(MediaAction::Pause),
-            Just(MediaAction::Restart)
+            Just(MediaAction::Restart),
+            Just(MediaAction::Stop),
+            (0u64..9).prop_map(|s| MediaAction::Seek(Duration::from_secs(s)))
         ]
         .prop_map(Submit::Media),
         1 => (1u64..8).prop_map(Submit::Alerts),
@@ -180,6 +182,7 @@ fn duplicate(command: &Command) -> Command {
         Payload::Logo(cue) => Payload::Logo(cue.clone()),
         Payload::Mask(layer) => Payload::Mask(*layer),
         Payload::Media(action) => Payload::Media(*action),
+        Payload::Level(level) => Payload::Level(*level),
         Payload::Alerts(list) => Payload::Alerts(list.clone()),
     };
     Command::from_wire(command.stamp(), command.lane(), payload, command.deadline())
@@ -235,6 +238,7 @@ impl World {
             Payload::Logo(cue) => format!("logo {:?}", cue.version()),
             Payload::Mask(layer) => format!("mask {layer:?}"),
             Payload::Media(action) => format!("media {action:?}"),
+            Payload::Level(level) => format!("level {level:?}"),
             Payload::Alerts(list) => format!("alerts {}", list.revision),
         }
     }

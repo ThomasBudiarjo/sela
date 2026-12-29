@@ -1033,6 +1033,9 @@ impl Operator {
                 Instant::now(),
             ));
         }
+        if self.level != Level::default() {
+            self.set_level(self.level);
+        }
         self.live_message = None;
         // A new session never replays earlier intent; Go Live must be repeated.
         self.output_extent = None;

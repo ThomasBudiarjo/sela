@@ -1248,6 +1248,11 @@ pub enum Msg {
     VideoPause,
     VideoPlay,
     VideoRestart,
+    VideoStop,
+    VideoPlace,
+    OutputMute,
+    OutputUnmute,
+    OutputVolume,
     VideoCommandRefused,
     MediaHeader,
     VideosNoProfile,
@@ -2446,6 +2451,11 @@ impl Msg {
         Msg::VideoPause,
         Msg::VideoPlay,
         Msg::VideoRestart,
+        Msg::VideoStop,
+        Msg::VideoPlace,
+        Msg::OutputMute,
+        Msg::OutputUnmute,
+        Msg::OutputVolume,
         Msg::VideoCommandRefused,
         Msg::MediaHeader,
         Msg::VideosNoProfile,
@@ -3903,6 +3913,11 @@ impl Msg {
             Self::VideoPause => "Pause",
             Self::VideoPlay => "Play",
             Self::VideoRestart => "Restart",
+            Self::VideoStop => "Stop",
+            Self::VideoPlace => "Position in the video",
+            Self::OutputMute => "Mute",
+            Self::OutputUnmute => "Unmute",
+            Self::OutputVolume => "Volume",
             Self::VideoCommandRefused => "Video command not applied: {error}",
             Self::MediaHeader => "Media",
             Self::VideosNoProfile => "Videos · no profile",
@@ -5445,6 +5460,11 @@ impl Msg {
             Self::VideoPause => "Jeda",
             Self::VideoPlay => "Putar",
             Self::VideoRestart => "Ulangi",
+            Self::VideoStop => "Berhenti",
+            Self::VideoPlace => "Posisi video",
+            Self::OutputMute => "Bisukan",
+            Self::OutputUnmute => "Bunyikan",
+            Self::OutputVolume => "Volume",
             Self::VideoCommandRefused => "Perintah video tidak diterapkan: {error}",
             Self::MediaHeader => "Media",
             Self::VideosNoProfile => "Video · tidak ada profil",
@@ -5600,7 +5620,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1194);
+        assert_eq!(Msg::ALL.len(), 1199);
     }
 
     #[test]

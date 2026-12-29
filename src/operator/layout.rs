@@ -342,6 +342,7 @@ impl Render for Operator {
                                     .gap_2()
                                     .border_t_1()
                                     .border_color(rgb(BORDER))
+                                    .child(self.volume(right, cx))
                                     .child(self.button(
                                         Control::Previous,
                                         "live-previous",

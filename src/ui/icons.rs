@@ -30,6 +30,12 @@ icons! {
     CHEVRON_RIGHT "chevron-right"
     SONGS "songs"
     COLLECTION "collection"
+    PLAY "play"
+    PAUSE "pause"
+    STOP "stop"
+    RESTART "restart"
+    SPEAKER "speaker"
+    SPEAKER_OFF "speaker-off"
 }
 
 pub(crate) fn icon(data: &'static [u8], color: u32) -> Svg {

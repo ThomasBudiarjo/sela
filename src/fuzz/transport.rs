@@ -153,13 +153,14 @@ fn seeds() -> Vec<Vec<u8>> {
         )
         .unwrap(),
     ));
-    let media = Command::from_wire(
-        stamp(),
-        Lane::Transport,
-        Payload::Media(crate::playback::MediaAction::Restart),
-        deadline,
-    );
-    seeds.push(encoded(&Frame::command(&media, now).unwrap()));
+    use crate::playback::MediaAction;
+    for action in [
+        MediaAction::Restart,
+        MediaAction::Seek(Duration::from_millis(1500)),
+    ] {
+        let media = Command::from_wire(stamp(), Lane::Transport, Payload::Media(action), deadline);
+        seeds.push(encoded(&Frame::command(&media, now).unwrap()));
+    }
     seeds.push(encoded(&Frame::status(
         Epoch(7),
         crate::playback::MediaStatus {

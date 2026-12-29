@@ -28,6 +28,14 @@ const NULL_TICK: Duration = Duration::from_millis(10);
 /// How long a flush waits for the output to drain the ring.
 const FLUSH_WAIT: Duration = Duration::from_millis(200);
 
+/// What every sample is multiplied by, as `f32` bits: one for the whole
+/// output, so the next video starts at the level the last one had.
+pub type Gain = Arc<AtomicU32>;
+
+pub fn gain(value: f32) -> Gain {
+    Arc::new(AtomicU32::new(value.to_bits()))
+}
+
 /// State shared with the output callback; atomics only.
 pub struct Shared {
     pub ring: Arc<SampleRing>,
@@ -36,24 +44,30 @@ pub struct Shared {
     target: AtomicU64,
     /// Frames consumed from the source (played or skipped).
     played: AtomicU64,
-    /// Set by the owner; the callback empties the ring and clears it.
+    /// Set by the owner; the callback empties the ring, counts on from
+    /// `origin` and clears it.
     flush: AtomicBool,
-    /// Linear gain as `f32` bits.
-    volume: AtomicU32,
+    /// Where the audio decoded after the flush starts, in frames.
+    origin: AtomicU64,
+    gain: Gain,
+    /// The gain at the end of the last buffer (the callback only).
+    reached: AtomicU32,
     failed: AtomicBool,
     stop: AtomicBool,
     format: AudioFormat,
 }
 
 impl Shared {
-    fn new(format: AudioFormat) -> Arc<Self> {
+    fn new(format: AudioFormat, gain: Gain) -> Arc<Self> {
         Arc::new(Self {
             ring: Arc::new(SampleRing::new(format.samples(RING) as usize)),
             playing: AtomicBool::new(false),
             target: AtomicU64::new(0),
             played: AtomicU64::new(0),
             flush: AtomicBool::new(false),
-            volume: AtomicU32::new(1f32.to_bits()),
+            origin: AtomicU64::new(0),
+            reached: AtomicU32::new(gain.load(Ordering::Relaxed)),
+            gain,
             failed: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             format,
@@ -73,7 +87,8 @@ pub fn render(shared: &Shared, out: &mut [f32]) {
     let channels = u64::from(shared.format.channels.max(1));
     if shared.flush.load(Ordering::Acquire) {
         shared.ring.skip(shared.ring.len());
-        shared.played.store(0, Ordering::Release);
+        let origin = shared.origin.load(Ordering::Acquire);
+        shared.played.store(origin, Ordering::Release);
         shared.flush.store(false, Ordering::Release);
     }
     if !shared.playing.load(Ordering::Acquire) {
@@ -104,9 +119,16 @@ pub fn render(shared: &Shared, out: &mut [f32]) {
         .played
         .fetch_add(read as u64 / channels, Ordering::AcqRel);
     out[read..].fill(0.);
-    let volume = f32::from_bits(shared.volume.load(Ordering::Relaxed));
-    if volume != 1. {
-        out[..read].iter_mut().for_each(|s| *s *= volume);
+    // A new gain is reached over the buffer: a jump would be heard as a click.
+    let goal = shared.gain.load(Ordering::Relaxed);
+    let from = f32::from_bits(shared.reached.swap(goal, Ordering::Relaxed));
+    let goal = f32::from_bits(goal);
+    if from != 1. || goal != 1. {
+        let frames = (read / channels as usize).max(1) as f32;
+        for (index, frame) in out[..read].chunks_mut(channels as usize).enumerate() {
+            let gain = from + (goal - from) * (index + 1) as f32 / frames;
+            frame.iter_mut().for_each(|sample| *sample *= gain);
+        }
     }
 }
 
@@ -119,17 +141,17 @@ pub struct Output {
 impl Output {
     /// The default device on Windows, else (or when it does not open) the
     /// null output. Opens on a thread of its own; blocks until it runs.
-    pub fn open() -> Output {
+    pub fn open(gain: Gain) -> Output {
         #[cfg(windows)]
-        if let Some(output) = device::open() {
+        if let Some(output) = device::open(gain.clone()) {
             return output;
         }
-        Self::null(AudioFormat::DEFAULT)
+        Self::null(AudioFormat::DEFAULT, gain)
     }
 
     /// Consumes in real time without a device.
-    pub fn null(format: AudioFormat) -> Output {
-        let shared = Shared::new(format);
+    pub fn null(format: AudioFormat, gain: Gain) -> Output {
+        let shared = Shared::new(format, gain);
         let consumer = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("audience-audio-null".into())
@@ -170,11 +192,13 @@ impl Output {
         self.shared.playing.store(playing, Ordering::Release);
     }
 
-    /// Empties the ring and restarts the count (a Restart). Call after the
+    /// Empties the ring for audio that starts at `position`. Call after the
     /// old decoder stopped pushing; waits (bounded) for the callback.
-    pub fn flush(&self) {
+    pub fn flush(&self, position: Duration) {
+        let origin = self.shared.format.frames(position);
         self.shared.playing.store(false, Ordering::Release);
-        self.shared.target.store(0, Ordering::Release);
+        self.shared.target.store(origin, Ordering::Release);
+        self.shared.origin.store(origin, Ordering::Release);
         self.shared.flush.store(true, Ordering::Release);
         let deadline = Instant::now() + FLUSH_WAIT;
         while self.shared.flush.load(Ordering::Acquire) && Instant::now() < deadline {
@@ -214,7 +238,7 @@ mod device {
 
     /// Builds the stream on its own thread (a `cpal::Stream` stays on the
     /// thread that made it) and keeps it until the output is dropped.
-    pub(super) fn open() -> Option<Output> {
+    pub(super) fn open(gain: Gain) -> Option<Output> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("audience-audio".into())
@@ -232,7 +256,7 @@ mod device {
                     rate: config.sample_rate(),
                     channels: config.channels(),
                 };
-                let shared = Shared::new(format);
+                let shared = Shared::new(format, gain);
                 let (callback, errors) = (shared.clone(), shared.clone());
                 // f32 in the stream; WASAPI's shared-mode mix format is float.
                 let stream = device.build_output_stream::<f32, _, _>(
@@ -272,7 +296,7 @@ mod tests {
     use super::*;
 
     fn shared(format: AudioFormat) -> Arc<Shared> {
-        Shared::new(format)
+        Shared::new(format, gain(1.))
     }
 
     #[test]
@@ -326,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_frames_only_and_volume_scales() {
+    fn whole_frames_only_and_a_new_gain_is_reached_without_a_jump() {
         let format = AudioFormat {
             rate: 1000,
             channels: 2,
@@ -334,11 +358,19 @@ mod tests {
         let shared = shared(format);
         shared.ring.push(&[1., -1., 1.]);
         shared.playing.store(true, Ordering::Release);
-        shared.volume.store(0.5f32.to_bits(), Ordering::Release);
         let mut out = [9f32; 4];
         render(&shared, &mut out);
-        assert_eq!(out, [0.5, -0.5, 0., 0.], "the half frame waits");
+        assert_eq!(out, [1., -1., 0., 0.], "the half frame waits");
         assert_eq!(shared.ring.len(), 1);
+        shared.ring.push(&[1.; 11]);
+        shared.gain.store(0.5f32.to_bits(), Ordering::Release);
+        render(&shared, &mut out);
+        assert_eq!(out, [0.75, 0.75, 0.5, 0.5], "both channels alike");
+        render(&shared, &mut out);
+        assert_eq!(out, [0.5; 4], "and it stays");
+        shared.gain.store(0f32.to_bits(), Ordering::Release);
+        render(&shared, &mut out);
+        assert_eq!(out, [0.25, 0.25, 0., 0.], "muted");
     }
 
     #[test]
@@ -347,7 +379,7 @@ mod tests {
             rate: 8000,
             channels: 2,
         };
-        let output = Output::null(format);
+        let output = Output::null(format, gain(1.));
         assert_eq!(output.state(), AudioState::NoDevice);
         let shared = output.shared().clone();
         // Keep the ring fed for a second of playback.

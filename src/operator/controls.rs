@@ -59,6 +59,11 @@ pub(crate) enum Control {
     /// Live pane video transport (M2-03).
     VideoPlayPause,
     VideoRestart,
+    VideoStop,
+    VideoSeek,
+    /// Beside Previous and Next: how loud the output plays (M2-04).
+    Mute,
+    Volume,
     /// The Songs list itself. Its rows are the tab stops; the list holds
     /// focus after a click below the rows or once the focused row is no
     /// longer rendered.
@@ -98,7 +103,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 66] = [
+    pub(crate) const ALL: [Control; 70] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -145,6 +150,10 @@ impl Control {
         Self::CancelVideoImport,
         Self::VideoPlayPause,
         Self::VideoRestart,
+        Self::VideoStop,
+        Self::VideoSeek,
+        Self::Mute,
+        Self::Volume,
         Self::SongList,
         Self::Assistant,
         Self::ProfileAdd,
@@ -225,6 +234,8 @@ impl Control {
     pub(crate) fn tab_position(self) -> isize {
         match self {
             Self::NewSchedule => 2 * 11 + 1,
+            // Drawn before it.
+            Self::Mute | Self::Volume => Self::Previous.tab_position(),
             Self::AlertAdd
             | Self::AlertNew
             | Self::AlertTemplates
@@ -272,6 +283,7 @@ impl Control {
             | Self::AlertTemplates
             | Self::ImageMenuLogo => Role::MenuItem,
             Self::SongList => Role::List,
+            Self::VideoSeek | Self::Volume => Role::Slider,
             _ => Role::Button,
         }
     }
@@ -809,6 +821,8 @@ impl Operator {
             Control::CancelVideoImport => self.cancel_video_import(),
             Control::VideoPlayPause => self.toggle_video_playback(),
             Control::VideoRestart => self.restart_video(),
+            Control::VideoStop => self.stop_video(),
+            Control::Mute => self.toggle_mute(),
             Control::CancelImport => self.cancel_import(),
             Control::ReviewFiles => self.review_files(window, cx),
             Control::UseAsLogo => self.use_as_logo(),
@@ -1089,7 +1103,39 @@ impl Operator {
     ) -> gpui::Stateful<gpui::Div> {
         let label = label.into();
         let icon = icon.map(|data| icons::icon(data, look.icon_color()));
-        styled_button(id, label.clone(), look, icon)
+        let button = styled_button(id, label.clone(), look, icon);
+        self.wired(button, control, id, label, cx)
+    }
+
+    /// A square button that only shows its icon; its name is the hint.
+    pub(crate) fn icon_button(
+        &self,
+        control: Control,
+        id: &'static str,
+        label: &'static str,
+        look: Look,
+        icon: &'static [u8],
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let icon = icons::icon(icon, look.icon_color());
+        let button = styled_button(id, "", look, Some(icon))
+            .flex_shrink_0()
+            .w(px(CONTROL_H + 2.))
+            .px_0()
+            .gap_0();
+        self.wired(button, control, id, label.into(), cx)
+    }
+
+    /// A drawn button that is `control`: its name, focus and activation.
+    fn wired(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        control: Control,
+        id: &'static str,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        button
             .role(control.role())
             .aria_label(label)
             .accessibility_id(id)
@@ -1157,7 +1203,7 @@ mod tests {
             assert!(
                 matches!(
                     control.role(),
-                    Role::Button | Role::Tab | Role::MenuItem | Role::List
+                    Role::Button | Role::Tab | Role::MenuItem | Role::List | Role::Slider
                 ),
                 "{control:?} has no accessibility role"
             );

@@ -14,7 +14,10 @@
 //! of the Videos category in the Media tab, the transport row and its
 //! labels are UNOBSERVED best guesses (docs/reference-observations.md,
 //! "Video playback best guesses").
+use super::controls::Look;
+use super::slider::{Slider, SliderEvent};
 use super::*;
+use crate::ui::icons;
 use resources::{MediaFile, MediaUse};
 use sela::{
     background::{Aspect, VideoRef},
@@ -36,6 +39,15 @@ const ROW_THUMB_W: f32 = 80.;
 const ROW_THUMB_H: f32 = 45.;
 /// First tab index of the Videos list rows.
 pub(crate) const VIDEO_TAB_INDEX: isize = 2500;
+/// How far an arrow key moves the position of a video, and its volume.
+const SEEK_STEP: Duration = Duration::from_secs(5);
+const VOLUME_STEP: u8 = 5;
+/// A report this close to the place asked for is about being there.
+const SEEK_NEAR: Duration = Duration::from_secs(1);
+/// As long as the renderer tries to open a video elsewhere.
+const SEEK_PATIENCE: Duration = Duration::from_secs(5);
+/// The narrowest Live pane that has room for the volume slider.
+const VOLUME_PANE_W: f32 = 290.;
 
 /// The Media tab's category (EW8-OBS-019 Media › Images; the Videos
 /// category's place is a best guess). Images stays the default so the tab
@@ -77,6 +89,12 @@ pub(crate) struct VideoState {
     /// a video cue only uses a pin check whose read started since, so a
     /// file deleted or replaced after an earlier check is caught.
     pub(crate) cue_request: Instant,
+    pub(crate) seek_track: gpui::ScrollHandle,
+    /// Where the pointer holds the position slider; the video goes there once
+    /// it is released, so the audience never sees the way.
+    held: Option<f32>,
+    /// The place last asked for, until the renderer reports being there.
+    sought: Option<(Duration, Instant)>,
 }
 
 impl VideoState {
@@ -106,6 +124,9 @@ impl VideoState {
             checked: Lru::new(usize::MAX, CHECKS),
             wanted_checks: Vec::new(),
             cue_request: Instant::now(),
+            seek_track: gpui::ScrollHandle::new(),
+            held: None,
+            sought: None,
         };
         state.rescan();
         state
@@ -442,7 +463,7 @@ impl Operator {
     /// Worker, thumbnail and check replies, then the next wanted work.
     /// Returns true when something visible changed.
     pub(crate) fn poll_videos(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut changed = false;
+        let mut changed = self.follow_seek();
         let mut rescan = false;
         let mut retry = false;
         for _ in 0..4 {
@@ -645,28 +666,191 @@ impl Operator {
     /// Play/Pause for the live video: pauses a playing video, plays one
     /// that is paused, primed or ended (the renderer's report decides).
     pub(crate) fn toggle_video_playback(&mut self) {
-        let Some(output) = &self.output else {
-            return;
-        };
-        let action = match output.media_pending().or_else(|| {
-            output.media_status().map(|s| match s.state {
-                PlayState::Playing => MediaAction::Play,
-                _ => MediaAction::Pause,
-            })
-        }) {
-            // The newest request or report flips.
-            Some(MediaAction::Play) | Some(MediaAction::Restart) => MediaAction::Pause,
-            Some(MediaAction::Pause) => MediaAction::Play,
-            None => MediaAction::Pause,
+        let action = match self.video_plays() {
+            true => MediaAction::Pause,
+            false => MediaAction::Play,
         };
         self.send_media(action);
+    }
+
+    /// The newest request, else what the renderer reports.
+    fn video_plays(&self) -> bool {
+        let output = self.output.as_ref();
+        match output.and_then(Supervisor::media_pending) {
+            Some(MediaAction::Play | MediaAction::Restart) => true,
+            Some(MediaAction::Pause | MediaAction::Stop) => false,
+            Some(MediaAction::Seek(_)) | None => output
+                .and_then(Supervisor::media_status)
+                .is_none_or(|status| status.state == PlayState::Playing),
+        }
     }
 
     pub(crate) fn restart_video(&mut self) {
         self.send_media(MediaAction::Restart);
     }
 
+    pub(crate) fn stop_video(&mut self) {
+        self.send_media(MediaAction::Stop);
+    }
+
+    /// The place and the length of the live video, when it can go elsewhere: a
+    /// background that repeats has no place that matters (EW8-OBS-099).
+    fn seekable(&self) -> Option<(Duration, Duration)> {
+        let (.., repeat) = self.live_video()?;
+        let status = self.output.as_ref()?.media_status()?;
+        let length = status.duration?;
+        if repeat || matches!(status.state, PlayState::Primed | PlayState::Failed) {
+            return None;
+        }
+        let place = match (self.video.held, self.video.sought) {
+            (Some(share), _) => length.mul_f32(share),
+            (None, Some((place, _))) => place,
+            (None, None) => status.position,
+        };
+        Some((place.min(length), length))
+    }
+
+    fn seek_video(&mut self, event: SliderEvent) {
+        let held = self.video.held;
+        let Some((place, length)) = self.seekable() else {
+            return;
+        };
+        let place = match event {
+            SliderEvent::Hold(share) => {
+                self.video.held = Some(share);
+                return;
+            }
+            SliderEvent::Release if held.is_none() => return,
+            SliderEvent::Release => place,
+            SliderEvent::Step(true) => (place + SEEK_STEP).min(length),
+            SliderEvent::Step(false) => place.saturating_sub(SEEK_STEP),
+            SliderEvent::Edge(true) => length,
+            SliderEvent::Edge(false) => Duration::ZERO,
+        };
+        self.video.held = None;
+        // Another slide is on its way: the place was meant for this one.
+        let output = self.output.as_ref();
+        if output.is_some_and(|o| o.in_flight().or(o.wanted()).is_some()) {
+            return;
+        }
+        self.send_media(MediaAction::Seek(place));
+        self.video.sought = Some((place, Instant::now()));
+    }
+
+    /// The slider goes back to following the video once it is where it was
+    /// sent, or did not get there. True when that shows.
+    fn follow_seek(&mut self) -> bool {
+        if self.video.held.is_none() && self.video.sought.is_none() {
+            return false;
+        }
+        let there = |(place, since): (Duration, Instant)| {
+            since.elapsed() > SEEK_PATIENCE
+                || self
+                    .output
+                    .as_ref()
+                    .and_then(Supervisor::media_status)
+                    .is_none_or(|s| {
+                        s.state == PlayState::Ended || s.position.abs_diff(place) < SEEK_NEAR
+                    })
+        };
+        if self.seekable().is_none() {
+            self.video.held = None;
+            self.video.sought = None;
+        } else if self.video.sought.is_some_and(there) {
+            self.video.sought = None;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Kept for the next session too, so the sound does not come back by
+    /// itself when Live is turned off and on.
+    pub(crate) fn set_level(&mut self, level: Level) {
+        self.level = level;
+        if let Some(output) = &mut self.output {
+            // Without a connection it goes out with the next one.
+            let _ = output.set_level(level, Instant::now());
+        }
+    }
+
+    pub(crate) fn toggle_mute(&mut self) {
+        self.set_level(Level {
+            muted: !self.level.muted,
+            ..self.level
+        });
+    }
+
+    fn change_volume(&mut self, event: SliderEvent) {
+        let percent = match event {
+            SliderEvent::Hold(share) => (share * 100.).round() as u8,
+            SliderEvent::Release => return,
+            SliderEvent::Step(true) => (self.level.percent + VOLUME_STEP).min(100),
+            SliderEvent::Step(false) => self.level.percent.saturating_sub(VOLUME_STEP),
+            SliderEvent::Edge(end) => u8::from(end) * 100,
+        };
+        // Moving it asks to hear something.
+        self.set_level(Level {
+            percent,
+            muted: false,
+        });
+    }
+
+    /// The speaker and the volume beside Previous and Next, for any slide
+    /// (EW8-OBS-099). A narrow pane keeps the speaker.
+    pub(crate) fn volume(&self, pane: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let level = self.level;
+        let (icon, look, label) = match level.muted {
+            true => (icons::SPEAKER_OFF, Look::Lit, t!(Msg::OutputUnmute)),
+            false => (icons::SPEAKER, Look::Plain, t!(Msg::OutputMute)),
+        };
+        // The live video has sound and nobody hears it.
+        let problem = self
+            .live_video()
+            .and_then(|_| self.output.as_ref()?.media_status())
+            .filter(|s| matches!(s.audio, AudioState::NoDevice | AudioState::Failed))
+            .and_then(|s| sound_text(s.audio));
+        let button = self
+            .icon_button(Control::Mute, "output-mute", label, look, icon, cx)
+            .aria_toggled(match level.muted {
+                true => Toggled::True,
+                false => Toggled::False,
+            })
+            .tooltip(StatusHint::builder(problem.unwrap_or(label)))
+            .when(problem.is_some(), |d| {
+                d.relative().child(
+                    div()
+                        .debug_selector(|| "sound-problem".into())
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(3.))
+                        .size(px(7.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(CHROME))
+                        .bg(rgb(SENDING)),
+                )
+            });
+        let slider = Slider {
+            control: Control::Volume,
+            id: "output-volume",
+            name: t!(Msg::OutputVolume),
+            value: f32::from(level.percent) / 100.,
+            text: format!("{}%", level.percent),
+            fill: if level.muted { DISABLED } else { ACCENT },
+            track: &self.volume_track,
+        };
+        div()
+            .flex()
+            .items_center()
+            .child(button)
+            .when(pane >= VOLUME_PANE_W, |d| {
+                d.child(self.slider(slider, Self::change_volume, cx).w(px(84.)))
+            })
+    }
+
     fn send_media(&mut self, action: MediaAction) {
+        self.video.sought = None;
         if self.live_video().is_none() {
             self.live_message = Some(t!(Msg::NoVideoLive).into());
             return;
@@ -680,21 +864,58 @@ impl Operator {
     }
 
     /// Live pane transport row, shown while the acknowledged live slide
-    /// plays a video: Play/Pause, Restart and the renderer's reported
-    /// position and state (what is presented, not what was requested).
+    /// plays a video: its buttons and where it is (what is presented, not what
+    /// was requested). A video that plays once also has Stop, the slider and
+    /// the time left.
     pub(crate) fn video_transport(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         self.live_video()?;
         let output = self.output.as_ref();
         let status = output.and_then(Supervisor::media_status);
-        let pending = output.and_then(Supervisor::media_pending);
-        let playing = match pending {
-            Some(MediaAction::Pause) => false,
-            Some(_) => true,
-            None => status.is_none_or(|s| s.state == PlayState::Playing),
-        };
         let line = transport_line(status);
-        let started = status.is_some_and(|s| s.state != PlayState::Primed);
+        let started = status.filter(|s| s.state != PlayState::Primed);
+        let failed = started.is_some_and(|s| s.state == PlayState::Failed);
         let rejected = output.and_then(Supervisor::media_rejected).map(|(_, e)| e);
+        let seekable = self.seekable();
+        let (icon, label) = match self.video_plays() {
+            true => (icons::PAUSE, t!(Msg::VideoPause)),
+            false => (icons::PLAY, t!(Msg::VideoPlay)),
+        };
+        let mut button = |control, id, label: &'static str, icon| {
+            self.icon_button(control, id, label, Look::Plain, icon, cx)
+                .tooltip(StatusHint::builder(label))
+        };
+        let play = button(Control::VideoPlayPause, "video-play-pause", label, icon).aria_toggled(
+            match self.video_plays() {
+                true => Toggled::True,
+                false => Toggled::False,
+            },
+        );
+        let restart = button(
+            Control::VideoRestart,
+            "video-restart",
+            t!(Msg::VideoRestart),
+            icons::RESTART,
+        );
+        let stop = seekable.map(|_| {
+            button(
+                Control::VideoStop,
+                "video-stop",
+                t!(Msg::VideoStop),
+                icons::STOP,
+            )
+        });
+        // The first report follows within a frame or two.
+        let place = started.map(|status| match seekable {
+            _ if failed => t!(Msg::VideoFailed).to_owned(),
+            Some((place, _)) => clock_text(place),
+            None => position_text(status.position, status.duration),
+        });
+        let caption = || {
+            div()
+                .flex_shrink_0()
+                .text_size(px(TEXT_CAPTION))
+                .text_color(rgb(if failed { ERROR } else { MUTED }))
+        };
         Some(
             div()
                 .id("video-transport")
@@ -706,53 +927,41 @@ impl Operator {
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .px_2()
                 .border_t_1()
                 .border_color(rgb(BORDER))
+                .child(play)
+                .child(restart)
+                .children(stop)
                 .child(
-                    self.button(
-                        Control::VideoPlayPause,
-                        "video-play-pause",
-                        if playing {
-                            t!(Msg::VideoPause)
-                        } else {
-                            t!(Msg::VideoPlay)
-                        },
-                        cx,
-                    )
-                    .aria_toggled(if playing {
-                        Toggled::True
-                    } else {
-                        Toggled::False
-                    }),
-                )
-                .child(self.button(
-                    Control::VideoRestart,
-                    "video-restart",
-                    t!(Msg::VideoRestart),
-                    cx,
-                ))
-                .child(
-                    div()
+                    caption()
                         .id("video-position")
                         .debug_selector(|| "video-position".into())
                         .role(Role::Status)
                         .aria_label(line.clone())
                         .accessibility_id("video-position")
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(TEXT_CAPTION))
-                        .text_color(rgb(
-                            if status.is_some_and(|s| s.state == PlayState::Failed) {
-                                ERROR
-                            } else {
-                                MUTED
-                            },
-                        ))
-                        // The first report follows within a frame or two.
-                        .when(started, |d| d.child(line)),
+                        .px_1()
+                        .children(place),
                 )
+                .children(seekable.map(|(place, length)| {
+                    let slider = Slider {
+                        control: Control::VideoSeek,
+                        id: "video-seek",
+                        name: t!(Msg::VideoPlace),
+                        value: place.as_secs_f32() / length.as_secs_f32().max(f32::EPSILON),
+                        text: position_text(place, Some(length)),
+                        fill: ACCENT,
+                        track: &self.video.seek_track,
+                    };
+                    self.slider(slider, Self::seek_video, cx).flex_1()
+                }))
+                .children(seekable.map(|(place, length)| {
+                    caption()
+                        .debug_selector(|| "video-time-left".into())
+                        .px_1()
+                        .child(format!("\u{2212}{}", clock_text(length - place)))
+                }))
                 .children(rejected.map(|error| {
                     div()
                         .min_w_0()

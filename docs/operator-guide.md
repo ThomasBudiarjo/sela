@@ -312,17 +312,22 @@ follow the steps below. A theme has the same background controls.
 ### Video and sound on Live
 
 - Preview shows a video's first frame. Only Live plays it.
-- While a video plays, a row under the Live pane shows **Pause** or **Play**,
-  **Restart** and a status such as "Playing · 0:03 / 0:08". It has no keys.
+- While a video plays, a row under the Live pane has buttons for **Pause** or
+  **Play** and **Restart**, and shows where the video is. Rest the pointer on a button
+  to see its name.
+- A video of its own, from the Media tab, also has **Stop**, a slider and the time
+  left. Drag the slider and let go: the audience sees the new place only then. A
+  paused video stays paused. **Stop** goes back to the first picture and waits.
 - **Next ›** to a slide with the same video keeps it playing. A slide with
   another background stops it.
-- Sound goes to the Windows default output device at full level. Sela has no
-  volume or mute control and no audio-only items. Set the level on the computer
-  or the sound desk. Sound has not been checked on real speakers.
-- The row also shows "Sound on", "No sound output" or "Sound failed; the video
-  plays on silently".
-- Black, Clear and Logo do not stop a video or its sound. Press **Pause** for
-  silence.
+- Sound goes to the Windows default output device. The speaker and the slider beside
+  **‹ Previous** set how loud videos play; click the speaker to mute. In a narrow
+  window only the speaker is left. Sela starts at full volume each time. It has no
+  audio-only items. Sound has not been checked on real speakers.
+- An amber dot on the speaker means the video has sound that nobody hears. Rest the
+  pointer on it to read why.
+- Black, Clear and Logo do not stop a video or its sound. Press **Pause** or the
+  speaker for silence.
 
 ## Presentations
 
@@ -749,7 +754,8 @@ projector is dark, so trust the room as well as the screen.
    slide. Move on with **Next ›** or another item.
 4. If it says "Video stopped; the last picture stays. Restart to try again",
    press **Restart**. If that fails, go live with another slide.
-5. If there is no sound, the video plays on silently. Check that the Windows
+5. If there is no sound, look at the speaker beside **‹ Previous**: red means
+   muted, an amber dot means Sela has no sound output. Then check that the Windows
    default output device is connected and not muted, then the sound desk.
 6. If the status row says "Video and audio unavailable: …", carry on. Songs,
    images, Live output and the safety controls still work. A video slide asks

@@ -40,6 +40,10 @@ in order:
 8. The clip on its own (M2-06): a double-click on its row shows it without
    text, it plays once and reports "Ended", Go Live plays it from the start
    again, and Add to Schedule adds a row with its name.
+   Dragging its position slider to the middle while paused shows the picture
+   of that place, still paused, only after the release; Stop shows the first
+   frame (M2-03). The volume and Mute are changed while it plays (M2-04);
+   nobody can hear it here.
 9. Live output off: the audience process and every FFmpeg child it started
    end (no `ffmpeg` left among the run's processes).
 
@@ -419,6 +423,39 @@ def body(session: nx.Session) -> str:
     if last is None or again is None or again > last - 100:
         raise nx.Failure(f"Go Live did not start it over (box {last} then {again})")
     session.save(operator, "08b-operator-video-item")
+    press_control("output-mute")
+    nx.click(operator, *control("output-volume").center)
+    press_control("video-play-pause")
+    wait_position("Paused", "the clip on its own paused")
+    before = box_x(nx.capture(screen))
+    slider = control("video-seek")
+    middle = slider.center
+    nx.mouse_down(operator, slider.x + 20, middle[1])
+    for x in (slider.x + 40, middle[0] - 20, middle[0]):
+        nx.mouse_move(operator, x, middle[1])
+        time.sleep(0.1)
+    time.sleep(0.6)
+    if box_x(nx.capture(screen)) != before:
+        raise nx.Failure("the audience saw the slider being dragged")
+    session.save(operator, "08c-operator-dragging")
+    nx.mouse_up()
+    sought = nx.wait_until(
+        lambda: next(
+            (x for x in [box_x(nx.capture(screen))] if x and 200 < x < 270), None
+        ),
+        10,
+        "the picture of the middle",
+    )
+    summary["box_sought_from"] = [before, sought]
+    wait_position("Paused · 0:0", "still paused after the seek")
+    time.sleep(0.5)
+    if box_x(nx.capture(screen)) != sought:
+        raise nx.Failure("a paused video moved on after the seek")
+    press_control("video-stop")
+    wait_position("Paused · 0:00", "Stop at the start")
+    nx.wait_until(
+        lambda: box_x(nx.capture(screen)) in (0, 2), 10, "the first frame after Stop"
+    )
     press_control("add-to-schedule")
     added = control("schedule-item-1")
     if "sela-motion" not in added.name:
@@ -433,6 +470,7 @@ def body(session: nx.Session) -> str:
         "video background plays under the lyrics, loops, pauses, plays, restarts, "
         "runs on under Black and Clear, substitutes black for a missing file, "
         "plays once as an item of its own and again on the next Go Live, "
+        "goes to a place and stops, "
         "and its FFmpeg children end with Live output"
     )
 

@@ -168,6 +168,8 @@ struct Audience {
     applied_video: Option<Arc<video::Playback>>,
     /// Set by a playback thread after it wrote a new frame.
     video_dirty: Arc<AtomicBool>,
+    /// How loud videos play (M2-04); every audio output reads it.
+    gain: audio::Gain,
     /// Last video report offered to the operator, and when.
     reported_media: Option<(MediaStatus, Instant)>,
     /// Stage only: accepted stage frames by stamp, the applied one, and the
@@ -319,8 +321,8 @@ struct VideoContext {
     tools: Arc<video::ToolsCell>,
     registry: Arc<video::Registry>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// Opens the audio output of a video with sound (M2-04).
-    audio: fn() -> audio::Output,
+    /// The audio output of a video with sound (M2-04).
+    speaker: video::Speaker,
 }
 /// A stage cue's static coverage, kept so the clock worker can redraw only
 /// the times on top of it.
@@ -489,7 +491,7 @@ fn prepare_frame(
             key,
             command.deadline(),
             videos.wake.clone(),
-            videos.audio,
+            &videos.speaker,
         )
         .map_err(|failure| {
             // Startup-style diagnostic on stderr; stdout stays binary.
@@ -1138,7 +1140,10 @@ impl ApplicationHandler for Audience {
                     dirty.store(true, Ordering::Release);
                     let _ = proxy.send_event(());
                 }),
-                audio: audio::Output::open,
+                speaker: video::Speaker {
+                    open: audio::Output::open,
+                    gain: self.gain.clone(),
+                },
             }
         };
         if stage_role {
@@ -1299,6 +1304,7 @@ impl ApplicationHandler for Audience {
                     let alerts = &mut self.alerts;
                     let alerts_ready = &mut self.alerts_ready;
                     let alert_slot = &self.alert_slot;
+                    let gain = &self.gain;
                     if let Some(ack) = self.session.present(Instant::now(), |payload| {
                         let mut next_layer = layer;
                         let choice = match payload {
@@ -1329,7 +1335,21 @@ impl ApplicationHandler for Audience {
                                 let Some(video) = applied_video else {
                                     return Err(DeliveryError::RenderFailed);
                                 };
-                                video.command(*action);
+                                if !video.command(*action) {
+                                    return Err(DeliveryError::RenderFailed);
+                                }
+                                draw(
+                                    shown(
+                                        layer,
+                                        fits(applied_ready, surface),
+                                        fits(logo_ready, surface),
+                                    ),
+                                    scene,
+                                    logo,
+                                )
+                            }
+                            Payload::Level(level) => {
+                                gain.store(level.gain().to_bits(), Ordering::Relaxed);
                                 draw(
                                     shown(
                                         layer,
@@ -1871,6 +1891,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         applied_ready: None,
         applied_video: None,
         video_dirty: Arc::default(),
+        gain: audio::gain(1.),
         reported_media: None,
         stage_ready: VecDeque::with_capacity(2),
         stage_applied: None,

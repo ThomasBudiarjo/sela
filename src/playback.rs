@@ -10,6 +10,9 @@
 //!   video plays once and holds its last frame (UNOBSERVED best guess).
 //! - Pause holds the current frame; Play continues from there; Restart plays
 //!   from the first frame, also from Paused or Ended (UNOBSERVED best guess).
+//! - Stop shows the first frame and stands still. Seek goes to a place in a
+//!   video that plays once and never starts one that stands still, so nothing
+//!   moves or sounds before Play (UNOBSERVED best guess).
 //! - Masks never pause the clock: Black, Clear and Logo hide or show the
 //!   picture while the video keeps running underneath (EW8-OBS-006 is
 //!   unobserved; best guess, so lifting a mask shows the current position).
@@ -23,6 +26,61 @@ pub enum MediaAction {
     Play,
     Pause,
     Restart,
+    Stop,
+    Seek(Duration),
+}
+
+/// How loud the output plays, whatever video is on it (M2-04).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Level {
+    /// 0 to 100.
+    pub percent: u8,
+    pub muted: bool,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        Self {
+            percent: 100,
+            muted: false,
+        }
+    }
+}
+
+impl Level {
+    /// What samples are multiplied by. Squared, because loudness is heard
+    /// about like that: half way sounds like half (best guess, EW's curve is
+    /// unobserved).
+    pub fn gain(self) -> f32 {
+        if self.muted {
+            return 0.;
+        }
+        let share = f32::from(self.percent.min(100)) / 100.;
+        share * share
+    }
+}
+
+/// What the player still has to do. Commands that arrive while it opens the
+/// video at another place are merged, so a Pause right after a Seek keeps the
+/// place and a dragged slider ends at the last one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub place: Option<Duration>,
+    pub play: Option<bool>,
+}
+
+impl Wanted {
+    pub fn add(&mut self, action: MediaAction) {
+        match action {
+            MediaAction::Play => self.play = Some(true),
+            MediaAction::Pause => self.play = Some(false),
+            MediaAction::Restart | MediaAction::Stop => {
+                self.place = Some(Duration::ZERO);
+                self.play = Some(action == MediaAction::Restart);
+            }
+            MediaAction::Seek(place) => self.place = Some(place),
+        }
+    }
 }
 
 /// Where the renderer's applied video stands.
@@ -124,31 +182,21 @@ impl Timeline {
         self.state = state;
     }
 
-    /// Applies an operator command; false when it changes nothing (Play
-    /// while playing, Pause while paused, anything after a failure but
-    /// Restart). The renderer still acknowledges it as applied.
-    pub fn apply(&mut self, action: MediaAction, now: Instant) -> bool {
-        match (action, self.state) {
-            (MediaAction::Restart, _) => {
-                self.run(Duration::ZERO, now);
-                true
-            }
-            (_, PlayState::Failed) => false,
-            (MediaAction::Pause, PlayState::Playing | PlayState::Primed) => {
-                self.hold(PlayState::Paused, now);
-                true
-            }
-            (MediaAction::Play, PlayState::Paused | PlayState::Primed) => {
-                let from = self.base;
-                self.run(from, now);
-                true
-            }
-            // Play after the end replays, like Restart (best guess).
-            (MediaAction::Play, PlayState::Ended) => {
-                self.run(Duration::ZERO, now);
-                true
-            }
-            _ => false,
+    /// Play or Pause. Changes nothing for a video that already does, has
+    /// ended or has failed: the last two need a [`Self::jump`] first.
+    pub fn set_playing(&mut self, play: bool, now: Instant) {
+        match (play, self.state) {
+            (false, PlayState::Playing | PlayState::Primed) => self.hold(PlayState::Paused, now),
+            (true, PlayState::Paused | PlayState::Primed) => self.run(self.base, now),
+            _ => {}
+        }
+    }
+
+    /// The video was opened again at `place`, from any state.
+    pub fn jump(&mut self, place: Duration, play: bool, now: Instant) {
+        self.run(place, now);
+        if !play {
+            self.hold(PlayState::Paused, now);
         }
     }
 
@@ -231,61 +279,79 @@ mod tests {
     }
 
     #[test]
-    fn pause_holds_play_continues_and_restart_starts_over() {
+    fn pause_holds_play_continues_and_a_jump_moves_the_clock() {
         let t0 = Instant::now();
         let mut timeline = Timeline::new();
         timeline.start(t0);
-        assert!(timeline.apply(MediaAction::Pause, t0 + ms(700)));
+        timeline.set_playing(false, t0 + ms(700));
         assert_eq!(timeline.state(), PlayState::Paused);
         assert_eq!(timeline.position(t0 + ms(5000)), ms(700));
-        assert!(!timeline.apply(MediaAction::Pause, t0 + ms(800)), "repeat");
-        assert!(timeline.apply(MediaAction::Play, t0 + ms(5000)));
+        timeline.set_playing(true, t0 + ms(5000));
         assert_eq!(timeline.position(t0 + ms(5300)), ms(1000));
-        assert!(!timeline.apply(MediaAction::Play, t0 + ms(5300)), "repeat");
-        assert!(timeline.apply(MediaAction::Restart, t0 + ms(6000)));
-        assert_eq!(timeline.position(t0 + ms(6100)), ms(100));
-        // Restart from Paused plays.
-        timeline.apply(MediaAction::Pause, t0 + ms(6100));
-        timeline.apply(MediaAction::Restart, t0 + ms(7000));
-        assert_eq!(timeline.state(), PlayState::Playing);
-        assert_eq!(timeline.position(t0 + ms(7010)), ms(10));
+        timeline.set_playing(true, t0 + ms(5300));
+        assert_eq!(timeline.position(t0 + ms(5400)), ms(1100), "repeat");
+        // Opened again elsewhere: standing still, then playing.
+        timeline.jump(ms(2000), false, t0 + ms(6000));
+        assert_eq!(timeline.state(), PlayState::Paused);
+        assert_eq!(timeline.position(t0 + ms(6900)), ms(2000));
+        timeline.set_playing(true, t0 + ms(7000));
+        assert_eq!(timeline.position(t0 + ms(7010)), ms(2010));
+        timeline.jump(Duration::ZERO, true, t0 + ms(8000));
+        assert_eq!(timeline.position(t0 + ms(8100)), ms(100));
     }
 
     #[test]
-    fn the_end_holds_the_last_frame_and_play_or_restart_replays() {
+    fn the_end_and_a_failure_hold_until_a_jump() {
         let t0 = Instant::now();
         let mut timeline = Timeline::new();
         timeline.start(t0);
         timeline.end(ms(2900));
         assert_eq!(timeline.state(), PlayState::Ended);
         assert_eq!(timeline.position(t0 + ms(9000)), ms(2900));
-        assert!(!timeline.apply(MediaAction::Pause, t0 + ms(9000)));
-        assert!(timeline.apply(MediaAction::Play, t0 + ms(9000)));
-        assert_eq!(timeline.position(t0 + ms(9100)), ms(100));
+        for play in [false, true] {
+            timeline.set_playing(play, t0 + ms(9000));
+            assert_eq!(timeline.state(), PlayState::Ended);
+        }
+        timeline.jump(Duration::ZERO, true, t0 + ms(9000));
+        timeline.fail(t0 + ms(9400));
+        for play in [false, true] {
+            timeline.set_playing(play, t0 + ms(9500));
+            assert_eq!(timeline.state(), PlayState::Failed);
+        }
+        assert_eq!(timeline.position(t0 + ms(9900)), ms(400));
+        timeline.jump(Duration::ZERO, true, t0 + ms(9900));
+        assert_eq!(timeline.state(), PlayState::Playing);
     }
 
     #[test]
-    fn a_failure_freezes_and_only_restart_leaves_it() {
-        let t0 = Instant::now();
-        let mut timeline = Timeline::new();
-        timeline.start(t0);
-        timeline.fail(t0 + ms(400));
-        assert_eq!(timeline.state(), PlayState::Failed);
-        assert_eq!(timeline.position(t0 + ms(4000)), ms(400));
-        assert!(!timeline.apply(MediaAction::Play, t0 + ms(4000)));
-        assert!(!timeline.apply(MediaAction::Pause, t0 + ms(4000)));
-        assert!(timeline.apply(MediaAction::Restart, t0 + ms(4000)));
-        assert_eq!(timeline.state(), PlayState::Playing);
+    fn commands_for_a_busy_player_add_up_to_the_last_intent() {
+        let after = |actions: &[MediaAction]| {
+            let mut wanted = Wanted::default();
+            actions.iter().for_each(|action| wanted.add(*action));
+            (wanted.place, wanted.play)
+        };
+        use MediaAction::*;
+        let (five, nine) = (ms(5000), ms(9000));
+        assert_eq!(after(&[Seek(five), Seek(nine)]), (Some(nine), None));
+        assert_eq!(after(&[Seek(five), Pause]), (Some(five), Some(false)));
+        assert_eq!(after(&[Pause, Seek(five), Play]), (Some(five), Some(true)));
+        assert_eq!(
+            after(&[Restart, Pause]),
+            (Some(Duration::ZERO), Some(false))
+        );
+        assert_eq!(after(&[Seek(five), Stop]), after(&[Restart, Pause]));
+        assert_eq!(after(&[Stop, Seek(five)]), (Some(five), Some(false)));
+        assert_eq!(after(&[Stop, Restart]), (Some(Duration::ZERO), Some(true)));
     }
 
     #[test]
     fn pause_before_apply_keeps_the_first_frame_and_play_starts_it() {
         let t0 = Instant::now();
         let mut timeline = Timeline::new();
-        assert!(timeline.apply(MediaAction::Pause, t0));
+        timeline.set_playing(false, t0);
         timeline.start(t0 + ms(100)); // applied while paused: stays paused
         assert_eq!(timeline.state(), PlayState::Paused);
-        assert!(timeline.apply(MediaAction::Play, t0 + ms(200)));
+        timeline.set_playing(true, t0 + ms(200));
         assert_eq!(timeline.position(t0 + ms(300)), ms(100));
     }
 

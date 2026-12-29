@@ -145,11 +145,13 @@ pub fn sync_step(played: u64, target: u64, tolerance: u64) -> SyncStep {
 }
 
 /// The `ffmpeg` arguments that decode `input`'s first audio stream to raw
-/// interleaved `f32le` at `format`; `looping` repeats it like the video.
+/// interleaved `f32le` at `format`; `looping` repeats it and `start` skips
+/// ahead like the video.
 pub fn audio_args(
     input: &Path,
     format: AudioFormat,
     looping: bool,
+    start: Duration,
 ) -> Result<Vec<OsString>, MediaError> {
     let mut args: Vec<OsString> = ["-loglevel", "error", "-nostats"]
         .into_iter()
@@ -158,6 +160,7 @@ pub fn audio_args(
     if looping {
         args.extend(["-stream_loop", "-1"].map(OsString::from));
     }
+    args.extend(ffmpeg::start_args(start));
     args.extend(ffmpeg::input_args(input).map_err(MediaError::Input)?);
     let rate = format.rate.to_string();
     let channels = format.channels.to_string();
@@ -214,6 +217,7 @@ impl AudioDecoder {
         input: &Path,
         format: AudioFormat,
         looping: bool,
+        start: Duration,
         ring: Arc<SampleRing>,
     ) -> AudioDecoder {
         let shared = Arc::new(Shared {
@@ -226,7 +230,9 @@ impl AudioDecoder {
         let spawned = std::thread::Builder::new()
             .name("sela-audio-decoder".into())
             .spawn(move || {
-                let state = run(&ffmpeg, &input, format, looping, &ring, &job);
+                let args = audio_args(&input, format, looping, start);
+                let state =
+                    args.map_or(DecodeState::Failed, |args| run(&ffmpeg, args, &ring, &job));
                 job.state.store(state as u8, Ordering::Release);
                 if let Some(mut child) = job.child.lock().ok().and_then(|mut c| c.take()) {
                     child.kill_and_wait();
@@ -275,17 +281,7 @@ impl Drop for AudioDecoder {
     }
 }
 
-fn run(
-    ffmpeg: &Path,
-    input: &Path,
-    format: AudioFormat,
-    looping: bool,
-    ring: &SampleRing,
-    shared: &Shared,
-) -> DecodeState {
-    let Ok(args) = audio_args(input, format, looping) else {
-        return DecodeState::Failed;
-    };
+fn run(ffmpeg: &Path, args: Vec<OsString>, ring: &SampleRing, shared: &Shared) -> DecodeState {
     let mut command = Command::new(ffmpeg);
     command
         .args(args)
@@ -443,7 +439,13 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn audio_args_decode_the_first_audio_stream_to_float_pcm_and_loop_before_the_input() {
-        let args = audio_args(Path::new("/media/a.mkv"), AudioFormat::DEFAULT, true).unwrap();
+        let args = audio_args(
+            Path::new("/media/a.mkv"),
+            AudioFormat::DEFAULT,
+            true,
+            Duration::ZERO,
+        )
+        .unwrap();
         let args: Vec<String> = args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -461,7 +463,12 @@ mod tests {
             "{joined}"
         );
         assert_eq!(
-            audio_args(Path::new("http://x/a.mkv"), AudioFormat::DEFAULT, false),
+            audio_args(
+                Path::new("http://x/a.mkv"),
+                AudioFormat::DEFAULT,
+                false,
+                Duration::ZERO
+            ),
             Err(MediaError::Input(ffmpeg::InputRefused::Url))
         );
     }
@@ -500,7 +507,8 @@ mod tests {
         let ring = Arc::new(SampleRing::new(
             format.samples(Duration::from_secs(1)) as usize
         ));
-        let decoder = AudioDecoder::start(&tools, &clip, format, false, ring.clone());
+        let decoder =
+            AudioDecoder::start(&tools, &clip, format, false, Duration::ZERO, ring.clone());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while decoder.state() == DecodeState::Running {
             assert!(std::time::Instant::now() < deadline, "decode finished");
@@ -526,6 +534,7 @@ mod tests {
             &dir.path().join("gone.mkv"),
             format,
             false,
+            Duration::ZERO,
             empty.clone(),
         );
         while missing.state() == DecodeState::Running {

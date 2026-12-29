@@ -1131,8 +1131,15 @@ reference-observations "Video playback — UNOBSERVED best guesses".
   play/pause/restart/seek controls for a live video background (Live pane,
   right-click, toolbar), their shortcuts and what they show (position,
   length). Pause, then Go Live to the next slide: does it stay paused?
-  Sela now: transport row with Play/Pause and Restart, no shortcuts, no
-  seek; a new playback starts playing. Re-run: `video-windows.py` step 4,
+  Also with the clip on its own: its buttons, what dragging the position shows the
+  audience meanwhile, whether a paused video stays paused, Stop, the time left. The
+  speaker and volume under the output: whether they stay for the next video, after
+  Live off and on and after a restart of EW, what moving the slider does while muted,
+  and how loud half way is. Sela now: Play/Pause and Restart; on its own also Stop, a
+  slider that moves the video on release, and the time left; no shortcuts; a new
+  playback starts playing. Volume and Mute hold for every video until Sela closes,
+  moving the slider ends Mute, gain is the square of the percentage. Re-run:
+  `video-windows.py` step 4, `video-x11.py` step 8,
   `cargo test --bin sela tests::video_playback`.
 - [ ] **PP-VP-08 Missing and replaced videos** (EW8-OBS-VP-9). Steps: delete
   the clip from EW's media folder (or rename it), open the service and Go
@@ -1163,8 +1170,9 @@ reference-observations "Video playback — UNOBSERVED best guesses".
   Live; note whether the sound plays by default and at which Volume; Pause,
   Play, Restart; Black, Clear, Logo on and off (does the sound stop, duck or
   continue?); EW's Audio mute (if any); Repeating off to the end. Measure the
-  tick-to-flash offset on the audience with a capture (PP-REF-02). Sela now:
-  full volume, follows the transport, never muted by masks; null output
+  tick-to-flash offset on the audience with a capture (PP-REF-02). Also after a
+  seek, and listen for a click when the volume jumps or Mute is pressed. Sela now:
+  full volume until it is changed beside Previous and Next, follows the transport, never muted by masks; null output
   except on Windows (`cpal`, default device, unqualified). Re-run:
   `scripts/video-windows.py` (listen; step 2 checks "Sound on") and
   `cargo test --locked --bin sela audience::video::tests::a_videos_audio_follows_its_clock`.

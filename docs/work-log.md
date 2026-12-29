@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M3-05**. Audit baseline
+**2026-12-29 · Windows technical preview · M2-06**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -22,8 +22,10 @@ history. Later results supersede their "next" and "not run" notes.
    tokens with clocks, countdowns and service intervals, and the clock and service
    interval of the stage work on Linux (records at the end). Next: PP-ALERT-01..06
    and PP-STG-04 with EW, and a Windows script.
-0. **M2-06 media items**: images and videos are items of their own on Linux (record
-   at the end). Next: the player (M2-03/M2-04), then PP-MED-02 with EW.
+0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
+   own, with Stop, a position slider, volume and Mute, on Linux (records at the end).
+   Next: media collections, then PP-MED-02 and PP-VP-07 with EW, and a listen on
+   Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5570,3 +5572,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   video in Preview, on Live and on the audience, and an image dragged to the Schedule.
 - Not run: Windows, Narrator, comparison with EW, real speakers.
 - Next: M2-03/M2-04, the player: stop, position, volume and mute.
+
+### M2-03 and M2-04 — Stop, position and volume (2026-12-29)
+
+- State: both stay **active**. **Implemented-unqualified**: Stop, a position slider and
+  the time left for a video on its own; a speaker and a volume slider beside Previous
+  and Next for every slide, where EW's manual shows them (EW8-OBS-099).
+- Code: `playback::{Wanted, Level}`, `DecodeOptions::start`, `Payload::Level`, wire kind
+  8 with a value, `audience::audio::Gain`, `src/operator/slider.rs`. Details in
+  [media](media.md#transport-masks-and-reports) and [delivery](delivery.md). No change to
+  the library, settings or schedule files.
+- Decisions: the video moves when the slider is released, so the audience never sees
+  the way. Nothing that stands still starts by itself after a seek. Sliders leave the
+  keyboard focus alone, because arrow keys and remotes change slides. The volume is not
+  saved: a Mute forgotten on Saturday would silence Sunday. The row lost its words
+  ("Playing", "Sound on"); a sound problem is an amber dot on the speaker.
+- A repeating video cannot seek: FFmpeg 8.1 gives wrong timestamps at the loop point
+  when `-ss` and `-stream_loop` are used together. EW has no player for one either.
+- Mute and Volume are two new tab stops after Alerts. The native scripts that count tabs
+  follow; the Windows ones were not run.
+- Fixed on the way: hints were drawn in another font than the window.
+- Not built: volume and start/end position per file, fades, choice of sound device,
+  keys for the player.
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets` (lib 928,
+  bins 498, all other suites). Two of the 500 binary tests failed in that run because they
+  counted tab stops without Mute and Volume; both were corrected and passed on their own
+  (`cargo test --locked --bin sela -- tests::collapsed_traversal tests::keyboard_traversal`),
+  without a second full run. X11 scripts, all exit 0: alerts, live-output, schedule,
+  collections, stage-display, profiles, scenario-s01, scenario-s02, songs-browser, video.
+- `video-x11.py` step 8 now also drags the slider of a paused clip with the audience
+  window watched, checks the picture of the new place and that it stands still, and Stop.
+- Captures inspected in English and Indonesian at 1280x800, 1024x700 and 720x440:
+  playing, slider held, after a seek, stopped, muted, hints, keyboard focus.
+- Not run: Windows, Narrator, comparison with EW. Nobody has heard the volume, a mute
+  or the sound after a seek: the orb has no sound device.
+- Next: M2-06, media collections, import of several files, rename and delete.

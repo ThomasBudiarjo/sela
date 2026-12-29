@@ -9,7 +9,7 @@ use crate::{
     fonts::Face,
     i18n::Language,
     masks::Layer,
-    playback::{AudioState, MediaAction, MediaStatus, PlayState},
+    playback::{AudioState, Level, MediaAction, MediaStatus, PlayState},
     scene::{
         ContentVersion, Extent, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
         RendererCapabilities, VideoSource,
@@ -39,9 +39,12 @@ const LOGO: u8 = 6;
 /// Version 2 only: owned-resource metadata and background, then a stage panel
 /// (M3-02). Decodes to a stage cue, which only a stage renderer accepts.
 const STAGE: u8 = 7;
-/// Version 1 only: stamp, lane, budget, action (M2-03). Like MASK, never
-/// waits for preparation; always on the Transport lane (byte 2).
+/// Version 1 only: stamp, lane, budget, action and its value: the place of a
+/// Seek in milliseconds, the percent of a Level and whether it is muted, else
+/// 0 (M2-03, M2-04). Like MASK, never waits for preparation; always on the Transport lane (byte 2).
 const MEDIA: u8 = 8;
+/// The action byte of a Level in MEDIA.
+const LEVEL: u8 = 5;
 /// Version 1 only, renderer to operator: the applied scene's video state
 /// (M2-03). Best effort, latest wins; never a receipt.
 const STATUS: u8 = 9;
@@ -66,7 +69,8 @@ fn length(kind: u8) -> io::Result<usize> {
         ACK => Ok(25),
         READY => Ok(20),
         SURFACE => Ok(24),
-        MASK | MEDIA => Ok(30),
+        MASK => Ok(30),
+        MEDIA => Ok(38),
         STATUS => Ok(50),
         ALERT_REPORT => Ok(38),
         _ => Err(invalid()),
@@ -157,7 +161,22 @@ impl Frame {
     fn command_frame(command: &Command, now: Instant) -> io::Result<Self> {
         let cue = match command.payload() {
             Payload::Mask(layer) => return Self::mask(command, *layer, now),
-            Payload::Media(action) => return Self::media(command, *action, now),
+            Payload::Media(action) => {
+                let (code, value) = match action {
+                    MediaAction::Play => (0, 0),
+                    MediaAction::Pause => (1, 0),
+                    MediaAction::Restart => (2, 0),
+                    MediaAction::Stop => (3, 0),
+                    MediaAction::Seek(place) => {
+                        (4, u64::try_from(place.as_millis()).map_err(|_| invalid())?)
+                    }
+                };
+                return Self::media(command, code, value, now);
+            }
+            Payload::Level(level) => {
+                let value = u64::from(level.percent.min(100)) | u64::from(level.muted) << 8;
+                return Self::media(command, LEVEL, value, now);
+            }
             Payload::Alerts(list) => return Self::alerts(command, list, now),
             Payload::Logo(cue) => return Self::resource_command(command, cue, LOGO, now),
             Payload::Scene(cue) if cue.stage().is_some() => {
@@ -216,18 +235,15 @@ impl Frame {
         };
         Ok(f)
     }
-    fn media(command: &Command, action: MediaAction, now: Instant) -> io::Result<Self> {
+    fn media(command: &Command, code: u8, value: u64, now: Instant) -> io::Result<Self> {
         let budget = budget(command, now)?;
         let mut f = Self::new(MEDIA);
         let b = &mut f.bytes[HEADER..];
         put_stamp(b, command.stamp());
         b[24] = lane_byte(command.lane());
         b[25..29].copy_from_slice(&budget.to_le_bytes());
-        b[29] = match action {
-            MediaAction::Play => 0,
-            MediaAction::Pause => 1,
-            MediaAction::Restart => 2,
-        };
+        b[29] = code;
+        b[30..38].copy_from_slice(&value.to_le_bytes());
         Ok(f)
     }
     fn alerts(command: &Command, list: &AlertList, now: Instant) -> io::Result<Self> {
@@ -483,18 +499,20 @@ impl Frame {
             ));
         }
         if self.bytes[5] == MEDIA {
-            let action = match b[29] {
-                0 => MediaAction::Play,
-                1 => MediaAction::Pause,
-                2 => MediaAction::Restart,
+            let value = u64::from_le_bytes(b[30..38].try_into().unwrap());
+            let payload = match (b[29], value) {
+                (0, 0) => Payload::Media(MediaAction::Play),
+                (1, 0) => Payload::Media(MediaAction::Pause),
+                (2, 0) => Payload::Media(MediaAction::Restart),
+                (3, 0) => Payload::Media(MediaAction::Stop),
+                (4, _) => Payload::Media(MediaAction::Seek(Duration::from_millis(value))),
+                (LEVEL, 0..=0x1ff) if value & 0xff <= 100 => Payload::Level(Level {
+                    percent: value as u8,
+                    muted: value > 0xff,
+                }),
                 _ => return Err(invalid()),
             };
-            return Ok(Command::from_wire(
-                stamp,
-                lane,
-                Payload::Media(action),
-                deadline,
-            ));
+            return Ok(Command::from_wire(stamp, lane, payload, deadline));
         }
         if self.bytes[5] == ALERTS {
             let list = Reader(&b[29..self.len - HEADER]).alerts()?;
@@ -2451,7 +2469,14 @@ mod tests {
         let caps = RendererCapabilities {
             max_texture_dimension: 2048,
         };
-        for action in [MediaAction::Play, MediaAction::Pause, MediaAction::Restart] {
+        for action in [
+            MediaAction::Play,
+            MediaAction::Pause,
+            MediaAction::Restart,
+            MediaAction::Stop,
+            MediaAction::Seek(Duration::ZERO),
+            MediaAction::Seek(Duration::from_millis(5_000_123)),
+        ] {
             let mut d = Delivery::new(Epoch(42));
             let stamp = d
                 .submit_media(action, now, now + Duration::from_secs(1))
@@ -2469,14 +2494,32 @@ mod tests {
         let mut d = Delivery::new(Epoch(42));
         d.submit_media(MediaAction::Play, now, now + Duration::from_secs(1))
             .unwrap();
-        let mut bytes = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
-        bytes[8 + 29] = 3;
-        assert!(
-            Frame::read(&bytes[..])
-                .unwrap()
-                .into_command(now, caps)
-                .is_err()
-        );
+        let play = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
+        // An unknown action, and a place for an action that takes none.
+        for (at, value) in [(29, 6), (30, 1)] {
+            let mut bytes = play.clone();
+            bytes[8 + at] = value;
+            let read = Frame::read(&bytes[..]).unwrap();
+            assert!(read.into_command(now, caps).is_err(), "byte {at}");
+        }
+        for level in [
+            Level::default(),
+            Level {
+                percent: 35,
+                muted: true,
+            },
+        ] {
+            let mut d = Delivery::new(Epoch(42));
+            d.submit_level(level, now, now + Duration::from_secs(1))
+                .unwrap();
+            let mut bytes = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
+            let read = |bytes: &[u8]| Frame::read(bytes).unwrap().into_command(now, caps);
+            let decoded = read(&bytes).unwrap();
+            assert_eq!(decoded.lane(), Lane::Transport);
+            assert!(matches!(decoded.payload(), Payload::Level(l) if *l == level));
+            bytes[8 + 30] = 101;
+            assert!(read(&bytes).is_err(), "louder than full");
+        }
     }
 
     #[test]

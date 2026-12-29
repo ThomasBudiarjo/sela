@@ -216,7 +216,7 @@ const RATIOS: &[&str] = &[
 ];
 
 fn check_frames(rate: Option<f64>, lines: impl Iterator<Item = String>) {
-    let mut clock = Clock::new(rate);
+    let mut clock = Clock::new(rate, Duration::ZERO);
     let mut last = Duration::ZERO;
     for line in lines {
         if let Some(meta) = decode::parse_showinfo(&line) {

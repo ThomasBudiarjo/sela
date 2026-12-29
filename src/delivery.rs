@@ -2,7 +2,7 @@
 use crate::{
     alerts::AlertList,
     masks::Layer,
-    playback::MediaAction,
+    playback::{Level, MediaAction},
     scene::{ContentVersion, PreparedCue},
 };
 use std::{collections::VecDeque, sync::Arc, time::Instant};
@@ -50,7 +50,7 @@ impl Lane {
             Payload::Scene(_) => matches!(self, Self::Cue | Self::Safety),
             Payload::Logo(_) => self == Self::Cue,
             Payload::Mask(_) => self == Self::Safety,
-            Payload::Media(_) => self == Self::Transport,
+            Payload::Media(_) | Payload::Level(_) => self == Self::Transport,
             Payload::Alerts(_) => self == Self::Alerts,
         }
     }
@@ -66,6 +66,9 @@ pub enum Payload {
     /// A transport command for the applied scene's video (M2-03), on the
     /// Transport lane. Nothing to prepare; it never replaces the scene.
     Media(MediaAction),
+    /// How loud videos play from now on (M2-04), with or without one on the
+    /// output. On the Transport lane too: both are applied at once.
+    Level(Level),
     /// Every alert wanted over the scene (M3-04); it never replaces the scene.
     Alerts(Arc<AlertList>),
 }
@@ -74,7 +77,7 @@ impl Payload {
     pub fn cue(&self) -> Option<&Arc<PreparedCue>> {
         match self {
             Self::Scene(cue) | Self::Logo(cue) => Some(cue),
-            Self::Mask(_) | Self::Media(_) | Self::Alerts(_) => None,
+            Self::Mask(_) | Self::Media(_) | Self::Level(_) | Self::Alerts(_) => None,
         }
     }
 }
@@ -178,7 +181,7 @@ enum Sent {
     Scene(ContentVersion),
     Logo(ContentVersion),
     Mask(Layer),
-    Media,
+    Transport,
     Alerts,
 }
 
@@ -262,6 +265,15 @@ impl Delivery {
         self.submit_payload(Payload::Media(action), Lane::Transport, now, deadline)
     }
 
+    pub fn submit_level(
+        &mut self,
+        level: Level,
+        now: Instant,
+        deadline: Instant,
+    ) -> Result<Stamp, DeliveryError> {
+        self.submit_payload(Payload::Level(level), Lane::Transport, now, deadline)
+    }
+
     /// Replaces the alerts shown over the scene, on their own lane.
     pub fn submit_alerts(
         &mut self,
@@ -305,7 +317,7 @@ impl Delivery {
             Payload::Scene(cue) => Sent::Scene(cue.version()),
             Payload::Logo(cue) => Sent::Logo(cue.version()),
             Payload::Mask(layer) => Sent::Mask(*layer),
-            Payload::Media(_) => Sent::Media,
+            Payload::Media(_) | Payload::Level(_) => Sent::Transport,
             Payload::Alerts(_) => Sent::Alerts,
         };
         self.pending.push_back(Pending {
@@ -420,7 +432,7 @@ impl Delivery {
                             self.confirmed_mask = (ack.stamp.sequence, layer);
                         }
                     }
-                    Sent::Media | Sent::Alerts => {}
+                    Sent::Transport | Sent::Alerts => {}
                 }
                 self.counters.applied = self.counters.applied.saturating_add(1);
             }
@@ -604,7 +616,7 @@ impl RendererSession {
                 Payload::Scene(cue) => self.applied = Some(cue),
                 Payload::Logo(cue) => self.logo = Some(cue),
                 Payload::Mask(layer) => self.layer = layer,
-                Payload::Media(_) => {}
+                Payload::Media(_) | Payload::Level(_) => {}
                 Payload::Alerts(list) => self.alerts = Some(list),
             }
             Outcome::Applied

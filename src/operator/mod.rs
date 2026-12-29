@@ -15,6 +15,7 @@ use sela::{
     images,
     masks::{Layer, Mask, Masks, UnmaskIntent},
     output::{Launch, Refusal, Status, Supervisor},
+    playback::Level,
     preparation::{
         PreparationEvent, Preparer,
         cue::{CueEvent, CueJob, CuePreparer, Lane, Ticket},
@@ -58,6 +59,7 @@ mod resources;
 mod schedule;
 mod schedule_files;
 mod slide_images;
+mod slider;
 pub(super) mod song_import;
 mod stage;
 mod update_items;
@@ -194,6 +196,7 @@ impl Render for StatusHint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .debug_selector(|| "status-hint".into())
+            .font_family(FONT)
             .max_w(px(360.))
             .px_2()
             .py_1()
@@ -538,6 +541,9 @@ pub(super) struct Operator {
     pub(super) alert_templates: alerts::AlertTemplates,
     /// Profile videos, thumbnails, pin checks and the Live transport (M2).
     pub(super) video: video::VideoState,
+    /// How loud the output plays (M2-04), for this run of Sela.
+    pub(super) level: Level,
+    volume_track: ScrollHandle,
     pub(super) media_items: resources::MediaItems,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
@@ -794,6 +800,8 @@ impl Operator {
             alerts: alerts::AlertsState::new(cx),
             alert_templates: alerts::AlertTemplates::new(cx),
             media_items: resources::MediaItems::start(profile_for_video.clone()),
+            level: Level::default(),
+            volume_track: ScrollHandle::new(),
             video: video::VideoState::start(profile_for_video, visited.clone()),
             profiles: profiles::ProfilesState::new(visited),
             config,
@@ -865,6 +873,7 @@ impl Operator {
         resources::bind_collection_keys(cx);
         assistant::bind_keys(cx);
         alerts::bind_keys(cx);
+        slider::bind_keys(cx);
     }
 }
 

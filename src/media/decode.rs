@@ -109,6 +109,9 @@ pub struct DecodeOptions {
     /// timestamps increasing across the loop point, so the frames continue
     /// without a gap and [`DecodeEvent::End`] never comes from the source.
     pub looping: bool,
+    /// Where in the clip to start; frames keep their time in the clip.
+    /// Not with `looping`: FFmpeg's timestamps go wrong at the loop point.
+    pub start: Duration,
 }
 
 impl Default for DecodeOptions {
@@ -122,6 +125,7 @@ impl Default for DecodeOptions {
             max_frames: None,
             content_id: None,
             looping: false,
+            start: Duration::ZERO,
         }
     }
 }
@@ -157,7 +161,8 @@ impl From<&Located> for Tools {
 pub struct VideoFrame {
     /// 0-based output frame number.
     pub index: u64,
-    /// Presentation time relative to the first frame. Strictly increasing.
+    /// Presentation time relative to the clip's first frame. Strictly
+    /// increasing.
     pub pts: Duration,
     /// FFmpeg's frame duration, when known.
     pub duration: Option<Duration>,
@@ -523,13 +528,15 @@ fn filter_chain(picture: Extent, frame: Extent) -> String {
 }
 
 /// The full `ffmpeg` command line for one decode; `looping` repeats the
-/// input forever (`-stream_loop -1`, an input option before `-i`).
+/// input forever (`-stream_loop -1`, an input option before `-i`), and
+/// `start` skips to that place.
 pub fn decode_args(
     input: &Path,
     stream: u32,
     picture: Extent,
     frame: Extent,
     looping: bool,
+    start: Duration,
 ) -> Result<Vec<OsString>, MediaError> {
     let mut args: Vec<OsString> = ["-loglevel", "info", "-nostats"]
         .into_iter()
@@ -538,6 +545,7 @@ pub fn decode_args(
     if looping {
         args.extend(["-stream_loop", "-1"].map(OsString::from));
     }
+    args.extend(ffmpeg::start_args(start));
     args.extend(ffmpeg::input_args(input).map_err(MediaError::Input)?);
     let map = format!("0:{stream}");
     let filter = filter_chain(picture, frame);
@@ -618,15 +626,19 @@ pub(crate) fn parse_showinfo(line: &str) -> Option<FrameMeta> {
 /// frame, repairing missing or non-increasing ones.
 #[derive(Debug, Default)]
 pub(crate) struct Clock {
+    start: Duration,
     first: Option<f64>,
     previous: Option<f64>,
     nominal: f64,
 }
 
 impl Clock {
-    pub(crate) fn new(frame_rate: Option<f64>) -> Self {
+    pub(crate) fn new(frame_rate: Option<f64>, start: Duration) -> Self {
         Self {
-            first: None,
+            start,
+            // FFmpeg counts from the place it was sent to; the first frame
+            // after it is a little later.
+            first: (!start.is_zero()).then_some(0.),
             previous: None,
             nominal: frame_rate
                 .filter(|rate| *rate > 0. && rate.is_finite())
@@ -652,7 +664,7 @@ impl Clock {
         // at the maximum; `from_secs_f64` would panic on it (SEC-10).
         let elapsed =
             Duration::try_from_secs_f64((seconds - first).max(0.)).unwrap_or(Duration::MAX);
-        (elapsed, repaired)
+        (self.start.saturating_add(elapsed), repaired)
     }
 }
 
@@ -729,6 +741,7 @@ impl Job {
             picture,
             frame,
             self.options.looping,
+            self.options.start,
         )?;
         let frame_rate = video.frame_rate.map(|rate| rate.as_f64());
         if self
@@ -849,7 +862,7 @@ impl Job {
         held_limit: usize,
     ) -> (Stop, u64) {
         let frame_bytes = extent.width as usize * extent.height as usize * 4;
-        let mut clock = Clock::new(frame_rate);
+        let mut clock = Clock::new(frame_rate, self.options.start);
         let mut delivered = 0u64;
         loop {
             if self
@@ -1114,7 +1127,7 @@ mod tests {
             duration_time: duration,
             size: None,
         };
-        let mut clock = Clock::new(Some(30.));
+        let mut clock = Clock::new(Some(30.), Duration::ZERO);
         assert_eq!(clock.place(&meta(Some(-1e300), None)).0, Duration::ZERO);
         assert_eq!(clock.place(&meta(Some(1e300), None)).0, Duration::MAX);
         assert_eq!(clock.place(&meta(None, Some(f64::MAX))).0, Duration::MAX);
@@ -1124,7 +1137,10 @@ mod tests {
         );
         let line = "[Parsed_showinfo_0 @ 0x1] n:1 pts_time:1e300 duration_time:1e308";
         let parsed = parse_showinfo(line).unwrap();
-        assert_eq!(Clock::new(None).place(&parsed).0, Duration::ZERO);
+        assert_eq!(
+            Clock::new(None, Duration::ZERO).place(&parsed).0,
+            Duration::ZERO
+        );
     }
 
     #[test]
@@ -1142,7 +1158,7 @@ mod tests {
 
     #[test]
     fn the_clock_starts_at_zero_and_keeps_source_gaps() {
-        let mut clock = Clock::new(Some(30.));
+        let mut clock = Clock::new(Some(30.), Duration::ZERO);
         let meta = |pts: f64| FrameMeta {
             n: 0,
             pts_time: Some(pts),
@@ -1158,7 +1174,7 @@ mod tests {
 
     #[test]
     fn missing_and_backward_timestamps_are_repaired_monotonically() {
-        let mut clock = Clock::new(Some(25.));
+        let mut clock = Clock::new(Some(25.), Duration::ZERO);
         let meta = |pts: Option<f64>, duration: Option<f64>| FrameMeta {
             n: 0,
             pts_time: pts,
@@ -1252,6 +1268,7 @@ mod tests {
             extent(64, 36),
             extent(64, 36),
             false,
+            Duration::ZERO,
         )
         .unwrap();
         let args: Vec<String> = args
@@ -1273,7 +1290,8 @@ mod tests {
                 0,
                 extent(1, 1),
                 extent(1, 1),
-                false
+                false,
+                Duration::ZERO
             ),
             Err(MediaError::Input(ffmpeg::InputRefused::Url))
         );
@@ -1283,6 +1301,7 @@ mod tests {
             extent(64, 36),
             extent(64, 36),
             true,
+            Duration::ZERO,
         )
         .unwrap();
         let looping: Vec<String> = looping

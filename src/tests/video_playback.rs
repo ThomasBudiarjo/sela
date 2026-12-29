@@ -216,6 +216,128 @@ fn a_video_slide_goes_live_after_its_pin_check_and_the_transport_follows_the_ren
     });
 }
 
+fn place(o: &Operator) -> Option<Duration> {
+    Some(o.output.as_ref()?.media_status()?.position)
+}
+
+/// Presses at `from` of the slider's width, moves to `to` and holds.
+fn hold(
+    cx: &mut VisualTestContext,
+    slider: &'static str,
+    from: f32,
+    to: f32,
+) -> gpui::Point<gpui::Pixels> {
+    let track = cx.debug_bounds(slider).unwrap();
+    let at = |share: f32| {
+        // The knob is 12 px wide and stays inside.
+        let travel = track.size.width - px(12.);
+        gpui::point(track.origin.x + px(6.) + travel * share, track.center().y)
+    };
+    cx.simulate_mouse_down(at(from), gpui::MouseButton::Left, Default::default());
+    for share in [(from + to) / 2., to] {
+        cx.simulate_mouse_move(at(share), gpui::MouseButton::Left, Default::default());
+    }
+    at(to)
+}
+
+#[gpui::test]
+fn a_video_of_its_own_can_be_sent_to_any_place(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (library, _) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library, Arc::new(|| Ok(located())));
+    settle(&mut cx, &operator, "located", ready);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    // Behind a song it repeats: no place, nothing to stop.
+    preview(&mut cx, &operator, MOTION);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "behind a song", |o| place(o).is_some());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("video-seek").is_none());
+    assert!(cx.debug_bounds("video-stop").is_none());
+
+    click(&mut cx, "Media");
+    click(&mut cx, "media-category-videos");
+    settle(&mut cx, &operator, "listed", |o| o.video.listed.len() == 1);
+    cx.run_until_parked();
+    double_click(&mut cx, "video-0");
+    settle(&mut cx, &operator, "on its own", |o| {
+        o.live_video().is_some_and(|(.., repeat)| !repeat) && place(o).is_some()
+    });
+    cx.run_until_parked();
+    // Of ten seconds. Nothing is sent before the release.
+    let before = operator.read_with(&cx, |o, _| submitted(o));
+    let at = hold(&mut cx, "video-seek", 0.1, 0.7);
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), before);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+    let asked = operator.read_with(&cx, |o, _| o.output.as_ref().unwrap().media_pending());
+    let Some(MediaAction::Seek(to)) = asked else {
+        panic!("{asked:?}");
+    };
+    assert!(
+        to.abs_diff(Duration::from_secs(7)) < Duration::from_millis(50),
+        "{to:?}"
+    );
+    settle(&mut cx, &operator, "seven seconds", |o| {
+        place(o).is_some_and(|p| p.as_secs_f32().round() == 7.)
+    });
+    // The pointer left the focus alone, so an arrow key still changes slides.
+    let seek = operator.read_with(&cx, |o, _| o.controls[Control::VideoSeek].clone());
+    cx.update(|window, _| assert!(!seek.is_focused(window)));
+    // Two quick steps back add up, though the first is not reported yet.
+    cx.update(|window, cx| seek.focus(window, cx));
+    cx.simulate_keystrokes("left left");
+    settle(&mut cx, &operator, "the start", |o| {
+        place(o) == Some(Duration::ZERO)
+    });
+    cx.simulate_keystrokes("end");
+    settle(&mut cx, &operator, "the end", |o| {
+        place(o) == Some(Duration::from_secs(10))
+    });
+    click(&mut cx, "video-stop");
+    settle(&mut cx, &operator, "stopped", |o| {
+        media_state(o) == Some(PlayState::Paused) && place(o) == Some(Duration::ZERO)
+    });
+    assert_eq!(
+        operator.read_with(&cx, |o, _| o.output.as_ref().unwrap().media_rejected()),
+        None
+    );
+}
+
+#[gpui::test]
+fn the_volume_is_set_for_the_output_and_outlives_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (library, _) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library, Arc::new(|| Ok(located())));
+    let level =
+        |cx: &VisualTestContext| operator.read_with(cx, |o, _| (o.level.percent, o.level.muted));
+    // Set before there is an output, sent as soon as there is one.
+    let at = hold(&mut cx, "output-volume", 1., 0.4);
+    assert_eq!(level(&cx), (40, false), "heard while it moves");
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "sent", |o| {
+        o.output.as_ref().unwrap().counters().applied == 1
+    });
+    click(&mut cx, "output-mute");
+    assert_eq!(level(&cx), (40, true));
+    settle(&mut cx, &operator, "muted", |o| {
+        o.output.as_ref().unwrap().counters().applied == 2
+    });
+    // Off and on again: still muted.
+    click(&mut cx, "live-output");
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "sent again", |o| {
+        o.output.as_ref().unwrap().counters().applied == 1
+    });
+    assert_eq!(level(&cx), (40, true));
+    // Moving it asks to hear something.
+    let volume = operator.read_with(&cx, |o, _| o.controls[Control::Volume].clone());
+    cx.update(|window, cx| volume.focus(window, cx));
+    cx.simulate_keystrokes("right");
+    assert_eq!(level(&cx), (45, false));
+}
+
 #[gpui::test]
 fn a_missing_video_substitutes_black_with_a_warning_and_no_transport(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

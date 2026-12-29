@@ -21,7 +21,7 @@ use sela::{
         audio::{AudioDecoder, DecodeState},
         decode::{DecodeEvent, DecodeOptions, Decoder, Fit, Tools, VideoFrame},
     },
-    playback::{AudioState, MediaAction, MediaStatus, PlayState, Timeline},
+    playback::{AudioState, MediaAction, MediaStatus, PlayState, Timeline, Wanted},
     scene::{ContentVersion, Extent, VideoSource},
 };
 use std::{
@@ -32,7 +32,7 @@ use std::{
 /// Decoded frames a playback may hold ahead of the presented one.
 const QUEUE_FRAMES: usize = 4;
 /// A restart's first frame must arrive within this.
-const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
+const REOPEN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Margin kept before the cue's deadline, so the rejection receipt itself
 /// still arrives in time.
 const DEADLINE_MARGIN: Duration = Duration::from_millis(150);
@@ -125,7 +125,7 @@ pub struct Key {
 
 struct Inner {
     timeline: Timeline,
-    command: Option<MediaAction>,
+    wanted: Wanted,
     stop: bool,
     /// Time of the frame now in the texture.
     presented: Duration,
@@ -167,11 +167,20 @@ impl Playback {
         self.shared.wake.notify_all();
     }
 
-    /// An operator command; the thread carries it out (a restart reopens
-    /// the decoder there, never on the caller's thread).
-    pub fn command(&self, action: MediaAction) {
-        self.shared.lock().command = Some(action);
+    /// An operator command; the thread carries it out (another place reopens
+    /// the decoder there, never on the caller's thread). False for a place in
+    /// a video that has none to go to: one that repeats, or of unknown length.
+    pub fn command(&self, action: MediaAction) -> bool {
+        let mut inner = self.shared.lock();
+        if matches!(action, MediaAction::Seek(_))
+            && (self.key.source.repeat || inner.duration.is_none())
+        {
+            return false;
+        }
+        inner.wanted.add(action);
+        drop(inner);
         self.shared.wake.notify_all();
+        true
     }
 
     /// The report for `scene`: state and the presented frame's time.
@@ -236,13 +245,21 @@ impl Registry {
     }
 }
 
-fn options(key: &Key) -> DecodeOptions {
+/// Opens the sound of a video that has any.
+#[derive(Clone)]
+pub struct Speaker {
+    pub open: fn(audio::Gain) -> audio::Output,
+    pub gain: audio::Gain,
+}
+
+fn options(key: &Key, start: Duration) -> DecodeOptions {
     let frame_bytes = key.extent.width as usize * key.extent.height as usize * 4;
     DecodeOptions {
         fit: Fit::for_aspect(key.source.aspect, key.extent),
         queue_frames: QUEUE_FRAMES,
         frame_budget: frame_bytes * QUEUE_FRAMES,
         looping: key.source.repeat,
+        start,
         ..Default::default()
     }
 }
@@ -256,9 +273,9 @@ struct Opened {
     has_audio: bool,
 }
 
-/// Starts a decoder and waits for its first frame until `deadline`.
-fn open(tools: &Tools, key: &Key, deadline: Instant) -> Result<Opened, Failure> {
-    let decoder = Decoder::start(tools, &key.source.path, options(key));
+/// Starts a decoder at `start` and waits for its first frame until `deadline`.
+fn open(tools: &Tools, key: &Key, start: Duration, deadline: Instant) -> Result<Opened, Failure> {
+    let decoder = Decoder::start(tools, &key.source.path, options(key, start));
     let (mut duration, mut has_audio) = (None, false);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -297,7 +314,7 @@ pub fn prime(
     key: Key,
     deadline: Instant,
     wake: Arc<dyn Fn() + Send + Sync>,
-    audio: fn() -> audio::Output,
+    speaker: &Speaker,
 ) -> Result<Arc<Playback>, Failure> {
     if let Some(running) = registry.find(&key) {
         return Ok(running);
@@ -311,7 +328,7 @@ pub fn prime(
         first,
         duration,
         has_audio,
-    } = open(&tools, &key, deadline)?;
+    } = open(&tools, &key, Duration::ZERO, deadline)?;
     let texture = compositor.video_texture(key.extent);
     compositor
         .upload_frame(&texture, &first.rgba)
@@ -319,7 +336,7 @@ pub fn prime(
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
             timeline: Timeline::new(),
-            command: None,
+            wanted: Wanted::default(),
             stop: false,
             presented: first.pts,
             skipped: 0,
@@ -340,7 +357,7 @@ pub fn prime(
         compositor: compositor.clone(),
         shared,
         wake,
-        audio: has_audio.then_some(audio),
+        speaker: has_audio.then(|| speaker.clone()),
     };
     std::thread::Builder::new()
         .name("audience-video".into())
@@ -357,8 +374,8 @@ struct Player {
     compositor: Arc<Compositor>,
     shared: Arc<Shared>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// Opens the audio output when the video has an audio stream.
-    audio: Option<fn() -> audio::Output>,
+    /// Only for a video with an audio stream.
+    speaker: Option<Speaker>,
 }
 
 /// A playing video's audio: its output and the decode feeding it.
@@ -368,12 +385,13 @@ struct Sound {
 }
 
 impl Sound {
-    fn decode(tools: &Tools, key: &Key, output: &audio::Output) -> AudioDecoder {
+    fn decode(tools: &Tools, key: &Key, start: Duration, output: &audio::Output) -> AudioDecoder {
         AudioDecoder::start(
             tools,
             &key.source.path,
             output.format(),
             key.source.repeat,
+            start,
             output.shared().ring.clone(),
         )
     }
@@ -404,9 +422,9 @@ impl Player {
         let mut decoder = Some(decoder);
         // The output opens here, off the preparation worker: a slow device
         // never delays the first-frame gate.
-        let mut sound = self.audio.map(|open| {
-            let output = open();
-            let decoder = Sound::decode(&self.tools, &self.key, &output);
+        let mut sound = self.speaker.as_ref().map(|speaker| {
+            let output = (speaker.open)(speaker.gain.clone());
+            let decoder = Sound::decode(&self.tools, &self.key, Duration::ZERO, &output);
             Sound {
                 output,
                 decoder: Some(decoder),
@@ -429,8 +447,15 @@ impl Player {
                 sound.output.follow(playing, inner.timeline.position(now));
                 inner.audio = sound.state();
             }
-            if let Some(action) = inner.command.take() {
-                if action == MediaAction::Restart {
+            let mut wanted = std::mem::take(&mut inner.wanted);
+            if wanted != Wanted::default() {
+                let state = inner.timeline.state();
+                // Play after the end replays from the first frame.
+                if wanted.play == Some(true) && state == PlayState::Ended {
+                    wanted.place.get_or_insert(Duration::ZERO);
+                }
+                if let Some(place) = wanted.place {
+                    let play = wanted.play.unwrap_or(state == PlayState::Playing);
                     drop(inner);
                     // Reopening waits for FFmpeg: never under the lock.
                     decoder = None;
@@ -438,14 +463,16 @@ impl Player {
                     held = None;
                     if let Some(sound) = &mut sound {
                         // The old audio stops before the ring is emptied,
-                        // then the new decode starts from the beginning.
+                        // then the new decode starts.
                         if let Some(old) = sound.decoder.take() {
                             old.stop(Duration::from_millis(500));
                         }
-                        sound.output.flush();
-                        sound.decoder = Some(Sound::decode(&self.tools, &self.key, &sound.output));
+                        sound.output.flush(place);
+                        let fresh = Sound::decode(&self.tools, &self.key, place, &sound.output);
+                        sound.decoder = Some(fresh);
                     }
-                    match open(&self.tools, &self.key, Instant::now() + RESTART_TIMEOUT) {
+                    let deadline = Instant::now() + REOPEN_TIMEOUT;
+                    match open(&self.tools, &self.key, place, deadline) {
                         Ok(Opened {
                             decoder: fresh,
                             first,
@@ -454,21 +481,27 @@ impl Player {
                             decoder = Some(fresh);
                             let shown = self.present(&first);
                             let mut inner = self.shared.lock();
-                            inner.timeline.apply(MediaAction::Restart, Instant::now());
+                            inner.timeline.jump(first.pts, play, Instant::now());
                             if !shown {
                                 inner.timeline.fail(Instant::now());
                             }
+                        }
+                        // Behind the last frame, so the picture stays: sound
+                        // may go on longer than the picture does.
+                        Err(Failure::Decode(sela::media::MediaError::NoFrames))
+                            if !place.is_zero() =>
+                        {
+                            let mut inner = self.shared.lock();
+                            inner.presented = place;
+                            inner.timeline.end(place);
                         }
                         Err(_) => self.shared.lock().timeline.fail(Instant::now()),
                     }
                     (self.wake)();
                     continue;
                 }
-                let replay = inner.timeline.state() == PlayState::Ended;
-                if inner.timeline.apply(action, now) && replay {
-                    // Play after the end replays from the first frame.
-                    inner.command = Some(MediaAction::Restart);
-                    continue;
+                if let Some(play) = wanted.play {
+                    inner.timeline.set_playing(play, now);
                 }
                 drop(inner);
                 (self.wake)();
@@ -644,8 +677,13 @@ mod tests {
         Arc::new(|| {})
     }
 
-    fn null_audio() -> audio::Output {
-        audio::Output::null(sela::media::audio::AudioFormat::DEFAULT)
+    fn null_audio(gain: audio::Gain) -> audio::Output {
+        audio::Output::null(sela::media::audio::AudioFormat::DEFAULT, gain)
+    }
+
+    fn speaker(open: fn(audio::Gain) -> audio::Output) -> Speaker {
+        let gain = audio::gain(1.);
+        Speaker { open, gain }
     }
 
     #[test]
@@ -668,7 +706,7 @@ mod tests {
             key(&path, true),
             Instant::now() + Duration::from_secs(5),
             wake,
-            null_audio,
+            &speaker(null_audio),
         )
         .unwrap();
         let scene = ContentVersion { id: 7, revision: 1 };
@@ -732,7 +770,7 @@ mod tests {
             key(&path, true),
             deadline(),
             noop(),
-            null_audio,
+            &speaker(null_audio),
         )
         .unwrap();
         let again = prime(
@@ -742,7 +780,7 @@ mod tests {
             key(&path, true),
             deadline(),
             noop(),
-            null_audio,
+            &speaker(null_audio),
         )
         .unwrap();
         assert!(Arc::ptr_eq(&first, &again), "a later slide keeps the video");
@@ -753,7 +791,7 @@ mod tests {
             key(&path, false),
             deadline(),
             noop(),
-            null_audio,
+            &speaker(null_audio),
         )
         .unwrap();
         assert!(
@@ -779,7 +817,7 @@ mod tests {
             key(&path, false),
             Instant::now() + Duration::from_secs(5),
             noop(),
-            null_audio,
+            &speaker(null_audio),
         )
         .unwrap();
         playback.start();
@@ -791,6 +829,73 @@ mod tests {
         // Play replays it from the start.
         playback.command(MediaAction::Play);
         wait("replaying", || playback.state() == PlayState::Playing);
+    }
+
+    #[test]
+    fn a_video_goes_to_another_place_and_plays_on_only_if_it_did() {
+        let Some((compositor, tools)) = setup("a_video_goes_to_another_place") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Two seconds of picture, half a second more of sound.
+        let path = clip_with_audio(&tools, dir.path(), "2", "2.5");
+        let start = |repeat| {
+            let playback = prime(
+                &ToolsCell::ready(Some(tools.clone())),
+                &Registry::default(),
+                &compositor,
+                key(&path, repeat),
+                Instant::now() + Duration::from_secs(5),
+                noop(),
+                &speaker(null_audio),
+            )
+            .unwrap();
+            playback.start();
+            playback
+        };
+        let scene = ContentVersion { id: 7, revision: 1 };
+        let ms = Duration::from_millis;
+        let playback = start(false);
+        // Paused before it gets there: it stands on that frame, 100 px a second.
+        assert!(playback.command(MediaAction::Seek(ms(1200))));
+        assert!(playback.command(MediaAction::Pause));
+        let at = |place: u64| {
+            let status = playback.status(scene);
+            status.state == PlayState::Paused && status.position == ms(place)
+        };
+        wait("the place", || at(1200));
+        assert_eq!(box_x(&compositor, &playback), Some(120));
+        std::thread::sleep(ms(200));
+        assert!(at(1200), "it stands still");
+        // Backwards, and still paused.
+        playback.command(MediaAction::Seek(ms(500)));
+        wait("back", || at(500));
+        assert_eq!(box_x(&compositor, &playback), Some(50));
+        // Play goes on from there to the end.
+        playback.command(MediaAction::Play);
+        wait("the end", || playback.state() == PlayState::Ended);
+        assert_eq!(playback.status(scene).position, ms(1950), "the last frame");
+        // From the end back, it does not start by itself.
+        playback.command(MediaAction::Seek(ms(1000)));
+        wait("back from the end", || at(1000));
+        // While it plays it plays on.
+        playback.command(MediaAction::Play);
+        playback.command(MediaAction::Seek(ms(100)));
+        wait("playing on", || {
+            let status = playback.status(scene);
+            status.state == PlayState::Playing && (100..900).contains(&status.position.as_millis())
+        });
+        // Where only sound is left the picture has ended.
+        playback.command(MediaAction::Seek(ms(2300)));
+        wait("behind the picture", || {
+            playback.state() == PlayState::Ended
+        });
+        // Stop shows the first frame.
+        playback.command(MediaAction::Stop);
+        wait("the first frame", || at(0));
+        assert_eq!(box_x(&compositor, &playback), Some(0));
+        // A background that repeats has no place to go to.
+        assert!(!start(true).command(MediaAction::Seek(ms(500))));
     }
 
     #[test]
@@ -811,7 +916,7 @@ mod tests {
                 key(&missing, true),
                 deadline,
                 noop(),
-                null_audio,
+                &speaker(null_audio),
             ),
             Err(Failure::Decode(sela::media::MediaError::Missing))
         ));
@@ -825,7 +930,7 @@ mod tests {
                 key(&garbage, true),
                 deadline,
                 noop(),
-                null_audio,
+                &speaker(null_audio),
             ),
             Err(Failure::Decode(_))
         ));
@@ -839,7 +944,7 @@ mod tests {
                 key(&path, true),
                 Instant::now(),
                 noop(),
-                null_audio,
+                &speaker(null_audio),
             ),
             Err(Failure::TimedOut | Failure::Unavailable)
         ));
@@ -851,7 +956,7 @@ mod tests {
                 key(&path, true),
                 deadline,
                 noop(),
-                null_audio,
+                &speaker(null_audio),
             ),
             Err(Failure::Unavailable)
         ));
@@ -861,20 +966,20 @@ mod tests {
     /// The audio output the last audio test opened, to watch it consume.
     static OPENED: Mutex<Option<Arc<audio::Shared>>> = Mutex::new(None);
 
-    fn watched_audio() -> audio::Output {
-        let output = null_audio();
+    fn watched_audio(gain: audio::Gain) -> audio::Output {
+        let output = null_audio(gain);
         *OPENED.lock().unwrap() = Some(output.shared().clone());
         output
     }
 
-    /// `clip` with a 440 Hz tone, PCM in Matroska.
-    fn clip_with_audio(tools: &Tools, dir: &Path, seconds: &str) -> PathBuf {
+    /// `clip` with a 440 Hz tone of `sound` seconds, PCM in Matroska.
+    fn clip_with_audio(tools: &Tools, dir: &Path, seconds: &str, sound: &str) -> PathBuf {
         let out = dir.join("motion-tone.mkv");
         let graph = format!(
             "color=c=0x203060:size=160x90:rate=20:d={seconds}[bg];\
              color=c=0x00ff00:size=20x20:rate=20[box];\
              [bg][box]overlay=x='t*100':y=10:shortest=1[v];\
-             sine=frequency=440:sample_rate=48000:duration={seconds}[a]"
+             sine=frequency=440:sample_rate=48000:duration={sound}[a]"
         );
         let status = Command::new(&tools.ffmpeg)
             .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
@@ -905,7 +1010,7 @@ mod tests {
             key(&silent, true),
             deadline(),
             noop(),
-            watched_audio,
+            &speaker(watched_audio),
         )
         .unwrap();
         quiet.start();
@@ -914,7 +1019,7 @@ mod tests {
         assert!(OPENED.lock().unwrap().is_none(), "no output for no audio");
         drop(quiet);
         // With a tone: primed, the output (no device here) reads nothing.
-        let path = clip_with_audio(&tools, dir.path(), "3");
+        let path = clip_with_audio(&tools, dir.path(), "3", "3");
         let playback = prime(
             &cell,
             &Registry::default(),
@@ -922,7 +1027,7 @@ mod tests {
             key(&path, true),
             deadline(),
             noop(),
-            watched_audio,
+            &speaker(watched_audio),
         )
         .unwrap();
         wait("the output", || OPENED.lock().unwrap().is_some());
@@ -956,5 +1061,29 @@ mod tests {
         });
         assert_eq!(playback.status(scene).audio, AudioState::NoDevice);
         drop(playback);
+        // At another place the sound counts on from there, in step.
+        let playback = prime(
+            &cell,
+            &Registry::default(),
+            &compositor,
+            key(&path, false),
+            deadline(),
+            noop(),
+            &speaker(watched_audio),
+        )
+        .unwrap();
+        playback.start();
+        wait("its output", || {
+            playback.status(scene).audio == AudioState::NoDevice
+        });
+        let shared = OPENED.lock().unwrap().clone().unwrap();
+        playback.command(MediaAction::Seek(Duration::from_millis(1500)));
+        wait("sound at the place", || shared.played() > 48_000 * 17 / 10);
+        let video = playback.status(scene).position.as_secs_f64() * 48_000.;
+        assert!(
+            shared.played().abs_diff(video as u64) < 48_000 / 5,
+            "audio {} frames, video {video}",
+            shared.played()
+        );
     }
 }

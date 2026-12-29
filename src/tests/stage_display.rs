@@ -156,7 +156,7 @@ fn fake_output_child() {
                     }
                     Payload::Mask(_) | Payload::Logo(_) | Payload::Alerts(_) => Ok(()),
                     // No video plays on either fake output.
-                    Payload::Media(_) => Err(DeliveryError::RenderFailed),
+                    Payload::Media(_) | Payload::Level(_) => Err(DeliveryError::RenderFailed),
                     Payload::Scene(cue) => {
                         if cue.stage().is_some() != stage_role {
                             return Err(DeliveryError::RenderFailed);

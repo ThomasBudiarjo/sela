@@ -93,8 +93,12 @@ fn fake_audience_child() {
     let mut session = RendererSession::new(epoch);
     let mut scenes = 0u64;
     // The applied scene's video, as the renderer would report it.
-    let mut video: Option<(sela::scene::ContentVersion, sela::playback::PlayState)> = None;
-    let mut playing = None;
+    let mut video: Option<(
+        sela::scene::ContentVersion,
+        sela::playback::PlayState,
+        Duration,
+    )> = None;
+    let mut playing: Option<(sela::scene::ContentVersion, Arc<sela::scene::VideoSource>)> = None;
     // A reader thread, so a held transport command can be released on time.
     let (frames_tx, frames) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -197,7 +201,7 @@ fn fake_audience_child() {
                 .present(Instant::now(), |payload| match payload {
                     // Mirrors the renderer: a Logo mask needs a logo to draw.
                     Payload::Mask(Layer::Logo) if !has_logo => Err(DeliveryError::RenderFailed),
-                    Payload::Mask(_) | Payload::Logo(_) => Ok(()),
+                    Payload::Mask(_) | Payload::Logo(_) | Payload::Level(_) => Ok(()),
                     Payload::Alerts(_) if mode == "reject-alerts" => {
                         Err(DeliveryError::RenderFailed)
                     }
@@ -212,14 +216,22 @@ fn fake_audience_child() {
                     // Only an applied video can be controlled.
                     Payload::Media(action) => {
                         use sela::playback::{MediaAction, PlayState};
-                        let Some((scene, state)) = &mut video else {
+                        let Some((_, state, place)) = &mut video else {
                             return Err(DeliveryError::RenderFailed);
                         };
-                        *state = match action {
-                            MediaAction::Pause => PlayState::Paused,
-                            MediaAction::Play | MediaAction::Restart => PlayState::Playing,
+                        (*state, *place) = match action {
+                            MediaAction::Pause => (PlayState::Paused, Duration::from_millis(1500)),
+                            MediaAction::Play => (PlayState::Playing, *place),
+                            MediaAction::Restart => (PlayState::Playing, Duration::ZERO),
+                            MediaAction::Stop => (PlayState::Paused, Duration::ZERO),
+                            MediaAction::Seek(_)
+                                if playing.as_ref().is_some_and(|(_, s)| s.repeat) =>
+                            {
+                                return Err(DeliveryError::RenderFailed);
+                            }
+                            MediaAction::Seek(to) => (*state, *to),
                         };
-                        report = Some((*scene, *state));
+                        report = video;
                         Ok(())
                     }
                     // A video that cannot open never replaces the scene
@@ -241,12 +253,12 @@ fn fake_audience_child() {
                         // Mirrors the renderer: a video that two cues share
                         // stays as it is, paused or not.
                         let next = Some((*version, source.clone()));
-                        let state = match video {
-                            Some((_, state)) if playing == next => state,
-                            _ => sela::playback::PlayState::Playing,
+                        let (state, place) = match video {
+                            Some((_, state, place)) if playing == next => (state, place),
+                            _ => (sela::playback::PlayState::Playing, Duration::ZERO),
                         };
                         playing = next;
-                        video = Some((cue.version(), state));
+                        video = Some((cue.version(), state, place));
                         report = video;
                         Ok(())
                     }
@@ -280,20 +292,14 @@ fn fake_audience_child() {
                 video = None;
             }
             if ack.outcome == Outcome::Applied
-                && let Some((scene, state)) = report
+                && let Some((scene, state, position)) = report
             {
                 Frame::status(
                     epoch,
                     sela::playback::MediaStatus {
                         scene,
                         state,
-                        position: Duration::from_millis(
-                            if state == sela::playback::PlayState::Paused {
-                                1500
-                            } else {
-                                0
-                            },
-                        ),
+                        position,
                         duration: Some(Duration::from_secs(10)),
                         // No device in the fake renderer, like a host
                         // without sound output.
@@ -580,6 +586,8 @@ fn keyboard_traversal_and_activation(cx: &mut TestAppContext) {
         Control::LiveOutput,
         Control::GoLive,
         Control::Alerts,
+        Control::Mute,
+        Control::Volume,
         Control::Previous,
         Control::Next,
         Control::Logo,
@@ -687,10 +695,12 @@ fn collapsed_traversal_reset_and_rejection(cx: &mut TestAppContext) {
     let b = cx.debug_bounds("collapse-resources").unwrap();
     cx.simulate_click(b.center(), Default::default());
     assert_control(&mut cx, &operator, Control::CollapseResources);
-    // 2 → 9 → Live output, Go Live, Alerts, Previous, Next → Logo, Black,
-    // Clear → Open, Save → schedule Up, Down, Remove → Assistant → 0 (Options lives in
-    // Edit › now).
-    cx.simulate_keystrokes("tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter");
+    // 2 → 9 → Live output, Go Live, Alerts, Mute, Volume, Previous, Next → Logo,
+    // Black, Clear → Open, Save → schedule Up, Down, Remove → Assistant → 0
+    // (Options lives in Edit › now).
+    cx.simulate_keystrokes(
+        "tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter",
+    );
     assert_control(&mut cx, &operator, Control::ResetLayout);
     assert!(!operator.read_with(&cx, |o, _| o.collapsed));
     assert!(operator.read_with(&cx, |o, _| o.output.is_none()));

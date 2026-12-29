@@ -385,6 +385,15 @@ pub fn input_args(input: &Path) -> Result<Vec<OsString>, InputRefused> {
     Ok(args)
 }
 
+/// The input option, before `-i`, that starts at `start` in the clip.
+/// Decoded frames then count their time from there.
+pub fn start_args(start: Duration) -> Vec<OsString> {
+    if start.is_zero() {
+        return Vec::new();
+    }
+    vec!["-ss".into(), format!("{:.3}", start.as_secs_f64()).into()]
+}
+
 /// The `ffprobe` arguments that print `input`'s format and streams as JSON
 /// on stdout, with the same local-only rules as [`input_args`].
 pub fn probe_args(input: &Path) -> Result<Vec<OsString>, InputRefused> {

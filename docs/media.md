@@ -491,7 +491,7 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 
 ### Transport, masks and reports
 
-- `playback::MediaAction` Play, Pause, Restart travel as wire kind 8 MEDIA on
+- `playback::MediaAction` Play, Pause, Restart, Stop and Seek travel as wire kind 8 MEDIA on
   the Transport lane (lane byte 2, M2-03), never waiting for a slide in
   preparation. A mask never waits for a transport command and the reverse:
   each lane has its own slot, a mask wanted in the same pump is sent first,
@@ -499,8 +499,17 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   (a transport command never passes a slide); see
   [delivery.md](delivery.md#m2-03--transport-lane-safety-lane-2026-10-29).
   The renderer applies them to the applied scene's video and acknowledges
-  Applied; with no video applied it answers RenderFailed. Restart reopens the decoder on the playback thread
-  (bounded 5 s) and plays from the first frame; Play after the end replays.
+  Applied; with no video applied it answers RenderFailed.
+- Restart, Stop, Seek and Play after the end open the decoder again at a place, on
+  the playback thread (bounded 5 s), with `-ss` before the input for picture and
+  sound; the picture before it stays until the new one is there. Commands that arrive
+  meanwhile add up (`playback::Wanted`): the last place and the last Play or Pause
+  win, so a Pause right after a Seek keeps the place. A Seek keeps a playing video
+  playing and never starts one that stands still. Behind the last frame, where only
+  sound goes on, the video has ended and the picture stays.
+- Only a video that plays once can seek. `-ss` with `-stream_loop -1` gives wrong
+  timestamps at the loop point (FFmpeg 8.1: the next pass repeats times already used), and EW shows no player for a background (EW8-OBS-099).
+  The renderer refuses a Seek for a repeating video or one of unknown length.
 - `playback::Timeline` is the media clock (fake-clock unit tests). Masks
   never touch it: under Black and Logo the video runs on, Clear shows it
   without text, lifting the mask shows the current position (best guess,
@@ -512,10 +521,18 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   place in the clip. `output::Supervisor::media_status` returns it only for
   the confirmed live scene.
 - Live pane: a transport row (`video-transport`: Play/Pause `video-play-pause`
-  with its toggle state, Restart `video-restart`, status `video-position`
-  "Playing · 0:03 / 0:08") shows while the acknowledged live slide plays a
-  video; never for a substituted or refused one. Its text is the renderer's
-  report, not the request. The buttons are the only route: EW media
+  with its toggle state, Restart `video-restart`, status `video-position`) shows
+  while the acknowledged live slide plays a video; never for a substituted or refused
+  one. A video that plays once also has Stop (`video-stop`), a position slider
+  (`video-seek`) and the time left. The times are the renderer's report, not the
+  request; screen readers get the whole line, "Playing · 0:03 / 0:08". A video that
+  failed says so in the row.
+- The slider sends its place when it is released, so the audience never sees the way,
+  and shows that place until the renderer reports being near it (at most 5 s). A
+  release while another slide is on its way is dropped. Clicking or dragging a slider
+  never takes the keyboard focus: arrow keys and a remote keep changing slides. With
+  the focus from Tab, arrows move it by 5 s (`src/operator/slider.rs`).
+  The buttons are the only route: EW media
   shortcuts are unobserved (PP-VP-07), so no GPUI actions or keys are
   defined for them until a shortcut is observed (the unbound actions of the
   first slice were removed as dead code in review round 1).
@@ -604,8 +621,8 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   (no lock, allocation or I/O) and keeps the consumed-frame count within
   40 ms of the video (`sync_step`: further behind skips ahead, further
   ahead plays silence). The video is the master clock. Pause and the end of
-  a play-once video silence it; Restart stops the old decode, empties the
-  ring and decodes from the start. Masks never mute it (best guess,
+  a play-once video silence it; another place stops the old decode, empties the
+  ring and decodes from there. Masks never mute it (best guess,
   EW8-OBS-006 unobserved; EW8-OBS-VP-13).
 - Devices: on Windows the default output device through `cpal` 0.18.2
   (WASAPI shared mode, `f32` at the device's mix rate and channels), the
@@ -614,9 +631,20 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   behave the same; the report says so. No ALSA/PulseAudio/CoreAudio output
   is built (Linux and macOS are development targets here).
 - Reports: wire kind 9 STATUS carries an audio byte (none, playing, no
-  device, failed; docs/delivery.md); the transport row appends "Sound on",
-  "No sound output" or "Sound failed; the video plays on silently".
-- Not done: volume (EW8-OBS-032 Volume), mute, fades, routing to a chosen
+  device, failed; docs/delivery.md). "No sound output" and "Sound failed; the video
+  plays on silently" show as an amber dot on the speaker, with the words in its hint;
+  the line for screen readers has them too.
+- Volume and Mute (2026-12-29, EW8-OBS-099): a speaker (`output-mute`) and a slider
+  (`output-volume`) beside Previous and Next, for any slide. A Live pane under 290 px
+  keeps only the speaker. `playback::Level` goes to the renderer as a MEDIA action
+  with a slot of its own in `Supervisor`, so moving the slider never replaces a Pause
+  still to be sent. All outputs of the renderer read one atomic gain, so the next
+  video starts at the same level. The callback reaches a new gain over one buffer; a
+  jump would click. Gain is the square of the percentage (best guess).
+- The level belongs to the run of Sela: turning Live off and on keeps it, a new start
+  is at 100 % and not muted, so a forgotten Mute does not silence next Sunday. Moving
+  the slider ends Mute. EW's rules for both are unobserved (PP-VP-07).
+- Not done: volume per file and per background (EW8-OBS-032 Volume), fades, routing to a chosen
   device, audio-only items and background audio playlists, device unplug
   and sample-rate change handling beyond "Sound failed", resampling drift
   over hours, and any measured A/V offset on real speakers. None of the
@@ -645,18 +673,20 @@ or hardware claim (M2-08).
   `media::audio::tests` (ring order and wrap across threads, sync steps,
   audio arguments, a real tone decoded at 440 Hz, a missing input fails),
   `audience::audio::tests` (silence while paused or flushed, skip ahead and
-  wait, whole frames and volume, the null output's real-time rate),
+  wait, whole frames, a new gain without a jump, the null output's real-time rate),
   `schedule_file::tests` (version 6), fuzz strategies for video fills and the
   new frames.
 - I: `tests/media_decode.rs` (`cover_and_stretch_fill_the_cue_extent_without_bars`,
   `looping_continues_past_the_end_with_increasing_timestamps`),
   `tests/output_process.rs` (`media_commands_need_a_scene_and_the_status_follows_the_live_scene`,
-  `a_mask_is_applied_while_a_transport_command_awaits_its_receipt`).
+  `a_mask_is_applied_while_a_transport_command_awaits_its_receipt`,
+  `a_new_volume_needs_no_video_and_never_replaces_a_transport_command`).
 - R (real GPU adapter, lavapipe here; skipped without one unless
   `SELA_REQUIRE_GPU=1`): `audience::video::tests` (primed first frame, start,
   pause, play, restart, loop; shared playback; play once and end; failures
-  before the first frame; a tone's audio follows the clock, pauses and
-  restarts, a silent clip opens no output).
+  before the first frame; going to a place while paused, playing and ended, behind
+  the picture, and Stop; a tone's audio follows the clock, pauses, restarts and counts
+  on from another place, a silent clip opens no output).
 - GPUI: `tests::safety_lane::black_during_a_held_pause_is_lit_on_its_own_receipt`
   (M2-03 transport lane, fake renderer holding each transport receipt);
   `tests::video_assets` (5: preflight lists missing videos of masters

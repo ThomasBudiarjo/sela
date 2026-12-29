@@ -7,7 +7,7 @@ use sela::{
         ACKNOWLEDGMENT, Launch, Loss, Refusal, STARTUP, Status, Stream, Supervisor,
         previous::{self, Record},
     },
-    playback::{MediaAction, MediaStatus, PlayState},
+    playback::{Level, MediaAction, MediaStatus, PlayState},
     scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
     transport::Frame,
 };
@@ -105,7 +105,7 @@ fn fake_audience() {
                         Payload::Mask(layer) => *layer == Layer::Logo && !has_logo,
                         // Mirrors the renderer: no applied video to control.
                         Payload::Media(_) => !has_scene,
-                        Payload::Alerts(_) => false,
+                        Payload::Alerts(_) | Payload::Level(_) => false,
                     };
                     if reject {
                         Err(DeliveryError::RenderFailed)
@@ -565,6 +565,31 @@ fn media_commands_need_a_scene_and_the_status_follows_the_live_scene() {
         o.live() == LiveState::Confirmed(cue(2, EXTENT).version())
     });
     assert_eq!(output.media_status(), None);
+}
+
+#[test]
+fn a_new_volume_needs_no_video_and_never_replaces_a_transport_command() {
+    let level = |percent| Level {
+        percent,
+        muted: false,
+    };
+    let mut output = start("normal");
+    // Wanted before the renderer is up, like a mask.
+    output.set_level(level(10), Instant::now()).unwrap();
+    until(&mut output, "the level", |o| o.counters().applied == 1);
+    output.present(cue(1, EXTENT), Instant::now()).unwrap();
+    until(&mut output, "scene", |o| o.live() == confirmed(1));
+    // The slider moves on and on around a Pause: one lane carries them all.
+    let now = Instant::now();
+    output.set_level(level(20), now).unwrap();
+    output.set_media(MediaAction::Pause, now).unwrap();
+    output.set_level(level(30), now).unwrap();
+    output.set_level(level(40), now).unwrap();
+    assert_eq!(output.counters().submitted, 3, "one at a time");
+    until(&mut output, "both", |o| o.counters().applied == 5);
+    assert_eq!(output.media_pending(), None);
+    assert_eq!(output.media_rejected(), None);
+    assert!(output.media_status().is_some(), "the Pause arrived");
 }
 
 #[test]

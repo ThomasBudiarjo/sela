@@ -51,11 +51,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_x11 as nx
 
-# Operator tab order: controls 0-9, Live output, Go Live, Alerts, Previous,
-# Next, Logo, Black, Clear, Normalize text size (Songs tab), Open, Save, Add to
+# Operator tab order: controls 0-9, Live output, Go Live, Alerts, Mute,
+# Volume, Previous, Next, Logo, Black, Clear, Normalize text size (Songs tab),
+# Open, Save, Add to
 # Schedule, schedule Up/Down/Remove, collections, their + button, songs,
 # schedule items, slides.
-TABS_TO_FIRST_SONG = 28
+TABS_TO_FIRST_SONG = 30
 NEXT = "click:live-next"
 PREVIOUS = "click:live-previous"
 # Original fixture logo: one opaque color, neither black nor text white.
@@ -270,9 +271,9 @@ def body(session: nx.Session) -> str:
         raise nx.Failure("an audience output exists before Live output is on")
 
     # Slide 0 -> song 0 -> +, collections -> Remove, Down, Up, Add, Save,
-    # Open -> Normalize -> Clear, Black, Logo -> Next -> Previous -> Alerts
-    # -> Go Live -> Live output.
-    run.keys(*["shift+tab"] * 18, "enter")
+    # Open -> Normalize -> Clear, Black, Logo -> Next -> Previous -> Volume,
+    # Mute -> Alerts -> Go Live -> Live output.
+    run.keys(*["shift+tab"] * 20, "enter")
     pid, screen = run.audience(app, "first", tolerate)
     summary["audience_client"] = [nx.geometry(screen).width, nx.geometry(screen).height]
     image = run.save(screen, "audience-new-session")
@@ -306,7 +307,7 @@ def body(session: nx.Session) -> str:
     # Leave Logo on: it must come back in the next session (EW8-OBS-017).
     run.mask(screen, back, "ctrl+l", "logo_again", is_logo)
 
-    run.keys(*["shift+tab"] * 3, "enter")  # Live output off
+    run.keys(*["shift+tab"] * 5, "enter")  # Live output off
     if not nx.wait_dead(pid, 5):
         raise nx.Failure("Live output off did not end the audience child")
     summary["live_off_ended_child"] = True
@@ -345,7 +346,7 @@ def body(session: nx.Session) -> str:
     run2.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
     time.sleep(0.3)
     run2.save(run2.operator, "formatted-preview")
-    run2.keys(*["shift+tab"] * 18, "enter")
+    run2.keys(*["shift+tab"] * 20, "enter")
     pid2, screen2 = run2.audience(app2, "formatted", tolerate)
 
     # Go Live: bold bundled face, gold fill, right/bottom aligned, with Outer
@@ -417,7 +418,7 @@ def body(session: nx.Session) -> str:
     run3.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
     time.sleep(0.3)
     run3.save(run3.operator, "backdrop-preview")
-    run3.keys(*["shift+tab"] * 18, "enter")
+    run3.keys(*["shift+tab"] * 20, "enter")
     pid3, screen3 = run3.audience(app3, "backdrop", tolerate)
     red, green, blue = BANDS_RGB
     black = (0, 0, 0)

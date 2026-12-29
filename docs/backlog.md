@@ -1426,18 +1426,23 @@ and Restart from a Live pane transport row (wire kind 8 MEDIA, on its own
 Transport lane since safety-lane 2026-10-29), the renderer's reports (wire
 kind 9 STATUS: state, presented frame time, length) shown in that row,
 looping (Repeating, SRC-10) and play-once holding the last frame, masks never pausing a video (best guess). Rules are
-UNOBSERVED best guesses (EW8-OBS-VP-4..10); seek, a start position and stop
-are not built. Evidence: `playback::tests`, `tests/output_process.rs`,
+UNOBSERVED best guesses (EW8-OBS-VP-4..10); a start position per file is
+not built. Evidence: `playback::tests`, `tests/output_process.rs`,
 GPUI `tests::video_playback`, `scripts/video-x11.py`.
 
-- [ ] Implement observed play/pause/stop/seek, looping, start position and replay rules.
+- [x] Stop, a position slider and the time left for a video that plays once, moved on
+  release (2026-12-29, Linux; best guesses, PP-VP-07).
+- [ ] Compare play/pause/stop/seek, looping and replay with EW; a start and end position
+  per file (EW8-OBS-098, with M2-06).
 - [x] Specify preview versus live transport ownership and behavior on Go Live.
   (Only Live plays; Preview tiles show the first frame; a new video starts
   at its first frame when its cue applies; docs/media.md.)
 - [ ] Complete M0-08 video cases and specify audio transport intent for
   Black/Clear/Logo continuation/restore; actual audio qualification belongs to M2-04.
-- [ ] Test seek while loading, repeated toggles, loop boundary, end-of-stream under
-  mask, rapid cue change and failed seek while previous scene is active.
+- [ ] Test end-of-stream under a mask, rapid cue change and a seek that fails on a
+  damaged file while the scene is active. (Seek and Pause while another place is being
+  opened, repeated toggles, the loop boundary and a place behind the last frame are
+  covered by `playback::tests` and `audience::video::tests`.)
 - [x] Masks never wait behind a transport command. (safety-lane, 2026-10-29:
   a third `Lane::Transport`, lane byte 2, with its own slot at both ends;
   the renderer applies a mask ahead of earlier transport and refuses a
@@ -1464,10 +1469,12 @@ keeps within 40 ms of it, following Pause/Play/Restart, loop and the end;
 masks never mute it (best guess, EW8-OBS-VP-13). Windows opens the default
 device through `cpal` 0.18.2; elsewhere a null output consumes in real time.
 The report's audio state shows in the Live transport row. Row 33 exercises
-Windows video transport. Speaker output, capture measurement, volume, mute,
+Windows video transport. Speaker output, capture measurement, volume per file,
 fades, routing, device loss and audio-only items remain open (PP-VP-13).
 
-- [ ] Define master clock, drift correction, mute/volume/fade and output-device routing.
+- [x] Master clock, drift correction, volume and Mute of the output (2026-12-29, Linux;
+  not heard on a speaker, PP-VP-07, PP-VP-13).
+- [ ] Fades, volume per file and output-device routing.
 - [ ] Implement audio-only resources and observed playlist/background-audio behavior.
 - [ ] Keep real-time callbacks free of blocking allocation/I/O and bound buffering.
 - [ ] Test audio-device unplug, sample-rate changes, silence, drift, clipping policy,
