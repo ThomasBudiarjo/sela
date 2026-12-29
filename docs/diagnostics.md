@@ -26,8 +26,39 @@ Log lines record events and error text. They must never carry lyrics, song or
 schedule text, or notes. A new `note` call has to keep to that rule, because
 redaction cannot recognize lyrics.
 
-The renderers do not have a line bound of their own: they print a few startup
-lines and one line per rejected video cue, and a new run starts a new file.
+The renderers do not have a size bound of their own: they print a few startup
+lines, one line per rejected video cue and at most one timing line a minute,
+and a new run starts a new file.
+
+### Frame timing lines
+
+`src/audience/timing.rs` counts in fixed memory and hands a finished line to
+the `audience-log` thread, so the frame path never writes a file. A line looks
+like this (wrapped here):
+
+```text
+audience timing over 60 s: 1690 changes shown, average 2.5 ms, longest 55.9 ms,
+1 late, 0 without a surface; 2 cues prepared, average 67.2 ms, longest 114.5 ms;
+1687 video gaps, average 33.4 ms, longest 719.9 ms, 4 frames skipped
+```
+
+- A change is a new cue, mask, video frame, clock minute or window size. Its
+  time runs from when the event loop has it to when the frame is handed to the
+  system. Late is more than 33.3 ms, two frames at 60 Hz.
+- "Without a surface" counts redraws while the window was hidden, or its
+  surface was outdated or timed out. They are tried again.
+- A cue's preparation includes text, images and a video's first frame, and
+  counts refused cues too.
+- A video gap is the time between two shown frames of a playing video. A pause
+  does not count; a restart does. Skipped frames were decoded too late to show.
+
+A minute with a late change, a missing surface or a skipped frame gives a line
+when it ends. Calm running gives one every ten minutes, and an idle output
+none. A renderer that ends by itself, such as after a lost device, writes its
+last numbers. Turning Live output off ends the process at once, so numbers
+since the last line are lost.
+
+These are not display times: the system can still hold or drop a frame.
 
 ### Why renderers write to a file and not to a pipe
 
@@ -87,8 +118,8 @@ The report holds:
   renderer's `Connected` extent and capabilities;
 - FFmpeg availability and autosave health;
 - whether the previous run ended cleanly, and the log's drop and failure counts;
-- the last panic note, each renderer log (last 16 KiB) and the operator log
-  (last 64 KiB).
+- the last panic note, each renderer log (16 KiB: the first 2 KiB, with the
+  monitor and adapter, and the end) and the operator log (last 64 KiB).
 
 The graphics adapter is in `audience.log`: the renderer prints it at startup.
 
@@ -135,8 +166,9 @@ For a qualification run, keep one folder per run with these items. The
    the adapter and monitor the renderer used.
 4. The script's `summary.json` and captures.
 5. For pacing, a run with `SELA_FRAME_LOG=<file>` set, which logs operator
-   renders only. It says nothing about the audience output, so a camera on the
-   physical display stays the evidence for what the audience saw.
+   renders only. For the audience output, read the timing lines in
+   `audience.log`. A camera on the physical display stays the evidence for what
+   the audience saw.
 6. What was not checked, and why.
 
 The report is redacted, so the fixture names in it are not proof of what ran.
@@ -144,9 +176,10 @@ Keep the run's own notes beside it.
 
 ## Not built
 
-- Frame timing, dropped frames and cache memory in the report. The renderer
-  reports no such numbers to the operator yet (M0-09 has the Windows pacing
-  work). The opt-in `SELA_FRAME_LOG` stays a developer tool.
+- Queue, cache and GPU memory in the report. The opt-in `SELA_FRAME_LOG` stays
+  a developer tool.
+- A warning in the operator window when the output runs late: the numbers are
+  only in the log.
 - A live diagnostics view: the report is a snapshot taken when the dialog
   opens.
 - A crash dump of a native fault. A fault that is not a Rust panic leaves only

@@ -35,6 +35,9 @@ pub const LINE_LIMIT: usize = 2048;
 pub const TAIL_LIMIT: usize = 64 * 1024;
 /// Bytes of each renderer's log a support report carries.
 pub const CHILD_TAIL_LIMIT: usize = 16 * 1024;
+/// Of those, the start of the log: the monitor and adapter lines, which
+/// hours of timing lines would push out.
+const CHILD_HEAD: usize = 2 * 1024;
 const PANIC_LIMIT: usize = 32 * 1024;
 /// Renderer children with a log of their own.
 pub const CHILD_LOGS: [&str; 2] = ["audience", "stage"];
@@ -281,6 +284,26 @@ pub fn read_file_end(path: &Path, limit: usize) -> io::Result<Option<String>> {
         let text = String::from_utf8_lossy(&bytes);
         whole_lines(&text, bytes.len() == limit).to_owned()
     }))
+}
+
+/// A renderer log within [`CHILD_TAIL_LIMIT`]: whole, or its start and end.
+fn read_child_log(path: &Path) -> io::Result<Option<String>> {
+    let length = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if length < CHILD_TAIL_LIMIT as u64 {
+        return read_file_end(path, CHILD_TAIL_LIMIT);
+    }
+    let mut head = Vec::new();
+    File::open(path)?
+        .take(CHILD_HEAD as u64)
+        .read_to_end(&mut head)?;
+    let head = String::from_utf8_lossy(&head);
+    let head = &head[..head.rfind('\n').map_or(0, |end| end + 1)];
+    let end = read_file_end(path, CHILD_TAIL_LIMIT - CHILD_HEAD)?;
+    Ok(end.map(|end| format!("{head}…\n{end}")))
 }
 
 fn whole_lines(text: &str, cut_at_start: bool) -> &str {
@@ -571,7 +594,7 @@ impl Evidence {
         let mut children = Vec::new();
         for name in CHILD_LOGS {
             for file in [format!("{name}.log"), format!("{name}.1.log")] {
-                match read_file_end(&dir.join(&file), CHILD_TAIL_LIMIT) {
+                match read_child_log(&dir.join(&file)) {
                     Ok(Some(text)) => children.push((file, text)),
                     Ok(None) => {}
                     Err(error) => children.push((file, unreadable(error))),
@@ -853,6 +876,27 @@ mod tests {
             "newest log line",
         ] {
             assert!(text.contains(wanted), "{wanted}\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_renderer_log_keeps_its_adapter_and_its_newest_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audience.log");
+        let mut log = String::from("audience adapter Fixture\n");
+        fs::write(&path, &log).unwrap();
+        let read = || Evidence::read(dir.path()).children.remove(0).1;
+        assert_eq!(read(), log, "a short log is whole");
+        for n in 0..2000 {
+            log += &format!("audience timing line {n:04}\n");
+        }
+        fs::write(&path, &log).unwrap();
+        let text = read();
+        assert!(text.starts_with("audience adapter Fixture\naudience timing line 0000\n"));
+        assert!(text.ends_with("audience timing line 1999\n"));
+        assert!(text.len() <= CHILD_TAIL_LIMIT + 4, "{}", text.len());
+        for line in text.lines().filter(|line| *line != "…") {
+            assert!(log.contains(&format!("{line}\n")) && line.starts_with("audience "));
         }
     }
 

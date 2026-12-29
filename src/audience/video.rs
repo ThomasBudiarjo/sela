@@ -129,6 +129,8 @@ struct Inner {
     stop: bool,
     /// Time of the frame now in the texture.
     presented: Duration,
+    /// Late frames left out since the last [`Playback::pace`].
+    skipped: u32,
     duration: Option<Duration>,
     audio: AudioState,
 }
@@ -186,6 +188,14 @@ impl Playback {
         inner
             .timeline
             .status(scene, position, inner.duration, inner.audio)
+    }
+
+    /// For the frame timing: whether it plays, and the frames skipped since
+    /// the last call.
+    pub fn pace(&self) -> (bool, u32) {
+        let mut inner = self.shared.lock();
+        let playing = inner.timeline.state() == PlayState::Playing;
+        (playing, std::mem::take(&mut inner.skipped))
     }
 
     pub fn state(&self) -> PlayState {
@@ -312,6 +322,7 @@ pub fn prime(
             command: None,
             stop: false,
             presented: first.pts,
+            skipped: 0,
             duration,
             audio: AudioState::None,
         }),
@@ -510,7 +521,9 @@ impl Player {
                     while held.is_none() {
                         match decoder.as_ref().and_then(Decoder::try_next) {
                             Some(DecodeEvent::Frame(later)) => {
-                                if self.shared.lock().timeline.due(later.pts, Instant::now()) {
+                                let mut inner = self.shared.lock();
+                                if inner.timeline.due(later.pts, Instant::now()) {
+                                    inner.skipped += 1;
                                     frame = later;
                                 } else {
                                     next = Some(later);

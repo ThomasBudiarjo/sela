@@ -427,6 +427,9 @@ session loss with subprocess fixtures. This leaves physical recovery open.
 
 - [ ] Expose adapter/output IDs, frame intervals, missed frames, preparation and
   acknowledgment timings; bound buffers and separate CPU/GPU memory estimates.
+  (Adapter, monitor, change-to-submit, preparation and video timing are in the
+  renderer log and the support report, see
+  [diagnostics](diagnostics.md#frame-timing-lines). Memory estimates are open.)
 - [ ] Define lifecycle for resize, minimize, occlusion, output loss, device loss
   and renderer restart; identify recoverable versus fatal errors.
 - [ ] Rebuild invalid surfaces/resources off the critical path where possible;
@@ -438,6 +441,8 @@ session loss with subprocess fixtures. This leaves physical recovery open.
 - [ ] Define operator warnings and explicit reassign/retry controls; do not
   silently present to an unintended monitor after topology changes.
 - [ ] Verify diagnostics exclude content and do not introduce measurable stalls.
+  (Timing lines hold numbers only and are written off the event loop; their cost
+  on Windows is not measured.)
 
 Acceptance: recovery behavior and its limits are reproducible on named hardware.
 
@@ -2109,12 +2114,12 @@ Progress (2026-11-07, **implemented-unqualified**; see
 [diagnostics](diagnostics.md)): bounded rotating log, renderer logs, panic note,
 Help › Troubleshooting Logs preview and Save Report…, redaction, the unclean
 mark in the report. Row 34 passed and the runbook exists. Open below
-are frame timing and cache numbers, DPI inspection and real fault cases.
+are cache numbers, DPI inspection and real fault cases.
 
 - [ ] Add bounded logs and diagnostics UI for adapters, outputs, decoders, frame
   timing, queues/cache memory and recovery failures.
-  (Logs, adapter through the renderer log, outputs, FFmpeg and autosave are done;
-  frame timing and queue/cache memory are not.)
+  (Logs, adapter and frame timing through the renderer log, outputs, FFmpeg and
+  autosave are done; queue/cache memory is not.)
 - [x] Create opt-in support export with preview/redaction; omit lyrics, private
   notes, paths identifying users and secrets by default; no mandatory telemetry.
 - [ ] Define crash artifacts and detect/recover unclean shutdown without reapplying

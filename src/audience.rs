@@ -11,6 +11,8 @@ pub mod stage;
 #[allow(dead_code)]
 #[path = "audience/text.rs"]
 pub mod text;
+#[path = "audience/timing.rs"]
+mod timing;
 #[path = "audience/video.rs"]
 pub mod video;
 use sela::{
@@ -175,6 +177,7 @@ struct Audience {
     detached: bool,
     reported: Option<Extent>,
     resized_at: Instant,
+    timing: timing::Timing,
     failure: Option<String>,
 }
 const SURFACE_SETTLE: Duration = Duration::from_millis(250);
@@ -183,6 +186,7 @@ const IDLE_REFRESH: Duration = Duration::from_secs(1);
 struct Completion {
     stamp: Stamp,
     lane: Lane,
+    took: Duration,
     result: Result<Prepared, PreparationFailure>,
 }
 type Prepared = (
@@ -771,6 +775,7 @@ impl ApplicationHandler for Audience {
                     else {
                         break;
                     };
+                    let started = Instant::now();
                     let result = prepare_frame(
                         frame,
                         RendererCapabilities {
@@ -785,6 +790,7 @@ impl ApplicationHandler for Audience {
                         .send(Completion {
                             stamp,
                             lane,
+                            took: started.elapsed(),
                             result,
                         })
                         .is_err()
@@ -835,17 +841,22 @@ impl ApplicationHandler for Audience {
             WindowEvent::RedrawRequested => {
                 let size = g.window.inner_size();
                 if size.width == 0 || size.height == 0 {
+                    self.timing.no_surface();
                     return;
                 }
                 let (frame, reconfigure) = match g.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t) => (t, false),
                     wgpu::CurrentSurfaceTexture::Suboptimal(t) => (t, true),
                     wgpu::CurrentSurfaceTexture::Outdated => {
+                        self.timing.no_surface();
                         g.surface.configure(&g.device, &g.config);
                         return;
                     }
                     wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => return,
+                    | wgpu::CurrentSurfaceTexture::Occluded => {
+                        self.timing.no_surface();
+                        return;
+                    }
                     _ => {
                         el.exit();
                         return;
@@ -875,6 +886,7 @@ impl ApplicationHandler for Audience {
                     let scene = applied_ready.as_ref().map(|(_, r)| r);
                     let logo = logo_ready.as_ref().map(|(_, r)| r);
                     let mut extent = None;
+                    let mut sent = false;
                     if let Some(ack) = self.session.present(Instant::now(), |payload| {
                         let choice = match payload {
                             Payload::Scene(cue) | Payload::Logo(cue) => {
@@ -937,9 +949,16 @@ impl ApplicationHandler for Audience {
                             );
                             g.window.pre_present_notify();
                             frame.present();
+                            sent = true;
                         }
                         Ok(())
                     }) {
+                        if sent {
+                            let video = self.applied_video.as_ref().map(|v| v.pace());
+                            self.timing.shown(Instant::now(), video);
+                        } else {
+                            self.timing.not_shown();
+                        }
                         if ack.outcome == Outcome::Applied
                             && let (Some(extent), Some(ready)) = (extent, ready)
                         {
@@ -973,6 +992,7 @@ impl ApplicationHandler for Audience {
                         fits(&self.applied_ready, surface),
                         fits(&self.logo_ready, surface),
                     );
+                    let mut sent = true;
                     if self.applied_ready.is_none() && self.session.layer() == Layer::None {
                         g.clear(frame);
                     } else if let Some(choice) = draw(choice, scene, logo) {
@@ -982,6 +1002,14 @@ impl ApplicationHandler for Audience {
                             .submit_native(&frame.texture.create_view(&Default::default()), choice);
                         g.window.pre_present_notify();
                         frame.present();
+                    } else {
+                        sent = false;
+                    }
+                    if sent {
+                        let video = self.applied_video.as_ref().map(|v| v.pace());
+                        self.timing.shown(Instant::now(), video);
+                    } else {
+                        self.timing.not_shown();
                     }
                 }
                 if reconfigure {
@@ -1013,11 +1041,16 @@ impl ApplicationHandler for Audience {
         self.report_surface(el);
         if self.video_dirty.swap(false, Ordering::AcqRel) && self.applied_video.is_some() {
             self.redraw_wanted = true;
+            self.timing.video_frame();
         }
         self.report_media();
         let now = Instant::now();
         let settling =
             self.config.report_surface && self.gpu.as_ref().map(Gpu::extent) != self.reported;
+        if self.redraw_wanted || self.session.pending().is_some() {
+            self.timing.want(now);
+        }
+        self.timing.report(now);
         if now >= self.refresh_at {
             self.redraw_wanted = true;
         }
@@ -1135,6 +1168,7 @@ impl Audience {
         for _ in 0..2 {
             match self.completions.as_ref().unwrap().try_recv() {
                 Ok(completion) => {
+                    self.timing.prepared(completion.took);
                     let ack = match completion.result {
                         Ok((command, ready, frame, playback)) => {
                             let ack = self.session.accept(command, Instant::now());
@@ -1253,7 +1287,18 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let pipes = PipeWorkers::with_wake(io::stdin(), io::stdout(), move || {
         let _ = reader_wake.send_event(());
     })?;
+    // The event loop only queues a timing line; this thread writes it.
+    let (lines, written) = mpsc::sync_channel::<String>(1);
+    std::thread::Builder::new()
+        .name("audience-log".into())
+        .spawn(move || {
+            for line in written {
+                sela::diagnostics::stderr_line(&line);
+            }
+        })?;
+    let name = if config.stage { "stage" } else { "audience" };
     let mut app = Audience {
+        timing: timing::Timing::new(name, start, lines),
         session: RendererSession::new(config.epoch),
         config,
         gpu: None,
@@ -1286,6 +1331,9 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         failure: None,
     };
     event_loop.run_app(&mut app)?;
+    if let Some(line) = app.timing.line(Instant::now()) {
+        sela::diagnostics::stderr_line(&line);
+    }
     match app.failure {
         Some(message) => Err(message.into()),
         None => Ok(()),

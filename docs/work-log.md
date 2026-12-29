@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M0-08**. Audit baseline
+**2026-12-29 · Windows technical preview · M0-09**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -31,8 +31,9 @@ history. Later results supersede their "next" and "not run" notes.
 2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
    Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
-3. **Without the reference**, M0-09 recovery measurements and the M1-15
-   named-theme round trip are actionable. M0-10 and M1-15 remain open.
+3. **Without the reference**, M0-09 recovery measurements (frame timing is now
+   in the support report, record at the end) and the M1-15 named-theme round
+   trip are actionable. M0-10 and M1-15 remain open.
    The [Windows results](parity-pending.md#recorded-windows-results)
    cover 36 distinct Sela scripts across four builds. They do not
    qualify a release build, a projector rehearsal or EW compatibility.
@@ -312,7 +313,7 @@ of the acceptance criteria. Row numbers refer to the
 | M0-06 | implemented-unqualified | Bounded IPC, acknowledgments, supervision and separate safety, cue and transport lanes. Recheck loss and control timing under load. |
 | M0-07 | implemented-unqualified | Explicit-font/image native worker preparation/submission plus static/FFV1 GPU readback; resized output, transitions, performance and physical qualification open. |
 | M0-08 | implemented-unqualified | M0-08a mask layer and logo slot: `masks` (None/Black/Logo plus independent Clear), Safety-lane masks and Cue-lane logo over the delivery wire (kinds 5 MASK, 6 LOGO), per-lane ordering, audience Black/Clear/Logo rendering. Operator side is M1-10c. Native hardware capture, reference mask semantics for combined masks (EW8-OBS-020) and video logo (M2-03) open. |
-| M0-09 | active | Surface resize, outdated, timeout and occlusion handling in `src/audience.rs`. Measure frame intervals and verify recovery paths, hotplug and explicit reassignment. |
+| M0-09 | active | Surface resize, outdated, timeout and occlusion handling in `src/audience.rs`; frame timing lines in the renderer log (2026-12-29). Measure them on Windows and verify recovery paths, hotplug and explicit reassignment. |
 | M0-10 | blocked | Needs remaining EW observations, M0-09 and physical Windows failure and timing evidence. See the M0-10 checklist. |
 | M1-01 | implemented-unqualified | SQLite schema 9 with backed-up migrations and abort tests. Verify upgrade recovery, unsupported versions and physical power loss. |
 | M1-02 | implemented-unqualified | Separate-pane contemporary shell, documented-reference toolbar correction and M1-02d menu bar (EW order, Alt+mnemonic and mouse access, action parity, native script passed); layout persistence (splitters, collapsed, window placement; native PASS) done; modes/installed-reference/mixed-DPI checks open. |
@@ -347,7 +348,7 @@ of the acceptance criteria. Row numbers refer to the
 | M5-01 | active | Search, preparation and indicator measurements exist. Complete the declared hardware matrix and percentile, memory and pacing baselines. |
 | M5-02 | active | Seeded parser and state tests, retained corpus and durable-write reviews. Extend coverage to EW database staging and PowerPoint reports. Check PP-FUZZ-01 and outstanding recovery cases. |
 | M5-03 | active | EN/ID, keyboard and UIA evidence from M1-16. Verify Narrator, visual clipping, contrast and DPI across all dialogs. |
-| M5-05 | active | Logs, redaction and support export exercised (row 34). Check dialog at both DPIs, real disk full, native fault evidence, frame statistics and cache metrics. |
+| M5-05 | active | Logs, redaction and support export exercised (row 34). Check dialog at both DPIs, real disk full, native fault evidence and cache metrics. |
 | M5-07 | active | Local unsigned Windows package, notices and About exist. Check source availability, FFmpeg notices, upgrade S08, signing and publication gates. |
 | M5-08 | active | Operator guide drafted. Screenshots, tutorial fixtures and an independent operator walk-through remain. |
 
@@ -5182,3 +5183,30 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   a_logo_of_another_shape_fills_the_output_and_loses_its_edges`.
 - Not run: every Windows script, and EW with a logo of another shape.
 - Next: M0-09, frame timing of the renderer in the support report.
+
+### M0-09 / M5-05 — Frame timing in the renderer log (2026-12-29)
+
+- State: M0-09 and M5-05 stay active. This slice is implemented-unqualified.
+- Built: each renderer counts how long a change takes to go out, how long cues
+  take to prepare, the gaps between video frames and the frames skipped, in
+  fixed memory (`src/audience/timing.rs`). At most one line a minute goes to
+  `audience.log` or `stage.log` through its own thread, so the support report
+  carries it. See [diagnostics](diagnostics.md#frame-timing-lines).
+- The report keeps the first 2 KiB of a long renderer log, since hours of these
+  lines would push the monitor and adapter out of its last 16 KiB.
+- Decisions: late means over 33.3 ms, two frames at 60 Hz. A line follows a
+  minute with trouble or ten calm ones; an idle output writes none. No wire
+  change and no operator warning. Live output off ends the process at once, so
+  the numbers since its last line are lost.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 866, bins 461, all other suites)
+  passed. `live-output`, `stage-display` and `video` `-x11.py` passed. New
+  tests: three in `audience::timing` and `diagnostics::tests::
+  a_long_renderer_log_keeps_its_adapter_and_its_newest_lines`.
+- Native run on Xvfb: a 30 fps video was live for a minute and the audience
+  process was stopped for 700 ms. The line read 1,687 gaps, average 33.4 ms,
+  longest 719.9 ms, 4 frames skipped. No song or file name was in the log.
+- Not run: Windows, a real GPU and display, the cost of the counting on a slow
+  machine. These numbers end at the hand-over to the system; only a camera
+  shows what the display did.
+- Next: M1-12b, the Profiles menu.
