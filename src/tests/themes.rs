@@ -7,7 +7,7 @@ use sela::{
     format::{Align, Margins, SlideFormat},
     i18n::{Language, Msg},
     t,
-    theme::{Theme, ThemeId},
+    theme::{Kind, Theme, ThemeId},
 };
 
 fn navy() -> Theme {
@@ -174,14 +174,17 @@ fn themes_tab_lists_themes_with_thumbnails_badges_and_warnings(cx: &mut TestAppC
             .replace("{name}", "Sela Missing Face")]
     );
     // The built-in theme is the default until another is chosen.
-    assert_eq!(operator.read_with(&cx, |o, _| o.themes.set.default), None);
+    assert_eq!(
+        operator.read_with(&cx, |o, _| o.themes.set.defaults),
+        [None; 3]
+    );
     select_theme(&mut cx, &operator, "Evening Navy");
     click(&mut cx, "theme-set-default");
     settle(&mut cx, &operator, "default saved", |o| {
-        o.themes.set.default == Some(navy().id)
+        o.themes.set.defaults == [Some(navy().id), None, None]
     });
     operator.read_with(&cx, |o, _| {
-        assert_eq!(o.themes.set.default_theme().name, "Evening Navy");
+        assert_eq!(o.themes.set.default_theme(Kind::Song).name, "Evening Navy");
         assert_eq!(
             o.themes.message.as_ref().map(|m| m.0.as_str()),
             Some("“Evening Navy” is now the default song theme.")
@@ -666,7 +669,7 @@ fn a_schedule_item_whose_song_theme_is_missing_is_noted_and_never_frozen(cx: &mu
         .unwrap();
     operator.update(&mut cx, |o, _| {
         if let Some(item) = o.preview.as_mut() {
-            item.song_theme = Some(navy().id);
+            item.wish.theme = Some(navy().id);
         }
     });
     settle(

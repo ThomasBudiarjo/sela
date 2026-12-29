@@ -1,6 +1,7 @@
-//! Themes tab (M1-08): the library's song themes with rendered thumbnails
-//! and their warnings, the default song theme, and applying a theme to the
-//! selected song or schedule items. The Themes tab exists in EasyWorship
+//! Themes tab (M1-08): the library's themes for songs, scriptures and
+//! presentations (M1-08c) with rendered thumbnails and their warnings, the
+//! default of each kind, and applying a theme to the selected song or schedule
+//! items. The Themes tab exists in EasyWorship
 //! 8.0.49 (EW8-OBS-010); its content is unobserved, so this layout is a
 //! best guess (docs/reference-observations.md, "Themes — UNOBSERVED best
 //! guesses"). "Set as Default" follows EW8-OBS-019 ("Set As Default Song
@@ -10,11 +11,14 @@ use super::*;
 use crate::operator::controls::chrome_button;
 use sela::{
     look,
-    theme::{self, Theme, ThemeId, ThemeSet},
+    schedule::ItemTheme,
+    theme::{self, Kind, Theme, ThemeId, ThemeSet, Wish},
 };
 
 /// Focus band of the tab's buttons and rows, after the image rows.
 const THEME_TAB_INDEX: isize = 2400;
+/// The kinds beside the list come before it.
+const KIND_TAB_INDEX: isize = THEME_TAB_INDEX - 3;
 const ROW_TAB_INDEX: isize = 2500;
 /// Thumbnail size shown in a row (the render is 160x90).
 /// How long a theme load that failed on a lock held by another connection
@@ -77,13 +81,21 @@ impl ThemeAction {
     }
 }
 
+/// Bible verses follow the default theme for scriptures.
+pub(crate) const VERSES: Wish = Wish {
+    kind: Kind::Scripture,
+    theme: None,
+};
+
 /// What a theme storage reply completes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ThemeJob {
     Load,
     Saved(String),
+    /// Made of a file (Copy to Theme).
+    FromMedia(String),
     Deleted(String),
-    Default(String),
+    Default(Kind, String),
     AppliedSong {
         name: String,
         count: usize,
@@ -113,6 +125,8 @@ pub(crate) struct ThemeState {
     pub(crate) retry_at: Option<Instant>,
     /// One write waiting for the storage worker.
     job: Option<(storage::Command, ThemeJob)>,
+    /// The kind the list shows.
+    pub(crate) kind: Kind,
     /// Highlighted row; `ThemeId::BUILT_IN` is the built-in row.
     pub(crate) selected: ThemeId,
     pub(crate) message: Option<(String, bool)>,
@@ -126,9 +140,10 @@ pub(crate) struct ThemeState {
     thumb_task: Option<Task<()>>,
     rows: Vec<FocusHandle>,
     buttons: Vec<FocusHandle>,
+    kinds: [FocusHandle; 3],
     /// An opened schedule file's theme snapshots, waiting for its songs to
     /// resolve against the library.
-    pub(crate) opening: Option<(PathBuf, Vec<Option<sela::schedule::ItemTheme>>)>,
+    pub(crate) opening: Option<(PathBuf, Vec<Option<ItemTheme>>)>,
 }
 
 impl ThemeState {
@@ -140,6 +155,7 @@ impl ThemeState {
             stale: true,
             retry_at: None,
             job: None,
+            kind: Kind::Song,
             selected: ThemeId::BUILT_IN,
             message: None,
             composed: None,
@@ -148,6 +164,11 @@ impl ThemeState {
             thumb_task: None,
             opening: None,
             rows: Vec::new(),
+            kinds: std::array::from_fn(|i| {
+                cx.focus_handle()
+                    .tab_index(KIND_TAB_INDEX + i as isize)
+                    .tab_stop(true)
+            }),
             buttons: (0..ThemeAction::ALL.len())
                 .map(|i| {
                     cx.focus_handle()
@@ -158,10 +179,11 @@ impl ThemeState {
         }
     }
 
-    /// The built-in row first, then the library themes by name.
+    /// The built-in row first, then the library's themes of the kind by name.
     pub(crate) fn rows(&self) -> Vec<Theme> {
+        let own = self.set.themes.iter().filter(|t| t.kind == self.kind);
         std::iter::once(Theme::built_in())
-            .chain(self.set.themes.iter().cloned())
+            .chain(own.cloned())
             .collect()
     }
 
@@ -183,10 +205,9 @@ impl ThemeState {
         (*song == version).then_some(theme)
     }
 
-    /// The default song theme's id as rows show it.
+    /// The id of the kind's default theme as rows show it.
     fn default_id(&self) -> ThemeId {
-        self.set
-            .default
+        self.set.defaults[self.kind.index()]
             .filter(|id| self.set.get(*id).is_some())
             .unwrap_or(ThemeId::BUILT_IN)
     }
@@ -226,6 +247,7 @@ impl Operator {
         job: ThemeJob,
         result: Result<ThemeSet, storage::Error>,
     ) {
+        let from_media = matches!(job, ThemeJob::FromMedia(_));
         match result {
             Ok(set) => {
                 self.themes.set = set;
@@ -239,9 +261,20 @@ impl Operator {
                 }
                 self.themes.message = match job {
                     ThemeJob::Load => self.themes.message.take(),
+                    ThemeJob::FromMedia(name) => {
+                        self.media_message = Some(t!(Msg::ThemeFromMedia, name = name));
+                        Some((t!(Msg::ThemeSavedNamed, name = name), false))
+                    }
                     ThemeJob::Saved(name) => Some((t!(Msg::ThemeSavedNamed, name = name), false)),
                     ThemeJob::Deleted(name) => Some((t!(Msg::ThemeDeleted, name = name), false)),
-                    ThemeJob::Default(name) => Some((t!(Msg::ThemeDefaultSet, name = name), false)),
+                    ThemeJob::Default(kind, name) => {
+                        let said = match kind {
+                            Kind::Song => Msg::ThemeDefaultSet,
+                            Kind::Scripture => Msg::ThemeDefaultScripture,
+                            Kind::Presentation => Msg::ThemeDefaultPresentation,
+                        };
+                        Some((t!(said, name = name), false))
+                    }
                     ThemeJob::AppliedSong {
                         name,
                         count,
@@ -252,14 +285,14 @@ impl Operator {
                         // theme: a library song reloads with it, and so does
                         // a schedule entry without a snapshot (which then
                         // captures it). Entries with snapshots keep them
-                        // (`wanted_theme` ignores `song_theme` for them) and
+                        // (`wanted_theme` ignores `wish` for them) and
                         // Live keeps its scene.
                         if let Some(item) = self
                             .preview
                             .as_mut()
                             .filter(|item| songs.contains(&item.version.id))
                         {
-                            item.song_theme = Some(theme);
+                            item.wish.theme = Some(theme);
                         }
                         self.themes
                             .composed
@@ -284,6 +317,9 @@ impl Operator {
                     true,
                 ));
             }
+        }
+        if let Some((why, true)) = self.themes.message.as_ref().filter(|_| from_media) {
+            self.media_message = Some(why.clone());
         }
     }
 
@@ -339,24 +375,24 @@ impl Operator {
         self.themes.job = Some((command, job));
     }
 
-    /// The theme a library song (by its stored theme) renders with now.
-    pub(crate) fn library_theme(&self, song_theme: Option<ThemeId>) -> theme::Resolution {
-        self.themes.set.resolve(song_theme)
+    /// The theme a library song or a passage renders with now.
+    pub(crate) fn library_theme(&self, wish: Wish) -> theme::Resolution {
+        self.themes.set.resolve(wish)
     }
 
     /// The library theme a schedule entry without a snapshot may freeze
     /// now: `None` while the library's themes are not loaded (or failed to
     /// load) and when the song names a theme the library no longer has, so
     /// a substitute look is shown with its note but never captured or saved.
-    pub(crate) fn capturable_theme(&self, song_theme: Option<ThemeId>) -> Option<Theme> {
-        let resolution = self.library_theme(song_theme);
+    pub(crate) fn capturable_theme(&self, wish: Wish) -> Option<Theme> {
+        let resolution = self.library_theme(wish);
         (self.themes.trusted() && resolution.missing.is_none()).then_some(resolution.theme)
     }
 
     /// What an item without its own snapshot renders with: the library
     /// theme and its notes (missing song theme, themes not loaded).
-    fn library_view(&self, song_theme: Option<ThemeId>) -> (Theme, bool, bool) {
-        let resolution = self.library_theme(song_theme);
+    fn library_view(&self, wish: Wish) -> (Theme, bool, bool) {
+        let resolution = self.library_theme(wish);
         (
             resolution.theme,
             resolution.missing.is_some(),
@@ -371,13 +407,13 @@ impl Operator {
         &mut self,
         version: Version,
         song: &storage::Song,
-        song_theme: Option<ThemeId>,
+        wish: Wish,
     ) -> Item {
         let entry = self.selected_entry;
-        if let Some((entry, theme)) = entry.zip(self.capturable_theme(song_theme)) {
+        if let Some((entry, theme)) = entry.zip(self.capturable_theme(wish)) {
             self.schedule.capture_theme(entry, &theme);
         }
-        self.themed_entry(entry, version, song, song_theme)
+        self.themed_entry(entry, version, song, wish)
     }
 
     /// The song as `entry` of the Schedule shows it, or as a library song.
@@ -386,7 +422,7 @@ impl Operator {
         entry: Option<EntryId>,
         version: Version,
         song: &storage::Song,
-        song_theme: Option<ThemeId>,
+        wish: Wish,
     ) -> Item {
         let snapshot = entry.and_then(|entry| self.schedule.get(entry)?.theme.clone());
         let tried = self.themes.composed_for(version).cloned();
@@ -396,7 +432,7 @@ impl Operator {
         let song = bare.as_ref().unwrap_or(song);
         let (applied, missing, unloaded) = match snapshot.map(|s| s.theme).or(tried) {
             Some(theme) => (theme, false, false),
-            None => self.library_view(song_theme),
+            None => self.library_view(wish),
         };
         let chosen = schedule::entry_arrangement(&self.schedule, entry);
         let themed = theme::apply(song, &applied);
@@ -422,17 +458,106 @@ impl Operator {
             tried: bare.is_some(),
             theme_missing: missing,
             theme_unloaded: unloaded,
-            song_theme,
+            wish,
             footers: None,
+            verses: Arc::default(),
             foreign: false,
             looping: song.looping,
         }
     }
 
-    /// A theme is tried on the selected library song only; what was said about
-    /// it goes with it.
+    /// What these Bible verses look like now: as their item has it, as a theme
+    /// tried on them, or as the library's default for verses, which may not be
+    /// known.
+    fn verse_look(&self, item: &Item) -> (ItemTheme, bool) {
+        let own = item
+            .entry
+            .and_then(|id| self.schedule.get(id)?.theme.clone());
+        let tried = self.themes.composed_for(item.version);
+        let tried = tried.filter(|_| item.entry.is_none());
+        match own.or_else(|| Some(ItemTheme::new(tried?.clone(), true))) {
+            Some(look) => (look, false),
+            None => {
+                let (theme, _, unloaded) = self.library_view(item.wish);
+                (ItemTheme::new(theme, false), unloaded)
+            }
+        }
+    }
+
+    /// Gives Bible verses their look.
+    pub(crate) fn dress(&self, item: &mut Item) {
+        let (look, unloaded) = self.verse_look(item);
+        let themes = || item.verses.iter().map(|verse| look.of(*verse));
+        item.slides = themes()
+            .zip(item.slides.iter())
+            .map(|(theme, slide)| Slide {
+                format: theme.format.clone(),
+                background: theme.background.clone(),
+                ..slide.clone()
+            })
+            .collect();
+        item.footers = item.footers.take().map(|footers| {
+            let footers = footers.iter().map(|(text, _)| text.clone());
+            footers
+                .zip(themes().map(|theme| theme.show_copyright))
+                .collect()
+        });
+        item.theme_key = look.key();
+        item.theme_stamp = look.stamp();
+        item.theme_name = theme_name(&look.theme);
+        item.tried = item.entry.is_none() && self.themes.composed_for(item.version).is_some();
+        item.theme_unloaded = unloaded;
+        item.resolved = None;
+    }
+
+    /// Verses in Preview and in the Schedule follow their item, the library's
+    /// default and a theme tried on them. Those in Preview keep what they show,
+    /// as songs do (`themed_item`).
+    pub(crate) fn dress_verses(&mut self) {
+        let shown = self.preview.as_ref().filter(|item| !item.foreign);
+        let entry = shown.filter(|item| !item.verses.is_empty());
+        if let Some(id) = entry.and_then(|item| item.entry) {
+            self.capture_verses(|entry| entry == id);
+        }
+        if let Some(mut item) = self.preview.take() {
+            if !item.foreign && self.is_undressed(&item) {
+                self.dress(&mut item);
+                self.scripture.resolve_soon();
+            }
+            self.preview = Some(item);
+        }
+        self.dress_item_slides();
+    }
+
+    pub(crate) fn is_undressed(&self, item: &Item) -> bool {
+        !item.verses.is_empty() && item.theme_view() != self.wanted_theme(item)
+    }
+
+    /// Items with verses that have no look yet keep the default one from now on.
+    pub(crate) fn capture_verses(&mut self, which: impl Fn(EntryId) -> bool) {
+        let bare: Vec<EntryId> = self
+            .schedule
+            .entries()
+            .iter()
+            .filter(|e| e.scripture.is_some() && e.theme.is_none() && which(e.id))
+            .map(|e| e.id)
+            .collect();
+        if bare.is_empty() {
+            return;
+        }
+        if let Some(theme) = self.capturable_theme(VERSES) {
+            for id in bare {
+                self.schedule.capture_theme(id, &theme);
+            }
+        }
+    }
+
+    /// A theme is tried on what Preview shows from the library only; what was
+    /// said about it goes with it.
     pub(crate) fn end_tried_theme(&mut self) {
-        let shown = self.selected_song.filter(|_| self.selected_entry.is_none());
+        let verses = self.preview.as_ref().filter(|p| !p.verses.is_empty());
+        let shown = self.selected_song.or(verses.map(|item| item.version));
+        let shown = shown.filter(|_| self.selected_entry.is_none());
         let ended = self
             .themes
             .composed
@@ -455,10 +580,10 @@ impl Operator {
         };
         let tried = self.themes.composed_for(item.version);
         let tried = tried.filter(|_| item.entry.is_none());
-        match own.map(|snapshot| &snapshot.theme).or(tried) {
-            Some(theme) => (theme.stamp(), false, false, tried.is_some()),
+        match own.map(ItemTheme::stamp).or(tried.map(Theme::stamp)) {
+            Some(stamp) => (stamp, false, false, tried.is_some()),
             None => {
-                let (theme, missing, unloaded) = self.library_view(item.song_theme);
+                let (theme, missing, unloaded) = self.library_view(item.wish);
                 (theme.stamp(), missing, unloaded, false)
             }
         }
@@ -508,7 +633,10 @@ impl Operator {
         let selected = self.themes.selected_theme();
         match action {
             ThemeAction::New => {
-                let theme = Theme::new(t!(Msg::ThemeNewName));
+                let theme = Theme {
+                    kind: self.themes.kind,
+                    ..Theme::new(t!(Msg::ThemeNewName))
+                };
                 self.open_theme_editor(theme, false, cx);
             }
             ThemeAction::Edit => match selected {
@@ -523,6 +651,7 @@ impl Operator {
                     let name = t!(Msg::ThemeCopyName, name = theme_name(&theme));
                     let copy = Theme {
                         id: ThemeId::allocate(),
+                        kind: self.themes.kind,
                         name: truncate_name(&name),
                         ..theme
                     };
@@ -555,8 +684,8 @@ impl Operator {
                 if let Some(theme) = selected {
                     let id = (!theme.is_built_in()).then_some(theme.id);
                     self.queue_theme(
-                        storage::Command::SetDefaultTheme(id),
-                        ThemeJob::Default(theme_name(&theme)),
+                        storage::Command::SetDefaultTheme(self.themes.kind, id),
+                        ThemeJob::Default(self.themes.kind, theme_name(&theme)),
                     );
                 }
             }
@@ -715,6 +844,99 @@ impl Operator {
                 cx.drop_image(image, Some(window));
             }
         }
+    }
+
+    /// Copy to Theme (EW8 Media tab): a theme with this behind its words. The
+    /// Themes tab shows it when it is opened.
+    pub(crate) fn theme_from_media(&mut self, title: &str, kind: Kind, song: &storage::Song) {
+        let Some(background) = self.file_background(song) else {
+            return;
+        };
+        let theme = Theme {
+            kind,
+            background: Some(background),
+            ..Theme::new(&truncate_name(title))
+        };
+        let (id, name) = (theme.id, theme.name.clone());
+        let busy = self.themes.job.is_some();
+        self.themes.message = None;
+        self.queue_theme(
+            storage::Command::SaveTheme(theme),
+            ThemeJob::FromMedia(name),
+        );
+        if self.themes.job.is_some() && !busy {
+            (self.themes.kind, self.themes.selected) = (kind, id);
+        }
+        // Else why not; whether it was stored is said once it is.
+        self.media_message = self.themes.message.as_ref().map(|(why, _)| why.clone());
+    }
+
+    pub(crate) fn show_themes_of(&mut self, kind: Kind) {
+        if self.themes.kind != kind {
+            self.themes.kind = kind;
+            self.themes.selected = self.themes.default_id();
+            self.themes.confirm_delete = None;
+            self.themes.message = None;
+        }
+    }
+
+    /// The three kinds of themes, beside their list.
+    pub(crate) fn theme_kinds(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let kinds = Kind::ALL.into_iter().map(|kind| {
+            let (id, label) = match kind {
+                Kind::Song => ("theme-kind-songs", Msg::TabSongs),
+                Kind::Scripture => ("theme-kind-scriptures", Msg::TabScriptures),
+                Kind::Presentation => ("theme-kind-presentations", Msg::TabPresentations),
+            };
+            let active = self.themes.kind == kind;
+            let handle = &self.themes.kinds[kind.index()];
+            chrome_button(id, t!(label))
+                .role(Role::Tab)
+                .aria_label(t!(label))
+                .aria_selected(active)
+                .accessibility_id(id)
+                .track_focus(handle)
+                .key_context("SelaControl")
+                .w_full()
+                .justify_start()
+                .when(active, |d| {
+                    d.bg(rgb(SURFACE))
+                        .text_color(rgb(TEXT))
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .focus_visible(|d| d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT)))
+                .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+                    window.prevent_default();
+                    this.show_themes_of(kind);
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, event, window, cx| {
+                    if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        return;
+                    }
+                    this.themes.kinds[kind.index()].focus(window, cx);
+                    this.show_themes_of(kind);
+                    cx.notify();
+                }))
+        });
+        div()
+            .id("theme-kinds")
+            .role(Role::TabList)
+            .aria_label(t!(Msg::TabThemes))
+            .accessibility_id("theme-kinds")
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .child(
+                div()
+                    .px_1()
+                    .text_size(px(TEXT_SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(MUTED))
+                    .child(t!(Msg::TabThemes)),
+            )
+            .children(kinds)
+            .into_any_element()
     }
 
     /// The Themes tab list: one row per theme with its thumbnail, name,

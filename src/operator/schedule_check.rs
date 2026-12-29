@@ -376,7 +376,7 @@ impl Operator {
                 let entries = self.schedule.entries().iter();
                 let entry = entries.clone().find(|e| e.version == checked.version);
                 let id = entry.map(|entry| entry.id);
-                let mut item = self.themed_entry(id, checked.version, &checked.song, checked.theme);
+                let mut item = self.themed_entry(id, checked.version, &checked.song, checked.wish);
                 if let Some(entry) = entry {
                     item.title = entry.name().to_owned();
                 }
@@ -636,7 +636,7 @@ impl Operator {
             return;
         };
         let version = resource.version;
-        let library = self.themed_entry(None, version, &resource.song, resource.theme);
+        let library = self.themed_entry(None, version, &resource.song, resource.wish);
         let own = slides::project(&row.checked.song, row.item.chosen).slides;
         let theirs = slides::project(&resource.song, None).slides;
         let differs = |a: &[Slide], b: &[Slide]| {

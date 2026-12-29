@@ -467,6 +467,7 @@ fn a_song_without_words_under_a_picture_opens_the_song_editor(cx: &mut TestAppCo
     };
     let theme = sela::theme::Theme {
         id: sela::theme::ThemeId::allocate(),
+        kind: Default::default(),
         name: "Picture".into(),
         format: Default::default(),
         background: Some(sela::background::Background::image(image)),

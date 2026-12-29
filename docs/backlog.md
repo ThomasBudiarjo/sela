@@ -216,12 +216,12 @@ which replaces the limits of the October plan.
 | M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TRN-01); Preview Output is open |
 | M1-09a | Edit Item… for the item in the Schedule only, Edit Title…, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-06); Edit Item… for scripture is open and belongs to M1-09d |
 | M1-09d | Edit Item… for a scripture item in the Schedule: its text and look, for that item only | planned |
-| M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look; Compose | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-MED-10); scripture belongs to M1-08c |
+| M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look; Compose | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-MED-10) |
 | M1-09c | Items open into their slides; icon sizes and Summary; Add Item ▸ with Import Schedule File… and browsing for presentations, PowerPoint and media files; Check Schedule for changes… with Compare | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-07); Browse For Presentation File… belongs to M4-06a |
 | M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-VIEW-02) |
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Go Back | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-KEY-13) |
 | M1-03c | Live output on a computer with one monitor, and Ctrl+Space between it and the operator window | planned |
-| M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | planned |
+| M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TH-09) |
 | M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; more free Bibles | planned |
 | M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | planned |
 | M4-01a | Slides made of elements: text boxes, pictures, videos, shapes, scripture; order, size, rotation, fill, border, shadow, reflection, opacity | planned |
@@ -928,7 +928,7 @@ Follow-up tickets found in review (planned, not built; docs/themes.md,
   Master-edit scope of EW8-OBS-057 (Master edit as a theme edit with
   copy-on-write). Sela currently keeps the song master song-local above the
   theme (TH-BG-09); decide after PP-TH-08. Depends on M1-05h. Tests: U, I, N.
-- [ ] **M1-08b** — Media › Images "Copy to Theme ▸ Song Theme" (EW8-OBS-019):
+- [ ] **M1-08b** (implemented-unqualified with M1-08c) — Media › Images "Copy to Theme ▸ Song Theme" (EW8-OBS-019):
   create a song theme from an image item. PP-TH-09. Depends on M1-10. Tests:
   U, I, N.
 

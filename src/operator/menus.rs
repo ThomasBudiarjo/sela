@@ -455,17 +455,23 @@ impl Operator {
 /// Items of each popup menu, in order.
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
 /// The order of EW8-OBS-100.
-const IMAGE_MENU_ITEMS: [Control; 6] = [
+const IMAGE_MENU_ITEMS: [Control; 9] = [
     Control::MediaMenuImport,
     Control::MediaMenuProperties,
+    Control::MediaMenuSongTheme,
+    Control::MediaMenuScriptureTheme,
+    Control::MediaMenuPresentationTheme,
     Control::ImageMenuLogo,
     Control::MediaMenuDelete,
     Control::MediaMenuLocation,
     Control::MediaMenuRefresh,
 ];
-const VIDEO_MENU_ITEMS: [Control; 5] = [
+const VIDEO_MENU_ITEMS: [Control; 8] = [
     Control::MediaMenuImport,
     Control::MediaMenuProperties,
+    Control::MediaMenuSongTheme,
+    Control::MediaMenuScriptureTheme,
+    Control::MediaMenuPresentationTheme,
     Control::MediaMenuDelete,
     Control::MediaMenuLocation,
     Control::MediaMenuRefresh,

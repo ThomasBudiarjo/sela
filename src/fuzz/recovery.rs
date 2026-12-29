@@ -96,7 +96,7 @@ fn entries() -> impl Strategy<Value = Entry> {
         .prop_map(|(pin, title, theme)| Entry {
             pin,
             title,
-            theme: theme.map(|(theme, explicit)| ItemTheme { theme, explicit }),
+            theme: theme.map(|(theme, explicit)| ItemTheme::new(theme, explicit)),
             scripture: None,
             remarks: None,
         })

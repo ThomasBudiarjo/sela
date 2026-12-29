@@ -4,7 +4,8 @@
 //! that never match an entry from an earlier schedule in the same session.
 //! The schedule's document is a `.selaschedule` file (see `schedule_file`).
 use crate::arrangement::VariantId;
-use crate::scripture::Snapshot;
+use crate::background::Background;
+use crate::scripture::{Snapshot, VerseId};
 use crate::storage::{MAX_ITEMS, Version};
 use crate::theme::Theme;
 use sha2::{Digest, Sha256};
@@ -96,6 +97,10 @@ impl Remarks {
     }
 }
 
+/// A slide of Bible verses: the verse it begins with, and how many slides before
+/// it begin with the same one, since a long verse goes on over several.
+pub type VersePart = (VerseId, u16);
+
 /// A schedule entry's own copy of the theme it renders with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemTheme {
@@ -103,6 +108,93 @@ pub struct ItemTheme {
     /// Applied to the item by the operator; otherwise captured from the
     /// song's library theme. Only explicit themes make the schedule dirty.
     pub explicit: bool,
+    /// Slides of Bible verses that look otherwise (M1-08c), in order. A song has
+    /// the looks of its slides itself.
+    pub verses: Vec<(VersePart, Theme)>,
+}
+
+impl ItemTheme {
+    pub fn new(theme: Theme, explicit: bool) -> Self {
+        Self {
+            theme,
+            explicit,
+            verses: Vec::new(),
+        }
+    }
+
+    /// Every theme in it.
+    pub fn themes(&self) -> impl Iterator<Item = &Theme> {
+        std::iter::once(&self.theme).chain(self.verses.iter().map(|(_, theme)| theme))
+    }
+
+    pub fn themes_mut(&mut self) -> impl Iterator<Item = &mut Theme> {
+        std::iter::once(&mut self.theme).chain(self.verses.iter_mut().map(|(_, theme)| theme))
+    }
+
+    /// What this slide looks like.
+    pub fn of(&self, verse: VersePart) -> &Theme {
+        let own = self.verses.iter().find(|(at, _)| *at == verse);
+        own.map_or(&self.theme, |(_, theme)| theme)
+    }
+
+    /// `theme` for this slide.
+    pub fn with_verse(&self, verse: VersePart, theme: Theme) -> Self {
+        let mut look = self.clone();
+        look.verses.retain(|(at, _)| *at != verse);
+        look.verses.push((verse, theme));
+        look.verses.sort_by_key(|(at, _)| *at);
+        look
+    }
+
+    /// `background` behind that slide, or behind all of them, also those that
+    /// had one of their own.
+    pub fn with_background(&self, verse: Option<VersePart>, background: &Background) -> Self {
+        if let Some(verse) = verse {
+            let mut theme = self.of(verse).clone();
+            theme.background = Some(background.clone());
+            return self.with_verse(verse, theme);
+        }
+        let mut look = self.clone();
+        look.explicit = true;
+        for theme in look.themes_mut() {
+            theme.background = Some(background.clone());
+        }
+        look
+    }
+
+    fn hashed(&self, of: fn(&Theme) -> u64) -> u64 {
+        if self.verses.is_empty() {
+            return of(&self.theme);
+        }
+        let mut hash = Sha256::new();
+        hash.update(of(&self.theme).to_le_bytes());
+        for ((verse, part), theme) in &self.verses {
+            hash.update(verse.key().to_le_bytes());
+            hash.update(part.to_le_bytes());
+            hash.update(of(theme).to_le_bytes());
+        }
+        u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap())
+    }
+
+    /// Identity of the rendered look, as `Theme::key`.
+    pub fn key(&self) -> u64 {
+        self.hashed(Theme::key)
+    }
+
+    /// Identity of the whole value, as `Theme::stamp`.
+    pub fn stamp(&self) -> u64 {
+        self.hashed(Theme::stamp)
+    }
+
+    /// Whether the operator chose any of it.
+    pub fn is_chosen(&self) -> bool {
+        self.explicit || !self.verses.is_empty()
+    }
+
+    /// `stamp` of what the operator chose; `None` when that is nothing.
+    pub fn chosen(&self) -> Option<u64> {
+        self.is_chosen().then(|| self.stamp())
+    }
 }
 
 /// One item as a schedule file or an autosaved revision holds it. The fields
@@ -130,7 +222,7 @@ impl StoredItem {
 pub struct Pin {
     pub version: Version,
     pub arrangement: Option<VariantId>,
-    /// `Theme::stamp` of an explicitly applied theme.
+    /// `ItemTheme::chosen`: of a look the operator chose.
     pub theme: Option<u64>,
     /// Of the operator's own title and note.
     pub remarks: Option<u64>,
@@ -407,18 +499,9 @@ impl Schedule {
     /// with `None` drops their snapshots so each captures its song's library
     /// theme again when next shown. Returns how many entries changed.
     pub fn set_theme(&mut self, ids: &[EntryId], theme: Option<&Theme>) -> usize {
-        let wanted = theme.map(|theme| ItemTheme {
-            theme: theme.clone(),
-            explicit: true,
-        });
+        let wanted = theme.map(|theme| ItemTheme::new(theme.clone(), true));
         let mut changed = 0;
-        // Scripture items show the built-in look: themes apply to songs only
-        // so far (M1-08, M4-04).
-        for entry in self
-            .entries
-            .iter_mut()
-            .filter(|e| ids.contains(&e.id) && e.scripture.is_none())
-        {
+        for entry in self.entries.iter_mut().filter(|e| ids.contains(&e.id)) {
             if entry.theme != wanted {
                 entry.theme = wanted.clone();
                 changed += 1;
@@ -430,14 +513,16 @@ impl Schedule {
     /// Records `theme` as the entry's captured snapshot unless it already
     /// has one. Returns the snapshot the entry renders with.
     pub fn capture_theme(&mut self, id: EntryId, theme: &Theme) -> Option<&ItemTheme> {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id && e.scripture.is_none())?;
-        Some(entry.theme.get_or_insert_with(|| ItemTheme {
-            theme: theme.clone(),
-            explicit: false,
-        }))
+        let entry = self.entries.iter_mut().find(|e| e.id == id)?;
+        let captured = || ItemTheme::new(theme.clone(), false);
+        Some(entry.theme.get_or_insert_with(captured))
+    }
+
+    /// The look of one item, also of single slides of its verses.
+    pub fn set_look(&mut self, id: EntryId, look: ItemTheme) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.theme = Some(look);
+        }
     }
 
     /// One step towards the start (`up`) or the end. False at the boundary.
@@ -473,11 +558,7 @@ impl Schedule {
         self.entries.iter().map(|e| Pin {
             version: e.version,
             arrangement: e.arrangement,
-            theme: e
-                .theme
-                .as_ref()
-                .filter(|t| t.explicit)
-                .map(|t| t.theme.stamp()),
+            theme: e.theme.as_ref().and_then(ItemTheme::chosen),
             remarks: e.remarks.as_ref().map(Remarks::stamp),
         })
     }
@@ -839,12 +920,11 @@ mod tests {
         let mut bad = snapshot("One");
         bad.verses.clear();
         assert_eq!(s.insert_scripture(0, bad, "x".into()), Err(Error::Invalid));
-        // Themes apply to songs only: a scripture item keeps the built-in look.
+        // It takes a theme as a song does.
         let navy = crate::theme::tests::styled();
-        assert_eq!(s.set_theme(&[verse, song], Some(&navy)), 1);
-        assert!(s.get(verse).unwrap().theme.is_none());
-        assert!(s.capture_theme(verse, &navy).is_none());
-        assert_eq!(s.set_theme(&[song], None), 1);
+        assert_eq!(s.set_theme(&[verse, song], Some(&navy)), 2);
+        assert_eq!(s.get(verse).unwrap().theme.as_ref().unwrap().theme, navy);
+        assert_eq!(s.set_theme(&[verse, song], None), 2);
 
         let pins: Vec<Pin> = s.pins().collect();
         s.mark_saved("a.selaschedule".into(), pins.clone());

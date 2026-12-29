@@ -30,9 +30,11 @@ use crate::{
     format::SlideFormat,
     images::{self, Substitute},
     profile::registry::Registry,
+    schedule::ItemTheme,
     schedule_file::{self, ReadError, ScheduleFile},
     settings,
     storage::{self, Repository},
+    theme::Theme,
     videos::{self},
 };
 use archive::{Archive, ArchiveError, Limits, Writer};
@@ -594,7 +596,10 @@ fn package_video_fit(len: u64, spent: u64, per_file: u64, total: u64) -> Option<
 
 /// Every background of the file's songs and theme snapshots.
 fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Background> {
-    file.items.iter_mut().flat_map(|item| {
+    let verses = file.scripture.iter_mut();
+    let verses = verses.flat_map(|item| item.theme.iter_mut().flat_map(ItemTheme::themes_mut));
+    let verses = verses.filter_map(|theme| theme.background.as_mut());
+    let songs = file.items.iter_mut().flat_map(|item| {
         let song = item.song.master.iter_mut().chain(
             item.song
                 .sections
@@ -606,7 +611,14 @@ fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Backgro
                 .iter_mut()
                 .filter_map(|theme| theme.theme.background.as_mut()),
         )
-    })
+    });
+    songs.chain(verses)
+}
+
+/// The themes on the Bible verses of the file.
+fn verse_themes(file: &ScheduleFile) -> impl Iterator<Item = &Theme> {
+    let verses = file.scripture.iter();
+    verses.flat_map(|item| item.theme.iter().flat_map(ItemTheme::themes))
 }
 
 fn backgrounds(file: &ScheduleFile) -> Vec<&Background> {
@@ -628,6 +640,7 @@ fn backgrounds(file: &ScheduleFile) -> Vec<&Background> {
                         .filter_map(|theme| theme.theme.background.as_ref()),
                 )
         })
+        .chain(verse_themes(file).filter_map(|theme| theme.background.as_ref()))
         .collect()
 }
 
@@ -663,6 +676,7 @@ pub fn font_families(file: &ScheduleFile) -> Vec<String> {
             .chain(item.theme.iter().map(|t| &t.theme.format))
     });
     formats
+        .chain(verse_themes(file).map(|theme| &theme.format))
         .filter_map(|format| format.font.as_deref().map(str::trim))
         .filter(|family| !family.is_empty())
         .filter(|family| seen.insert(family.to_lowercase()))

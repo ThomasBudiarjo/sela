@@ -226,7 +226,8 @@ a schedule without scripture items is still written as version 4 (the
 themes item snapshots), so an older Sela opens it, and an older Sela refuses
 a version 5 file as newer. (Developed as version 4; renumbered to 5 at
 integration on 2026-10-23 because the integration branch already used
-version 4 for the themes item snapshot.) Scripture items keep the built-in
+version 4 for the themes item snapshot.) Since M1-08c an item that Preview has shown also
+keeps its look, and such a file is version 10. Scripture items keep the built-in
 look: Apply to Item skips them and none captures a theme. Autosave
 revisions (recovery format version 3, docs/autosave.md) embed the same
 snapshot, so a crash-restored scripture item plays its pinned verses.

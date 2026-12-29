@@ -1389,6 +1389,21 @@ fn a_revision_keeps_scripture_items() {
     assert_eq!(restored.entries()[0].scripture.as_deref(), Some(&passage));
     assert!(restored.entries()[1].scripture.is_none());
     assert_eq!(fingerprint(&restored), fingerprint(&schedule));
+    // The look of one of its slides too, in a version an older Sela refuses.
+    let id = schedule.entries()[0].id;
+    let look = crate::schedule::ItemTheme::new(crate::theme::Theme::new("All"), false);
+    let one = crate::theme::Theme::new("One slide");
+    schedule.set_look(id, look.with_verse((verse, 1), one));
+    assert_ne!(fingerprint(&restored), fingerprint(&schedule));
+    let revision = Revision {
+        snapshot: Snapshot::of(&schedule),
+        ..revision
+    };
+    let bytes = encode_revision(&revision);
+    let body = bytes.split(|b| *b == b'\n').next().unwrap();
+    let body: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(body["version"], 5);
+    assert_eq!(decode_revision(&bytes).unwrap(), revision);
 
     // Rewrite the body (and its checksum) to tamper with one field.
     let resign = |edit: &dyn Fn(&mut Value)| {

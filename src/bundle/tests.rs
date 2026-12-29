@@ -106,6 +106,7 @@ fn verses(translation: &str, redistributable: bool, position: usize) -> Scriptur
             redistributable,
             verses: vec![(VerseId::new(john, 3, 16).unwrap(), "Synthetic verse".into())],
         },
+        theme: None,
         remarks: None,
     }
 }
@@ -782,10 +783,7 @@ fn sunday(source: &Machine) -> (ScheduleFile, ImageRef, ImageRef) {
     let mut theme = crate::theme::Theme::new("Evening");
     theme.background = Some(Background::image(sunrise.clone()));
     theme.format.font = Some("Synthetic Missing Serif".into());
-    themed.theme = Some(crate::schedule::ItemTheme {
-        theme,
-        explicit: true,
-    });
+    themed.theme = Some(crate::schedule::ItemTheme::new(theme, true));
     let file = ScheduleFile {
         title: "Sunday Service".into(),
         items: vec![
@@ -831,6 +829,38 @@ fn put_video(profile: &Path, name: &str, bytes: &[u8]) -> VideoRef {
     videos::video_ref(profile, name).unwrap()
 }
 
+/// A picture behind all verses of an item, another behind one slide of them.
+#[test]
+fn pictures_and_fonts_behind_verses_go_along() {
+    let source = machine(&["home", "ana", "sela"]);
+    let target = machine(&["D", "Church Data", "Profiles", "sela"]);
+    let look = |name: &str, shade| {
+        let mut theme = crate::theme::Theme::new(name);
+        let picture = put_image(&source.profile, name, &png([shade, 9, 9]));
+        theme.background = Some(Background::image(picture));
+        theme.format.font = Some(format!("Font of {name}"));
+        theme
+    };
+    let mut item = verses("SYN", true, 0);
+    let verse = item.snapshot.verses[0].0;
+    let all = crate::schedule::ItemTheme::new(look("All.png", 40), false);
+    item.theme = Some(all.with_verse((verse, 0), look("One.png", 80)));
+    let file = ScheduleFile {
+        title: "Verses".into(),
+        items: Vec::new(),
+        scripture: vec![item],
+    };
+    let package = source.profile.join("Verses.selapackage");
+    let summary = export(&source, &file, &package);
+    assert_eq!(summary.embedded, ["All.png", "One.png"]);
+    let fonts = summary.fonts.iter().map(|font| font.family.as_str());
+    let fonts: Vec<&str> = fonts.collect();
+    assert_eq!(fonts, ["Font of All.png", "Font of One.png"]);
+    let imported = import_schedule(&target.profile, &package, &no()).unwrap();
+    assert_eq!(imported.added, ["All.png", "One.png"]);
+    assert_eq!(schedule_file::read(&imported.schedule).unwrap(), file);
+}
+
 /// A schedule pinning a video on a song master and one on a theme snapshot.
 /// The motion clip spans two writer chunks, so its copy really streams.
 fn video_service(source: &Machine) -> (ScheduleFile, VideoRef, VideoRef) {
@@ -841,10 +871,7 @@ fn video_service(source: &Machine) -> (ScheduleFile, VideoRef, VideoRef) {
     let mut themed = item(2, song("Harbor Light", None, None));
     let mut theme = crate::theme::Theme::new("Evening");
     theme.background = Some(Background::video(backdrop.clone()));
-    themed.theme = Some(crate::schedule::ItemTheme {
-        theme,
-        explicit: true,
-    });
+    themed.theme = Some(crate::schedule::ItemTheme::new(theme, true));
     let file = ScheduleFile {
         title: "Video Service".into(),
         items: vec![item(1, hymn), themed],

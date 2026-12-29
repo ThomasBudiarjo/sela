@@ -361,6 +361,7 @@ impl Render for Operator {
                     0 if self.library.is_some() => Some(self.collection_sidebar(cx)),
                     1 => Some(self.scripture_sidebar(cx)),
                     2 => Some(self.media_sidebar(cx)),
+                    4 => Some(self.theme_kinds(cx)),
                     _ => None,
                 };
                 let scripture_footer = (self.tab == 1).then(|| self.scripture_footer(cx));

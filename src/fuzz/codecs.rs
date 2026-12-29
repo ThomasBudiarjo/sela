@@ -216,14 +216,18 @@ pub(crate) fn themes() -> impl Strategy<Value = Theme> {
         slide_formats(),
         proptest::option::of(backgrounds()),
         any::<bool>(),
+        proptest::sample::select(crate::theme::Kind::ALL.to_vec()),
     )
-        .prop_map(|(id, name, format, background, show_copyright)| Theme {
-            id: ThemeId(id),
-            name: name.trim_end().to_string(),
-            format,
-            background,
-            show_copyright,
-        })
+        .prop_map(
+            |(id, name, format, background, show_copyright, kind)| Theme {
+                id: ThemeId(id),
+                kind,
+                name: name.trim_end().to_string(),
+                format,
+                background,
+                show_copyright,
+            },
+        )
         .prop_filter("a valid theme", Theme::is_valid)
 }
 

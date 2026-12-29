@@ -1,5 +1,6 @@
-//! Song themes (M1-08): a named look (text format, background, copyright
-//! element) that songs and schedule items render with. No GPUI types.
+//! Themes (M1-08, M1-08c): a named look (text format, background, copyright
+//! element) that songs, verses, presentations and schedule items render with.
+//! No GPUI types.
 //!
 //! Inheritance is field by field and fixed (docs/themes.md):
 //!
@@ -12,7 +13,7 @@
 //!   shows the copyright element (EW8-OBS-032 Theme Elements, EW8-OBS-063).
 //!
 //! Which theme: a schedule item's theme snapshot, else the song's library
-//! theme, else the library default, else the built-in theme.
+//! theme, else the library default of its kind, else the built-in theme.
 use crate::{
     background::{Aspect, Background},
     format::SlideFormat,
@@ -33,7 +34,37 @@ pub const MIN_CONTRAST: f32 = 3.0;
 /// Image and output aspect ratios closer than this (relative) count as equal.
 pub const ASPECT_TOLERANCE: f32 = 0.02;
 
+/// A song theme, as every theme was before there were kinds.
 const CODEC: u8 = 1;
+/// A theme of another kind: codec 1 and the kind's byte.
+const KIND_CODEC: u8 = 2;
+
+/// What a theme is made for (EW8 Themes tab). It says where the theme is
+/// listed and what it can be the default of; its look fits anything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    #[default]
+    Song,
+    Scripture,
+    Presentation,
+}
+
+impl Kind {
+    pub const ALL: [Self; 3] = [Self::Song, Self::Scripture, Self::Presentation];
+
+    /// The kind's place in `ALL`, also its stored byte.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// What a song or a passage asks of the library's themes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wish {
+    pub kind: Kind,
+    /// The theme the song names; `None` follows the default of its kind.
+    pub theme: Option<ThemeId>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ThemeId(pub [u8; 16]);
@@ -68,6 +99,7 @@ impl ThemeId {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Theme {
     pub id: ThemeId,
+    pub kind: Kind,
     pub name: String,
     /// The theme's text look; every unset field keeps the built-in default.
     pub format: SlideFormat,
@@ -83,6 +115,7 @@ impl Theme {
     pub fn built_in() -> Self {
         Self {
             id: ThemeId::BUILT_IN,
+            kind: Kind::Song,
             name: "Default".into(),
             format: SlideFormat::default(),
             background: None,
@@ -94,7 +127,7 @@ impl Theme {
         self.id == ThemeId::BUILT_IN
     }
 
-    /// A new library theme with the built-in look.
+    /// A new song theme with the built-in look.
     pub fn new(name: &str) -> Self {
         Self {
             id: ThemeId::allocate(),
@@ -116,7 +149,8 @@ impl Theme {
 
     /// Identity of the rendered look: 0 for a neutral theme (so items that
     /// never had a theme keep their old projection key), else a stable hash
-    /// of format, background and elements. Names and ids do not matter.
+    /// of format, background and elements. Names, kinds
+    /// and ids do not matter.
     pub fn key(&self) -> u64 {
         if self.is_neutral() {
             return 0;
@@ -141,9 +175,12 @@ impl Theme {
     }
 
     /// Canonical bytes: codec, id, name, format and background blobs (empty
-    /// for none), element flags.
+    /// for none), element flags, and the kind unless it is a song theme.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![CODEC];
+        let mut out = vec![match self.kind {
+            Kind::Song => CODEC,
+            _ => KIND_CODEC,
+        }];
         out.extend_from_slice(&self.id.0);
         out.push(self.name.len().min(usize::from(u8::MAX)) as u8);
         out.extend_from_slice(self.name.as_bytes());
@@ -162,6 +199,9 @@ impl Theme {
         out.extend_from_slice(&(background.len() as u16).to_le_bytes());
         out.extend_from_slice(&background);
         out.push(u8::from(self.show_copyright));
+        if self.kind != Kind::Song {
+            out.push(self.kind.index() as u8);
+        }
         out
     }
 
@@ -177,7 +217,8 @@ impl Theme {
             rest = tail;
             Some(head)
         };
-        if take(1)? != [CODEC] {
+        let codec = take(1)?[0];
+        if !(CODEC..=KIND_CODEC).contains(&codec) {
             return None;
         }
         let id = ThemeId(take(16)?.try_into().ok()?);
@@ -198,8 +239,17 @@ impl Theme {
             [1] => true,
             _ => return None,
         };
+        let kind = match codec {
+            CODEC => Kind::Song,
+            _ => match take(1)? {
+                [1] => Kind::Scripture,
+                [2] => Kind::Presentation,
+                _ => return None,
+            },
+        };
         let theme = Self {
             id,
+            kind,
             name,
             format,
             background,
@@ -255,13 +305,14 @@ pub fn copyright_of(song: &Song, theme: &Theme) -> Option<crate::slides::Copyrig
         .flatten()
 }
 
-/// Library themes plus the chosen default song theme.
+/// Library themes plus the chosen default of each kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThemeSet {
     /// Sorted by name (case-insensitive), then id.
     pub themes: Vec<Theme>,
-    /// The library default song theme; `None` is the built-in theme.
-    pub default: Option<ThemeId>,
+    /// The library's default of each kind, as in `Kind::ALL`; `None` is the
+    /// built-in theme.
+    pub defaults: [Option<ThemeId>; 3],
 }
 
 /// Which theme a song resolved to and why.
@@ -278,35 +329,23 @@ impl ThemeSet {
         self.themes.iter().find(|t| t.id == id)
     }
 
-    /// The default song theme (EW8-OBS-019 "Set As Default Song Theme").
-    pub fn default_theme(&self) -> Theme {
-        self.default
+    /// The default theme of `kind` (EW8-OBS-019 "Set As Default Song Theme").
+    pub fn default_theme(&self, kind: Kind) -> Theme {
+        self.defaults[kind.index()]
             .and_then(|id| self.get(id))
             .cloned()
             .unwrap_or_else(Theme::built_in)
     }
 
-    /// The theme a song with library theme `song_theme` renders with.
-    pub fn resolve(&self, song_theme: Option<ThemeId>) -> Resolution {
-        match song_theme {
-            Some(id) if id == ThemeId::BUILT_IN => Resolution {
-                theme: Theme::built_in(),
-                missing: None,
-            },
-            Some(id) => match self.get(id) {
-                Some(theme) => Resolution {
-                    theme: theme.clone(),
-                    missing: None,
-                },
-                None => Resolution {
-                    theme: self.default_theme(),
-                    missing: Some(id),
-                },
-            },
-            None => Resolution {
-                theme: self.default_theme(),
-                missing: None,
-            },
+    /// The theme a song or a passage renders with.
+    pub fn resolve(&self, wish: Wish) -> Resolution {
+        let found = match wish.theme {
+            Some(ThemeId::BUILT_IN) => Some(Theme::built_in()),
+            named => named.and_then(|id| self.get(id)).cloned(),
+        };
+        Resolution {
+            missing: wish.theme.filter(|_| found.is_none()),
+            theme: found.unwrap_or_else(|| self.default_theme(wish.kind)),
         }
     }
 
@@ -395,6 +434,7 @@ pub(crate) mod tests {
     pub(crate) fn styled() -> Theme {
         Theme {
             id: ThemeId([7; 16]),
+            kind: Kind::Song,
             name: "Evening Navy".into(),
             format: SlideFormat {
                 font: Some("Fixture Sans".into()),
@@ -568,21 +608,59 @@ pub(crate) mod tests {
     fn resolution_prefers_song_theme_then_default_and_reports_missing() {
         let mut set = ThemeSet {
             themes: vec![styled(), Theme::new("Second")],
-            default: None,
+            ..Default::default()
         };
-        assert!(set.resolve(None).theme.is_built_in());
-        assert_eq!(set.resolve(Some(styled().id)).theme, styled());
-        set.default = Some(set.themes[1].id);
-        assert_eq!(set.resolve(None).theme, set.themes[1]);
+        let wish = |theme| Wish {
+            kind: Kind::Song,
+            theme,
+        };
+        assert!(set.resolve(wish(None)).theme.is_built_in());
+        assert_eq!(set.resolve(wish(Some(styled().id))).theme, styled());
+        set.defaults[0] = Some(set.themes[1].id);
+        assert_eq!(set.resolve(wish(None)).theme, set.themes[1]);
         let gone = ThemeId([42; 16]);
-        let resolution = set.resolve(Some(gone));
+        let resolution = set.resolve(wish(Some(gone)));
         assert_eq!(resolution.missing, Some(gone));
         assert_eq!(resolution.theme, set.themes[1]);
-        assert!(set.resolve(Some(ThemeId::BUILT_IN)).theme.is_built_in());
-        set.default = Some(gone);
-        assert!(set.default_theme().is_built_in(), "a vanished default");
+        let built_in = set.resolve(wish(Some(ThemeId::BUILT_IN)));
+        assert!(built_in.theme.is_built_in() && built_in.missing.is_none());
+        set.defaults[0] = Some(gone);
+        let vanished = set.default_theme(Kind::Song);
+        assert!(vanished.is_built_in(), "a vanished default");
         set.sort();
         assert_eq!(set.themes[0].name, "Evening Navy");
+    }
+
+    #[test]
+    fn each_kind_has_its_own_default() {
+        let mut set = ThemeSet {
+            themes: vec![styled(), Theme::new("Second")],
+            ..Default::default()
+        };
+        set.defaults = [None, Some(styled().id), Some(set.themes[1].id)];
+        let look = |kind| set.resolve(Wish { kind, theme: None }).theme;
+        assert!(look(Kind::Song).is_built_in());
+        assert_eq!(look(Kind::Scripture), styled());
+        assert_eq!(look(Kind::Presentation), set.themes[1]);
+    }
+
+    #[test]
+    fn a_kind_is_stored_and_song_themes_keep_their_bytes() {
+        let song = styled();
+        assert_eq!(song.encode()[0], 1, "an older Sela reads song themes");
+        for (kind, byte) in [(Kind::Scripture, 1), (Kind::Presentation, 2)] {
+            let theme = Theme { kind, ..styled() };
+            let bytes = theme.encode();
+            assert_eq!((bytes[0], bytes.last()), (2, Some(&byte)));
+            assert_eq!(theme.key(), song.key(), "it looks the same");
+            assert_eq!(Theme::decode(&bytes), Some(theme));
+            for wrong in [0, 3] {
+                let mut bytes = bytes.clone();
+                *bytes.last_mut().unwrap() = wrong;
+                assert_eq!(Theme::decode(&bytes), None, "kind {wrong}");
+            }
+            assert_eq!(Theme::decode(&bytes[..bytes.len() - 1]), None);
+        }
     }
 
     #[test]

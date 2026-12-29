@@ -34,7 +34,7 @@ focus:
 8. Add to Schedule: the schedule gains the item (title "Untitled
    schedule*"), so Ctrl+Q asks first; Cancel keeps it open.
 9. Ctrl+S through the portal Save dialog: the .selaschedule file is
-   version 5 with the scripture item (kind, KJV, the verse text pinned in
+   version 10 with the scripture item (kind, KJV, the verse text pinned in
    it); Ctrl+Q then quits without asking.
 10. With KJV.selabible deleted, a second launch opens the file with Ctrl+O
    through the portal Open dialog: the scripture item is listed, previews
@@ -287,7 +287,8 @@ def body(session: nx.Session) -> str:
     nx.press(operator, "enter")  # Cancel
     time.sleep(0.5)
 
-    # Save: version 5 with the scripture item pinned in the file.
+    # Save: the scripture item is pinned in the file, with the look it had in
+    # Preview, which makes it version 10 (M1-08c).
     nx.press(operator, "ctrl+s")
     time.sleep(0.8)
     session.save(nx.capture_stable(app.file_dialog()), "save-dialog")
@@ -305,9 +306,11 @@ def body(session: nx.Session) -> str:
         "title": item.get("title"),
         "translation": item.get("translation"),
         "verses": len(verses),
+        "look": bool(item.get("theme")),
     }
     if (
-        document.get("version") != 5
+        document.get("version") != 10
+        or not summary["saved"]["look"]
         or summary["saved"]["kinds"] != ["scripture"]
         or item.get("translation") != "KJV"
         or not any("begotten" in str(v) for v in verses)
@@ -384,7 +387,7 @@ def body(session: nx.Session) -> str:
             else ""
         )
         + "Add to Schedule made the schedule unsaved (guarded quit); Ctrl+S saved it as "
-        "version 5 through the portal Save dialog; with KJV.selabible deleted, Ctrl+O "
+        "version 10 through the portal Save dialog; with KJV.selabible deleted, Ctrl+O "
         "reopened it through the portal Open dialog and the item went live from its snapshot"
     )
 

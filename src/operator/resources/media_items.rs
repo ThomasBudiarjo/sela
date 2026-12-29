@@ -22,6 +22,8 @@ pub(crate) enum MediaUse {
     Add(usize),
     /// Into this item.
     Join(EntryId, Becomes),
+    /// Behind the words of a new theme (Copy to Theme).
+    Theme(sela::theme::Kind),
 }
 
 impl MediaUse {
@@ -256,8 +258,8 @@ impl Operator {
         file: MediaFile,
         reply: Result<Vec<(Version, Song)>, storage::Error>,
     ) {
-        let version = match reply {
-            Ok(songs) => songs.first().map(|(version, _)| *version),
+        let stored = match reply {
+            Ok(songs) => songs.into_iter().next(),
             Err(error) => return self.media_failed(&file, storage_message(error)),
         };
         let now = (self.selected_song, self.selected_entry);
@@ -266,7 +268,10 @@ impl Operator {
             .partition(|want| want.file == file);
         self.media_items.wants = wants;
         for Want { to, over, .. } in due {
-            let Some(version) = version else { return };
+            let Some((version, song)) = &stored else {
+                return;
+            };
+            let version = *version;
             match to {
                 MediaUse::Add(at) => {
                     self.add_entry(at, version, self.media_title(&file).to_owned());
@@ -274,6 +279,10 @@ impl Operator {
                 MediaUse::Join(..) => {
                     let title = self.media_title(&file).to_owned();
                     self.playlist_file_stored(&file, version, &title);
+                }
+                MediaUse::Theme(kind) => {
+                    let title = self.media_title(&file).to_owned();
+                    self.theme_from_media(&title, kind, song);
                 }
                 _ if over != now => {}
                 MediaUse::Preview => {

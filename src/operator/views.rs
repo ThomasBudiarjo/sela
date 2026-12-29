@@ -7,6 +7,7 @@
 //! the output, since the pane may show something else than what is live.
 use super::controls::Look;
 use super::item_slides::Wanted;
+use super::playlist::SlidePart;
 use super::preview_live::{
     Followed, Rows, follow, scrolled, slide_pane, slide_rows, text_place, text_row, tile,
     tile_place,
@@ -631,7 +632,7 @@ impl Operator {
             let page = item.pages.get(index).copied().flatten();
             let wanted = drawn.contains(&index).then(|| Wanted::of(&item, index));
             let wanted = wanted.flatten();
-            let section = item.sections.get(index).copied();
+            let on = SlidePart::of(&item, index);
             let slide_at = match (drawn.contains(&index), text) {
                 (true, false) => {
                     let picture = self.slide_images.get(look.as_ref(), index);
@@ -675,7 +676,7 @@ impl Operator {
                         .on_drop(cx.listener(move |this, drag: &MediaDrag, window, cx| {
                             let ctrl = window.modifiers().control;
                             match id {
-                                Some(id) => this.file_on_slide(drag, id, section, ctrl),
+                                Some(id) => this.file_on_slide(drag, id, on, ctrl),
                                 None => this.media_to_preview(drag, Some(index), ctrl),
                             }
                             cx.notify();
@@ -684,7 +685,7 @@ impl Operator {
                 .drag_over::<ThemeDrag>(|s, _, _, _| s.bg(rgb(CANVAS_FOCUS)))
                 .on_drop(cx.listener(move |this, drag: &ThemeDrag, _, cx| {
                     match id {
-                        Some(id) => this.theme_on_slide(drag, id, section),
+                        Some(id) => this.theme_on_slide(drag, id, on),
                         None => {
                             this.theme_to_preview(&drag.0, Some(index));
                         }

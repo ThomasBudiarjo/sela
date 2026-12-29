@@ -292,7 +292,7 @@ def main() -> int:
         )
         save("07-imported")
 
-        # Ctrl+S: version 5 with the scripture item pinned in the file.
+        # Ctrl+S: version 10 with the scripture item pinned in the file.
         press("ctrl+s")
         time.sleep(0.8)
         nw.drive_file_dialog(app.process.pid, hwnd, str(data / SCHEDULE))
@@ -311,7 +311,7 @@ def main() -> int:
             "title": first_item.get("title"),
             "translation": first_item.get("translation"),
         }
-        check.expect(document.get("version") == 5, "the schedule file is version 5")
+        check.expect(document.get("version") == 10, "the schedule file is version 10")
         check.expect(
             first_item.get("kind") == "scripture"
             and first_item.get("translation") == "KJV"

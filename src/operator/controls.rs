@@ -84,6 +84,9 @@ pub(crate) enum Control {
     /// A row's menu in the Media tab, with `ImageMenuLogo` for images.
     MediaMenuImport,
     MediaMenuProperties,
+    MediaMenuSongTheme,
+    MediaMenuScriptureTheme,
+    MediaMenuPresentationTheme,
     MediaMenuDelete,
     MediaMenuLocation,
     MediaMenuRefresh,
@@ -147,7 +150,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 106] = [
+    pub(crate) const ALL: [Control; 109] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -216,6 +219,9 @@ impl Control {
         Self::ImportVideo,
         Self::MediaMenuImport,
         Self::MediaMenuProperties,
+        Self::MediaMenuSongTheme,
+        Self::MediaMenuScriptureTheme,
+        Self::MediaMenuPresentationTheme,
         Self::MediaMenuDelete,
         Self::MediaMenuLocation,
         Self::MediaMenuRefresh,
@@ -303,6 +309,9 @@ impl Control {
                 | Self::ImportVideo
                 | Self::MediaMenuImport
                 | Self::MediaMenuProperties
+                | Self::MediaMenuSongTheme
+                | Self::MediaMenuScriptureTheme
+                | Self::MediaMenuPresentationTheme
                 | Self::MediaMenuDelete
                 | Self::MediaMenuLocation
                 | Self::MediaMenuRefresh
@@ -397,6 +406,9 @@ impl Control {
             | Self::ImageMenuLogo
             | Self::MediaMenuImport
             | Self::MediaMenuProperties
+            | Self::MediaMenuSongTheme
+            | Self::MediaMenuScriptureTheme
+            | Self::MediaMenuPresentationTheme
             | Self::MediaMenuDelete
             | Self::MediaMenuLocation
             | Self::MediaMenuRefresh => Role::MenuItem,
@@ -1000,6 +1012,9 @@ impl Operator {
             Control::MediaMenuImport
             | Control::MediaMenuProperties
             | Control::ImageMenuLogo
+            | Control::MediaMenuSongTheme
+            | Control::MediaMenuScriptureTheme
+            | Control::MediaMenuPresentationTheme
             | Control::MediaMenuDelete
             | Control::MediaMenuLocation
             | Control::MediaMenuRefresh => self.choose_media_item(control, window, cx),

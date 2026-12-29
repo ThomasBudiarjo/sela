@@ -961,6 +961,13 @@ pub enum Msg {
     ThemeSavedNamed,
     ThemeDeleted,
     ThemeDefaultSet,
+    ThemeDefaultScripture,
+    ThemeDefaultPresentation,
+    ThemeFromMedia,
+    CopyToSongTheme,
+    CopyToScriptureTheme,
+    CopyToPresentationTheme,
+    MediaBehindVerses,
     ThemeAppliedSong,
     ThemeAppliedItem,
     LookOnlyWords,
@@ -991,6 +998,7 @@ pub enum Msg {
     ThemeBuiltInReadOnly,
     ThemeSelectTheme,
     ThemeSelectSong,
+    ThemesNotRead,
     ThemeSelectItem,
     ThemeDeleteHint,
     ThemeEditorWindowTitle,
@@ -2334,6 +2342,13 @@ impl Msg {
         Msg::ThemeSavedNamed,
         Msg::ThemeDeleted,
         Msg::ThemeDefaultSet,
+        Msg::ThemeDefaultScripture,
+        Msg::ThemeDefaultPresentation,
+        Msg::ThemeFromMedia,
+        Msg::CopyToSongTheme,
+        Msg::CopyToScriptureTheme,
+        Msg::CopyToPresentationTheme,
+        Msg::MediaBehindVerses,
         Msg::ThemeAppliedSong,
         Msg::ThemeAppliedItem,
         Msg::LookOnlyWords,
@@ -2364,6 +2379,7 @@ impl Msg {
         Msg::ThemeBuiltInReadOnly,
         Msg::ThemeSelectTheme,
         Msg::ThemeSelectSong,
+        Msg::ThemesNotRead,
         Msg::ThemeSelectItem,
         Msg::ThemeDeleteHint,
         Msg::ThemeEditorWindowTitle,
@@ -3866,16 +3882,25 @@ impl Msg {
                 "Deleted theme “{name}”. Songs using it now show the default theme."
             }
             Self::ThemeDefaultSet => "“{name}” is now the default song theme.",
+            Self::ThemeDefaultScripture => "“{name}” is now the default scripture theme.",
+            Self::ThemeDefaultPresentation => "“{name}” is now the default presentation theme.",
+            Self::ThemeFromMedia => "“{name}” is a theme now, in the Themes tab",
+            Self::CopyToSongTheme => "Copy to Song Theme",
+            Self::CopyToScriptureTheme => "Copy to Scripture Theme",
+            Self::CopyToPresentationTheme => "Copy to Presentation Theme",
+            Self::MediaBehindVerses => {
+                "Bible verses take a file as their background, not as a slide"
+            }
             Self::ThemeAppliedSong => {
                 "Applied “{name}” to {count} song(s). Live changes only on the next Go Live."
             }
             Self::ThemeAppliedItem => {
                 "Applied “{name}” to {count} schedule item(s). Live changes only on the next Go Live."
             }
-            Self::LookOnlyWords => "Themes are for songs and presentations with words",
+            Self::LookOnlyWords => "Themes are for items with words",
             Self::LookAddFirst => "Add the song to the Schedule to change one slide",
             Self::LookSlideGone => "That slide is no longer in the item",
-            Self::MediaOnItemsOnly => "Drop files on a song or presentation in the Schedule",
+            Self::MediaOnItemsOnly => "Drop files on an item in the Schedule",
             Self::ThemeInPreviewOnly => "“{name}” in Preview · the library song stays as it is",
             Self::ThemeItemCleared => {
                 "{count} schedule item(s) take their song theme again when next shown."
@@ -3914,6 +3939,7 @@ impl Msg {
             }
             Self::ThemeSelectTheme => "Select a theme first.",
             Self::ThemeSelectSong => "Select a song in Songs first.",
+            Self::ThemesNotRead => "The themes could not be read yet · try again",
             Self::ThemeSelectItem => "Select a schedule item first.",
             Self::ThemeDeleteHint => {
                 "Press Confirm Delete to remove “{name}”. Songs using it will show the default theme."
@@ -5574,16 +5600,25 @@ impl Msg {
                 "Tema “{name}” dihapus. Lagu yang memakainya kini menampilkan tema utama."
             }
             Self::ThemeDefaultSet => "“{name}” kini menjadi tema lagu utama.",
+            Self::ThemeDefaultScripture => "“{name}” kini menjadi tema ayat utama.",
+            Self::ThemeDefaultPresentation => "“{name}” kini menjadi tema presentasi utama.",
+            Self::ThemeFromMedia => "“{name}” kini menjadi tema, di tab Tema",
+            Self::CopyToSongTheme => "Salin ke Tema Lagu",
+            Self::CopyToScriptureTheme => "Salin ke Tema Ayat",
+            Self::CopyToPresentationTheme => "Salin ke Tema Presentasi",
+            Self::MediaBehindVerses => {
+                "Ayat Alkitab menerima file sebagai latar, bukan sebagai slide"
+            }
             Self::ThemeAppliedSong => {
                 "“{name}” diterapkan ke {count} lagu. Live berubah hanya pada Go Live berikutnya."
             }
             Self::ThemeAppliedItem => {
                 "“{name}” diterapkan ke {count} item jadwal. Live berubah hanya pada Go Live berikutnya."
             }
-            Self::LookOnlyWords => "Tema hanya untuk lagu dan presentasi yang berisi teks",
+            Self::LookOnlyWords => "Tema hanya untuk item yang berisi teks",
             Self::LookAddFirst => "Tambahkan lagu ke Jadwal untuk mengubah satu slide",
             Self::LookSlideGone => "Slide itu tidak ada lagi di item",
-            Self::MediaOnItemsOnly => "Lepaskan file di lagu atau presentasi dalam Jadwal",
+            Self::MediaOnItemsOnly => "Lepaskan file di item dalam Jadwal",
             Self::ThemeInPreviewOnly => "“{name}” di Pratinjau · lagu di pustaka tidak berubah",
             Self::ThemeItemCleared => {
                 "{count} item jadwal kembali memakai tema lagunya saat ditampilkan lagi."
@@ -5622,6 +5657,7 @@ impl Msg {
             }
             Self::ThemeSelectTheme => "Pilih tema terlebih dahulu.",
             Self::ThemeSelectSong => "Pilih lagu di Lagu terlebih dahulu.",
+            Self::ThemesNotRead => "Tema belum bisa dibaca · coba lagi",
             Self::ThemeSelectItem => "Pilih item jadwal terlebih dahulu.",
             Self::ThemeDeleteHint => {
                 "Tekan Konfirmasi Hapus untuk menghapus “{name}”. Lagu yang memakainya akan menampilkan tema utama."
@@ -6324,7 +6360,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1366);
+        assert_eq!(Msg::ALL.len(), 1374);
     }
 
     #[test]

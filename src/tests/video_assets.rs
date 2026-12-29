@@ -110,13 +110,7 @@ fn missing_media(dir: &tempfile::TempDir) -> Fixture {
         scripture: Vec::new(),
         items: vec![
             item(motion, None),
-            item(
-                themed,
-                Some(ItemTheme {
-                    theme,
-                    explicit: true,
-                }),
-            ),
+            item(themed, Some(ItemTheme::new(theme, true))),
         ],
     };
     let schedule = dir.path().join("Sunday.selaschedule");

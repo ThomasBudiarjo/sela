@@ -3,7 +3,7 @@
 //! `.selaschedule` file (see `sela::schedule_file`); the library database only
 //! stores the song revisions it pins. Nothing here touches Live.
 use super::*;
-use sela::schedule::{Remarks, StoredItem};
+use sela::schedule::{ItemTheme, Remarks, StoredItem};
 use sela::schedule_file::{ReadError, ScheduleFile, WriteError};
 
 /// A save waiting for the songs it embeds.
@@ -23,7 +23,7 @@ pub(crate) struct SaveJob {
     /// Each song entry and its theme snapshot when the save began (M1-08),
     /// in the order of `versions`; an entry without one takes its song's
     /// library theme in the file.
-    pub(crate) themes: Vec<(EntryId, Option<sela::schedule::ItemTheme>)>,
+    pub(crate) themes: Vec<(EntryId, Option<ItemTheme>)>,
     /// Export Standalone Schedule (M1-13): the document goes to the bundle
     /// worker instead of the file, and the schedule stays as it is.
     pub(crate) package: bool,
@@ -62,10 +62,34 @@ fn opened_verses(item: schedule_file::ScriptureItem) -> StoredItem {
     StoredItem {
         pin: opened_pin(item.snapshot.version(), None),
         title: item.title,
-        theme: None,
+        theme: item.theme,
         scripture: Some(Arc::new(item.snapshot)),
         remarks: item.remarks,
     }
+}
+
+/// The looks of an item with verses as slides of a song, for the check of
+/// their files and fonts.
+pub(crate) fn looks_to_check(title: &str, look: Option<&ItemTheme>) -> Option<storage::Song> {
+    let sections = look?.themes().map(|theme| storage::Section {
+        id: SectionId::allocate(),
+        label: String::new(),
+        lyrics: String::new(),
+        format: theme.format.clone(),
+        background: theme.background.clone(),
+    });
+    Some(storage::Song {
+        title: title.to_owned(),
+        authors: String::new(),
+        copyright: String::new(),
+        license: String::new(),
+        administrator: String::new(),
+        song_number: String::new(),
+        sections: sections.collect(),
+        variants: Vec::new(),
+        master: None,
+        looping: false,
+    })
 }
 
 impl Operator {
@@ -213,6 +237,8 @@ impl Operator {
         if self.schedule_busy() {
             return self.report_busy();
         }
+        // As a song never shown takes its library theme (`write_schedule`).
+        self.capture_verses(|_| true);
         let entries = self.schedule.entries();
         let songs = || entries.iter().filter(|e| e.scripture.is_none());
         let versions: Vec<Version> = songs().map(|e| e.version).collect();
@@ -232,6 +258,7 @@ impl Operator {
                             position,
                             title: e.title.clone(),
                             snapshot: (**snapshot).clone(),
+                            theme: e.theme.clone(),
                             remarks: e.remarks.clone(),
                         })
                 })
@@ -322,7 +349,7 @@ impl Operator {
     pub(crate) fn write_schedule(
         &mut self,
         job: SaveJob,
-        songs: Vec<(storage::Song, Option<sela::theme::ThemeId>)>,
+        songs: Vec<(storage::Song, sela::theme::Wish)>,
     ) {
         let title = job
             .path
@@ -330,7 +357,7 @@ impl Operator {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut items = Vec::with_capacity(songs.len());
-        for (((source, (song, song_theme)), (arrangement, remarks)), (entry, snapshot)) in job
+        for (((source, (song, wish)), (arrangement, remarks)), (entry, snapshot)) in job
             .versions
             .iter()
             .zip(songs)
@@ -346,14 +373,11 @@ impl Operator {
             // without a snapshot and resolves again when reopened.
             let theme = match snapshot {
                 Some(snapshot) => Some(snapshot.clone()),
-                None => self.capturable_theme(song_theme).map(|theme| {
+                None => self.capturable_theme(wish).map(|theme| {
                     if job.document == self.schedule.document() {
                         self.schedule.capture_theme(*entry, &theme);
                     }
-                    sela::schedule::ItemTheme {
-                        theme,
-                        explicit: false,
-                    }
+                    ItemTheme::new(theme, false)
                 }),
             };
             items.push(schedule_file::Item {
@@ -433,13 +457,12 @@ impl Operator {
             })
             .peekable();
         // Scripture items go back to their places between the songs.
-        let mut scripture = self
-            .scripture
-            .opening
-            .take()
-            .unwrap_or_default()
-            .into_iter()
-            .peekable();
+        let scripture = self.scripture.opening.take().unwrap_or_default();
+        let looks: Vec<storage::Song> = scripture
+            .iter()
+            .filter_map(|item| looks_to_check(&item.title, item.theme.as_ref()))
+            .collect();
+        let mut scripture = scripture.into_iter().peekable();
         let mut entries = Vec::new();
         while songs.peek().is_some() || scripture.peek().is_some() {
             match scripture.next_if(|item| item.position == entries.len()) {
@@ -487,6 +510,7 @@ impl Operator {
                     Some(theme) => sela::theme::apply(&song, &theme.theme),
                     None => song,
                 }));
+                songs.extend(looks);
                 Some(songs)
             }
             Err(_) => {

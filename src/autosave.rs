@@ -47,7 +47,7 @@
 //! [`fingerprint`] and [`Snapshot::of`] are cheap and run on the caller.
 use crate::arrangement::VariantId;
 pub use crate::schedule::StoredItem as Entry;
-use crate::schedule::{ItemTheme, Pin, Remarks, Schedule};
+use crate::schedule::{Pin, Remarks, Schedule};
 use crate::storage::{Id, MAX_ITEMS, Version};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -78,7 +78,10 @@ const SESSION_FORMAT: &str = "sela-recovery-session";
 /// scripture item's pinned verses (`scripture`, the `.selaschedule` snapshot
 /// fields); versions 1 and 2 still read, with song items only. Version 4 adds
 /// an item's own title and note (M1-09a) and is written only when one has them.
-const VERSION: u64 = 4;
+/// Version 5 adds themes on verses and of other kinds than song (M1-08c),
+/// again only when there are any.
+const VERSION: u64 = 5;
+const REMARKS_VERSION: u64 = 4;
 const NO_REMARKS_VERSION: u64 = 3;
 const SESSION_VERSION: u64 = 1;
 /// Larger files are damaged, not read: 32 items with 1 KiB titles stay far
@@ -348,12 +351,11 @@ pub fn fingerprint(schedule: &Schedule) -> u64 {
         // digest on the UI thread. A captured snapshot (taken when an entry
         // is first shown) is not a schedule edit, just as it never makes the
         // schedule dirty, so it starts no commit; the next commit records it.
-        entry
-            .theme
-            .as_ref()
-            .filter(|t| t.explicit)
-            .map(|t| &t.theme)
-            .hash(&mut hasher);
+        let look = entry.theme.as_ref().filter(|look| look.is_chosen());
+        look.map(|look| &look.theme).hash(&mut hasher);
+        for ((verse, part), theme) in look.iter().flat_map(|look| &look.verses) {
+            (verse.key(), part, theme).hash(&mut hasher);
+        }
         // Titles change with the pinned revision (insert, re-pin, open,
         // restore), so their length is enough and keeps a 32-entry
         // fingerprint cheap on the UI thread (whole titles measured 149 us
@@ -508,35 +510,6 @@ fn pin_from(value: &Value) -> Option<Pin> {
     })
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
-        .collect()
-}
-
-/// A version 2 item's theme snapshot; a damaged one makes the revision
-/// damaged rather than silently restyling it.
-fn theme_from(item: &Value) -> Option<Option<ItemTheme>> {
-    let Some(value) = item.get("theme") else {
-        return Some(None);
-    };
-    let text = value.as_str()?;
-    if text.len() > 2 * crate::theme::MAX_ENCODED {
-        return None;
-    }
-    Some(Some(ItemTheme {
-        theme: crate::theme::Theme::decode(&unhex(text)?)?,
-        explicit: match item.get("theme_explicit") {
-            Some(flag) => flag.as_bool()?,
-            None => false,
-        },
-    }))
-}
-
 fn revision_name(sequence: u64) -> String {
     format!("{REVISION_PREFIX}{sequence:012}{REVISION_SUFFIX}")
 }
@@ -561,8 +534,7 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
             let mut item = pin_json(&e.pin);
             item.insert("title".into(), e.title.clone().into());
             if let Some(theme) = &e.theme {
-                item.insert("theme".into(), hex(&theme.theme.encode()).into());
-                item.insert("theme_explicit".into(), theme.explicit.into());
+                item.extend(crate::schedule_file::theme_json(theme));
             }
             if let Some(snapshot) = &e.scripture {
                 item.insert(
@@ -580,6 +552,11 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
     let remarked = pins
         .chain(&snapshot.baseline)
         .any(|pin| pin.remarks.is_some());
+    let looks = snapshot.entries.iter().any(|entry| {
+        let verses = entry.scripture.is_some();
+        let look = entry.theme.as_ref();
+        look.is_some_and(|look| crate::schedule_file::needs_looks(look, verses))
+    });
     let baseline: Vec<Value> = snapshot
         .baseline
         .iter()
@@ -593,7 +570,11 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
         .map_or(Value::Null, Value::from);
     let body = json!({
         "format": FORMAT,
-        "version": if remarked { VERSION } else { NO_REMARKS_VERSION },
+        "version": match (looks, remarked) {
+            (true, _) => VERSION,
+            (_, true) => REMARKS_VERSION,
+            _ => NO_REMARKS_VERSION,
+        },
         "sequence": revision.sequence,
         "saved_at_ms": revision.saved_at,
         "path": path,
@@ -631,7 +612,10 @@ pub fn decode_revision(bytes: &[u8]) -> Option<Revision> {
             let title = item.get("title")?.as_str()?;
             (title.len() <= MAX_TITLE_BYTES).then_some(())?;
             let (pin, theme) = if version >= 2 {
-                (pin_from(item)?, theme_from(item)?)
+                (
+                    pin_from(item)?,
+                    crate::schedule_file::theme_from_json(item)?,
+                )
             } else {
                 // Version 1 has no theme fields; ignore any.
                 (

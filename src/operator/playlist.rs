@@ -11,6 +11,7 @@ use sela::{
     deck, look,
     masks::SubmissionState,
     playback::PlayState,
+    schedule::ItemTheme,
     storage::{Command, MediaFile, Song},
     theme::Theme,
     timing::{Advance, Shown, Timing},
@@ -39,7 +40,7 @@ pub(crate) enum Want {
     Look {
         into: EntryId,
         theme: Box<Theme>,
-        slide: Option<SectionId>,
+        slide: Option<SlidePart>,
     },
     Edit(EntryId),
 }
@@ -66,6 +67,21 @@ impl Want {
     }
 }
 
+/// One slide of an item, by what stays the same when its look changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlidePart {
+    /// The part of its song it shows.
+    Words(SectionId),
+    Verse(VersePart),
+}
+
+impl SlidePart {
+    pub(crate) fn of(item: &Item, at: usize) -> Option<Self> {
+        let words = item.sections.get(at).copied().map(Self::Words);
+        words.or_else(|| item.verses.get(at).copied().map(Self::Verse))
+    }
+}
+
 /// What a file becomes of the item it is dropped on (EW8-OBS-106, 109). An item
 /// of images and videos takes it as a slide in either case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +89,7 @@ pub(crate) enum Becomes {
     /// Its last slide.
     Slide,
     /// The background of all slides, or of one.
-    Background(Option<SectionId>),
+    Background(Option<SlidePart>),
 }
 
 pub(crate) enum PlaylistJob {
@@ -275,26 +291,25 @@ impl Operator {
         self.want_playlist(Want::Combine { into, items });
     }
 
-    /// The item of the Schedule in Preview that a file or a theme can change;
-    /// Bible verses take neither yet (M1-08c).
+    /// The item of the Schedule in Preview that a file or a theme can change.
     fn preview_entry(&self) -> Option<&Item> {
         let shown = self.preview.as_ref();
         shown.filter(|item| {
             let listed = item.entry.is_some_and(|id| self.schedule.get(id).is_some());
-            listed && !item.foreign && item.footers.is_none()
+            listed && !item.foreign
         })
     }
 
     /// The item, and the part of its song on slide `at`, that something let go
     /// over Preview is for. Beside the slides it is for the selected item, which
     /// Preview may not show yet.
-    fn dropped_on(&self, at: Option<usize>) -> Option<(EntryId, Option<SectionId>)> {
+    fn dropped_on(&self, at: Option<usize>) -> Option<(EntryId, Option<SlidePart>)> {
         if let Some(at) = at {
             let item = self.preview_entry()?;
-            return Some((item.entry?, Some(*item.sections.get(at)?)));
+            return Some((item.entry?, Some(SlidePart::of(item, at)?)));
         }
         let entry = self.schedule.get(self.selected_entry?)?;
-        entry.scripture.is_none().then_some((entry.id, None))
+        Some((entry.id, None))
     }
 
     /// Whether Preview takes a file, and whether it matters on which slide.
@@ -312,24 +327,30 @@ impl Operator {
             true => Becomes::Slide,
             false => Becomes::Background(slide),
         };
-        self.want_media(drag.0.clone(), resources::MediaUse::Join(into, becomes));
+        self.media_joins(&drag.0, into, becomes);
+    }
+
+    /// A file for this item. Bible verses take one behind them only.
+    pub(crate) fn media_joins(&mut self, file: &MediaFile, into: EntryId, becomes: Becomes) {
+        if becomes == Becomes::Slide && self.has_verses(into) {
+            self.media_message = Some(t!(Msg::MediaBehindVerses).into());
+            return;
+        }
+        self.want_media(file.clone(), resources::MediaUse::Join(into, becomes));
+    }
+
+    fn has_verses(&self, id: EntryId) -> bool {
+        let entry = self.schedule.get(id);
+        entry.is_some_and(|entry| entry.scripture.is_some())
     }
 
     /// A file let go on an item, not on one of its slides.
     pub(crate) fn media_to_item(&mut self, drag: &MediaDrag, into: EntryId, ctrl: bool) {
-        let takes = self
-            .schedule
-            .get(into)
-            .is_some_and(|e| e.scripture.is_none());
-        if !takes {
-            self.media_message = Some(t!(Msg::MediaOnItemsOnly).into());
-            return;
-        }
         let becomes = match ctrl {
             true => Becomes::Slide,
             false => Becomes::Background(None),
         };
-        self.want_media(drag.0.clone(), resources::MediaUse::Join(into, becomes));
+        self.media_joins(&drag.0, into, becomes);
     }
 
     /// A theme for what Preview shows, or for one slide of it (EW8-OBS-109). A
@@ -342,14 +363,20 @@ impl Operator {
         }
         let why = match &self.preview {
             None => Msg::ThemeSelectSong,
-            Some(item) if item.foreign || item.footers.is_some() || item.is_deck() => {
-                Msg::LookOnlyWords
-            }
+            Some(item) if item.foreign || item.is_deck() => Msg::LookOnlyWords,
             Some(_) if slide.is_some() => Msg::LookAddFirst,
-            // A search or another click left it behind.
-            Some(item) if self.selected_song != Some(item.version) => Msg::ThemeSelectSong,
+            // A search or another click left it behind, or its item is gone.
+            Some(item)
+                if match item.verses.is_empty() {
+                    true => self.selected_song != Some(item.version),
+                    false => item.entry.is_some(),
+                } =>
+            {
+                Msg::ThemeSelectSong
+            }
             Some(item) => {
                 self.themes.composed = Some((item.version, theme.clone()));
+                self.dress_verses();
                 let name = resources::theme_name(theme);
                 self.themes.message = Some((t!(Msg::ThemeInPreviewOnly, name = name), false));
                 return true;
@@ -359,13 +386,31 @@ impl Operator {
         false
     }
 
-    pub(crate) fn theme_to_item(&mut self, theme: &Theme, into: EntryId, slide: Option<SectionId>) {
+    pub(crate) fn theme_to_item(&mut self, theme: &Theme, into: EntryId, slide: Option<SlidePart>) {
         self.themes.message = None;
+        // A file dropped before it comes first.
+        let mut wants = self.playlists.wants.iter();
+        let waits = wants.any(|want| want.changes() == Some(into)) || self.look_is_changing(into);
+        if self.has_verses(into) && !waits {
+            return self.theme_on_verses(theme, into, slide);
+        }
         self.want_playlist(Want::Look {
             into,
             theme: Box::new(theme.clone()),
             slide,
         });
+    }
+
+    fn theme_on_verses(&mut self, theme: &Theme, into: EntryId, slide: Option<SlidePart>) {
+        match slide {
+            Some(SlidePart::Verse(verse)) => {
+                self.change_verses(into, |look| look.with_verse(verse, theme.clone()));
+            }
+            _ => {
+                self.follow_theme(into, theme);
+                self.dress_verses();
+            }
+        }
     }
 
     pub(crate) fn want_playlist(&mut self, want: Want) {
@@ -412,6 +457,17 @@ impl Operator {
     /// The versions a want needs, its own item first; `None` once an item is
     /// gone or holds Bible verses.
     fn wanted_versions(&self, want: &Want) -> Option<Vec<Version>> {
+        // Bible verses are in the Schedule: only the file is asked for.
+        if let Want::Add {
+            into,
+            stored: Some((file, _)),
+            becomes: Becomes::Background(_),
+            ..
+        } = want
+            && self.has_verses(*into)
+        {
+            return Some(vec![*file]);
+        }
         let version = |id: &EntryId| {
             let entry = self.schedule.get(*id)?;
             entry.scripture.is_none().then_some(entry.version)
@@ -443,6 +499,12 @@ impl Operator {
             return None;
         }
         while let Some(want) = self.playlists.next_ready() {
+            if let Want::Look { into, theme, slide } = &want
+                && self.has_verses(*into)
+            {
+                self.theme_on_verses(theme, *into, *slide);
+                continue;
+            }
             match self.wanted_versions(&want) {
                 Some(versions) => {
                     let read = Request::Playlist(PlaylistJob::Read(want, versions[0]));
@@ -518,6 +580,22 @@ impl Operator {
 
     /// `from`: the version of its item that `songs` begins with.
     fn join(&mut self, want: Want, from: Version, songs: Vec<Song>, cx: &mut Context<Self>) {
+        if let Want::Add {
+            into,
+            becomes: Becomes::Background(slide),
+            ..
+        } = &want
+            && self.has_verses(*into)
+        {
+            let verse = match slide {
+                Some(SlidePart::Verse(verse)) => Some(*verse),
+                _ => None,
+            };
+            if let Some(background) = songs.first().and_then(|song| self.file_background(song)) {
+                self.change_verses(*into, |look| look.with_background(verse, &background));
+            }
+            return;
+        }
         let decks = songs.iter().all(deck::is_deck);
         let (into, gone, edit) = match &want {
             Want::Edit(id) if !decks => return self.edit_words(*id, cx),
@@ -558,6 +636,24 @@ impl Operator {
         }
     }
 
+    /// Another look for Bible verses, made from the one they have.
+    fn change_verses(&mut self, id: EntryId, change: impl FnOnce(&ItemTheme) -> ItemTheme) {
+        let Some(entry) = self.schedule.get(id) else {
+            return;
+        };
+        let own = entry.theme.clone();
+        let library = || self.capturable_theme(resources::VERSES);
+        // Not a substitute, which would stay and be saved.
+        let Some(look) = own.or_else(|| Some(ItemTheme::new(library()?, false))) else {
+            self.drop_changed_live(Some(id));
+            self.schedule_message = Some(t!(Msg::ThemesNotRead).into());
+            return;
+        };
+        let look = change(&look);
+        self.schedule.set_look(id, look);
+        self.dress_verses();
+    }
+
     /// A file or a theme on an item that has words. The library song, other
     /// copies of the item and Live keep what they have.
     fn change_look(&mut self, want: Want, from: Version, songs: &[Song]) {
@@ -571,6 +667,10 @@ impl Operator {
                 becomes: Becomes::Background(slide),
                 ..
             } => *slide,
+            _ => None,
+        };
+        let slide = match slide {
+            Some(SlidePart::Words(section)) => Some(section),
             _ => None,
         };
         if slide.is_some_and(|slide| song.sections.iter().all(|s| s.id != slide)) {
@@ -592,17 +692,17 @@ impl Operator {
             }
             Want::Look {
                 theme,
-                slide: Some(slide),
+                slide: Some(_),
                 ..
-            } => look::with_theme(song, *slide, theme),
+            } => slide.map_or_else(|| song.clone(), |at| look::with_theme(song, at, theme)),
             Want::Add {
-                becomes: Becomes::Background(slide),
+                becomes: Becomes::Background(_),
                 ..
             } => {
                 let Some(background) = self.file_background(&songs[1]) else {
                     return;
                 };
-                look::with_background(song, *slide, &background)
+                look::with_background(song, slide, &background)
             }
             _ => match look::with_slide(song, &songs[1]) {
                 Some(longer) => longer,
@@ -646,7 +746,7 @@ impl Operator {
         }
     }
 
-    fn file_background(&self, song: &Song) -> Option<background::Background> {
+    pub(crate) fn file_background(&self, song: &Song) -> Option<background::Background> {
         let own = self.media_details.book()?.get(&Self::file_of(song)?);
         let shown = song.sections[0].background.as_ref()?;
         Some(look::as_background(shown, own.aspect, own.repeating))
