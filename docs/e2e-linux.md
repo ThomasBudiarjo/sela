@@ -39,7 +39,7 @@ Files:
   `scripts/ew_library_fixture.py` and reuse song-import's folder chooser
   driver). `profiles-x11.py` (M1-12b): switches profiles from the menu while
   the audience output runs, then makes, renames and deletes one in Profiles
-  Manager…. `bundle-x11.py` (M1-13, S04, docs/bundle.md;
+  Manager… (Windows counterpart `profiles-windows.py`). `bundle-x11.py` (M1-13, S04, docs/bundle.md;
   Windows counterpart `bundle-windows.py`): two private profiles, the
   package and backup checked with Python's `zipfile`; result lines are read
   through their AccessKit ids `bundle-result-<n>` and `preflight-package-<n>`

@@ -123,7 +123,10 @@ def body(session):
     for folder in (default, youth):
         other, notice = start("second", "--operator-library", folder / "library.sqlite")
         name = nx.window_name(notice)
-        if "already-running-ok" not in ids(other, notice) and "running" not in name.lower():
+        if (
+            "already-running-ok" not in ids(other, notice)
+            and "running" not in name.lower()
+        ):
             raise nx.Failure(f"a second Sela on {folder} must refuse: {name!r}")
         nx.press(notice, "enter")
         other.wait_exit()
@@ -165,6 +168,9 @@ def body(session):
     nx.press(window, "enter")
     time.sleep(0.5)
     session.save(window, "manager-name-taken")
+    reason = app.control("profiles-message", window).name
+    if "already exists" not in reason:
+        raise nx.Failure(f"screen readers must get the reason: {reason!r}")
     nx.press(window, "ctrl+a")
     nx.type_text(window, "Teens")
     nx.press(window, "enter")

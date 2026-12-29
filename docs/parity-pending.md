@@ -1505,6 +1505,7 @@ timing):
 | 36 | `go-live-order-windows.py` | seed (`--second-song`, `--heavy-song`); secondary monitor (RUN-W08 rules) |
 | 37 | `assistant-windows.py` | seed; hidden desktop, no use of the screen (M6-01) |
 | 38 | `slide-views-windows.py` | seed (`--song` picks it); hidden desktop, no use of the screen; run it alone (PP-VIEW-01) |
+| 39 | `profiles-windows.py` | seed (`--background-song`, `--second-song`); secondary monitor; no other Sela instance (it starts a second one on purpose); denies writing on its own temporary folder for one step (M1-12b). NOT RUN yet |
 
 Linux counterparts, where they exist, are named `scripts/<feature>-x11.py`
 (see [e2e-linux.md](e2e-linux.md)); a Linux pass does not replace these runs.

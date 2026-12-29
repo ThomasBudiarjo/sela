@@ -1094,8 +1094,9 @@ is open.
   stays the answer to a second start.
 - [x] Rename/delete never touch a profile another operator holds; failure
   paths (unwritable, locked, name collision) tested. A folder that is
-  read-only by its Windows access rights is not.
-- [ ] Native Windows run (`profiles-windows.py` does not exist yet).
+  read-only by its Windows access rights waits for the run below.
+- [ ] Native Windows run (`scripts/profiles-windows.py`, row 39, written but
+  not run). It also covers a folder without write rights.
 
 Acceptance: an operator can create, switch to and rename a local profile
 without losing the current schedule or another profile's data.

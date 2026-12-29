@@ -467,7 +467,9 @@ impl Operator {
                     .id("profiles-message")
                     .debug_selector(|| "profiles-message".into())
                     .role(Role::Label)
+                    // AccessKit names a Label node by its value.
                     .aria_label(message.clone())
+                    .aria_value(message.clone())
                     .accessibility_id("profiles-message")
                     .flex_shrink_0()
                     .text_size(px(TEXT_SMALL))
@@ -593,6 +595,7 @@ impl Operator {
                         .debug_selector(move || id.into())
                         .role(Role::Label)
                         .aria_label(value.clone())
+                        .aria_value(value.clone())
                         .accessibility_id(id)
                         .child(value),
                 )

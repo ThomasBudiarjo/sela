@@ -29,8 +29,8 @@ history. Later results supersede their "next" and "not run" notes.
    at the end). Next: handover with audio (PP-OUT-01), which needs Windows
    with real displays and sound.
 2. **M1-12b**: the Profiles menu switches between profiles and Profiles
-   Manager… makes, renames and deletes them (records at the end). Next: a
-   `profiles-windows.py` run. Still open with the reference: label keys on a labelled song (PP-KEY-05),
+   Manager… makes, renames and deletes them (records at the end). Next: run
+   `profiles-windows.py` (row 39). Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
 3. **Without the reference**, M0-09 recovery measurements (frame timing is now
    in the support report, record at the end) and the M1-15 named-theme round
@@ -5272,3 +5272,24 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows (`profiles-windows.py` does not exist yet;
   `bundle-windows.py` was changed to the new restore text), Narrator.
 - Next: write and run `profiles-windows.py`, then PP-PROF-01/02 with EW.
+
+### M1-12b — Windows script for profiles (2026-12-29)
+
+- State: M1-12b stays **implemented-unqualified**. `07a0c89` and `3593586` are
+  on `main`.
+- Built: `scripts/profiles-windows.py`, row 39. Beyond the Linux script it
+  checks the profile lock through LockFileEx, that no file of a profile stays
+  open after leaving it (Windows then lets its folder be renamed), and a list
+  folder without write rights (`icacls`).
+- Fixed: the manager's messages, profile name and location had no name for
+  screen readers, because AccessKit names a Label by its value. `profiles-x11.py`
+  now reads the message for a taken name.
+- Verification: `ruff check` and `ruff format`; the script's steps pass against
+  the Linux build with the Win32 helpers replaced by the X11 harness. That
+  covers its steps, ids and texts, not Windows. fmt, clippy `-D warnings`,
+  `cargo test --bin sela tests::profiles` (11) and `profiles-x11.py` passed.
+- Not run: `profiles-windows.py` on Windows. It takes over the keyboard and
+  mouse, so it needs the owner's go-ahead.
+- Found, not fixed: the message line under the Schedule has no accessibility
+  node, so Narrator does not read it (M1-16).
+- Next: run row 39 on Windows.
