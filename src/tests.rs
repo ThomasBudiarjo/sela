@@ -50,6 +50,7 @@ mod songs_browser;
 mod stage_display;
 mod themes;
 mod transitions;
+mod verse_looks;
 mod video_assets;
 mod video_playback;
 mod views;

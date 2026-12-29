@@ -260,16 +260,18 @@ pub(crate) fn copyright_footer(
 }
 
 /// The strip text of slide `index`'s cue and whether the slide draws it. A
-/// scripture slide's own reference (EW8-OBS-056) shows on every slide; a
+/// scripture slide's own reference (EW8-OBS-056) shows unless its theme hides it; a
 /// song's copyright strip follows the copyright options.
 pub(crate) fn cue_footer(
-    footers: Option<&Arc<[Arc<str>]>>,
+    footers: Option<&Footers>,
     strip: Option<Arc<str>>,
     options: &slides::CopyrightOptions,
     index: usize,
 ) -> (Option<Arc<str>>, bool) {
-    let own = footers.and_then(|footers| footers.get(index).cloned());
-    (own.or(strip), footers.is_some() || options.shown_on(index))
+    match footers.and_then(|footers| footers.get(index)) {
+        Some((own, shown)) => (Some(own.clone()), *shown),
+        None => (strip, footers.is_some() || options.shown_on(index)),
+    }
 }
 
 /// A tile out of view: its place only. The caller still adds the id, focus

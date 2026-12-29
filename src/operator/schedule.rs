@@ -260,11 +260,13 @@ impl Operator {
             true => Becomes::Slide,
             false => Becomes::Background(None),
         };
-        let to = match self.drop_target() {
-            Some(into) => MediaUse::Join(into, becomes),
-            None => MediaUse::Add(self.drop_indicator().unwrap_or(before)),
-        };
-        self.want_media(drag.0.clone(), to);
+        match self.drop_target() {
+            Some(into) => self.media_joins(&drag.0, into, becomes),
+            None => {
+                let before = self.drop_indicator().unwrap_or(before);
+                self.want_media(drag.0.clone(), MediaUse::Add(before));
+            }
+        }
         self.view.scroller = None;
     }
 

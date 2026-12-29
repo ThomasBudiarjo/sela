@@ -287,7 +287,7 @@ copyright strip shows. A slide's own settings win over the theme. In the
 | **New Theme**, **Edit…** | Open the Theme Editor: the Format pane, margins, **Reset Look**, **Apply**, **OK**, **Cancel** |
 | **Duplicate** | Copy a theme. **Default (built-in)** cannot be edited or deleted, so duplicate it to make your own |
 | **Delete** | Becomes **Confirm Delete**. Press again to delete |
-| **Set as Default** | Use it for songs with no theme of their own |
+| **Set as Default** | Use it for songs, scriptures or presentations with no theme of their own |
 | **Apply to Song** | Style the songs selected in the **Songs** tab |
 | **Apply to Item** | Style the selected schedule items |
 | **Item: Song Theme** | Return selected items to their song's theme |
@@ -297,8 +297,16 @@ shows it at once. A schedule item keeps it. A song from the library only wears i
 select something else; **Go Live** and **Add to Schedule** use it as you see it.
 
 Rows show warnings such as a missing font or low contrast. A theme action never
-changes Live. The new look appears at the next Go Live. Scripture items keep
-the built-in look.
+changes Live. The new look appears at the next Go Live.
+
+Songs, scriptures and presentations each have themes of their own: choose the kind at the left
+of the list. **Set as Default** then dresses every Bible verse, or every new presentation, that
+has no look of its own. What is already in the schedule keeps the look it has. To change
+verses for one service, drop a theme or a picture on them in the [Schedule](#schedule), or on
+one of their slides.
+
+To make a theme from a picture or a video, right-click it in **Media** and choose **Copy to
+Song Theme**, **Copy to Scripture Theme** or **Copy to Presentation Theme**.
 
 ## Scriptures
 

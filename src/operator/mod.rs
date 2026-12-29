@@ -24,7 +24,7 @@ use sela::{
         cue::{CueEvent, CueJob, CuePreparer, Lane, Ticket},
     },
     scene::{ContentVersion, Extent, PrepareError, PreparedBackground, RendererCapabilities},
-    schedule::{EntryId, Pin, Schedule},
+    schedule::{EntryId, Pin, Schedule, VersePart},
     schedule_file,
     slides::{self, Sizing, Slide},
     song_order::{SongOrder, SongSort},
@@ -229,6 +229,8 @@ impl Render for StatusHint {
     }
 }
 
+pub(super) type Footers = Arc<[(Arc<str>, bool)]>;
+
 #[derive(Clone)]
 pub(super) struct Item {
     pub(super) version: Version,
@@ -263,12 +265,14 @@ pub(super) struct Item {
     /// The library's themes were not loaded (or failed to load) when the
     /// item was built: it shows the default look and captured nothing.
     pub(super) theme_unloaded: bool,
-    /// The song's library theme when the item was loaded.
-    pub(super) song_theme: Option<sela::theme::ThemeId>,
+    /// What it asked of the library's themes when it was loaded.
+    pub(super) wish: sela::theme::Wish,
     /// Per-slide footer replacing `copyright` (a scripture slide's own
     /// reference and translation, EW "Reference Location: After Each
-    /// Slide", EW8-OBS-056); `None` for songs.
-    pub(super) footers: Option<Arc<[Arc<str>]>>,
+    /// Slide", EW8-OBS-056) and whether its theme shows it; `None` for songs.
+    pub(super) footers: Option<Footers>,
+    /// The slides of Bible verses; empty for songs.
+    pub(super) verses: Arc<[VersePart]>,
     /// From a profile opened earlier (M1-12b): `version` names another
     /// document in this library, or none.
     pub(super) foreign: bool,

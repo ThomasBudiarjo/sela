@@ -16,7 +16,7 @@ const MAX_SAME: usize = 256;
 pub struct Resource {
     pub version: Version,
     pub song: Song,
-    pub theme: Option<ThemeId>,
+    pub wish: Wish,
 }
 
 /// A song or presentation of a schedule that the library has otherwise, or not
@@ -25,7 +25,7 @@ pub struct Resource {
 pub struct Checked {
     pub version: Version,
     pub song: Song,
-    pub theme: Option<ThemeId>,
+    pub wish: Wish,
     pub resource: Option<Resource>,
     /// The item is an earlier revision of it, not something else.
     pub older: bool,
@@ -255,7 +255,7 @@ impl Repository {
             let twin = twin.map(|(_, version)| *version);
             listed.push((plain, version));
             checked.push(Checked {
-                theme: self.song_theme(version.id)?,
+                wish: self.theme_wish(version.id)?,
                 older: resource
                     .as_ref()
                     .is_some_and(|r| r.version.id == version.id),
@@ -273,7 +273,7 @@ impl Repository {
         Ok(Resource {
             version,
             song: self.song(version)?,
-            theme: self.song_theme(version.id)?,
+            wish: self.theme_wish(version.id)?,
         })
     }
 

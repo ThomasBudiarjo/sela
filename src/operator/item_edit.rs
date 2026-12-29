@@ -5,6 +5,7 @@ use super::controls::{Look, dialog_surface, dialog_title, menu_surface};
 use super::menus::{MenuCloseSub, MenuOpenSub};
 use super::*;
 use crate::ui::icons;
+use sela::theme::{Kind, Wish};
 use sela::{
     schedule::{Entry, MAX_REMARK_BYTES, Remarks},
     settings::{ItemsView, WindowView},
@@ -388,15 +389,7 @@ impl Operator {
             master: None,
             looping: false,
         };
-        // No library song has this version: it is always its own.
-        let none = Version {
-            id: storage::Id([0; 16]),
-            revision: 0,
-        };
-        self.queue(
-            storage::Command::ImportSongs(vec![(none, song)]),
-            Request::BlankItem,
-        );
+        self.queue(storage::Command::BlankItem(song), Request::BlankItem);
     }
 
     pub(crate) fn blank_stored(&mut self, songs: Vec<(Version, storage::Song)>) {
@@ -404,6 +397,13 @@ impl Operator {
             return;
         };
         if let Some(id) = self.add_entry(usize::MAX, version, song.title) {
+            let wish = Wish {
+                kind: Kind::Presentation,
+                theme: None,
+            };
+            if let Some(theme) = self.capturable_theme(wish) {
+                self.schedule.capture_theme(id, &theme);
+            }
             self.select_entry(id);
             self.item_edits.wanted = Some(id);
         }

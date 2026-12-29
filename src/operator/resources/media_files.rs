@@ -6,6 +6,7 @@
 use super::super::controls::menu_surface;
 use super::super::video::Category;
 use super::*;
+use sela::theme::Kind;
 use sela::{collections::Shelf, storage::MediaUsers, videos};
 use std::collections::VecDeque;
 
@@ -365,7 +366,18 @@ impl Operator {
                     }
                     _ => notes.push(t!(Msg::MediaUsedBy, names = names)),
                 }
-                if users.scheduled {
+                // The library knows the songs of the Schedule, not its looks.
+                let file = deleting.map(|d| &d.file);
+                let mut looks = self
+                    .schedule
+                    .entries()
+                    .iter()
+                    .filter_map(|e| e.theme.as_ref());
+                let in_look = looks.any(|look| {
+                    let mut behind = look.themes().filter_map(|theme| theme.background.as_ref());
+                    behind.any(|it| file.is_some_and(|file| file.is_shown_by(it)))
+                });
+                if users.scheduled || in_look {
                     notes.push(t!(Msg::MediaScheduled).into());
                 }
             }
@@ -473,6 +485,9 @@ impl Operator {
         match control {
             Control::MediaMenuImport => self.prompt_media_import(false, cx),
             Control::MediaMenuProperties => self.edit_media(window, cx),
+            Control::MediaMenuSongTheme => self.media_to_theme(Kind::Song),
+            Control::MediaMenuScriptureTheme => self.media_to_theme(Kind::Scripture),
+            Control::MediaMenuPresentationTheme => self.media_to_theme(Kind::Presentation),
             Control::ImageMenuLogo => self.use_as_logo(),
             Control::MediaMenuDelete => self.ask_delete_media(window, cx),
             Control::MediaMenuLocation => {
@@ -490,6 +505,12 @@ impl Operator {
         }
     }
 
+    fn media_to_theme(&mut self, kind: Kind) {
+        if let Some(file) = self.selected_media() {
+            self.want_media(file, MediaUse::Theme(kind));
+        }
+    }
+
     pub(crate) fn media_menu_popup(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let position = self.media_menu_shown()?;
         let items = self.popup_items().into_iter().map(|control| {
@@ -502,6 +523,14 @@ impl Operator {
                     ("media-menu-properties", Msg::MenuVideoProperties)
                 }
                 Control::MediaMenuProperties => ("media-menu-properties", Msg::MenuImageProperties),
+                Control::MediaMenuSongTheme => ("media-menu-song-theme", Msg::CopyToSongTheme),
+                Control::MediaMenuScriptureTheme => {
+                    ("media-menu-scripture-theme", Msg::CopyToScriptureTheme)
+                }
+                Control::MediaMenuPresentationTheme => (
+                    "media-menu-presentation-theme",
+                    Msg::CopyToPresentationTheme,
+                ),
                 Control::ImageMenuLogo => ("image-menu-logo", Msg::UseAsLogo),
                 Control::MediaMenuDelete => ("media-menu-delete", Msg::MenuDelete),
                 Control::MediaMenuLocation => ("media-menu-location", Msg::MediaOpenLocation),

@@ -12,7 +12,7 @@ use crate::format::SlideFormat;
 use crate::import::batch::{self, DuplicateKey};
 use crate::search;
 use crate::song_order::{SongOrder, SongSort};
-use crate::theme::{MAX_THEMES, Theme, ThemeId, ThemeSet};
+use crate::theme::{Kind, MAX_THEMES, Theme, ThemeId, ThemeSet, Wish};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -342,14 +342,21 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-const CURRENT: i64 = 16;
+const SCHEMA_VERSIONS: [i64; 17] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const CURRENT: i64 = 17;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
 // slide formats may hold a timing.
 const SCHEMA16: &str = "CREATE TABLE song_loops(song BLOB NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(song,revision), FOREIGN KEY(song,revision) REFERENCES song_revisions(id,revision)) WITHOUT ROWID;
 PRAGMA user_version=16;";
+// A default theme for each `theme::Kind` (M1-08c): slot 1 stays the one of
+// songs. Schema 17 is also the first whose themes may be of another kind.
+const SCHEMA17: &str = "ALTER TABLE theme_default RENAME TO theme_default_songs;
+CREATE TABLE theme_default(slot INTEGER PRIMARY KEY CHECK(slot IN (1,2,3)), theme BLOB NOT NULL CHECK(length(theme)=16));
+INSERT INTO theme_default SELECT slot,theme FROM theme_default_songs;
+DROP TABLE theme_default_songs;
+PRAGMA user_version=17;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -819,6 +826,7 @@ impl Repository {
             tx.execute_batch(SCHEMA14)?;
             tx.execute_batch(SCHEMA15)?;
             tx.execute_batch(SCHEMA16)?;
+            tx.execute_batch(SCHEMA17)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1002,6 +1010,13 @@ impl Repository {
             tx.execute_batch(SCHEMA16)?;
             #[cfg(test)]
             if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA16").is_some() {
+                std::process::abort();
+            }
+        }
+        if version < 17 && upgrade {
+            tx.execute_batch(SCHEMA17)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA17").is_some() {
                 std::process::abort();
             }
         }
@@ -1220,6 +1235,21 @@ impl Repository {
         tx.commit()?;
         Ok(v)
     }
+    /// An empty presentation for the Schedule, which the library does not list.
+    pub fn blank_item(&mut self, song: &Song) -> Result<Version> {
+        // No library song has this version: it is always its own.
+        let none = Version {
+            id: Id([0; 16]),
+            revision: 0,
+        };
+        let v = self.import_hidden(none, song)?;
+        self.db.execute(
+            "UPDATE songs SET kind=? WHERE id=?",
+            params![KIND_PRESENTATION, &v.id.0[..]],
+        )?;
+        Ok(v)
+    }
+
     /// Saves a new presentation through the same path as a song, so its
     /// revisions and index rows are ordinary ones, marked in one transaction.
     pub fn save_presentation(&mut self, song: Song) -> Result<Version> {
@@ -1377,11 +1407,16 @@ impl Repository {
         Ok(v)
     }
     /// `import_hidden` for an item changed on its own: the copy names the
-    /// theme `source` names, so "the theme of its song" means the same as
-    /// before.
+    /// theme `source` names and is of its kind, so "the theme of its song"
+    /// means the same as before.
     pub fn import_item(&mut self, source: Version, song: &Song) -> Result<Version> {
         let v = self.import_hidden(source, song)?;
         if v.id != source.id {
+            self.db.execute(
+                "UPDATE songs SET kind=(SELECT kind FROM songs WHERE id=?2)
+                WHERE id=?1 AND EXISTS(SELECT 1 FROM songs WHERE id=?2)",
+                params![&v.id.0[..], &source.id.0[..]],
+            )?;
             match self.song_theme(source.id)? {
                 Some(theme) => self.db.execute(
                     "INSERT OR REPLACE INTO song_themes VALUES(?,?)",
@@ -1853,7 +1888,7 @@ fn advance(
 /// Themes (schema 8, M1-08). Every write returns the whole new theme set so
 /// the caller never shows a half-applied state.
 impl Repository {
-    /// The library's themes, sorted by name, and its default song theme.
+    /// The library's themes, sorted by name, and its default of each kind.
     pub fn themes(&self) -> Result<ThemeSet> {
         let mut statement = self
             .db
@@ -1874,14 +1909,18 @@ impl Repository {
             }
             set.themes.push(theme);
         }
-        set.default = self
-            .db
-            .query_row("SELECT theme FROM theme_default WHERE slot=1", [], |r| {
-                r.get::<_, Vec<u8>>(0)
-            })
-            .optional()?
-            .map(read_theme_id)
-            .transpose()?;
+        for (default, slot) in set.defaults.iter_mut().zip(1..) {
+            *default = self
+                .db
+                .query_row(
+                    "SELECT theme FROM theme_default WHERE slot=?",
+                    params![slot],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .optional()?
+                .map(read_theme_id)
+                .transpose()?;
+        }
         set.sort();
         Ok(set)
     }
@@ -1946,32 +1985,55 @@ impl Repository {
         tx.commit()?;
         self.themes()
     }
-    /// The default song theme; `None` (or the built-in id) is the built-in.
-    pub fn set_default_theme(&mut self, id: Option<ThemeId>) -> Result<ThemeSet> {
+    /// The default theme of `kind`; `None` (or the built-in id) is the
+    /// built-in. A theme can only be the default of its own kind.
+    pub fn set_default_theme(&mut self, kind: Kind, id: Option<ThemeId>) -> Result<ThemeSet> {
+        let slot = kind.index() as i64 + 1;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         match id.filter(|id| *id != ThemeId::BUILT_IN) {
             Some(id) => {
-                let exists: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM themes WHERE id=?)",
-                    params![&id.0[..]],
-                    |r| r.get(0),
-                )?;
-                if !exists {
-                    return Err(Error::Missing);
+                let payload: Option<Vec<u8>> = tx
+                    .query_row(
+                        "SELECT payload FROM themes WHERE id=?",
+                        params![&id.0[..]],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let theme = Theme::decode(&payload.ok_or(Error::Missing)?);
+                if theme.ok_or(Error::Corrupt)?.kind != kind {
+                    return Err(Error::Invalid);
                 }
                 tx.execute(
-                    "INSERT OR REPLACE INTO theme_default VALUES(1,?)",
-                    params![&id.0[..]],
+                    "INSERT OR REPLACE INTO theme_default VALUES(?,?)",
+                    params![slot, &id.0[..]],
                 )?;
             }
             None => {
-                tx.execute("DELETE FROM theme_default", [])?;
+                tx.execute("DELETE FROM theme_default WHERE slot=?", params![slot])?;
             }
         }
         tx.commit()?;
         self.themes()
+    }
+    /// What a library song asks of the themes: its own one, and its kind.
+    pub fn theme_wish(&self, song: Id) -> Result<Wish> {
+        let kind: Option<i64> = self
+            .db
+            .query_row(
+                "SELECT kind FROM songs WHERE id=?",
+                params![&song.0[..]],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(Wish {
+            kind: match kind {
+                Some(KIND_PRESENTATION) => Kind::Presentation,
+                _ => Kind::Song,
+            },
+            theme: self.song_theme(song)?,
+        })
     }
     /// The theme a library song names, if any (by song id: every revision).
     pub fn song_theme(&self, song: Id) -> Result<Option<ThemeId>> {
@@ -2049,6 +2111,8 @@ fn read_theme_id(bytes: Vec<u8>) -> Result<ThemeId> {
 pub enum Command {
     SaveSong(Option<Version>, Song),
     SavePresentation(Song),
+    /// `Repository::blank_item`.
+    BlankItem(Song),
     Presentations,
     SaveSchedule(Option<Version>, Schedule),
     Song(Version),
@@ -2108,7 +2172,7 @@ pub enum Command {
     /// Replaces a theme that must still exist (`Repository::update_theme`).
     UpdateTheme(Theme),
     DeleteTheme(ThemeId),
-    SetDefaultTheme(Option<ThemeId>),
+    SetDefaultTheme(Kind, Option<ThemeId>),
     /// Names a theme for these songs (by id); replies with the theme set.
     SetSongTheme(Vec<Id>, Option<ThemeId>),
     /// Folders and collections of songs (M1-04) and media (M2-06); every
@@ -2156,8 +2220,8 @@ pub enum Reply {
     Duplicates(Vec<Option<LibraryMatch>>),
     /// The saved version of each import write or item taken over, in order.
     Committed(Vec<Version>),
-    ThemedSong(Song, Option<ThemeId>),
-    ThemedSongs(Vec<(Song, Option<ThemeId>)>),
+    ThemedSong(Song, Wish),
+    ThemedSongs(Vec<(Song, Wish)>),
     Themes(ThemeSet),
     /// `SetSongTheme` named a theme the library no longer has (deleted
     /// through another connection): no song changed; the current set.
@@ -2180,6 +2244,9 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
     match request.command {
         Command::SaveSong(v, s) => repo.save_song(v, s).map(Reply::Saved),
         Command::SavePresentation(s) => repo.save_presentation(s).map(Reply::Saved),
+        Command::BlankItem(song) => repo
+            .blank_item(&song)
+            .map(|v| Reply::Imported(vec![(v, song)])),
         Command::Presentations => repo.presentations().map(Reply::Catalog),
         Command::SaveSchedule(v, s) => repo.save_schedule(v, s).map(Reply::Saved),
         Command::Song(v) => repo.song(v).map(Reply::Song),
@@ -2248,15 +2315,15 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             .map(Reply::Committed),
         Command::ThemedSong(v) => {
             let song = repo.song(v)?;
-            repo.song_theme(v.id)
-                .map(|theme| Reply::ThemedSong(song, theme))
+            repo.theme_wish(v.id)
+                .map(|wish| Reply::ThemedSong(song, wish))
         }
         Command::ThemedSongs(versions) => {
             let songs = repo.songs(&versions)?;
             versions
                 .iter()
                 .zip(songs)
-                .map(|(v, song)| Ok((song, repo.song_theme(v.id)?)))
+                .map(|(v, song)| Ok((song, repo.theme_wish(v.id)?)))
                 .collect::<Result<Vec<_>>>()
                 .map(Reply::ThemedSongs)
         }
@@ -2264,7 +2331,7 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
         Command::SaveTheme(theme) => repo.save_theme(&theme).map(Reply::Themes),
         Command::UpdateTheme(theme) => repo.update_theme(&theme).map(Reply::Themes),
         Command::DeleteTheme(id) => repo.delete_theme(id).map(Reply::Themes),
-        Command::SetDefaultTheme(id) => repo.set_default_theme(id).map(Reply::Themes),
+        Command::SetDefaultTheme(kind, id) => repo.set_default_theme(kind, id).map(Reply::Themes),
         Command::SetSongTheme(songs, theme) => match repo.set_song_themes(&songs, theme) {
             Ok(()) => repo.themes().map(Reply::Themes),
             // `Missing` is a deleted song or a deleted theme; the operator
@@ -3014,7 +3081,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=17").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=18").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3270,7 +3337,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=17", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=18", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5602,6 +5669,61 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_ne!(hidden, first);
         assert_eq!(r.song(hidden).unwrap(), looped);
     }
+    /// A schema 16 library: a current one with a default for songs only.
+    fn schema16(path: &std::path::Path) -> ThemeId {
+        let theme = crate::theme::tests::styled();
+        let mut repo = Repository::open(path).unwrap();
+        repo.save_theme(&theme).unwrap();
+        drop(repo);
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(
+            "DROP TABLE theme_default;
+            CREATE TABLE theme_default(slot INTEGER PRIMARY KEY CHECK(slot=1), theme BLOB NOT NULL CHECK(length(theme)=16));
+            PRAGMA user_version=16;",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO theme_default VALUES(1,?)",
+            params![&theme.id.0[..]],
+        )
+        .unwrap();
+        theme.id
+    }
+    #[test]
+    fn schema16_migration_keeps_the_default_of_songs_behind_a_verified_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let theme = schema16(&path);
+        let repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.themes().unwrap().defaults, [Some(theme), None, None]);
+        let backup = d.path().join("library.schema16-backup");
+        assert_eq!(schema_of(&backup), 16);
+    }
+    #[test]
+    fn schema16_migration_abort_keeps_schema16_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA17";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 17 abort hook did not run");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        schema16(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::tests::schema16_migration_abort_keeps_schema16_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(schema_of(&path), 16);
+        assert_eq!(schema_of(&d.path().join("library.schema16-backup")), 16);
+    }
     /// A schema 15 library: a current one without loops.
     fn schema15(path: &std::path::Path) -> Version {
         let mut repo = Repository::open(path).unwrap();
@@ -5808,9 +5930,9 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
             )
             .unwrap();
         assert_eq!(revision, 2);
-        let set = repo.set_default_theme(Some(navy.id)).unwrap();
-        assert_eq!(set.default, Some(navy.id));
-        assert_eq!(set.default_theme(), renamed);
+        let set = repo.set_default_theme(Kind::Song, Some(navy.id)).unwrap();
+        assert_eq!(set.defaults, [Some(navy.id), None, None]);
+        assert_eq!(set.default_theme(Kind::Song), renamed);
         // Refusals change nothing.
         assert_eq!(repo.save_theme(&Theme::built_in()), Err(Error::Invalid));
         let unnamed = Theme {
@@ -5819,21 +5941,58 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         };
         assert_eq!(repo.save_theme(&unnamed), Err(Error::Invalid));
         assert_eq!(
-            repo.set_default_theme(Some(ThemeId([99; 16]))),
+            repo.set_default_theme(Kind::Song, Some(ThemeId([99; 16]))),
             Err(Error::Missing)
         );
         assert_eq!(repo.delete_theme(ThemeId([99; 16])), Err(Error::Missing));
         // Deleting the default returns to the built-in default.
         let set = repo.delete_theme(navy.id).unwrap();
         assert_eq!(set.themes, vec![plain.clone()]);
-        assert_eq!(set.default, None);
-        let set = repo.set_default_theme(Some(plain.id)).unwrap();
-        assert_eq!(set.default, Some(plain.id));
-        let set = repo.set_default_theme(None).unwrap();
-        assert_eq!(set.default, None);
+        assert_eq!(set.defaults, [None; 3]);
+        let set = repo.set_default_theme(Kind::Song, Some(plain.id)).unwrap();
+        assert_eq!(set.defaults[0], Some(plain.id));
+        let set = repo.set_default_theme(Kind::Song, None).unwrap();
+        assert_eq!(set.defaults, [None; 3]);
         drop(repo);
         let repo = Repository::open(&p).unwrap();
         assert_eq!(repo.themes().unwrap().themes, vec![plain]);
+    }
+    #[test]
+    fn a_theme_is_the_default_of_its_own_kind_only() {
+        let (_d, _p, mut repo) = fixture();
+        let song = crate::theme::tests::styled();
+        let verses = Theme {
+            id: ThemeId([8; 16]),
+            kind: Kind::Scripture,
+            ..song.clone()
+        };
+        repo.save_theme(&song).unwrap();
+        repo.save_theme(&verses).unwrap();
+        repo.set_default_theme(Kind::Song, Some(song.id)).unwrap();
+        let wrong = repo.set_default_theme(Kind::Scripture, Some(song.id));
+        assert_eq!(wrong, Err(Error::Invalid));
+        let set = repo
+            .set_default_theme(Kind::Scripture, Some(verses.id))
+            .unwrap();
+        assert_eq!(set.defaults, [Some(song.id), Some(verses.id), None]);
+        // Each default goes alone, by choice or with its theme.
+        let set = repo.set_default_theme(Kind::Song, None).unwrap();
+        assert_eq!(set.defaults, [None, Some(verses.id), None]);
+        repo.set_default_theme(Kind::Song, Some(song.id)).unwrap();
+        let set = repo.delete_theme(verses.id).unwrap();
+        assert_eq!(set.defaults, [Some(song.id), None, None]);
+    }
+    #[test]
+    fn an_items_copy_of_a_presentation_asks_for_the_same_theme() {
+        let (_d, _p, mut r) = fixture();
+        let source = r.save_presentation(deck("Report")).unwrap();
+        let copy = r.import_item(source, &deck("Report, shorter")).unwrap();
+        assert_ne!(copy, source);
+        assert_eq!(r.theme_wish(copy.id).unwrap().kind, Kind::Presentation);
+        assert_eq!(r.presentations().unwrap().len(), 1, "the copy is hidden");
+        let blank = r.blank_item(&deck("New Presentation")).unwrap();
+        assert_eq!(r.theme_wish(blank.id).unwrap().kind, Kind::Presentation);
+        assert_eq!(r.presentations().unwrap().len(), 1, "so is a blank one");
     }
     #[test]
     fn song_themes_name_live_songs_and_fall_back_when_a_theme_goes() {
@@ -5855,7 +6014,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         )
         .unwrap();
         assert!(
-            matches!(reply, Reply::ThemedSong(song, Some(id)) if song.title == "Themed" && id == navy.id)
+            matches!(reply, Reply::ThemedSong(song, wish) if song.title == "Themed" && wish.theme == Some(navy.id))
         );
         assert_eq!(
             repo.set_song_theme(v.id, Some(ThemeId([5; 16]))),
@@ -5867,7 +6026,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         );
         // A deleted theme leaves the reference; resolution reports it.
         let set = repo.delete_theme(navy.id).unwrap();
-        let resolution = set.resolve(repo.song_theme(v.id).unwrap());
+        let resolution = set.resolve(repo.theme_wish(v.id).unwrap());
         assert_eq!(resolution.missing, Some(navy.id));
         assert!(resolution.theme.is_built_in());
         repo.set_song_theme(v.id, Some(ThemeId::BUILT_IN)).unwrap();

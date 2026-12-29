@@ -10,7 +10,7 @@
 use super::*;
 use sela::format::{MAX_MARGIN, Margins};
 use sela::i18n::Language;
-use sela::theme::{AspectIssue, Theme, ThemeId};
+use sela::theme::{AspectIssue, Kind, Theme, ThemeId};
 use std::path::Path;
 
 /// Editor button indexes of the theme-only controls.
@@ -103,6 +103,7 @@ const DEFAULT_MARGIN: u16 = 32;
 
 pub(super) struct ThemeEdit {
     pub(super) id: ThemeId,
+    kind: Kind,
     /// The theme is in the library (opened by Edit, or saved once): saves
     /// update it and fail rather than re-insert it when it was deleted.
     pub(super) stored: bool,
@@ -210,6 +211,7 @@ impl Library {
         });
         self.theme = Some(ThemeEdit {
             id: theme.id,
+            kind: theme.kind,
             stored,
             margins,
             shown: Default::default(),
@@ -231,6 +233,7 @@ impl Library {
         let slide = song.sections.first();
         Some(Theme {
             id: edit.id,
+            kind: edit.kind,
             name: song.title.trim().to_owned(),
             format: slide.map(|s| s.format.clone()).unwrap_or_default(),
             background: slide

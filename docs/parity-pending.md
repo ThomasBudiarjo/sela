@@ -468,7 +468,7 @@ Common Windows prerequisites are listed once in
   and at full volume; the middle half of a row takes it, with Ctrl it is the last slide; a
   theme on the row takes away what the slides had of their own, except their times; a theme
   tried on a song of the library is gone with the next selection, and Add to Schedule keeps
-  it; Live waits for Go Live. Known difference: scripture takes neither (M1-08c). Re-run:
+  it; Live waits for Go Live. Re-run:
   `item-look-x11.py`, `cargo test --bin sela tests::item_look`.
 - [ ] **PP-TRN-01 Transitions** (EW8-OBS-107, M0-07e). Steps, with two pictures, two
   slides over the same picture, a clip and a logo, filmed at 60 frames a second: record the
@@ -1492,12 +1492,17 @@ reference-observations.md, "Themes — UNOBSERVED best guesses".
   theme. Sela now: no selector; the song master is a song-local layer above
   the theme and never edits a theme; theme-wide edits only through the
   Themes tab. Re-run: none yet (M1-08a planned).
-- [ ] **PP-TH-09 Copy to Theme ▸ Song Theme from an image** (EW8-OBS-019;
-  TH-BG-09; backlog M1-08b). Steps: right-click an image in Media › Images ›
-  Copy to Theme ▸ Song Theme; record the new theme's name, background mode,
-  text format, whether it is selected or set as default, and where it
-  appears. Sela now: missing; an image background is set in the theme
-  editor's Background controls. Re-run: none yet (M1-08b planned).
+- [ ] **PP-TH-09 Themes of each kind and Copy to Theme** (EW8-OBS-019, EW8-OBS-113;
+  TH-BG-09; M1-08b, M1-08c). Steps: right-click an image in Media › Images › Copy to Theme ▸
+  Song Theme, then Scripture Theme; record the new theme's name, background mode, text format,
+  whether it is selected or set as default, and where it appears. Add a scripture of three
+  slides to the Schedule, set a default scripture theme and look at the item, at a new
+  scripture and at Live. Drop a picture on its second slide, another on the row, then a theme
+  on the row and one on a slide; record each slide. Hide each element of the theme. Sela now
+  (best guess): the theme has the name of the file, fills the output and is selected, not the
+  default; an item that was shown before keeps its look; a file for all goes behind every
+  slide; a theme for all replaces every look; the copyright element hides the reference and
+  the translation. Re-run: `themes-x11.py`, `theme-kinds-x11.py`, `cargo test --bin sela tests::verse_looks`.
 - [ ] **PP-TH-10 A theme deleted while its editor is open; a theme busy or
   deleted elsewhere** (TH-BG-11, TH-BG-12). Steps: in 8.0.49 open a theme's
   editor, delete that theme from Resources › Themes (if EW allows it while

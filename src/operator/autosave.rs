@@ -314,7 +314,7 @@ impl Operator {
             return self.decline_recovery_offer();
         }
         self.clear_entry_selection();
-        // Scripture items carry their own verses: only songs are checked.
+        // Scripture items carry their own verses: only songs are read again.
         let songs: Vec<Version> = self
             .schedule
             .entries()
@@ -322,7 +322,9 @@ impl Operator {
             .filter(|e| e.scripture.is_none())
             .map(|e| e.version)
             .collect();
-        if !songs.is_empty() {
+        let verses = self.schedule.entries().iter();
+        let mut verses = verses.filter(|e| e.scripture.is_some());
+        if !songs.is_empty() || verses.any(|e| e.theme.is_some()) {
             self.queue(
                 storage::Command::Songs(songs),
                 Request::RecoveryCheck(self.schedule.document()),

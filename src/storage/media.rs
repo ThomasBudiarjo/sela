@@ -50,7 +50,7 @@ impl MediaFile {
         crate::videos::stem(self.name())
     }
 
-    fn is_shown_by(&self, background: &Background) -> bool {
+    pub fn is_shown_by(&self, background: &Background) -> bool {
         match (self, &background.fill) {
             (Self::Image(name), Fill::Media(Some(image))) => image.name == *name,
             (Self::Video(name), Fill::Video { video, .. }) => video.name == *name,

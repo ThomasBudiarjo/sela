@@ -62,6 +62,9 @@ Files:
   beside the resources, turns the window dark, restarts, and compares with the audience.
   `keys-x11.py` (M1-03b, no Windows counterpart yet): sends slides by number, leaves a
   presentation and goes back to its slide, and brings alerts up with their keys.
+  `theme-kinds-x11.py` (M1-08c, no Windows counterpart yet): makes a scripture theme of a
+  picture, drops pictures on one slide and on all slides of a scheduled psalm, saves, restarts
+  and opens it again, and reads the audience's pixels.
   `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then

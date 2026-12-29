@@ -5,7 +5,7 @@ use super::*;
 use crate::operator::{ScriptureTab, TopMenu, translation_label};
 use sela::scripture::{TranslationInfo, VerseId, bundled, bundled::Bundle};
 
-fn v(book: u8, chapter: u16, verse: u16) -> VerseId {
+pub(super) fn v(book: u8, chapter: u16, verse: u16) -> VerseId {
     VerseId::new(
         sela::scripture::Book::from_number(book).unwrap(),
         chapter,
@@ -29,7 +29,7 @@ fn info(id: &str, language: &str) -> TranslationInfo {
 /// `SYA` has John 3:15-18, 3:36, 4:1-2, 3 John 1:14-15, a long Psalm 119
 /// and no Genesis; `SYB` has Genesis 1:1, John 3:16-18 and 3 John 1:14 only
 /// (another versification), and no John 4.
-fn bundles() -> Vec<Bundle> {
+pub(super) fn bundles() -> Vec<Bundle> {
     let mut a = Vec::new();
     for verse in 1..=24 {
         a.push((
@@ -88,7 +88,7 @@ fn open_tab_with(
 }
 
 /// Types into the reference box with real keystrokes, replacing its text.
-fn type_box(cx: &mut VisualTestContext, operator: &Entity<Operator>, text: &str) {
+pub(super) fn type_box(cx: &mut VisualTestContext, operator: &Entity<Operator>, text: &str) {
     let input = operator.read_with(cx, |o, _| o.scripture.input.clone());
     cx.update(|window, cx| input.read(cx).focus_handle(cx).focus(window, cx));
     cx.simulate_keystrokes("ctrl-a backspace");
@@ -132,7 +132,7 @@ fn typing_a_reference_previews_it_and_go_live_shows_it_with_its_reference(cx: &m
             "16 Alpha verse 16 light 17 Alpha verse 17\nlight 18 Alpha verse 18 light"
         );
         assert_eq!(
-            item.footers.as_ref().unwrap()[0].as_ref(),
+            item.footers.as_ref().unwrap()[0].0.as_ref(),
             "John 3:16-18\nSynthetic SYA (SYA)"
         );
         assert!(o.live.is_none(), "selection never reaches Live");
@@ -687,7 +687,7 @@ fn scripture_schedule_items_are_pinned_snapshots_that_survive_save_and_reopen(
         o.on_screen() == Some("John 3:16-18 (SYA) · John 3:16-18")
     });
 
-    // Save: version 5 with the verses in place between the song items.
+    // Save: with the verses in place between the song items.
     cx.update(|window, cx| operator.read(cx).focus.clone().focus(window, cx));
     cx.simulate_keystrokes("ctrl-s");
     let typed = dir.path().join("Scripture service");
@@ -698,7 +698,7 @@ fn scripture_schedule_items_are_pinned_snapshots_that_survive_save_and_reopen(
     let file = dir.path().join("Scripture service.selaschedule");
     let document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(document["version"], 5);
+    assert_eq!(document["version"], sela::schedule_file::VERSION);
     let kinds: Vec<&str> = document["items"]
         .as_array()
         .unwrap()

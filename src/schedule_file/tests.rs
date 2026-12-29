@@ -137,15 +137,9 @@ fn theme_snapshots_round_trip_and_older_files_open_without_them() {
         ..Theme::new("Snapshot theme")
     };
     let mut explicit = item(1, "Explicit");
-    explicit.theme = Some(ItemTheme {
-        theme: themed.clone(),
-        explicit: true,
-    });
+    explicit.theme = Some(ItemTheme::new(themed.clone(), true));
     let mut captured = item(2, "Captured");
-    captured.theme = Some(ItemTheme {
-        theme: themed.clone(),
-        explicit: false,
-    });
+    captured.theme = Some(ItemTheme::new(themed.clone(), false));
     let original = file(vec![explicit, captured, item(3, "None")]);
     let v = value(&original);
     assert_eq!(v["items"][0]["theme_explicit"], true);
@@ -234,6 +228,7 @@ fn scripture(position: usize, translation: &str, redistributable: bool) -> Scrip
                 ),
             ],
         },
+        theme: None,
         remarks: None,
     }
 }
@@ -264,6 +259,18 @@ fn scripture_items_round_trip_in_place_as_version_5() {
     let mut only = file(Vec::new());
     only.scripture = vec![scripture(0, "SYA", true)];
     assert_eq!(decode(&encode(&only).unwrap()).unwrap(), only);
+    // Looks of its slides, also of two that begin with one verse.
+    let look = ItemTheme::new(Theme::new("All"), false);
+    let verse = only.scripture[0].snapshot.verses[0].0;
+    let look = look.with_verse((verse, 1), Theme::new("Second"));
+    only.scripture[0].theme = Some(look.with_verse((verse, 0), Theme::new("First")));
+    let mut dressed = value(&only);
+    assert_eq!(dressed["version"], 10);
+    assert_eq!(decode(&encode(&only).unwrap()).unwrap(), only);
+    // Version 5 knew no look of verses: one written there is ignored.
+    dressed["version"] = 5.into();
+    let old = decode(&serde_json::to_vec(&dressed).unwrap()).unwrap();
+    assert_eq!(old.scripture[0].theme, None);
 }
 
 #[test]
@@ -351,10 +358,7 @@ fn video_backgrounds_round_trip_as_version_6_and_only_they_raise_it() {
     plain_video.song.master = Some(video.clone());
     theme.background = Some(video);
     let mut themed = file(vec![item(1, "Plain")]);
-    themed.items[0].theme = Some(crate::schedule::ItemTheme {
-        theme,
-        explicit: true,
-    });
+    themed.items[0].theme = Some(crate::schedule::ItemTheme::new(theme, true));
     assert_eq!(value(&themed)["version"], 6);
     assert_eq!(decode(&encode(&themed).unwrap()).unwrap(), themed);
     // A clip, on one of them, raises it once more.
@@ -386,10 +390,7 @@ fn slides_that_go_on_and_loops_round_trip_as_version_8() {
     let mut themed = file(vec![item(1, "Themed")]);
     let mut theme = crate::theme::Theme::new("Slow");
     theme.format.timing = timing;
-    themed.items[0].theme = Some(crate::schedule::ItemTheme {
-        theme,
-        explicit: true,
-    });
+    themed.items[0].theme = Some(crate::schedule::ItemTheme::new(theme, true));
     for original in [looped, timed, themed] {
         assert_eq!(value(&original)["version"], 8);
         assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);

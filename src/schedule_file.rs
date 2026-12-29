@@ -15,7 +15,9 @@
 //! items is still written as version 4, so a Sela without scripture items
 //! opens it; one with them is version 5, which an older Sela refuses as
 //! newer. Versions 6 to 8 add videos, their part and volume, and timed slides;
-//! version 9 the operator's own title and note of an item (`own_title`, `note`).
+//! version 9 the operator's own title and note of an item (`own_title`, `note`),
+//! version 10 themes of scriptures and presentations, on verses and on single
+//! slides of them (`theme_verses`).
 //! Each is written only when the schedule has what it adds. Readers reject a
 //! version they do not know instead of guessing. Formats and backgrounds are
 //! embedded as hex of their own library codecs (`SlideFormat::encode`,
@@ -29,7 +31,7 @@ use crate::playback::Clip;
 use crate::schedule::{ItemTheme, MAX_REMARK_BYTES, Remarks};
 use crate::scripture::{Snapshot, VerseId};
 use crate::storage::{Id, MAX_ITEMS, Section, Song, Version};
-use crate::theme::Theme;
+use crate::theme::{Kind, Theme};
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -44,7 +46,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -62,9 +64,14 @@ pub const TIMING_VERSION: u32 = 8;
 /// First version whose items may have a title and a note of the operator's own
 /// (M1-09a), written only when one does.
 pub const REMARKS_VERSION: u32 = 9;
+/// First version whose verses may have a theme and whose themes may be of
+/// another kind than song (M1-08c), written only when one is.
+pub const LOOKS_VERSION: u32 = 10;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
+/// Slides of one item with a look of their own; each was given by hand.
+const MAX_LOOKS: usize = 4096;
 const QUEUE: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +96,8 @@ pub struct ScriptureItem {
     /// The reference shown in the Schedule, such as "John 3:16-18 (KJV)".
     pub title: String,
     pub snapshot: Snapshot,
+    /// As `Item::theme` (version 10).
+    pub theme: Option<ItemTheme>,
     /// As `Item::remarks`.
     pub remarks: Option<Remarks>,
 }
@@ -365,11 +374,66 @@ pub(crate) fn remarks_from_json(value: &Value) -> Option<Option<Remarks>> {
     fits.then(|| Remarks::new(&title, &note))
 }
 
+/// Whether an older Sela would lose or refuse `look`, on verses or a song.
+pub(crate) fn needs_looks(look: &ItemTheme, verses: bool) -> bool {
+    verses || look.themes().any(|theme| theme.kind != Kind::Song)
+}
+
+/// An item's look as JSON members (`theme`, `theme_explicit`, `theme_verses`);
+/// autosave revisions reuse it.
+pub(crate) fn theme_json(look: &ItemTheme) -> Map<String, Value> {
+    let mut out = Map::new();
+    out.insert("theme".into(), hex(&look.theme.encode()).into());
+    out.insert("theme_explicit".into(), look.explicit.into());
+    if !look.verses.is_empty() {
+        let verses = look.verses.iter();
+        let verses =
+            verses.map(|((verse, part), theme)| json!([verse.key(), part, hex(&theme.encode())]));
+        out.insert("theme_verses".into(), verses.collect());
+    }
+    out
+}
+
+/// What `theme_json` wrote into `value`; the outer `None` for a damaged one,
+/// which is refused rather than silently restyled.
+pub(crate) fn theme_from_json(value: &Value) -> Option<Option<ItemTheme>> {
+    let theme = |value: &Value| {
+        let text = value.as_str()?;
+        (text.len() <= 2 * crate::theme::MAX_ENCODED).then_some(())?;
+        Theme::decode(&unhex(text)?)
+    };
+    let Some(own) = value.get("theme") else {
+        return Some(None);
+    };
+    let explicit = match value.get("theme_explicit") {
+        Some(flag) => flag.as_bool()?,
+        None => false,
+    };
+    let mut look = ItemTheme::new(theme(own)?, explicit);
+    if let Some(verses) = value.get("theme_verses") {
+        let verses = verses.as_array()?;
+        (verses.len() <= MAX_LOOKS).then_some(())?;
+        for slide in verses {
+            let [key, part, own] = slide.as_array()?.as_slice() else {
+                return None;
+            };
+            let verse = VerseId::from_key(key.as_i64()?)?;
+            let slide = (verse, u16::try_from(part.as_u64()?).ok()?);
+            // As they are written: in order, each once.
+            let last = look.verses.last();
+            last.is_none_or(|(at, _)| *at < slide).then_some(())?;
+            look.verses.push((slide, theme(own)?));
+        }
+    }
+    Some(Some(look))
+}
+
 fn scripture_json(item: &ScriptureItem) -> Value {
     let mut value = Map::new();
     value.insert("kind".into(), "scripture".into());
     value.insert("title".into(), item.title.clone().into());
     value.extend(snapshot_json(&item.snapshot));
+    value.extend(item.theme.iter().flat_map(theme_json));
     value.extend(item.remarks.iter().flat_map(remarks_json));
     Value::Object(value)
 }
@@ -383,6 +447,10 @@ fn scripture_from_json(value: &Value, position: usize, version: u64) -> Option<S
         position,
         title,
         snapshot: snapshot_from_json(value)?,
+        theme: match version >= u64::from(LOOKS_VERSION) {
+            true => theme_from_json(value)?,
+            false => None,
+        },
         remarks: remarks_since(value, version)?,
     })
 }
@@ -411,10 +479,7 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
             if let Some(arrangement) = item.arrangement {
                 value.insert("arrangement".into(), id_hex(arrangement.0).into());
             }
-            if let Some(theme) = &item.theme {
-                value.insert("theme".into(), hex(&theme.theme.encode()).into());
-                value.insert("theme_explicit".into(), theme.explicit.into());
-            }
+            value.extend(item.theme.iter().flat_map(theme_json));
             value.extend(item.remarks.iter().flat_map(remarks_json));
             Value::Object(value).to_string()
         })
@@ -456,7 +521,14 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     });
     let songs_remarks = file.items.iter().map(|item| &item.remarks);
     let mut remarks = songs_remarks.chain(file.scripture.iter().map(|item| &item.remarks));
-    let version = if remarks.any(Option::is_some) {
+    let verses = file.scripture.iter().map(|item| (&item.theme, true));
+    let songs = file.items.iter().map(|item| (&item.theme, false));
+    let version = if verses
+        .chain(songs)
+        .any(|(look, verses)| look.as_ref().is_some_and(|look| needs_looks(look, verses)))
+    {
+        LOOKS_VERSION
+    } else if remarks.any(Option::is_some) {
         REMARKS_VERSION
     } else if timed {
         TIMING_VERSION
@@ -545,21 +617,9 @@ fn song_item(item: &Value, version: u64) -> Option<Item> {
     .filter(|id| song.variants.iter().any(|v| v.id == *id));
     // Version 4: the item's theme snapshot (M1-08). A damaged theme makes the
     // file corrupt rather than silently restyling it.
-    let theme = match item.get("theme").filter(|_| version >= 4) {
-        Some(value) => {
-            let bytes = unhex(value.as_str()?)?;
-            if bytes.len() > crate::theme::MAX_ENCODED {
-                return None;
-            }
-            Some(ItemTheme {
-                theme: Theme::decode(&bytes)?,
-                explicit: match item.get("theme_explicit") {
-                    Some(flag) => flag.as_bool()?,
-                    None => false,
-                },
-            })
-        }
-        None => None,
+    let theme = match version {
+        4.. => theme_from_json(item)?,
+        _ => None,
     };
     Some(Item {
         source: Version {

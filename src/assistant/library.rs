@@ -8,7 +8,7 @@ use crate::{
     format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
     song_order::SongOrder,
     storage::{Error, Id, Repository, Section, Song, Version},
-    theme::{Theme, ThemeId},
+    theme::{Kind, Theme, ThemeId},
 };
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, path::PathBuf, time::Duration};
@@ -40,6 +40,7 @@ pub fn tools() -> Vec<Tool> {
         description: description.into(),
         schema,
     };
+    let kinds = json!({ "type": "string", "enum": KINDS });
     vec![
         tool(
             "search_songs",
@@ -112,17 +113,19 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "list_themes",
-            "The library's themes and which one is the default for songs without their own.",
+            "The library's themes, what each is for (`kind`), and which one is the default for songs, \
+             scriptures or presentations without their own.",
             object(json!({}), &[]),
         ),
         tool(
             "save_theme",
             "Creates a theme, or changes the one named by theme_id. A theme sets the look of \
-             every song that uses it, so prefer it to formatting many songs one by one.",
+             every song that uses it, so prefer it to formatting many songs one by one. `kind` \
+             is what a new theme is for, a song unless it says otherwise; it cannot change.",
             object(
                 json!({ "theme_id": { "type": "string" }, "name": { "type": "string" },
                     "format": format, "background": background,
-                    "show_copyright": { "type": "boolean" } }),
+                    "show_copyright": { "type": "boolean" }, "kind": kinds }),
                 &[],
             ),
         ),
@@ -133,10 +136,11 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "set_theme",
-            "Applies a theme to songs, or makes it the default when song_ids is left out. A \
-             null theme_id removes the choice.",
+            "Applies a theme to songs, or makes it the default of its kind when song_ids is left \
+             out: a scripture theme then shows every Bible verse. A null theme_id removes the \
+             choice, for the default the one of `kind`.",
             object(
-                json!({ "theme_id": { "type": ["string", "null"] }, "song_ids": ids }),
+                json!({ "theme_id": { "type": ["string", "null"] }, "song_ids": ids, "kind": kinds }),
                 &["theme_id"],
             ),
         ),
@@ -697,7 +701,8 @@ impl Library {
                         "format": show_format(&t.format),
                         "background": t.background.as_ref().map(show_background),
                         "show_copyright": t.show_copyright,
-                        "default": set.default == Some(t.id) })
+                        "kind": KINDS[t.kind.index()],
+                        "default": set.defaults[t.kind.index()] == Some(t.id) })
             })
             .collect();
         Ok(json!({ "themes": themes }))
@@ -714,6 +719,7 @@ impl Library {
             None => Theme {
                 id: ThemeId::allocate(),
                 name: required(input, "name")?.trim().to_owned(),
+                kind: kind(input)?,
                 ..Theme::built_in()
             },
         };
@@ -764,9 +770,29 @@ impl Library {
             self.with(|db| db.set_song_themes(&songs, theme))?;
             return Ok(json!({ "changed_songs": songs.len() }));
         }
-        self.with(|db| db.set_default_theme(theme))?;
+        // A theme is the default of its own kind.
+        let kind = match theme {
+            Some(id) => {
+                let set = self.with(|db| db.themes())?;
+                set.get(id).ok_or("there is no such theme")?.kind
+            }
+            None => kind(input)?,
+        };
+        self.with(|db| db.set_default_theme(kind, theme))?;
         Ok(json!({ "default_changed": true }))
     }
+}
+
+/// As `theme::Kind::ALL`.
+const KINDS: [&str; 3] = ["song", "scripture", "presentation"];
+
+fn kind(input: &Value) -> Result<Kind, String> {
+    let Some(name) = text(input, "kind") else {
+        return Ok(Kind::Song);
+    };
+    let at = KINDS.iter().position(|kind| *kind == name);
+    at.map(|at| Kind::ALL[at])
+        .ok_or_else(|| format!("kind is one of {}", KINDS.join(", ")))
 }
 
 fn blank() -> Song {

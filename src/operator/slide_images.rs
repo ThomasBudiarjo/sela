@@ -23,7 +23,7 @@ pub(crate) struct Look {
     item: Version,
     slides: Arc<[Slide]>,
     resolved: Arc<[fonts::Resolved]>,
-    footers: Option<Arc<[Arc<str>]>>,
+    footers: Option<Footers>,
     strip: Option<Arc<str>>,
     options: slides::CopyrightOptions,
     sizing: Sizing,

@@ -297,12 +297,12 @@ impl Operator {
                     ));
                     self.catalog_stale = true;
                 }
-                (Some(Request::Song(version)), Ok(Reply::ThemedSong(song, song_theme)))
+                (Some(Request::Song(version)), Ok(Reply::ThemedSong(song, wish)))
                     if self.selected_song == Some(version) =>
                 {
                     // The song under its theme (M1-08): an entry's snapshot,
                     // else the library theme.
-                    let item = self.themed_item(version, &song, song_theme);
+                    let item = self.themed_item(version, &song, wish);
                     // The same item with other words or another look keeps its place.
                     let before = self
                         .preview
@@ -374,7 +374,12 @@ impl Operator {
                 (Some(Request::RecoveryCheck(document)), Ok(Reply::Songs(songs))) => {
                     // A schedule replaced since the restore has its own check.
                     if document == self.schedule.document() {
-                        opened_songs = Some(songs);
+                        let verses = self.schedule.entries().iter();
+                        let verses = verses.filter(|entry| entry.scripture.is_some());
+                        let looks = verses.filter_map(|e| {
+                            schedule_files::looks_to_check(&e.title, e.theme.as_ref())
+                        });
+                        opened_songs = Some(songs.into_iter().chain(looks).collect());
                     }
                 }
                 (Some(Request::UpdateScan { pairs, versions }), Ok(Reply::Songs(songs))) => {
@@ -431,6 +436,7 @@ impl Operator {
             }
         }
         self.end_tried_theme();
+        self.dress_verses();
         if self.request.is_none() {
             let wanted = self.selected_song.filter(|v| {
                 self.preview.as_ref().is_none_or(|p| {

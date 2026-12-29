@@ -6071,3 +6071,34 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the views.
 - Not run: Windows, Narrator, comparison with EW, a real PowerPoint file.
 - Next: M1-08c, themes of scriptures and presentations.
+
+### M1-08c — Themes of scriptures and presentations (2026-12-29)
+
+- State: M1-08c becomes **implemented-unqualified** (EW8-OBS-113,
+  [themes](themes.md#kinds-verses-and-copy-to-theme-m1-08c-2026-12-29)).
+- Code: `Kind`, `Wish` and `ThemeSet::defaults` in `src/theme.rs`; `ItemTheme` in
+  `src/schedule.rs`; library schema 17, schedule file version 10 and autosave version 5; `dress`
+  and `theme_kinds` in `src/operator/resources/themes.rs`; `change_verses` in
+  `src/operator/playlist.rs`.
+- Decisions: a scheduled scripture keeps the look it had when Preview first showed it, as songs
+  do. A theme can only be the default of its own kind. Copy to Theme is three rows, since that
+  menu has no submenu.
+- Best guesses: PP-TH-09.
+- Known gaps: verses are divided into slides as before, so a theme with a large fixed size can
+  overflow, which shows as it does for songs; no default for Alternate Output (there is none),
+  no Import or Export Theme File…, no Update Themes in Schedule; the tag In Preview also stands at
+  the built-in theme while Preview shows only a picture; Copy to Theme says nothing when the
+  library has stopped.
+- Review by a fresh agent: one stale test, three major and five minor findings, all fixed. A
+  theme or a picture for one slide of a long verse changed all its slides, so looks are kept by
+  verse and slide now; a picture dropped before a theme could land after it; the question before
+  a file is deleted did not know it was behind verses; an empty presentation had the default
+  theme of songs; a substitute look could be kept while themes were not read; a restored
+  schedule did not check the files behind verses; Copy to Theme said it was done before it was
+  stored. While covering what no test covered, one more: a look given to a single slide was not
+  autosaved.
+- Native run (`theme-kinds-x11.py`), read from the audience's own pixels: a theme made from a
+  picture is behind new verses only, one slide or all take another picture, and the saved file
+  keeps it. The menu and the Themes tab were looked at in English and Indonesian at 1280x800.
+@TVERIFY@
+- Not run: Windows, Narrator, comparison with EW.

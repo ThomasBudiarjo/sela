@@ -61,8 +61,8 @@ impl Operator {
         let entry = self.schedule.get(id).zip(self.preview.as_ref());
         entry.is_some_and(|(entry, shown)| {
             (shown.version, shown.entry) == (entry.version, Some(id))
-                && (entry.scripture.is_some()
-                    || shown.chosen == entry.arrangement && self.shows_wanted_theme(shown))
+                && shown.chosen == entry.arrangement
+                && self.shows_wanted_theme(shown)
         }) && !self.look_is_changing(id)
     }
 

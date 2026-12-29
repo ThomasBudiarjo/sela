@@ -187,7 +187,7 @@ pub(crate) fn snapshots() -> impl Strategy<Value = Snapshot> {
 #[derive(Clone, Debug)]
 enum Entry {
     Song(Box<Item>),
-    Scripture(String, Snapshot, Option<Remarks>),
+    Scripture(Box<ScriptureItem>),
 }
 
 fn remarks() -> impl Strategy<Value = Option<Remarks>> {
@@ -200,7 +200,7 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
         any::<[u8; 16]>(),
         1..=i64::MAX,
         proptest::option::of(any::<prop::sample::Index>()),
-        proptest::option::of((themes(), any::<bool>())),
+        proptest::option::of((themes().boxed(), any::<bool>())),
         remarks(),
     )
         .prop_map(|(song, id, revision, pick, theme, remarks)| {
@@ -214,12 +214,34 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
                 },
                 song,
                 arrangement,
-                theme: theme.map(|(theme, explicit)| ItemTheme { theme, explicit }),
+                theme: theme.map(|(theme, explicit)| ItemTheme::new(theme, explicit)),
                 remarks,
             }))
         });
-    let scripture = ("[^\\x00]{0,40}", snapshots(), remarks())
-        .prop_map(|(title, snapshot, remarks)| Entry::Scripture(title, snapshot, remarks));
+    // A look for the verses, and maybe one for the slide of one of them.
+    let slide = proptest::option::of((any::<prop::sample::Index>(), themes().boxed()));
+    let look = proptest::option::of((themes().boxed(), any::<bool>(), slide.boxed())).boxed();
+    let scripture = ("[^\\x00]{0,40}", snapshots(), look, remarks()).prop_map(
+        |(title, snapshot, look, remarks)| {
+            let theme = look.map(|(theme, explicit, slide)| {
+                let look = ItemTheme::new(theme, explicit);
+                match slide {
+                    Some((at, theme)) => {
+                        let part = (at.index(9) as u16) % 3;
+                        look.with_verse((at.get(&snapshot.verses).0, part), theme)
+                    }
+                    None => look,
+                }
+            });
+            Entry::Scripture(Box::new(ScriptureItem {
+                position: 0,
+                title,
+                snapshot,
+                theme,
+                remarks,
+            }))
+        },
+    );
     let entry = prop_oneof![3 => item, 1 => scripture];
     ("[^\\x00]{0,40}", proptest::collection::vec(entry, 0..5)).prop_map(|(title, entries)| {
         let mut file = ScheduleFile {
@@ -229,12 +251,9 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
         for (position, entry) in entries.into_iter().enumerate() {
             match entry {
                 Entry::Song(item) => file.items.push(*item),
-                Entry::Scripture(title, snapshot, remarks) => file.scripture.push(ScriptureItem {
-                    position,
-                    title,
-                    snapshot,
-                    remarks,
-                }),
+                Entry::Scripture(item) => {
+                    file.scripture.push(ScriptureItem { position, ..*item });
+                }
             }
         }
         file

@@ -1,8 +1,8 @@
 //! Items of the Schedule that are open show their slides under them (M1-09c,
 //! EW8-OBS-110): to look at one in Preview, to go live from it, and to drop a
 //! file or a theme on it. Which items are open is not saved.
+use super::playlist::{Becomes, SlidePart};
 use super::*;
-use super::{playlist::Becomes, resources::MediaUse};
 use crate::{song_library::kind, ui::icons};
 use item_edit::ItemMenu;
 use sela::{deck, schedule::Entry, settings::ItemsView};
@@ -198,9 +198,20 @@ impl Operator {
         let entry = self.schedule.get(id);
         let verses = entry.and_then(|entry| entry.scripture.clone());
         if let Some(snapshot) = verses.filter(|_| !self.item_slides.read.contains_key(&id)) {
-            let mut item = self.snapshot_item(&snapshot);
-            item.entry = Some(id);
+            let item = self.snapshot_item(id, &snapshot);
             self.item_slides.read.insert(id, item);
+        }
+    }
+
+    /// Verses under items that look otherwise now.
+    pub(crate) fn dress_item_slides(&mut self) {
+        let read = &self.item_slides.read;
+        let stale = read.iter().filter(|(_, item)| self.is_undressed(item));
+        for id in stale.map(|(id, _)| *id).collect::<Vec<_>>() {
+            if let Some(mut item) = self.item_slides.read.remove(&id) {
+                self.dress(&mut item);
+                self.item_slides.read.insert(id, item);
+            }
         }
     }
 
@@ -269,8 +280,8 @@ impl Operator {
         if entry.is_none_or(|entry| entry.version != version) {
             return;
         }
-        if let Ok(Reply::ThemedSong(song, song_theme)) = reply {
-            let item = self.themed_entry(Some(id), version, &song, song_theme);
+        if let Ok(Reply::ThemedSong(song, wish)) = reply {
+            let item = self.themed_entry(Some(id), version, &song, wish);
             self.item_slides.read.insert(id, item);
         } else {
             self.item_slides.failed.insert(id, version);
@@ -375,12 +386,11 @@ impl Operator {
         self.live_message = Some(t!(Msg::LiveSlidesChanged).into());
     }
 
-    /// `part` is the part of its song the slide shows; verses have none.
     pub(crate) fn file_on_slide(
         &mut self,
         drag: &MediaDrag,
         id: EntryId,
-        part: Option<SectionId>,
+        part: Option<SlidePart>,
         ctrl: bool,
     ) {
         let becomes = match (ctrl, part) {
@@ -391,14 +401,14 @@ impl Operator {
                 return;
             }
         };
-        self.want_media(drag.0.clone(), MediaUse::Join(id, becomes));
+        self.media_joins(&drag.0, id, becomes);
     }
 
     pub(crate) fn theme_on_slide(
         &mut self,
         drag: &ThemeDrag,
         id: EntryId,
-        part: Option<SectionId>,
+        part: Option<SlidePart>,
     ) {
         match part {
             Some(part) => self.theme_to_item(&drag.0, id, Some(part)),
@@ -640,7 +650,7 @@ impl Operator {
         let slide = &item.slides[at];
         // What this row shows: the list may be another one when it is clicked.
         let wanted = Wanted::of(item, at);
-        let part = item.sections.get(at).copied();
+        let part = SlidePart::of(item, at);
         let caption = slide_caption(at, slide, item.pages.get(at).copied().flatten());
         let line = slide.text.lines().find(|line| !line.trim().is_empty());
         let line = line.unwrap_or_default().trim().to_owned();

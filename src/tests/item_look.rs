@@ -3,7 +3,7 @@
 use super::*;
 use crate::operator::{
     MediaUse, Request,
-    playlist::{Becomes, PlaylistJob, Want},
+    playlist::{Becomes, PlaylistJob, SlidePart, Want},
 };
 use sela::{
     arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId},
@@ -579,7 +579,7 @@ fn a_drop_preview_cannot_take_says_why(cx: &mut TestAppContext) {
         operator.update(&mut cx, |o, _| o.media_message = None);
         drag(&mut cx, "image-0", target);
         operator.read_with(&cx, |o, _| {
-            let message = "Drop files on a song or presentation in the Schedule";
+            let message = "Drop files on an item in the Schedule";
             assert_eq!(o.media_message.as_deref(), Some(message));
             assert!(!o.playlists_waiting() && versions(o).len() == count);
         });
@@ -590,7 +590,7 @@ fn a_drop_preview_cannot_take_says_why(cx: &mut TestAppContext) {
     settle(&mut cx, &operator, "output", connected);
     show(&mut cx, &operator, "schedule-item-0");
     let id = operator.read_with(&cx, |o, _| o.schedule.entries()[0].id);
-    let gone = Some(SectionId::allocate());
+    let gone = Some(SlidePart::Words(SectionId::allocate()));
     operator.update(&mut cx, |o, _| o.theme_to_item(&navy(), id, gone));
     click(&mut cx, "go-live");
     polls(&mut cx, &operator, 40);

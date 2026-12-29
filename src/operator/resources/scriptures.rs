@@ -175,7 +175,8 @@ impl ScriptureTab {
 }
 
 impl ScriptureTab {
-    /// Faces nobody asked for yet resolve off the UI thread on the next poll.
+    /// Faces of new or restyled verses resolve off the UI thread on the next
+    /// poll.
     pub(crate) fn resolve_soon(&mut self) {
         self.resolve_pending = true;
     }
@@ -448,18 +449,22 @@ fn import_error(error: &ImportError) -> String {
 impl Operator {
     /// The slides of a scripture schedule entry: its pinned verses, labelled
     /// with the installed translation's chapter ends when it is installed.
-    pub(crate) fn snapshot_item(&self, snapshot: &Snapshot) -> Item {
+    pub(crate) fn snapshot_item(&self, entry: EntryId, snapshot: &Snapshot) -> Item {
         let inventory = self
             .scripture
             .inventory_of(&snapshot.translation)
             .map(|inventory| (*inventory).clone())
             .unwrap_or_else(|| snapshot.inventory());
-        passage_item(&snapshot.info(), &inventory, &snapshot.verses)
+        let mut item = passage_item(&snapshot.info(), &inventory, &snapshot.verses);
+        item.entry = Some(entry);
+        self.dress(&mut item);
+        item
     }
 
     pub(crate) fn preview_snapshot(&mut self, entry: EntryId, snapshot: &Snapshot) {
-        let mut item = self.snapshot_item(snapshot);
-        item.entry = Some(entry);
+        // It keeps this look from now on, as a song does.
+        self.capture_verses(|id| id == entry);
+        let item = self.snapshot_item(entry, snapshot);
         if self
             .preview
             .as_ref()
@@ -470,8 +475,7 @@ impl Operator {
         self.preview = Some(item);
         self.preview_slide = 0;
         self.views.other_item();
-        // Faces resolve off the UI thread on the next poll.
-        self.scripture.resolve_pending = true;
+        self.scripture.resolve_soon();
     }
 
     /// Add to Schedule from the Scriptures tab: a snapshot of the selected
@@ -489,11 +493,16 @@ impl Operator {
         let Some(title) = self.scripture_item().map(|item| item.title) else {
             return;
         };
+        let tried = self.themes.composed_for(snapshot.version()).cloned();
         match self
             .schedule
             .insert_scripture(usize::MAX, snapshot, title.clone())
         {
-            Ok(_) => {
+            Ok(id) => {
+                // They come as Preview shows them, with a theme tried on them.
+                if let Some(theme) = tried {
+                    self.schedule.set_theme(&[id], Some(&theme));
+                }
                 self.scripture.message =
                     Some((t!(Msg::ScriptureAddedToSchedule, reference = title), false));
                 self.schedule_message = None;
@@ -1150,7 +1159,9 @@ impl Operator {
         if verses.is_empty() {
             return None;
         }
-        Some(passage_item(&entry.info, inventory, &verses))
+        let mut item = passage_item(&entry.info, inventory, &verses);
+        self.dress(&mut item);
+        Some(item)
     }
 
     /// `true` when the typed text could still become the first suggestion
@@ -1761,7 +1772,8 @@ const SUGGESTION_IDS: [&str; SUGGESTIONS] = [
     "scripture-suggestion-5",
 ];
 
-/// Builds the Preview/Live item for verses of one translation.
+/// Builds the Preview/Live item for verses of one translation, without a look
+/// (`Operator::dress`).
 pub(crate) fn passage_item(
     info: &sela::scripture::TranslationInfo,
     inventory: &sela::scripture::Inventory,
@@ -1791,9 +1803,9 @@ pub(crate) fn passage_item(
     } else {
         format!("{} ({})", info.name, info.id)
     };
-    let footers: Arc<[Arc<str>]> = slides
+    let footers = slides
         .iter()
-        .map(|slide| Arc::from(format!("{}\n{name}", slide.label)))
+        .map(|slide| (Arc::from(format!("{}\n{name}", slide.label)), true))
         .collect();
     Item {
         version: Snapshot::new(info, verses).version(),
@@ -1806,17 +1818,29 @@ pub(crate) fn passage_item(
         chosen: None,
         copyright: None,
         resolved: None,
-        // Scripture slides show the built-in look; themes (M1-08) apply to
-        // songs only so far.
         theme_key: 0,
         theme_stamp: 0,
         tried: false,
         theme_name: String::new(),
         theme_missing: false,
         theme_unloaded: false,
-        song_theme: None,
+        wish: VERSES,
         footers: Some(footers),
+        verses: slide_parts(pages.iter().filter_map(|p| p.verses.first().copied())),
         foreign: false,
         looping: false,
     }
+}
+
+/// The slides that begin with these verses.
+fn slide_parts(first: impl Iterator<Item = VerseId>) -> Arc<[VersePart]> {
+    let mut parts: Vec<VersePart> = Vec::new();
+    for verse in first {
+        let part = match parts.last() {
+            Some((at, part)) if *at == verse => part.saturating_add(1),
+            _ => 0,
+        };
+        parts.push((verse, part));
+    }
+    parts.into()
 }

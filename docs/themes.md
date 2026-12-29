@@ -23,6 +23,11 @@ before themes, so an untouched library renders byte-identically. Margins
 the renderer keeps its fixed 32 px inset. Copyright *position* is not a theme
 setting: only "bottom, shown or hidden" is observed (EW8-OBS-032, -063).
 
+A theme also has a **kind**: song, scripture or presentation (`theme::Kind`, M1-08c,
+EW8-OBS-113). The kind says where the Themes tab lists it and what it can be the default of;
+any theme can be dropped on any item. Song themes keep their stored bytes (codec 1), so an
+older Sela still reads them; the others are codec 2 with a byte for the kind.
+
 ## Inheritance (explicit, field by field)
 
 1. **Which theme**: a schedule item's theme snapshot; else, for a library
@@ -80,8 +85,9 @@ preparation, preflight-style substitution and cues use the existing paths.
   theme on another library; versions 1-3 open without snapshots. An item
   that has no trustworthy snapshot (see above) is saved without one and
   takes its library theme when the file is reopened. Version 5 (scripture
-  integration) adds scripture items, which keep the built-in look and carry
-  no theme snapshot. Image backgrounds in a
+  integration) adds scripture items, and version 10 their looks, also those of
+  single slides (`theme_verses`), and themes of other kinds (M1-08c). It is written
+  only when there is one, since an older Sela would lose or refuse it. Image backgrounds in a
   snapshot are references (file name and SHA-256), not embedded images: on a
   machine without that image the item renders black with the usual missing
   image warning, so "same look" holds only where the images are present.
@@ -129,6 +135,10 @@ block (tag 1 + four `u32`) after the copyright text; cues without margins are
 byte-identical to before. A box that leaves no room is refused, never drawn
 elsewhere.
 
+**Schema 17** (M1-08c) gives `theme_default` a row for each kind (slots 1 to 3; the one
+there was stays the default of songs). `SetDefaultTheme` takes the kind, and refuses a theme
+of another one.
+
 ## Operator: Themes tab
 
 `src/operator/resources/themes.rs`. Rows: the built-in theme first, then
@@ -161,7 +171,7 @@ Implemented-unqualified, on Linux only (EW8-OBS-109, best guesses in PP-MED-10).
 | An image or a video with Ctrl | The last slide, also of each arrangement | The same |
 
 - Beside the slides, Preview takes a drop as the row does. Items of images and videos take a
-  file as a slide in every case (M4-02) and no theme. Scripture takes neither (M1-08c).
+  file as a slide in every case (M4-02) and no theme. Verses: see below.
 - The changed song is stored as a hidden one for that item, as Edit Item… does. The library
   song, other copies and Live stay as they are. When only the theme changes, nothing is
   stored and the item still follows its library song. A changed item is no longer found by
@@ -181,6 +191,29 @@ Implemented-unqualified, on Linux only (EW8-OBS-109, best guesses in PP-MED-10).
   only tried, in place of the look the song has of its own: Go Live and Add to Schedule use
   it, another selection ends it, and the library never has it (`ThemeState::composed`). The
   chosen slide stays.
+
+### Kinds, verses and Copy to Theme (M1-08c, 2026-12-29)
+
+Implemented-unqualified, on Linux only (EW8-OBS-113, best guesses in PP-TH-09).
+
+- Beside the list are **Songs**, **Scriptures** and **Presentations**. New Theme, Duplicate and
+  Set as Default work on the kind that is chosen.
+- **Verses** have the default scripture theme: at once in the Scriptures tab, and in the
+  Schedule from the moment Preview shows them, as songs have theirs. The item keeps that look
+  when the default changes later.
+- A theme or a file dropped on a scripture is for all its slides; on one slide it is for that
+  slide (`ItemTheme::verses`, by the first verse on it). A theme for all replaces every look
+  before it; a file for all goes behind every slide and leaves their text as it is. With Ctrl a
+  file would be a slide, which verses do not take.
+- A theme tried on verses of the Scriptures tab is only tried, as on a library song.
+- Theme Elements › Copyright off hides the reference and the translation under verses.
+- Verses are restyled in the Schedule and not in the library: `Operator::dress` gives an item
+  its look, and `dress_verses` does so again on the next poll after anything it depends on
+  changed. Slides are divided as before, whatever the size of the text.
+- A new blank presentation has the default presentation theme, and so has a library
+  presentation with words. PowerPoint slides are pictures: no theme shows on them.
+- **Copy to Song, Scripture or Presentation Theme** in the menu of a file makes a theme with
+  that file behind the words, named after it. The Themes tab opens on it.
 
 Warnings (`song_library::theme_preview`, also shown in the editor footer):
 
@@ -232,9 +265,9 @@ are not saved. Window title: "Theme Editor - <name>".
 - **Missing: the Layouts tab "Theme - name" selector (EW8-OBS-057).** The
   Song Editor cannot pick or show a song's theme; Apply to Song in the
   Themes tab is the only way. Tracked as M1-08a / PP-TH-08.
-- **Missing: "Copy to Theme ▸ Song Theme" on an image (EW8-OBS-019).** A
-  theme can take an image background only through the theme editor's
-  Background controls. Tracked as M1-08b / PP-TH-09.
+- **Missing: the default for Alternate Output, Import and Export Theme File…, Update Themes in
+  Schedule, sizes and order of the list** (EW8-OBS-113). Copy to Theme is three rows and no
+  submenu.
 
 ## GPUI patterns used
 
