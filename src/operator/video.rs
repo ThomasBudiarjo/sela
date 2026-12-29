@@ -157,6 +157,14 @@ impl VideoState {
         release(before, &self.thumb_images(), cx);
     }
 
+    /// None is kept; the caller releases them.
+    pub(crate) fn take_pictures(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        let before = self.thumb_images();
+        self.thumb_cache.retain_entries(|_, _| false);
+        self.wanted_thumbs.clear();
+        before
+    }
+
     fn thumb_images(&self) -> Vec<Arc<gpui::RenderImage>> {
         self.thumb_cache
             .iter()

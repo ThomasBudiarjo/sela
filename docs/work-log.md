@@ -6104,3 +6104,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   Sela refuses; both scripture scripts expected version 5 and were changed.
 @TVERIFY@
 - Not run: Windows, Narrator, comparison with EW.
+- Next: M1-12c, the tools under Profiles › Utilities.
+
+### M1-12c — Utilities of the Profiles menu (2026-12-29)
+
+- State: M1-12c becomes **implemented-unqualified** (EW8-OBS-114). Demo data became M1-12d: it
+  needs content that Sela may ship.
+- Code: `reset_songs` in `src/storage.rs`, `utility_done` and `clear_thumbnails` in
+  `src/operator/bundles.rs`, the rows in `src/operator/menus.rs`.
+- Decisions: the reset also takes the backgrounds and text settings of single slides, since the
+  manual says it rolls back any customization. It runs in one transaction; a song saved elsewhere
+  meanwhile ends all of it. Presentations are left alone. The Schedule keeps its items as they are.
+- Best guesses: PP-PROF-03.
+- Review by a fresh agent: one blocker, two major and four minor findings, all fixed. Preview kept
+  the theme that was gone, and Go Live would have sent it; an item of the Schedule that nobody had
+  shown yet lost its theme; the result was lost, or took the place of a running backup, when
+  another window was open. While Live is on, the result is a line at the Schedule now, since a
+  window would take the keys. Its check of the fixes found two more, closed by one rule: no
+  schedule is opened or saved while the songs are being reset.
+  The last look found no blocker or major problem.
+- Known gaps: Restore after a crash gives an item that nobody had shown the default theme, when
+  its song had a theme before the reset; a reset longer than 0.6 s says "Opening the schedule…";
+  a schedule package that is still being unpacked when a reset begins does not open.
+@UVERIFY@
+- Not run: Windows, Narrator, comparison with EW.

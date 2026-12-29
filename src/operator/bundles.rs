@@ -755,6 +755,76 @@ impl Operator {
         (self.schedule.path() == Some(path.as_path())).then_some(lines.as_slice())
     }
 
+    /// Profiles › Utilities: what one of them did, or why it did nothing. The
+    /// window for it would take the keys of a service, or the place of another.
+    pub(crate) fn utility_done(&mut self, what: Msg, done: Result<String, storage::Error>) {
+        let lines = match done {
+            Ok(line) => vec![(line, false)],
+            Err(error) => vec![
+                (library_line(error), true),
+                (t!(Msg::BundleUnchanged).into(), false),
+            ],
+        };
+        if self.output.is_some() || self.dialog.is_some() {
+            let said: Vec<String> = lines.into_iter().map(|(line, _)| line).collect();
+            self.schedule_message = Some(said.join(" "));
+            return;
+        }
+        self.bundles.view = Some(BundleView {
+            heading: t!(what).into(),
+            lines,
+            working: false,
+        });
+        self.show_dialog_later(Dialog::Bundle);
+    }
+
+    /// Reset Songs to Default Theme is done. What is in the Schedule keeps its
+    /// look, also when nobody has shown it yet.
+    pub(crate) fn songs_reset(&mut self, reset: storage::Reset) {
+        let had = |song: storage::Id| {
+            let theme = reset.themes.iter().find(|(id, _)| *id == song);
+            theme.map(|(_, theme)| *theme)
+        };
+        let entries = self.schedule.entries().iter();
+        let bare = entries.filter(|entry| entry.theme.is_none() && entry.scripture.is_none());
+        let bare: Vec<_> = bare
+            .filter_map(|entry| Some((entry.id, had(entry.version.id)?)))
+            .collect();
+        for (id, theme) in bare {
+            let wish = sela::theme::Wish {
+                kind: sela::theme::Kind::Song,
+                theme: Some(theme),
+            };
+            if let Some(theme) = self.capturable_theme(wish) {
+                self.schedule.capture_theme(id, &theme);
+            }
+        }
+        let shown = self.preview.as_mut().filter(|item| !item.foreign);
+        if let Some(item) = shown.filter(|item| had(item.version.id).is_some()) {
+            item.wish.theme = None;
+        }
+        // Before any of them is read again: the list has their new revisions.
+        self.search.refresh();
+        let list = storage::Command::Library(self.song_order);
+        self.followup = Some((list, Request::Catalog));
+        let line = t!(Msg::ResetSongsDone, count = reset.songs);
+        self.utility_done(Msg::BarResetSongs, Ok(line));
+    }
+
+    /// Clear Thumbnail Cache: every small picture is made again. The files stay.
+    pub(crate) fn clear_thumbnails(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_schedule_pictures();
+        let slides = std::mem::take(&mut self.tile_images);
+        let themes = std::mem::take(&mut self.themes.thumbs);
+        let old = slides.into_iter().filter_map(|(_, image)| image);
+        let old = old.chain(themes.into_values().filter_map(|thumb| thumb.image));
+        for image in old.chain(self.video.take_pictures()) {
+            cx.drop_image(image, Some(window));
+        }
+        let line = t!(Msg::ThumbnailsCleared).into();
+        self.utility_done(Msg::BarClearThumbnails, Ok(line));
+    }
+
     pub(crate) fn bundle_body(&self) -> gpui::AnyElement {
         let lines = self
             .bundles

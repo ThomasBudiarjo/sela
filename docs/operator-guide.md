@@ -91,7 +91,7 @@ Some controls are shown but not built yet. They are grey and do nothing:
 | **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
 | **Edit** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All**, **Options...** | |
 | **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…**, **Go Back** | |
-| **Profiles** | One row per profile, **Profiles Manager...**, **Back Up Profile...**, **Restore Profile...** | **Add/Remove Demo Data...**, **Utilities ▸** |
+| **Profiles** | One row per profile, **Profiles Manager...**, **Back Up Profile...**, **Restore Profile...**; under **Utilities ▸**: **Reset Songs to Default Theme**, **Rebuild Search Keys**, **Clear Thumbnail Cache** | **Add/Remove Demo Data...** |
 | **View** | **Preview and Live**, **Preview and Live Combined**, **Live with Resource Preview**, **Interface Color ▸**, **Preview as Text**, **Live as Text** | |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
@@ -798,6 +798,14 @@ nothing of it. Preview and Live keep what they show.
   it started with, restart Sela in another profile first.
 
 ## Backup, restore and portable bundles
+
+**Profiles › Utilities ▸** has three tools for the open profile:
+
+- **Reset Songs to Default Theme** asks first. Every song in the library then loses its own
+  theme, backgrounds and text settings. Words, picture slides and presentations stay, and so do
+  the Schedule and Live. Back up the profile before you use it.
+- **Rebuild Search Keys** makes the search index again, for a song the search does not find.
+- **Clear Thumbnail Cache** makes the small pictures again. Your media files stay.
 
 **Back up** before every upgrade, and often. Choose **Profiles › Back Up
 Profile...**, save the `.selabackup` file on another drive if you can, and read

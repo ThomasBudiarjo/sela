@@ -897,6 +897,12 @@ schedule; never on a service in use.
   EW's words. Known differences: the title is "Profiles Manager", not "Profile
   Editor"; no Options Name, Advanced or Sort Order (Sela has no shared option
   sets); the delete question names the profile; no offer of demo data.
+- [ ] **PP-PROF-03 Utilities** (EW8-OBS-114, M1-12c). Steps, on a copy of a profile: give one song
+  a theme, another a background on one slide and bold text, and put both in the Schedule. Choose
+  Reset Songs to Default Theme; record the question, both songs, their items and Live. Record what
+  Rebuild Search Keys and Clear Thumbnail Cache show when they are done. Sela now (best guess): the
+  songs lose theme, backgrounds and text settings, picture slides, items and Live stay; each tool
+  ends with a window that says what it did, or with a line at the Schedule while Live is on. Re-run: `cargo test --bin sela utilities`.
 - [ ] **PP-AUTO-11 EW crash between a Save and the next autosave**
   (EW8-OBS-078). Steps: open a saved schedule, add an item and wait until
   EW has autosaved it (if PP-AUTO-01 shows EW autosaves at all), add one

@@ -704,3 +704,78 @@ fn words_in_an_items_editor_hold_the_switch(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(super::editor_windows(&cx).is_empty());
 }
+
+/// Profiles › Utilities. The Schedule keeps the look its items have.
+#[gpui::test]
+fn utilities_reset_songs_and_make_the_search_and_the_pictures_again(cx: &mut TestAppContext) {
+    use super::item_look::{behind, navy, open_with, rest, show};
+    let (mut cx, operator, _dir) = open_with(cx, "apply", |_| {}, Some(navy().id));
+    show(&mut cx, &operator, "schedule-item-0");
+    let look = |cx: &mut VisualTestContext| operator.read_with(cx, |o, _| behind(o)[0].clone());
+    assert_eq!(look(&mut cx), "navy");
+    let choose = |cx: &mut VisualTestContext, row: &'static str| {
+        click(cx, "bar-profiles");
+        click(cx, row);
+        cx.run_until_parked();
+    };
+    let hymn = song_row(&mut cx, &operator, "Signal Hymn");
+    click(&mut cx, hymn);
+    rest(&mut cx, &operator);
+    assert_eq!(look(&mut cx), "navy");
+    let said = |o: &Operator| {
+        let shown = o.dialog == Some(Dialog::Bundle);
+        let view = o.bundles.view.as_ref().filter(|_| shown);
+        view.map(|view| view.lines.clone())
+    };
+    for (answer, after) in [("dialog-cancel", "navy"), ("dialog-confirm", "black")] {
+        choose(&mut cx, "bar-profiles-reset-songs");
+        assert_eq!(
+            operator.read_with(&cx, |o, _| o.dialog.clone()),
+            Some(Dialog::ResetSongs)
+        );
+        click(&mut cx, answer);
+        if answer == "dialog-confirm" {
+            assert!(
+                operator.read_with(&cx, |o, _| o.schedule_busy()),
+                "nothing is saved now"
+            );
+            settle(&mut cx, &operator, "reset", |o| said(o).is_some());
+            let lines = operator.read_with(&cx, |o, _| said(o)).unwrap();
+            assert!(
+                !lines[0].1 && lines[0].0.starts_with("Songs changed: 1."),
+                "{lines:?}"
+            );
+            click(&mut cx, "dialog-cancel");
+        }
+        rest(&mut cx, &operator);
+        settle(&mut cx, &operator, answer, |o| behind(o)[0] == after);
+    }
+    // The second one was never shown before.
+    for item in ["schedule-item-0", "schedule-item-1"] {
+        show(&mut cx, &operator, item);
+        assert_eq!(look(&mut cx), "navy", "{item}");
+    }
+
+    for (row, line) in [
+        ("bar-profiles-rebuild-search", "Songs in the search: 2."),
+        (
+            "bar-profiles-clear-thumbnails",
+            "The small pictures are being made again.",
+        ),
+    ] {
+        choose(&mut cx, row);
+        settle(&mut cx, &operator, row, |o| {
+            said(o).is_some_and(|lines| lines[0].0.starts_with(line))
+        });
+        click(&mut cx, "dialog-cancel");
+    }
+    // A window would take the keys of the service.
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output", connected);
+    choose(&mut cx, "bar-profiles-rebuild-search");
+    settle(&mut cx, &operator, "said", |o| {
+        let line = o.schedule_message.as_deref();
+        line == Some("Songs in the search: 2.")
+    });
+    assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), None);
+}

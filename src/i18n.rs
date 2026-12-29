@@ -279,6 +279,14 @@ pub enum Msg {
     BarShowLiveOutput,
     BarTroubleshootingLogs,
     BarUtilities,
+    BarResetSongs,
+    BarRebuildSearch,
+    BarClearThumbnails,
+    ResetSongsAsk,
+    ResetSongsNote,
+    ResetSongsDone,
+    SearchRebuilt,
+    ThumbnailsCleared,
     BarView,
     // Pane titles and shared labels.
     PaneSchedule,
@@ -1675,6 +1683,14 @@ impl Msg {
         Msg::BarShowLiveOutput,
         Msg::BarTroubleshootingLogs,
         Msg::BarUtilities,
+        Msg::BarResetSongs,
+        Msg::BarRebuildSearch,
+        Msg::BarClearThumbnails,
+        Msg::ResetSongsAsk,
+        Msg::ResetSongsNote,
+        Msg::ResetSongsDone,
+        Msg::SearchRebuilt,
+        Msg::ThumbnailsCleared,
         Msg::BarView,
         Msg::PaneSchedule,
         Msg::ScheduleTitled,
@@ -3069,6 +3085,20 @@ impl Msg {
             Self::BarShowLiveOutput => "Show Live Output",
             Self::BarTroubleshootingLogs => "Troubleshooting Logs ▸",
             Self::BarUtilities => "Utilities ▸",
+            Self::BarResetSongs => "Reset Songs to Default Theme",
+            Self::BarRebuildSearch => "Rebuild Search Keys",
+            Self::BarClearThumbnails => "Clear Thumbnail Cache",
+            Self::ResetSongsAsk => "Reset all songs to the default theme?",
+            Self::ResetSongsNote => {
+                "Every song in the library loses its own theme, backgrounds and text settings. The Schedule and Live stay as they are. This cannot be undone."
+            }
+            Self::ResetSongsDone => {
+                "Songs changed: {count}. The others had the default theme already."
+            }
+            Self::SearchRebuilt => "Songs in the search: {count}.",
+            Self::ThumbnailsCleared => {
+                "The small pictures are being made again. Your media files stay."
+            }
             Self::BarView => "View",
             Self::PaneSchedule => "Schedule",
             Self::ScheduleTitled => "Schedule · {title}",
@@ -4759,6 +4789,20 @@ impl Msg {
             Self::BarShowLiveOutput => "Tampilkan Output Langsung",
             Self::BarTroubleshootingLogs => "Log Pemecahan Masalah ▸",
             Self::BarUtilities => "Utilitas ▸",
+            Self::BarResetSongs => "Kembalikan Lagu ke Tema Utama",
+            Self::BarRebuildSearch => "Susun Ulang Indeks Pencarian",
+            Self::BarClearThumbnails => "Buat Ulang Gambar Kecil",
+            Self::ResetSongsAsk => "Kembalikan semua lagu ke tema utama?",
+            Self::ResetSongsNote => {
+                "Semua lagu di pustaka kehilangan tema, latar, dan pengaturan teksnya sendiri. Jadwal dan Langsung tetap seperti sekarang. Ini tidak bisa dibatalkan."
+            }
+            Self::ResetSongsDone => {
+                "Lagu yang diubah: {count}. Yang lain sudah memakai tema utama."
+            }
+            Self::SearchRebuilt => "Lagu dalam pencarian: {count}.",
+            Self::ThumbnailsCleared => {
+                "Gambar kecil sedang dibuat ulang. File media Anda tetap ada."
+            }
             Self::BarView => "Tampilan",
             Self::PaneSchedule => "Jadwal",
             Self::ScheduleTitled => "Jadwal · {title}",
@@ -6360,7 +6404,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1374);
+        assert_eq!(Msg::ALL.len(), 1382);
     }
 
     #[test]

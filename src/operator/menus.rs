@@ -824,6 +824,9 @@ pub(crate) enum BarItem {
     RestoreProfile,
     DemoData,
     Utilities,
+    ResetSongs,
+    RebuildSearch,
+    ClearThumbnails,
     ViewPreviewLive,
     ViewCombined,
     ViewResourcePreview,
@@ -879,6 +882,9 @@ impl BarItem {
             BarItem::RestoreProfile => Msg::BarRestoreProfile,
             BarItem::DemoData => Msg::BarDemoData,
             BarItem::Utilities => Msg::BarUtilities,
+            BarItem::ResetSongs => Msg::BarResetSongs,
+            BarItem::RebuildSearch => Msg::BarRebuildSearch,
+            BarItem::ClearThumbnails => Msg::BarClearThumbnails,
             BarItem::ViewPreviewLive => Msg::BarPreviewLive,
             BarItem::ViewCombined => Msg::BarLiveCombined,
             BarItem::ViewResourcePreview => Msg::BarLiveResourcePreview,
@@ -948,6 +954,9 @@ impl BarItem {
             BarItem::RestoreProfile => "bar-profiles-restore",
             BarItem::DemoData => "bar-profiles-demo-data",
             BarItem::Utilities => "bar-profiles-utilities",
+            BarItem::ResetSongs => "bar-profiles-reset-songs",
+            BarItem::RebuildSearch => "bar-profiles-rebuild-search",
+            BarItem::ClearThumbnails => "bar-profiles-clear-thumbnails",
             BarItem::ViewPreviewLive => "bar-view-preview-live",
             BarItem::ViewCombined => "bar-view-combined",
             BarItem::ViewResourcePreview => "bar-view-resource",
@@ -1009,6 +1018,12 @@ impl BarItem {
                     || operator.stage.output.is_some()
             }
             BarItem::StageMessage => operator.takes_stage_message(),
+            BarItem::Utilities
+            | BarItem::ResetSongs
+            | BarItem::RebuildSearch
+            | BarItem::ClearThumbnails => {
+                operator.worker.is_some() && operator.bundle_enabled(false)
+            }
             BarItem::GoBack => operator.go_back.is_some(),
             // Only a list of slides can be text.
             BarItem::PreviewText => operator.view() == WindowView::PreviewLive,
@@ -1075,6 +1090,7 @@ impl BarItem {
                 | BarItem::OpenRecent
                 | BarItem::ImportHeader
                 | BarItem::InterfaceColor
+                | BarItem::Utilities
         )
     }
 
@@ -1161,6 +1177,9 @@ const PROFILES_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::DemoData),
     BarEntry::Separator,
     BarEntry::Item(BarItem::Utilities),
+    BarEntry::Item(BarItem::ResetSongs),
+    BarEntry::Item(BarItem::RebuildSearch),
+    BarEntry::Item(BarItem::ClearThumbnails),
 ];
 const VIEW_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::ViewPreviewLive),
@@ -1409,6 +1428,11 @@ impl Operator {
             BarItem::ViewResourcePreview => {
                 self.set_view(WindowView::ResourcePreview, window, cx);
             }
+            BarItem::ResetSongs => self.open_dialog(Dialog::ResetSongs, window, cx),
+            BarItem::RebuildSearch => {
+                self.queue(storage::Command::RebuildSearch, Request::RebuildSearch);
+            }
+            BarItem::ClearThumbnails => self.clear_thumbnails(window, cx),
             BarItem::Light => self.set_dark(false, cx),
             BarItem::Dark => self.set_dark(true, cx),
             BarItem::StageMessage => self.open_stage_message(window, cx),
