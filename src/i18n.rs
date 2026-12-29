@@ -928,6 +928,28 @@ pub enum Msg {
     ProfileOpenFailed,
     ProfileNotRemembered,
     ProfileListUnreadable,
+    ProfilesHeading,
+    ProfileName,
+    ProfileLocation,
+    ProfileNew,
+    ProfileSwitchTo,
+    ProfileEdit,
+    ProfileDelete,
+    ProfileAddHeading,
+    ProfileEditHeading,
+    ProfileNewName,
+    ProfileStart,
+    ProfileDeleteQuestion,
+    ProfileDeleteNote,
+    ProfileDeleteOpen,
+    ProfileDeleteHeld,
+    ProfileNameEmpty,
+    ProfileNameTooLong,
+    ProfileNameTaken,
+    ProfileGone,
+    ProfileLast,
+    ProfilesFull,
+    ProfileChangeFailed,
     BundleExported,
     BundleEmbedded,
     BundleEmbeddedVideos,
@@ -953,6 +975,7 @@ pub enum Msg {
     BundleUnsavedNotInBackup,
     BundleRestored,
     BundleRestoreOpen,
+    BundleRestoreListed,
     BundleSettingsSkipped,
     BundleUnchanged,
     BundleMore,
@@ -1920,6 +1943,28 @@ impl Msg {
         Msg::ProfileOpenFailed,
         Msg::ProfileNotRemembered,
         Msg::ProfileListUnreadable,
+        Msg::ProfilesHeading,
+        Msg::ProfileName,
+        Msg::ProfileLocation,
+        Msg::ProfileNew,
+        Msg::ProfileSwitchTo,
+        Msg::ProfileEdit,
+        Msg::ProfileDelete,
+        Msg::ProfileAddHeading,
+        Msg::ProfileEditHeading,
+        Msg::ProfileNewName,
+        Msg::ProfileStart,
+        Msg::ProfileDeleteQuestion,
+        Msg::ProfileDeleteNote,
+        Msg::ProfileDeleteOpen,
+        Msg::ProfileDeleteHeld,
+        Msg::ProfileNameEmpty,
+        Msg::ProfileNameTooLong,
+        Msg::ProfileNameTaken,
+        Msg::ProfileGone,
+        Msg::ProfileLast,
+        Msg::ProfilesFull,
+        Msg::ProfileChangeFailed,
         Msg::BundleExported,
         Msg::BundleEmbedded,
         Msg::BundleEmbeddedVideos,
@@ -1945,6 +1990,7 @@ impl Msg {
         Msg::BundleUnsavedNotInBackup,
         Msg::BundleRestored,
         Msg::BundleRestoreOpen,
+        Msg::BundleRestoreListed,
         Msg::BundleSettingsSkipped,
         Msg::BundleUnchanged,
         Msg::BundleMore,
@@ -3088,6 +3134,30 @@ impl Msg {
             Self::ProfileOpenFailed => "{name} could not be opened: {error}",
             Self::ProfileNotRemembered => "The next start may open another profile",
             Self::ProfileListUnreadable => "The list of profiles could not be read",
+            Self::ProfilesHeading => "Profiles Manager",
+            Self::ProfileName => "Profile Name",
+            Self::ProfileLocation => "Location",
+            Self::ProfileNew => "New",
+            Self::ProfileSwitchTo => "Switch To",
+            Self::ProfileEdit => "Edit...",
+            Self::ProfileDelete => "Delete Profile",
+            Self::ProfileAddHeading => "Add Profile",
+            Self::ProfileEditHeading => "Edit Profile",
+            Self::ProfileNewName => "New Profile",
+            Self::ProfileStart => "Start using this profile when finished",
+            Self::ProfileDeleteQuestion => "Are you sure you want to delete the profile “{name}”?",
+            Self::ProfileDeleteNote => "It leaves the list. Its songs and files stay in {folder}",
+            Self::ProfileDeleteOpen => "{name} is open. Switch to another profile first.",
+            Self::ProfileDeleteHeld => "Sela still uses {name}. Restart Sela, then delete it.",
+            Self::ProfileNameEmpty => "Type a name for the profile",
+            Self::ProfileNameTooLong => "Use at most {max} characters",
+            Self::ProfileNameTaken => {
+                "This profile name already exists. Please try a different name."
+            }
+            Self::ProfileGone => "This profile is no longer on the list",
+            Self::ProfileLast => "The only profile cannot be deleted",
+            Self::ProfilesFull => "The list is full: {max} profiles",
+            Self::ProfileChangeFailed => "The list of profiles was not changed: {error}",
             Self::BundleExported => "Saved “{name}”: {items} item(s), {size}",
             Self::BundleEmbedded => "Images included: {names}",
             Self::BundleEmbeddedVideos => "Videos included: {names}",
@@ -3136,6 +3206,9 @@ impl Msg {
                 "The open schedule has unsaved changes; they are not in the backup"
             }
             Self::BundleRestored => "Restored as the new profile folder “{folder}”: {files} files",
+            Self::BundleRestoreListed => {
+                "This profile is unchanged. To use the restored one, choose “{name}” in the Profiles menu."
+            }
             Self::BundleRestoreOpen => {
                 "This profile is unchanged. To use the restored one, start Sela with --operator-library “{library}”"
             }
@@ -4404,6 +4477,30 @@ impl Msg {
             Self::ProfileOpenFailed => "{name} tidak dapat dibuka: {error}",
             Self::ProfileNotRemembered => "Sela mungkin membuka profil lain nanti",
             Self::ProfileListUnreadable => "Daftar profil tidak dapat dibaca",
+            Self::ProfilesHeading => "Pengelola Profil",
+            Self::ProfileName => "Nama Profil",
+            Self::ProfileLocation => "Lokasi",
+            Self::ProfileNew => "Baru",
+            Self::ProfileSwitchTo => "Beralih",
+            Self::ProfileEdit => "Ubah...",
+            Self::ProfileDelete => "Hapus Profil",
+            Self::ProfileAddHeading => "Tambah Profil",
+            Self::ProfileEditHeading => "Ubah Profil",
+            Self::ProfileNewName => "Profil Baru",
+            Self::ProfileStart => "Langsung pakai profil ini setelah selesai",
+            Self::ProfileDeleteQuestion => "Yakin ingin menghapus profil “{name}”?",
+            Self::ProfileDeleteNote => {
+                "Profil keluar dari daftar. Lagu dan berkasnya tetap ada di {folder}"
+            }
+            Self::ProfileDeleteOpen => "{name} sedang dibuka. Beralih dulu ke profil lain.",
+            Self::ProfileDeleteHeld => "Sela masih memakai {name}. Mulai ulang Sela, lalu hapus.",
+            Self::ProfileNameEmpty => "Ketik nama untuk profil",
+            Self::ProfileNameTooLong => "Pakai paling banyak {max} karakter",
+            Self::ProfileNameTaken => "Nama profil ini sudah ada. Coba nama lain.",
+            Self::ProfileGone => "Profil ini sudah tidak ada di daftar",
+            Self::ProfileLast => "Satu-satunya profil tidak dapat dihapus",
+            Self::ProfilesFull => "Daftar penuh: {max} profil",
+            Self::ProfileChangeFailed => "Daftar profil tidak diubah: {error}",
             Self::BundleExported => "“{name}” disimpan: {items} item, {size}",
             Self::BundleEmbedded => "Gambar yang disertakan: {names}",
             Self::BundleEmbeddedVideos => "Video yang disertakan: {names}",
@@ -4455,6 +4552,9 @@ impl Msg {
             }
             Self::BundleRestored => {
                 "Dipulihkan sebagai folder profil baru “{folder}”: {files} berkas"
+            }
+            Self::BundleRestoreListed => {
+                "Profil ini tidak berubah. Untuk memakai profil yang dipulihkan, pilih “{name}” di menu Profil."
             }
             Self::BundleRestoreOpen => {
                 "Profil ini tidak berubah. Untuk memakai profil yang dipulihkan, jalankan Sela dengan --operator-library “{library}”"
@@ -4753,7 +4853,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 988);
+        assert_eq!(Msg::ALL.len(), 1011);
     }
 
     #[test]

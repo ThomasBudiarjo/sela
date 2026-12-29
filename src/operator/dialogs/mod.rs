@@ -42,6 +42,8 @@ pub(crate) enum Dialog {
     ImportSongs,
     /// The previous run ended uncleanly: restore its autosave (M1-12).
     Recovery,
+    /// Profiles › Profiles Manager…; drawn by `profiles_overlay` (M1-12b).
+    Profiles,
     /// Live › Stage Message…; drawn by `stage_message_overlay`.
     StageMessage,
     /// A standalone schedule or profile backup job: progress with Cancel,
@@ -120,6 +122,7 @@ impl Operator {
         self.settings.song.draft = None;
         self.stage.draft = None;
         self.stage.message_input = None;
+        self.profiles.manager = None;
         match self.dialog_return.take() {
             Some(handle) => handle.focus(window, cx),
             None => self.focus.focus(window, cx),
@@ -246,7 +249,9 @@ impl Operator {
                 Some(entry) => t!(Msg::DialogRemoveTitled, title = entry.title),
                 None => t!(Msg::DialogRemoveGeneric).into(),
             },
-            Dialog::Options | Dialog::ImportSongs | Dialog::StageMessage => return None,
+            Dialog::Options | Dialog::ImportSongs | Dialog::StageMessage | Dialog::Profiles => {
+                return None;
+            }
             Dialog::Preflight => t!(Msg::PreflightHeading).into(),
             Dialog::Bundle => self
                 .bundles
@@ -272,6 +277,7 @@ impl Operator {
             Dialog::DeleteSong(_) => Some(t!(Msg::ConfirmYes)),
             Dialog::Options
             | Dialog::StageMessage
+            | Dialog::Profiles
             | Dialog::Preflight
             | Dialog::FileError
             | Dialog::Bundle

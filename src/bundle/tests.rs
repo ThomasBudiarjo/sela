@@ -1845,6 +1845,7 @@ fn a_job_panicking_mid_write_leaves_no_temp_file_or_staging_folder() {
             Box::new(|| Job::RestoreProfile {
                 backup: backup.clone(),
                 destination: restored.clone(),
+                registry: None,
             }),
         ),
     ];

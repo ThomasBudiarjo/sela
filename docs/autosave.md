@@ -245,7 +245,6 @@ marker or commit.
 - Restore replaces the schedule shown at that moment without the unsaved
   guard. The prompt opens a few milliseconds after start, before anything
   can be edited, so in practice it replaces the empty start schedule.
-- Profiles Manager… (create, rename, delete): M1-12b, not built.
 - An edit that is undone while a commit is running keeps its marker until
   the next step after that commit (conservative, never a false "no loss").
 - The folder `fsync` after a rename is Unix-only; on Windows the rename's

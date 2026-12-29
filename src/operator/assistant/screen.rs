@@ -557,9 +557,19 @@ impl Operator {
     }
 }
 
-/// Buttons `run_command` can press. The assistant's own is not among them.
+/// Buttons `run_command` can press. The assistant's own is not among them,
+/// nor are those of Profiles Manager…: a switch waits for its turn to end.
 fn commands() -> impl Iterator<Item = Control> {
-    Control::ALL
-        .into_iter()
-        .filter(|c| !matches!(c, Control::Assistant | Control::SongList))
+    Control::ALL.into_iter().filter(|c| {
+        !matches!(
+            c,
+            Control::Assistant
+                | Control::SongList
+                | Control::ProfileAdd
+                | Control::ProfileDelete
+                | Control::ProfileNew
+                | Control::ProfileSwitch
+                | Control::ProfileEdit
+        )
+    })
 }

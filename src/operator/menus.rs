@@ -944,6 +944,7 @@ impl BarItem {
             BarItem::OpenRecent => !operator.recent_schedules().is_empty(),
             BarItem::Recent(index) => (index as usize) < operator.recent_schedules().len(),
             BarItem::Profile(index) => operator.profile_at(usize::from(index)).is_some(),
+            BarItem::ProfilesManager => operator.profile_at(0).is_some(),
             _ => false,
         }
     }
@@ -1278,6 +1279,7 @@ impl Operator {
             BarItem::ShowLiveOutput => self.toggle_output(),
             BarItem::ExportStandalone => self.prompt_export_standalone(cx),
             BarItem::Profile(index) => self.choose_profile(usize::from(index), window, cx),
+            BarItem::ProfilesManager => self.open_profiles_manager(window, cx),
             BarItem::BackupProfile => self.prompt_backup_profile(cx),
             BarItem::RestoreProfile => self.prompt_restore_profile(cx),
             BarItem::ImportSongs => self.begin_song_import(false, cx),

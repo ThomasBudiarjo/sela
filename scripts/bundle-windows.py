@@ -325,7 +325,10 @@ def run(args, data: pathlib.Path, summary: dict, check, apps: list) -> None:
     lines = b.lines("bundle-result", "Restored")
     summary["restore_lines"] = lines
     b.save("05-restore-result")
-    check.expect(has(lines, "--operator-library"), "the result says how to open it")
+    check.expect(
+        has(lines, "choose “Ana restored” in the Profiles menu"),
+        "the result says how to open it",
+    )
     nw.press(b.hwnd, "enter")
     check.expect(
         titles(destination / "library.sqlite") == ["Harbor Light"], "restored songs"

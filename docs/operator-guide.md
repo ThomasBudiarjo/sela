@@ -75,7 +75,7 @@ and the grey sections and tabs in **Options**. There is no remote control.
 | **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
 | **Edit** | **Options...** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All** |
 | **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
-| **Profiles** | One row per profile, **Back Up Profile...**, **Restore Profile...** | **Profiles Manager...**, **Add/Remove Demo Data...**, **Utilities ▸** |
+| **Profiles** | One row per profile, **Profiles Manager...**, **Back Up Profile...**, **Restore Profile...** | **Add/Remove Demo Data...**, **Utilities ▸** |
 | **View** | **Preview as Text**, **Live as Text** | Every other row |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
@@ -536,6 +536,23 @@ which bills you for its use. A local server such as Ollama needs neither.
 - Check the words of a song it found. You still need the right to show it (see
   "Rights and licensing").
 
+## Profiles
+
+Use a second profile when another team needs its own songs, schedules and
+settings on the same computer. The **Profiles** menu lists them, with a check
+mark on the open one. Choose another to switch: Sela asks about an unsaved
+schedule, then shows the other songs and an empty schedule. The audience sees
+nothing of it. Preview and Live keep what they show.
+
+**Profiles › Profiles Manager...** changes the list.
+
+- **New** asks for a name and opens the new, empty profile. Clear **Start using
+  this profile when finished** to stay where you are.
+- **Edit...** renames a profile. Its folder keeps the old name.
+- **−** takes a profile off the list. Its songs and files stay in the folder
+  shown under **Location**. Sela cannot delete the open profile. For the one
+  it started with, restart Sela in another profile first.
+
 ## Backup, restore and portable bundles
 
 **Back up** before every upgrade, and often. Choose **Profiles › Back Up
@@ -552,10 +569,11 @@ not in it.
 
 1. Choose **Profiles › Restore Profile...** and pick the backup.
 2. Type a name for a new folder.
-3. Read the result. It gives the `--operator-library` path of the new profile.
-4. Close Sela and start it with that path (see runbook D, step 7).
+3. Read the result. It gives the name of the new profile.
+4. Choose that name in the **Profiles** menu.
 
-A restored profile is not in the **Profiles** menu yet.
+If the result shows an `--operator-library` path instead, close Sela and start
+it with that path (see runbook D, step 7).
 
 **Move a service to another computer.** Choose **File › Export Standalone
 Schedule...** and save the `.selapackage` file. Your schedule stays as it was.

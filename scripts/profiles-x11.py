@@ -18,7 +18,11 @@ for pixel, from the same renderer process. Live then steps on in the song
 of the profile that was left. A second Sela opened on either folder shows
 "Sela is already running". After Ctrl+Q the next start opens Youth, and
 choosing Default there brings the first library back with no recovery
-question. A profile whose folder is gone is refused with a message.
+question.
+
+Profiles Manager... there makes "Choir", which opens empty, switches back to
+Default, renames Youth and deletes Choir, whose folder stays. A profile whose
+folder is gone is refused with a message.
 """
 
 from __future__ import annotations
@@ -136,6 +140,44 @@ def body(session):
     expect("the default library again", lambda: titles(app, window) == before)
     if any(a.startswith("dialog-") for a in ids(app, window)):
         raise nx.Failure("a clean switch must leave nothing to recover")
+
+    def names():
+        rows = listed.read_text().splitlines()
+        return [r.split("\t")[1] for r in rows if r.startswith("profile=")]
+
+    choose(app, window, "bar-profiles-manager")
+    session.save(window, "manager")
+    click(app, window, "profile-new")
+    session.save(window, "manager-new")
+    nx.type_text(window, "Choir")
+    nx.press(window, "enter")
+    expect("the empty Choir library", lambda: titles(app, window) == [])
+    if names() != ["Default", "Youth", "Choir"]:
+        raise nx.Failure(f"Choir must be on the list: {names()}")
+    choose(app, window, "bar-profiles-manager")
+    click(app, window, "profile-row-0")
+    click(app, window, "profile-switch")
+    expect("Default by Switch To", lambda: titles(app, window) == before)
+    choose(app, window, "bar-profiles-manager")
+    click(app, window, "profile-row-1")
+    click(app, window, "profile-edit")
+    nx.type_text(window, "Default")
+    nx.press(window, "enter")
+    time.sleep(0.5)
+    session.save(window, "manager-name-taken")
+    nx.press(window, "ctrl+a")
+    nx.type_text(window, "Teens")
+    nx.press(window, "enter")
+    expect("the new name", lambda: names() == ["Default", "Teens", "Choir"])
+    click(app, window, "profile-row-2")
+    click(app, window, "profile-delete")
+    session.save(window, "manager-delete")
+    click(app, window, "dialog-confirm")
+    expect("Choir off the list", lambda: names() == ["Default", "Teens"])
+    if not (data / "sela-profiles" / "Choir" / "library.sqlite").is_file():
+        raise nx.Failure("a deleted profile must keep its files")
+    nx.press(window, "escape")
+
     shutil.move(youth, scratch / "unplugged")
     choose(app, window, "bar-profiles-1")
     time.sleep(1.0)

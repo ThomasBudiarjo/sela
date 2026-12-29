@@ -361,10 +361,13 @@ fn restore_lines(summary: &RestoreSummary) -> Vec<(String, bool)> {
             false,
         ),
         (
-            t!(
-                Msg::BundleRestoreOpen,
-                library = bundle::library_in(&summary.destination).display()
-            ),
+            match &summary.listed {
+                Some(name) => t!(Msg::BundleRestoreListed, name = name),
+                None => t!(
+                    Msg::BundleRestoreOpen,
+                    library = bundle::library_in(&summary.destination).display()
+                ),
+            },
             false,
         ),
     ];
@@ -605,11 +608,13 @@ impl Operator {
             let _ = this.update(cx, |this, cx| {
                 this.finish_file_prompt();
                 if let Ok(Ok(Some(destination))) = picked {
+                    let registry = cx.try_global::<ProfileRegistry>().map(|r| r.0.clone());
                     this.start_bundle_job(
                         Running::Restore(destination.clone()),
                         Job::RestoreProfile {
                             backup,
                             destination,
+                            registry,
                         },
                     );
                 }

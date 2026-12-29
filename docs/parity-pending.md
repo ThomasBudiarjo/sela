@@ -712,7 +712,7 @@ schedule; never on a service in use.
   schedule/Live output is closed or kept on switch, and which data (songs,
   media, schedules, settings, backups) is per profile (list
   `%ProgramData%\Softouch\EasyWorship\` before and after). Sela now: the
-  menu switches between profiles; Profiles Manager… is inert.
+  menu switches between profiles and Profiles Manager… manages them.
   **RUN-W08, 2026-12-28**: see "Profiles" in that run.
 - [ ] **PP-PROF-01 Switching edge cases in EW** (M1-12b). Steps: switch
   profiles with Black, then Logo on; switch to a profile whose folder was
@@ -721,6 +721,16 @@ schedule; never on a service in use.
   masks stay, the old logo stays until its mask is off, and a target that is
   missing or in use is named in the Schedule pane and changes nothing.
   Re-run: `cargo test --bin sela tests::profiles`.
+- [ ] **PP-PROF-02 Profiles Manager… details in EW** (M1-12b). Steps, on a
+  disposable install: answer Yes to deleting the current profile; click
+  Instance Location; press Enter, Delete, arrows and a double-click in the
+  list; type an empty and a very long name; press New when "New Profile" is
+  taken. Sela now (best guess): the open profile is not deleted and the dialog
+  says to switch first; the location is plain text; arrows select, nothing
+  else acts in the list; at most 60 characters; a taken name is refused with
+  EW's words. Known differences: the title is "Profiles Manager", not "Profile
+  Editor"; no Options Name, Advanced or Sort Order (Sela has no shared option
+  sets); the delete question names the profile; no offer of demo data.
 - [ ] **PP-AUTO-11 EW crash between a Save and the next autosave**
   (EW8-OBS-078). Steps: open a saved schedule, add an item and wait until
   EW has autosaved it (if PP-AUTO-01 shows EW autosaves at all), add one

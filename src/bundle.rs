@@ -29,6 +29,7 @@ use crate::{
     fonts::Fonts,
     format::SlideFormat,
     images::{self, Substitute},
+    profile::registry::Registry,
     schedule_file::{self, ReadError, ScheduleFile},
     settings,
     storage::{self, Repository},
@@ -1490,6 +1491,8 @@ pub struct RestoreSummary {
     pub library_schema: i64,
     /// The backup's settings could not be read; defaults apply.
     pub settings_skipped: bool,
+    /// Its name in the list of profiles, once [`Worker`] put it there.
+    pub listed: Option<String>,
 }
 
 /// The library file of a restored profile, for `--operator-library`.
@@ -1631,6 +1634,9 @@ pub enum Job {
     RestoreProfile {
         backup: PathBuf,
         destination: PathBuf,
+        /// The list the new profile goes on. A list that cannot be written
+        /// does not undo the restore.
+        registry: Option<Registry>,
     },
 }
 
@@ -1738,8 +1744,19 @@ fn run_job(
         Job::RestoreProfile {
             backup,
             destination,
+            registry,
         } => {
-            let result = guarded(hook, || restore_profile(&backup, &destination, cancel));
+            let result = guarded(hook, || {
+                let mut summary = restore_profile(&backup, &destination, cancel)?;
+                match registry.map(|registry| registry.add(&destination)) {
+                    Some(Ok(name)) => summary.listed = Some(name),
+                    Some(Err(error)) => {
+                        crate::diagnostics::note(format!("restored profile not listed: {error:?}"));
+                    }
+                    None => {}
+                }
+                Ok(summary)
+            });
             Done::Restored(destination, result)
         }
     }

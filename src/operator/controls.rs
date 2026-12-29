@@ -63,6 +63,12 @@ pub(crate) enum Control {
     SongList,
     /// Shows or hides the assistant panel (M6-01).
     Assistant,
+    /// Profiles Manager…: + and − under the list, then its buttons (M1-12b).
+    ProfileAdd,
+    ProfileDelete,
+    ProfileNew,
+    ProfileSwitch,
+    ProfileEdit,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -74,7 +80,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 47] = [
+    pub(crate) const ALL: [Control; 52] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -122,6 +128,11 @@ impl Control {
         Self::VideoRestart,
         Self::SongList,
         Self::Assistant,
+        Self::ProfileAdd,
+        Self::ProfileDelete,
+        Self::ProfileNew,
+        Self::ProfileSwitch,
+        Self::ProfileEdit,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -177,6 +188,11 @@ impl Control {
     pub(crate) fn tab_position(self) -> isize {
         match self {
             Self::NewSchedule => 2 * 11 + 1,
+            Self::ProfileAdd => DIALOG_TAB_INDEX - 2,
+            Self::ProfileDelete => DIALOG_TAB_INDEX - 1,
+            Self::ProfileNew => DIALOG_TAB_INDEX,
+            Self::ProfileSwitch => DIALOG_TAB_INDEX + 1,
+            Self::ProfileEdit => DIALOG_TAB_INDEX + 2,
             Self::DialogSave => DIALOG_TAB_INDEX + 1,
             Self::DialogConfirm => DIALOG_TAB_INDEX + 2,
             Self::DialogCancel => DIALOG_TAB_INDEX + 3,
@@ -556,6 +572,17 @@ impl Operator {
             Control::DialogConfirm if self.dialog == Some(Dialog::StageMessage) => {
                 self.confirm_stage_message(window, cx);
             }
+            Control::ProfileAdd
+            | Control::ProfileDelete
+            | Control::ProfileNew
+            | Control::ProfileSwitch
+            | Control::ProfileEdit => self.manage_profiles(control, window, cx),
+            Control::DialogConfirm if self.dialog == Some(Dialog::Profiles) => {
+                self.confirm_profile_page(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::Profiles) => {
+                self.leave_profile_page(window, cx);
+            }
             Control::DialogSave => {
                 let Some(Dialog::Unsaved(then)) = self.dialog.clone() else {
                     return;
@@ -603,6 +630,7 @@ impl Operator {
                     Dialog::Preflight
                     | Dialog::FileError
                     | Dialog::StageMessage
+                    | Dialog::Profiles
                     | Dialog::Bundle
                     | Dialog::About,
                 )

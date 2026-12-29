@@ -114,9 +114,10 @@ unsaved changes are not in it, and the result says so.
   profile folder. Everything is extracted and verified into a private
   `.sela-restore-*` folder beside it (the library again through
   `restore_new`), and one rename makes the folder appear. The open profile
-  is not changed; the result names the `--operator-library` path to start
-  Sela with the restored profile. Switching profiles from the menu belongs
-  to M1-12b (Profiles Manager).
+  is not changed. The new profile goes on the list of profiles under its
+  folder's name, numbered when that is taken, and the result says to choose it
+  in the Profiles menu. When the list cannot be written, the restore stands
+  and the result names the `--operator-library` path instead.
 - Restoring a backup from a newer Sela (library schema above
   `storage::newest_schema()`, or a newer manifest) is refused before
   anything is written.
@@ -319,9 +320,9 @@ is replaced), so a failed or cancelled job keeps the earlier file.
   never merges into or replaces a folder.
 - **Leftover `.sela-restore-*`, `.sela-backup-*`, `.sela-export-*`**: left
   only when Sela stopped during a job; safe to delete.
-- **Using a restored profile**: start Sela with `--operator-library
-  "<folder>/library.sqlite"` (shown in the result) until M1-12b adds
-  profile switching.
+- **Using a restored profile**: choose it in the Profiles menu. If the result
+  shows a path instead, start Sela with `--operator-library
+  "<folder>/library.sqlite"`.
 
 ## Licensing and privacy
 

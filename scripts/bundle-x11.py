@@ -34,7 +34,7 @@ Locate... with the original repairs it (lantern.png appears in B with the
 pinned SHA-256 and the row goes away). A hostile package (a "../" entry,
 written by zipfile) is refused with "Nothing was changed." and nothing is
 written outside B. Profiles > Restore Profile... picks the backup and
-names a new folder "Ana restored"; the result names --operator-library,
+names a new folder "Ana restored"; the result names its row in the Profiles menu,
 B's own library is byte-identical, and a third launch with the restored
 library shows "Harbor Light" in Songs.
 
@@ -324,7 +324,7 @@ def machine_b(
     lines = dialog_lines(app, operator, "bundle-result", lambda ls: has(ls, "Restored"))
     summary["restore_lines"] = lines
     session.save(operator, "b-restore-result")
-    if not has(lines, "--operator-library"):
+    if not has(lines, "choose “Ana restored” in the Profiles menu"):
         raise nx.Failure(f"the restore result does not say how to open it: {lines}")
     nx.press(operator, "enter")
     if not (destination / "library.sqlite").is_file():

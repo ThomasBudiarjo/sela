@@ -17,6 +17,9 @@ use sela::{
     settings::{self, Settings},
 };
 
+mod manager;
+use manager::Manager;
+
 /// Where the list of profiles is kept; `main` sets it. Without it the
 /// Profiles menu shows one inert row.
 pub(crate) struct ProfileRegistry(pub(crate) Registry);
@@ -65,7 +68,15 @@ const OPEN_POLL: Duration = Duration::from_millis(5);
 pub(crate) struct ProfilesState {
     /// As on disk, plus the folders open here that are not on the list.
     pub(crate) list: Vec<Profile>,
+    /// How many of them are on the list on disk; they come first.
+    listed: usize,
     _load: Option<Task<()>>,
+    /// Profiles Manager…, while it is open.
+    pub(crate) manager: Option<Manager>,
+    /// A change to the list on its way to the disk.
+    writing: Option<Task<()>>,
+    rows: Vec<FocusHandle>,
+    scroll: gpui::ScrollHandle,
     pub(crate) switching: Option<Switch>,
     /// Folders opened earlier in this run: Live may still need their images.
     visited: Vec<PathBuf>,
@@ -158,31 +169,39 @@ impl Operator {
             .spawn(async move { registry.load() });
         self.profiles._load = Some(cx.spawn(async move |this, cx| {
             let loaded = read.await;
-            let _ = this.update(cx, |this, cx| {
-                match loaded {
-                    Ok(profiles) => this.profiles.list = profiles.list,
-                    // The rows read before stay.
-                    Err(error) => {
-                        sela::diagnostics::note(format!("profile list unavailable: {error:?}"));
-                        this.schedule_message = Some(t!(Msg::ProfileListUnreadable).into());
-                    }
-                }
-                // Opened by path, such as a restored backup: the profile
-                // stays in reach until Sela ends.
-                let held = cx.try_global::<HeldProfiles>();
-                let open = held.into_iter().flat_map(HeldProfiles::folders);
-                for folder in open.chain(&this.profile) {
-                    if !this.profiles.list.iter().any(|p| p.folder == *folder) {
-                        let name = folder.file_name().unwrap_or(folder.as_os_str());
-                        this.profiles.list.push(Profile {
-                            name: name.to_string_lossy().into_owned(),
-                            folder: folder.clone(),
-                        });
-                    }
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.profiles_loaded(loaded, cx));
         }));
+    }
+
+    fn profiles_loaded(
+        &mut self,
+        loaded: Result<registry::Profiles, registry::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
+            Ok(profiles) => {
+                self.profiles.listed = profiles.list.len();
+                self.profiles.list = profiles.list;
+            }
+            // The rows read before stay.
+            Err(error) => {
+                sela::diagnostics::note(format!("profile list unavailable: {error:?}"));
+                self.schedule_message = Some(t!(Msg::ProfileListUnreadable).into());
+            }
+        }
+        // Opened by path: the profile stays in reach until Sela ends.
+        let held = cx.try_global::<HeldProfiles>();
+        let open = held.into_iter().flat_map(HeldProfiles::folders);
+        for folder in open.chain(&self.profile) {
+            if !self.profiles.list.iter().any(|p| p.folder == *folder) {
+                let name = folder.file_name().unwrap_or(folder.as_os_str());
+                self.profiles.list.push(Profile {
+                    name: name.to_string_lossy().into_owned(),
+                    folder: folder.clone(),
+                });
+            }
+        }
+        cx.notify();
     }
 
     /// Rows of the Profiles menu; one inert row without a list.
@@ -538,6 +557,7 @@ impl Operator {
         self.video.take_posters(video.thumb_cache, cx);
         self.themes.thumbs = themes.thumbs;
         self.profiles.list = profiles.list;
+        self.profiles.listed = profiles.listed;
         self.assistant.open = assistant.open;
 
         cx.default_global::<HeldProfiles>().keep(&folder);

@@ -206,6 +206,38 @@ impl Registry {
         })
     }
 
+    /// Lists a folder made elsewhere, such as a restored backup, under its own
+    /// name, numbered when that is taken. Returns the name.
+    pub fn add(&self, folder: &Path) -> Result<String, Error> {
+        self.change(|profiles| {
+            if let Some(known) = profiles.get(folder) {
+                return Ok((known.name.clone(), None));
+            }
+            if profiles.list.len() >= MAX_PROFILES {
+                return Err(Error::Full);
+            }
+            let stem = folder.file_name().unwrap_or_default().to_string_lossy();
+            let stem: String = stem.chars().filter(|c| !c.is_control()).collect();
+            let name = (1..=MAX_PROFILES + 1)
+                .find_map(|n| {
+                    let number = match n {
+                        1 => String::new(),
+                        n => format!(" ({n})"),
+                    };
+                    let room = MAX_NAME_CHARS - number.chars().count();
+                    let stem: String = stem.trim().chars().take(room).collect();
+                    let name = format!("{}{number}", stem.trim_end());
+                    profiles.free_name(&name, None).ok()
+                })
+                .ok_or(Error::NameTaken)?;
+            profiles.list.push(Profile {
+                name: name.clone(),
+                folder: folder.to_owned(),
+            });
+            Ok((name, None))
+        })
+    }
+
     /// `open` are the folders this operator holds, the current one first: they
     /// may be renamed, while one open in another Sela may not.
     pub fn rename(&self, folder: &Path, name: &str, open: &[PathBuf]) -> Result<(), Error> {
@@ -429,6 +461,24 @@ mod tests {
             .unwrap();
         assert_eq!(registry.remove(&default, &[]), Err(Error::Last));
         assert_eq!(registry.remove(&youth, &[]), Err(Error::Gone));
+    }
+
+    #[test]
+    fn a_folder_made_elsewhere_is_listed_once_under_a_free_name() {
+        let (dir, registry, _) = registry();
+        registry.create("Church").unwrap();
+        let folder = |parent: &str, name: &str| dir.path().join(parent).join(name);
+        let usb = folder("usb", "church");
+        assert_eq!(registry.add(&usb), Ok("church (2)".into()));
+        assert_eq!(registry.add(&usb), Ok("church (2)".into()), "still one row");
+        let long = "é".repeat(MAX_NAME_CHARS + 5);
+        for parent in ["a", "b"] {
+            registry.add(&folder(parent, &long)).unwrap();
+        }
+        let names = names(&registry);
+        assert_eq!(names[..3], ["Default", "Church", "church (2)"]);
+        assert_eq!(names[3], "é".repeat(MAX_NAME_CHARS));
+        assert_eq!(names[4], format!("{} (2)", "é".repeat(MAX_NAME_CHARS - 4)));
     }
 
     #[test]

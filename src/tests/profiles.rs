@@ -74,8 +74,9 @@ fn start(
     });
     let (mut cx, operator, _) = with_library(cx, Some(library), "apply");
     cx.simulate_resize(size(px(1280.), px(800.)));
+    let count = profiles.registry.load().unwrap().list.len();
     settle(&mut cx, &operator, "catalog and list", |o| {
-        !o.catalog.is_empty() && o.profile_rows() == 2 && o.autosave_ready()
+        !o.catalog.is_empty() && o.profile_rows() == count && o.autosave_ready()
     });
     (cx, operator)
 }
@@ -353,4 +354,259 @@ fn a_start_opens_the_chosen_profile_unless_its_folder_is_gone() {
     std::fs::remove_dir_all(&profiles.youth).unwrap();
     assert_eq!(crate::chosen_library(default.clone()), default);
     assert!(!profiles.youth.exists());
+}
+
+/// Profiles › Profiles Manager….
+fn open_manager(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    choose(cx, "bar-profiles-manager");
+    assert_eq!(
+        operator.read_with(cx, |o, _| o.dialog.clone()),
+        Some(Dialog::Profiles)
+    );
+}
+
+fn listed(registry: &Registry) -> Vec<String> {
+    let list = registry.load().unwrap().list;
+    list.into_iter().map(|p| p.name).collect()
+}
+
+fn refusal(cx: &VisualTestContext, operator: &Entity<Operator>) -> String {
+    let message = operator.read_with(cx, |o, _| o.dialog_message.clone());
+    message.expect("the manager says why")
+}
+
+fn selected(cx: &VisualTestContext, operator: &Entity<Operator>) -> usize {
+    operator.read_with(cx, |o, _| o.selected_profile().unwrap())
+}
+
+#[gpui::test]
+fn a_new_profile_opens_when_finished_after_asking_about_the_schedule(cx: &mut TestAppContext) {
+    let profiles = two();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    add_song(&mut cx, &operator, "Signal Hymn");
+
+    // The name offered is selected, so typing replaces it; Enter is OK.
+    open_manager(&mut cx, &operator);
+    click(&mut cx, "profile-new");
+    cx.simulate_input("Choir");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let choir = profiles.registry.load().unwrap().list[2].clone();
+    assert_eq!(choir.name, "Choir");
+    let asks = Some(Dialog::Unsaved(Then::Switch(choir.folder.clone())));
+    assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), asks);
+
+    // Cancel stays, with the manager closed and the new profile kept.
+    click(&mut cx, "dialog-cancel");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, None);
+        assert!(o.is_current_profile(0));
+        assert_eq!(entry_titles(o), ["Signal Hymn"]);
+    });
+
+    // Switch To asks the same way.
+    open_manager(&mut cx, &operator);
+    assert_eq!(selected(&cx, &operator), 0, "the open profile");
+    click(&mut cx, "profile-switch");
+    assert_eq!(
+        operator.read_with(&cx, |o, _| o.dialog.clone()),
+        Some(Dialog::Profiles),
+        "Switch To does nothing on the open profile"
+    );
+    click(&mut cx, "profile-row-2");
+    click(&mut cx, "profile-switch");
+    assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), asks);
+    click(&mut cx, "dialog-confirm");
+    finish_switch(&mut cx, &operator);
+    settle(&mut cx, &operator, "an empty profile", |o| {
+        o.is_current_profile(2) && o.catalog.is_empty() && o.autosave_ready()
+    });
+    assert!(library_in(&choir.folder).is_file());
+    settle(&mut cx, &operator, "the choice kept", |_| {
+        profiles.registry.load().unwrap().current == choir.folder
+    });
+}
+
+#[gpui::test]
+fn a_profile_is_made_and_renamed_without_opening_it(cx: &mut TestAppContext) {
+    let profiles = two();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    open_manager(&mut cx, &operator);
+    click(&mut cx, "profile-add");
+    click(&mut cx, "profile-start");
+    cx.simulate_keystrokes("shift-tab");
+    for (typed, expected) in [
+        ("youth", "This profile name already exists"),
+        ("  ", "Type a name"),
+        (&*"x".repeat(61), "Use at most 60 characters"),
+    ] {
+        // A refused name has the focus back.
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(typed);
+        click(&mut cx, "dialog-confirm");
+        cx.run_until_parked();
+        let message = refusal(&cx, &operator);
+        assert!(message.contains(expected), "{typed:?}: {message}");
+        assert_eq!(listed(&profiles.registry), ["Default", "Youth"]);
+    }
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Choir");
+    click(&mut cx, "dialog-confirm");
+    cx.run_until_parked();
+    assert_eq!(listed(&profiles.registry), ["Default", "Youth", "Choir"]);
+    // Back on the list, with the new one selected and nothing opened.
+    assert_eq!(selected(&cx, &operator), 2);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, Some(Dialog::Profiles));
+        assert!(o.is_current_profile(0) && o.profiles.switching.is_none());
+    });
+
+    // By keyboard: up to Youth, its Edit…, a new name. Esc on the name page
+    // only leaves that page.
+    cx.simulate_keystrokes("up");
+    assert_eq!(selected(&cx, &operator), 1);
+    click(&mut cx, "profile-edit");
+    cx.simulate_input("Nobody");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(listed(&profiles.registry)[1], "Youth");
+    click(&mut cx, "profile-edit");
+    cx.simulate_input("Teens");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(listed(&profiles.registry), ["Default", "Teens", "Choir"]);
+    let list = profiles.registry.load().unwrap().list;
+    assert_eq!(list[1].folder, profiles.youth, "the folder keeps its name");
+
+    // The open profile can be renamed too.
+    cx.simulate_keystrokes("up up");
+    assert_eq!(selected(&cx, &operator), 0);
+    click(&mut cx, "profile-edit");
+    cx.simulate_input("Main hall");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(listed(&profiles.registry)[0], "Main hall");
+
+    // Not one that another Sela has open.
+    let other = ProfileLock::acquire(&profiles.youth).unwrap();
+    click(&mut cx, "profile-row-1");
+    click(&mut cx, "profile-edit");
+    cx.simulate_input("Kids");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let message = refusal(&cx, &operator);
+    assert!(
+        message.contains("Teens is open in another Sela"),
+        "{message}"
+    );
+    assert_eq!(listed(&profiles.registry)[1], "Teens");
+    drop(other);
+
+    cx.simulate_keystrokes("escape escape");
+    assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), None);
+}
+
+#[gpui::test]
+fn a_deleted_profile_keeps_its_files_and_the_open_one_stays(cx: &mut TestAppContext) {
+    let profiles = two();
+    let choir = profiles.registry.create("Choir").unwrap().folder;
+    save_song(&library_in(&profiles.youth), None, "Youth Song", "Words");
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    open_manager(&mut cx, &operator);
+    click(&mut cx, "profile-delete");
+    assert!(refusal(&cx, &operator).contains("Default is open"));
+
+    // Another Sela has it open.
+    let other = ProfileLock::acquire(&choir).unwrap();
+    click(&mut cx, "profile-row-2");
+    click(&mut cx, "profile-delete");
+    click(&mut cx, "dialog-confirm");
+    cx.run_until_parked();
+    assert!(refusal(&cx, &operator).contains("Choir is open in another Sela"));
+    drop(other);
+    cx.simulate_keystrokes("escape");
+
+    // Enter on the question is No.
+    click(&mut cx, "profile-row-1");
+    click(&mut cx, "profile-delete");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(listed(&profiles.registry).len(), 3);
+    click(&mut cx, "profile-delete");
+    click(&mut cx, "dialog-confirm");
+    cx.run_until_parked();
+    assert_eq!(listed(&profiles.registry), ["Default", "Choir"]);
+    assert_eq!(selected(&cx, &operator), 0);
+    let kept = Repository::open(&library_in(&profiles.youth)).unwrap();
+    assert_eq!(kept.catalog(None).unwrap().len(), 1);
+    drop(kept);
+
+    // The profile this run started with is held until Sela ends.
+    click(&mut cx, "profile-row-1");
+    click(&mut cx, "profile-switch");
+    finish_switch(&mut cx, &operator);
+    settle(&mut cx, &operator, "Choir", |o| {
+        o.is_current_profile(1) && o.autosave_ready()
+    });
+    open_manager(&mut cx, &operator);
+    click(&mut cx, "profile-row-0");
+    click(&mut cx, "profile-delete");
+    assert!(refusal(&cx, &operator).contains("Restart Sela"));
+
+    // With one profile left − does nothing.
+    let kept = profiles.registry.load().unwrap().list[0].folder.clone();
+    drop(cx.update(|_, cx| std::mem::take(cx.default_global::<HeldProfiles>())));
+    profiles
+        .registry
+        .remove(&kept, std::slice::from_ref(&choir))
+        .unwrap();
+    cx.simulate_keystrokes("escape");
+    open_manager(&mut cx, &operator);
+    click(&mut cx, "profile-delete");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.profile_rows(), 1);
+        assert_eq!(o.dialog_message, None);
+    });
+    assert!(cx.debug_bounds("dialog-confirm").is_none(), "not asked");
+}
+
+#[gpui::test]
+fn a_restored_backup_is_on_the_list_and_opens_from_the_menu(cx: &mut TestAppContext) {
+    let profiles = two();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    let usb = tempfile::tempdir().unwrap();
+    let backup = usb.path().join("Church.selabackup");
+    sela::bundle::backup_profile(
+        profiles.default.path(),
+        &backup,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    choose(&mut cx, "bar-profiles-restore");
+    cx.simulate_path_prompt_response(move |_| Some(vec![backup]));
+    cx.run_until_parked();
+    let folder = usb.path().join("Youth");
+    let chosen = folder.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    settle(&mut cx, &operator, "restored", |o| {
+        o.bundles.view.as_ref().is_some_and(|view| !view.working)
+    });
+    let lines = operator.read_with(&cx, |o, _| o.bundles.view.as_ref().unwrap().lines.clone());
+    assert!(
+        lines.iter().any(|(l, _)| l.contains("choose “Youth (2)”")),
+        "{lines:?}"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("alt-p");
+    settle(&mut cx, &operator, "on the menu", |o| o.profile_rows() == 3);
+    click(&mut cx, "bar-profiles-2");
+    finish_switch(&mut cx, &operator);
+    settle(&mut cx, &operator, "the restored library", |o| {
+        o.profile_at(2).is_some_and(|p| p.folder == folder)
+            && o.is_current_profile(2)
+            && o.catalog.len() == 1
+    });
 }

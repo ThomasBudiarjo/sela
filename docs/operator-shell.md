@@ -627,8 +627,15 @@ equivalent; Options is Edit › Options).
 - **Profiles** lists the profiles, ✓ on the open one; a row switches to it
   (M1-12b, EW8-OBS-077). Unsaved schedule changes are asked about first. The
   library and the Schedule are swapped, Live and Preview stay as they are.
-- **Profiles/View/Help** render their other captured items disabled (Profiles
-  Manager…, Add/Remove Demo Data…, Utilities ▸; the captured view
+- **Profiles Manager…** (M1-12b, EW8-OBS-077): the list with + and − under it,
+  the selected profile's name and folder, then New, Switch To, Edit… and Close.
+  Up and Down move in the list. + and New ask for a name, with "Start using
+  this profile when finished" on; Enter is OK. − asks Yes / No with No focused
+  and only takes the profile off the list. The open profile, and the one this
+  run started with, cannot be deleted; the dialog says so. Esc leaves the name
+  and delete pages first, then the dialog.
+- **Profiles/View/Help** render their other captured items disabled
+  (Add/Remove Demo Data…, Utilities ▸; the captured view
   items; Help topics, Sela Help and About Sela…); unbuilt features stay inert
   instead of being hidden. M1-13 adds two enabled Sela rows after Profiles
   Manager…: **Back Up Profile…** and **Restore Profile…** (UNOBSERVED

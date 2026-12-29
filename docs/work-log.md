@@ -28,8 +28,9 @@ history. Later results supersede their "next" and "not run" notes.
    Go Live" option is built, and the logo fills the output (M0-08; records
    at the end). Next: handover with audio (PP-OUT-01), which needs Windows
    with real displays and sound.
-2. **M1-12b**: the Profiles menu switches between profiles (record at the
-   end). Next: Profiles Manager… (new, rename, delete, Switch To). Still open with the reference: label keys on a labelled song (PP-KEY-05),
+2. **M1-12b**: the Profiles menu switches between profiles and Profiles
+   Manager… makes, renames and deletes them (records at the end). Next: a
+   `profiles-windows.py` run. Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
 3. **Without the reference**, M0-09 recovery measurements (frame timing is now
    in the support report, record at the end) and the M1-15 named-theme round
@@ -327,7 +328,7 @@ of the acceptance criteria. Row numbers refer to the
 | M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Go Live order, schedule advance and auto-follow follow RUN-W08, native scripts passed 2026-12-28. Then handover with audio (PP-OUT-01) and hardware timing. |
 | M1-11 | active | PNG/JPEG, downscale, preflight and relink, including video pins. Windows rows 16 and 32 cover missing images and repair. Verify video Locate…, import limits, hints and lazy thumbnails. |
 | M1-12 | implemented-unqualified | Revision recovery, rotation, close flush and profile lock, including Windows S03 (row 26). Real disk/ACL faults, power loss, older hardware and EW behavior remain. |
-| M1-12b | active | The menu lists and switches profiles; Live and Preview stay. Profiles Manager… is next, then a Windows run. |
+| M1-12b | implemented-unqualified | The menu lists and switches profiles; Live and Preview stay. Profiles Manager… makes, renames and deletes them. Windows run and EW details (PP-PROF-01/02) remain. |
 | M1-13 | implemented-unqualified | Package and backup manifests v1/v2, including videos. Row 32 passed on local profiles. Test a second machine, real write failures and EW export options. |
 | M1-14 | implemented-unqualified | OpenLyrics, staged duplicates, transactional import and cancellation. Row 23 and PP-IMPF-07 passed. EW comparison, Indonesian and Narrator checks remain. |
 | M1-15 | active | Windows script subsets of S01–S04 passed. Extend named-theme persistence, test safety controls under load, transfer between physical machines and rehearse 90 minutes on the older iGPU laptop with a projector. |
@@ -5245,3 +5246,29 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Unobserved in EW: a profile in use elsewhere, a missing folder, masks across
   a switch.
 - Next: Profiles Manager….
+
+### M1-12b — Profiles Manager… (2026-12-29)
+
+- State: M1-12b is **implemented-unqualified**. Slice 2 of 2 is built.
+- Built: Profiles Manager… (`src/operator/profiles/manager.rs`) in
+  EasyWorship's layout (EW8-OBS-077): the list with + and −, the profile's name
+  and folder, New, Switch To, Edit… and Close. Changes run in the background on
+  the list as it is on disk then. A restored backup goes on the list
+  (`Registry::add`), so it opens from the menu.
+- Decisions: the open profile is not deleted; the dialog says to switch first.
+  Neither is the profile this run started with, whose lock stays held; the
+  dialog says to restart. The delete question names the profile and its folder,
+  and No has the focus. A name that looks like another in the interface
+  language is refused as taken. A refused name keeps its page open with the
+  field focused. The assistant can open the manager but not press its buttons.
+- Differences from EW and what was not observed there: PP-PROF-02.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 873, bins 472, all other
+  suites) passed. `profiles` (extended), `bundle` (its restore check changed),
+  `autosave`, `live-output`, `schedule`, `stage-display` and `video` `-x11.py`
+  passed. New tests: one in `profile::registry`, four in `tests::profiles`.
+- Captures on Xvfb inspected in English and Indonesian at 1280x800 and 720x440:
+  list, long name, 15 profiles, name page, taken name, refusal and question.
+- Not run: Windows (`profiles-windows.py` does not exist yet;
+  `bundle-windows.py` was changed to the new restore text), Narrator.
+- Next: write and run `profiles-windows.py`, then PP-PROF-01/02 with EW.

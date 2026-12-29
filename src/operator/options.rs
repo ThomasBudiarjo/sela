@@ -618,7 +618,7 @@ impl Operator {
     }
 
     /// One check box row of an Options page, inert until the settings load.
-    fn option_check(
+    pub(crate) fn option_check(
         &self,
         id: &'static str,
         label: &'static str,
