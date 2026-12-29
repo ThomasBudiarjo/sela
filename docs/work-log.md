@@ -5672,3 +5672,14 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   one damaged, selected, keyboard focus, scrolled by keys, a search, nothing found, videos.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: media collections, with the tree and dialogs of song collections.
+
+### M0-08 — GPU tests share one device (2026-12-29)
+
+- The test program of `native_cues` crashed once in a full run (SIGSEGV). Under gdb it
+  crashed within two runs, three times out of three, in `libvulkan` below
+  `vkBeginCommandBuffer`: a video test uploads a frame while another test opens or closes
+  a Vulkan instance of its own in the same process.
+- With `--test-threads=1` it passed 10 of 10 under gdb. The audience process opens its
+  only instance at startup, before any cue or video, so this cannot happen in Sela.
+- `Compositor::shared` gives every test of a process the same device. Under gdb, with
+  threads as before, the tests now passed 13 of 13 runs.

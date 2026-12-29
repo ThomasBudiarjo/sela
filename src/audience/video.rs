@@ -619,8 +619,8 @@ mod tests {
             Ok(found) => Tools::from(&found),
             Err(error) => return skip(format!("no FFmpeg ({error:?})"), "SELA_REQUIRE_FFMPEG"),
         };
-        match Compositor::new(wgpu::Backends::all()) {
-            Ok(compositor) => Some((Arc::new(compositor), tools)),
+        match Compositor::shared() {
+            Ok(compositor) => Some((compositor, tools)),
             Err(error) => skip(format!("no GPU adapter ({error})"), "SELA_REQUIRE_GPU"),
         }
     }

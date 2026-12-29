@@ -2259,8 +2259,8 @@ mod tests {
 
     #[test]
     fn the_longest_message_is_drawn_and_unchanged_texts_are_reused() {
-        let compositor = match compositor::Compositor::new(wgpu::Backends::all()) {
-            Ok(compositor) => Arc::new(compositor),
+        let compositor = match compositor::Compositor::shared() {
+            Ok(compositor) => compositor,
             Err(error) => {
                 assert!(std::env::var_os("SELA_REQUIRE_GPU").is_none(), "{error}");
                 eprintln!("no GPU adapter ({error})");

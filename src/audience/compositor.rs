@@ -349,6 +349,20 @@ impl Compositor {
         ))
     }
 
+    /// One device for every test of a process. The Vulkan loader crashes when
+    /// one test opens or closes its instance while another draws; the audience
+    /// process opens a single one before anything is drawn.
+    #[cfg(test)]
+    pub fn shared() -> Result<std::sync::Arc<Self>> {
+        static SHARED: std::sync::Mutex<Option<std::sync::Arc<Compositor>>> =
+            std::sync::Mutex::new(None);
+        let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.is_none() {
+            *shared = Some(std::sync::Arc::new(Self::new(wgpu::Backends::all())?));
+        }
+        Ok(shared.clone().expect("just made"))
+    }
+
     pub fn from_device(
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -1384,7 +1398,7 @@ mod tests {
     /// gap or a doubled column, and each keep its own part of the text.
     #[test]
     fn a_line_wider_than_one_texture_is_drawn_without_a_seam() {
-        let compositor = match Compositor::new(wgpu::Backends::all()) {
+        let compositor = match Compositor::shared() {
             Ok(compositor) => compositor,
             Err(error) => {
                 assert!(std::env::var_os("SELA_REQUIRE_GPU").is_none(), "{error}");
