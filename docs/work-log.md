@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M3-04**. Audit baseline
+**2026-12-29 · Windows technical preview · M3-05**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -18,9 +18,10 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-04 collections** (owner asked to continue features): folders,
    collections and rules work in the Songs tab on Linux (record at the end).
    Next: a Windows script, then PP-COL-01..03 with EW.
-0. **M3-04 alerts**: nursery calls, messages, alert templates and the Options page
-   work on Linux (records at the end). Next: PP-ALERT-01..04 with EW, a Windows
-   script, then the timers of M3-05 that tokens need.
+0. **M3-04 alerts and M3-05 timers**: nursery calls, messages, alert templates,
+   tokens with clocks and countdowns, and the Options page work on Linux (records
+   at the end). Next: service intervals, then PP-ALERT-01..05 with EW and a
+   Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -346,8 +347,8 @@ of the acceptance criteria. Row numbers refer to the
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
-| M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Tokens, Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..04). |
-| M3-05 | implemented-unqualified | Stage clock only. Test midnight, time changes, suspend and PP-STG-04. Other timers outside this mission. |
+| M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
+| M3-05 | active | Stage clock, and clocks and countdowns as alert tokens on the audience (2026-12-29, Linux only). Service intervals and stage clock formats remain; compare with EW (PP-STG-04, PP-ALERT-05).
 | M4-03 | implemented-unqualified | KJV/WEB and OSIS/USFX/Zefania import. Row 29 passed. Verify provider, canon and rights limits. |
 | M4-04 | implemented-unqualified | Search, selection, pagination, Go Live and schedule snapshots. Windows reference strip inspected (PP-BIB-09). Verify EW behavior, scripture theme and Options. |
 | M4-06 | implemented-unqualified | Still slides through installed PowerPoint. Fixture and audience inspection passed (row 35). Test PP-PRES-02/03 and failed-save cleanup. PDF outside this mission. |
@@ -5435,3 +5436,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, Narrator, comparison with EW, a projector. Not measured: the
   time to draw a message in a large font file.
 - Next: M3-05 countdowns and timers, then tokens in templates.
+
+### M3-05 — Clocks and countdowns in alerts (2026-12-29)
+
+- State: M3-05 is **active**. Tokens of the types Text, Clock, Countdown to
+  Specific Time and Countdown Timer are **implemented-unqualified** on the
+  audience. Built from EasyWorship's manual (EW8-OBS-096), not from 8.0.49.
+- Scope: the October mission had only the stage clock. The owner has since asked to
+  go on with the suggested order, in which countdowns follow alerts.
+- Code: `src/clocks.rs` (formats, countdowns, no clock reads), `src/alerts/token.rs`
+  (names in a message), `src/storage/alerts.rs` (schema 12), the alert worker in
+  `src/audience.rs`, `src/operator/alerts/templates/tokens.rs`. Design:
+  [delivery](delivery.md#alerts-lane-m3-04).
+- Decisions: the renderer reads the clock on its alert worker, so a countdown goes
+  on and ends while the operator hangs. A time of day that passed within the last
+  hour counts as over; any other means tomorrow. Black stops no countdown. A
+  countdown that overruns never expires. Digits have one width where the font
+  offers it, so a centered line does not shake. A new token goes into the message.
+  The rest for EW is in PP-ALERT-05.
+- Not built: the three countdowns to a service, Options › Service Intervals, the
+  stage's service interval and clock formats (EW8-OBS-097), dragging a token into
+  the message.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 920, bins 492, all other
+  suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02` and `songs-browser`
+  `-x11.py` passed.
+- Native run on Xvfb (`alerts-x11.py`): with the operator stopped by SIGSTOP, a 12
+  second countdown went on second by second over an unchanged slide and its message
+  ended after 12.6 seconds.
+- Captures inspected in English and Indonesian: the drop-down, every type, both
+  dialogs at 1280x800 and 720x440, the deletion question, the page that asks for a
+  text, the panel, and the audience twice, 3 seconds apart.
+- Not run: Windows, Narrator, comparison with EW, a projector, a suspended
+  computer, a real change of the system clock (tested with given times only). Not
+  measured: the time one redraw takes at 3840x2160 in a release build.
+- Next: service intervals (EW8-OBS-097).

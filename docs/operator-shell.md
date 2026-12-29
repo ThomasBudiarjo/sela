@@ -870,6 +870,10 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
   Editor (list, +, −, Use, Edit…) and Edit Alert. The library worker reads and
   writes the templates, and a font is read off the UI thread before its message is
   sent.
+- `templates/tokens.rs` holds the Tokens drop-down, Add/Edit Token, which takes the
+  place of Edit Alert while it is open, and the page that asks for Text tokens.
+  The arrows light a row of the drop-down and Enter presses it. The panel lists a
+  timer by its name and does not count along.
 - The preview in Edit Alert is drawn at the scale of the output, so its lines
   break where they break on the screen.
 - `controls::drop_down` is the drop-down of these dialogs and of the collection

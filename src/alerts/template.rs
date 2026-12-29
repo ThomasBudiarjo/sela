@@ -1,6 +1,6 @@
 //! Alert templates (M3-04, EW8-OBS-094): messages kept in the library with
-//! their formatting, to be used again. Tokens wait for the timers of M3-05.
-use super::{DEFAULT_PASSES, Display, MAX_MESSAGE_CHARS, MAX_PASSES, clean};
+//! their formatting, to be used again.
+use super::{DEFAULT_PASSES, Display, MAX_MESSAGE_CHARS, MAX_PASSES, clean, token::Token};
 use crate::{
     format::{Align, MAX_FONT_NAME, SlideFormat},
     scene::{OutlineStyle, ShadowStyle, TextStyle},
@@ -89,8 +89,18 @@ pub struct Template {
     pub display: Display,
     /// Used by `Display::Static` only.
     pub align: Align,
-    /// Display Count: 1 to `MAX_PASSES`, or `None` until it is removed.
+    /// Display Count: 1 to `MAX_PASSES`, or `None` until it is removed or
+    /// `until` expires.
     pub passes: Option<u8>,
+    /// The token whose end is the end of the message, if its text has it.
+    pub until: Option<Id>,
+}
+
+/// All templates and tokens of a library, each by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Book {
+    pub templates: Vec<Template>,
+    pub tokens: Vec<Token>,
 }
 
 impl Template {
@@ -103,6 +113,7 @@ impl Template {
             display: Display::default(),
             align: Align::Center,
             passes: Some(DEFAULT_PASSES),
+            until: None,
         }
     }
 
@@ -112,7 +123,7 @@ impl Template {
             && line(&self.text, MAX_MESSAGE_CHARS)
             && self
                 .passes
-                .is_none_or(|passes| (1..=MAX_PASSES).contains(&passes))
+                .is_none_or(|passes| (1..=MAX_PASSES).contains(&passes) && self.until.is_none())
             && self
                 .style
                 .font

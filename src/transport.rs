@@ -4,6 +4,7 @@ use crate::{
     alerts::{
         self, AlertList, Backing, Corner, Display, Edge, Jump, Look, Message, Nursery, Report,
     },
+    clocks::{self, Target, Timer},
     delivery::{Acknowledgment, Command, DeliveryError, Epoch, Lane, Outcome, Payload, Stamp},
     fonts::Face,
     masks::Layer,
@@ -49,7 +50,7 @@ const ALERTS: u8 = 10;
 /// latest wins, like STATUS.
 const ALERT_REPORT: u8 = 11;
 /// Every text at its bound fits (8 x 200 and 8 x 12 characters of 4 bytes),
-/// with the styles and fonts of the messages.
+/// with the styles, timers and fonts of the messages.
 const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
 const MAX_BODY: usize = 65;
 pub const MAX_RESOURCE_BODY: usize = crate::scene::MAX_SCENE_BYTES + 160;
@@ -65,7 +66,7 @@ fn length(kind: u8) -> io::Result<usize> {
         SURFACE => Ok(24),
         MASK | MEDIA => Ok(30),
         STATUS => Ok(50),
-        ALERT_REPORT => Ok(37),
+        ALERT_REPORT => Ok(38),
         _ => Err(invalid()),
     }
 }
@@ -254,6 +255,7 @@ impl Frame {
         b[24..28].copy_from_slice(&report.current.to_le_bytes());
         b[28] = report.expired;
         b[29..37].copy_from_slice(&report.done);
+        b[37] = report.over;
         f
     }
     pub fn is_alert_report(&self) -> bool {
@@ -271,6 +273,7 @@ impl Frame {
                 current: u32::from_le_bytes(b[24..28].try_into().unwrap()),
                 expired: b[28],
                 done: b[29..37].try_into().unwrap(),
+                over: b[37],
             },
         ))
     }
@@ -859,6 +862,9 @@ impl<'a> Reader<'a> {
                 },
                 style: self.style()?,
                 text: self.string(alerts::MAX_MESSAGE_CHARS * 4)?,
+                // 0 is none, else a place in `timers`.
+                until: self.byte()?.checked_sub(1),
+                timers: self.timers()?,
             });
         }
         let list = AlertList {
@@ -880,6 +886,33 @@ impl<'a> Reader<'a> {
             return Err(invalid());
         }
         Ok(list)
+    }
+    /// The clocks and countdowns of one message; see `put_timer`.
+    fn timers(&mut self) -> io::Result<Vec<Timer>> {
+        let count = usize::from(self.byte()?);
+        if count > alerts::MAX_TIMERS {
+            return Err(invalid());
+        }
+        (0..count).map(|_| self.timer()).collect()
+    }
+    fn timer(&mut self) -> io::Result<Timer> {
+        let target = match self.byte()? {
+            0 => return Ok(Timer::Clock(self.string(clocks::MAX_PATTERN * 4)?)),
+            1 => Target::At(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
+            2 => Target::After(self.u32()?),
+            _ => return Err(invalid()),
+        };
+        Ok(Timer::Countdown {
+            target,
+            format: *clocks::Format::ALL
+                .get(usize::from(self.byte()?))
+                .ok_or_else(invalid)?,
+            overrun: match self.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
+            },
+        })
     }
     fn backing(&mut self) -> io::Result<Backing> {
         Ok(Backing {
@@ -1022,6 +1055,38 @@ fn put_alerts(bytes: &mut Vec<u8>, list: &AlertList) {
         bytes.extend_from_slice(&[message.display as u8, face.map_or(0, |at| at as u8 + 1)]);
         put_style(bytes, &message.style);
         put_blob(bytes, message.text.as_bytes());
+        bytes.push(message.until.map_or(0, |at| at + 1));
+        bytes.push(message.timers.len() as u8);
+        for timer in &message.timers {
+            put_timer(bytes, timer);
+        }
+    }
+}
+/// Tag 0 and the format of a clock, or the target, format and overrun of a
+/// countdown.
+fn put_timer(bytes: &mut Vec<u8>, timer: &Timer) {
+    match timer {
+        Timer::Clock(pattern) => {
+            bytes.push(0);
+            put_blob(bytes, pattern.as_bytes());
+        }
+        Timer::Countdown {
+            target,
+            format,
+            overrun,
+        } => {
+            match target {
+                Target::At(second) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&second.to_le_bytes());
+                }
+                Target::After(seconds) => {
+                    bytes.push(2);
+                    bytes.extend_from_slice(&seconds.to_le_bytes());
+                }
+            }
+            bytes.extend_from_slice(&[*format as u8, u8::from(*overrun)]);
+        }
     }
 }
 /// Tag 0 for no text, else tag 2 and the styled text.
@@ -2492,6 +2557,23 @@ mod tests {
         let caps = RendererCapabilities {
             max_texture_dimension: 2048,
         };
+        let countdown = |target, format, overrun| Timer::Countdown {
+            target,
+            format,
+            overrun,
+        };
+        let timers = vec![
+            Timer::Clock("\u{1F552}".repeat(clocks::MAX_PATTERN)),
+            countdown(Target::At(1 << 33), clocks::Format::HoursMinutes, true),
+            countdown(
+                Target::After(300),
+                clocks::Format::HoursMinutesSeconds,
+                false,
+            ),
+            Timer::Clock("HH:NN".into()),
+        ];
+        let text =
+            "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS - 4) + &alerts::MARK.to_string().repeat(4);
         let list = AlertList {
             revision: 0x0102_0304_0506,
             extent: Extent {
@@ -2532,7 +2614,9 @@ mod tests {
                         ..Default::default()
                     }
                     .text([0; 3], crate::format::Align::Right),
-                    ..Message::simple(id, "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS), [0; 3])
+                    timers: timers.clone(),
+                    until: (id == 9).then_some(2),
+                    ..Message::simple(id, text.clone(), [0; 3])
                 })
                 .collect(),
             hidden: true,
@@ -2582,6 +2666,18 @@ mod tests {
         let mut same = list.clone();
         same.messages[0].id = 1;
         assert!(encode(&same).is_err(), "an id used twice is not even sent");
+        for (what, edit) in [
+            (
+                "a mark without its timer",
+                (|m| drop(m.timers.pop())) as fn(&mut Message),
+            ),
+            ("no such timer to wait for", |m| m.until = Some(4)),
+            ("a count and a timer to wait for", |m| m.passes = Some(1)),
+        ] {
+            let mut bad = list.clone();
+            edit(&mut bad.messages[0]);
+            assert!(encode(&bad).is_err(), "{what}");
+        }
 
         // A font travels once, however many messages use it.
         let mut fonts = list.clone();
@@ -2619,6 +2715,7 @@ mod tests {
             current: 70_000,
             expired: 0b101,
             done: [1, 2, 3, 4, 5, 6, 7, 8],
+            over: 0b1000_0010,
         };
         let bytes = wire(&Frame::alert_report(Epoch(42), report));
         let read = || Frame::read(&bytes[..]).unwrap();
@@ -2648,7 +2745,7 @@ mod tests {
         workers.offer_status(Frame::status(Epoch(42), status));
         workers.offer_status(Frame::alert_report(Epoch(42), report));
         let end = Instant::now() + Duration::from_secs(5);
-        let both = 2 * HEADER + 50 + 37;
+        let both = 2 * HEADER + 50 + 38;
         while written.0.lock().unwrap().len() < both {
             assert!(Instant::now() < end, "both reports are written");
             std::thread::sleep(Duration::from_millis(5));

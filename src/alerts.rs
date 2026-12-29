@@ -8,6 +8,7 @@
 //! ids are never reused in a session, so sending the list again neither
 //! restarts a running alert nor brings a finished one back.
 use crate::{
+    clocks::{Now, Timer},
     fonts::Face,
     format::Align,
     scene::{Extent, TextStyle},
@@ -15,6 +16,7 @@ use crate::{
 use std::{sync::Arc, time::Duration};
 
 pub mod template;
+pub mod token;
 
 pub const MAX_NURSERY: usize = 8;
 pub const MAX_MESSAGES: usize = 8;
@@ -28,6 +30,10 @@ pub const DEFAULT_PASSES: u8 = 3;
 pub const STILL: Duration = Duration::from_secs(10);
 /// Bytes of all different fonts in one list.
 pub const MAX_FACE_BYTES: usize = 16 * 1024 * 1024;
+/// Clocks and countdowns in one message.
+pub const MAX_TIMERS: usize = 4;
+/// Stands in a message's text for its next timer.
+pub const MARK: char = '\u{FFFC}';
 /// Scroll speed steps; Sela's scale, EW's slider has no numbers.
 pub const MAX_SPEED: u8 = 10;
 /// Longest "Automatically Remove After" (99:59).
@@ -145,9 +151,51 @@ pub struct Message {
     pub style: TextStyle,
     /// `None`: the bundled bold face.
     pub face: Option<Face>,
+    /// One for each `MARK` in `text`, in order.
+    pub timers: Vec<Timer>,
+    /// The timer whose end is the end of the message.
+    pub until: Option<u8>,
+}
+
+/// A message's text at one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub text: String,
+    /// The timer the message waits for has ended.
+    pub over: bool,
+    /// Until the text may change.
+    pub next: Option<Duration>,
 }
 
 impl Message {
+    /// `up`: monotonic time since the message was put up.
+    pub fn read(&self, now: Now, up: Duration) -> Reading {
+        let readings: Vec<_> = self.timers.iter().map(|t| t.read(now, up)).collect();
+        let mut text = String::with_capacity(self.text.len());
+        for (at, part) in self.text.split(MARK).enumerate() {
+            if at > 0 {
+                text.push_str(&readings[at - 1].text);
+            }
+            text.push_str(part);
+        }
+        Reading {
+            text,
+            over: self
+                .until
+                .is_some_and(|at| readings[usize::from(at)].expired),
+            next: readings.iter().filter_map(|r| r.next).min(),
+        }
+    }
+
+    fn timers_are_valid(&self) -> bool {
+        self.timers.len() <= MAX_TIMERS
+            && self.text.matches(MARK).count() == self.timers.len()
+            && self.timers.iter().all(Timer::is_valid)
+            && self
+                .until
+                .is_none_or(|at| usize::from(at) < self.timers.len() && self.passes.is_none())
+    }
+
     /// Three passes in the bundled bold face; the simple message alert.
     pub fn simple(id: u32, text: String, color: [u8; 3]) -> Self {
         Self {
@@ -160,6 +208,8 @@ impl Message {
                 ..TextStyle::default()
             },
             face: None,
+            timers: Vec::new(),
+            until: None,
         }
     }
 }
@@ -207,10 +257,14 @@ impl AlertList {
                 .all(|(at, id)| *id != 0 && !ids[..at].contains(id))
             && self.nursery.iter().all(|n| {
                 text(&n.text, MAX_NURSERY_CHARS)
+                    && !n.text.contains(MARK)
                     && n.lifetime.is_none_or(|l| !l.is_zero() && l <= MAX_LIFETIME)
             })
             && self.messages.iter().all(|m| {
-                text(&m.text, MAX_MESSAGE_CHARS) && m.passes != Some(0) && m.style.is_valid()
+                text(&m.text, MAX_MESSAGE_CHARS)
+                    && m.passes != Some(0)
+                    && m.style.is_valid()
+                    && m.timers_are_valid()
             })
             && self.faces().iter().map(|f| f.bytes().len()).sum::<usize>() <= MAX_FACE_BYTES
             && self.look.nursery.opacity <= 100
@@ -235,7 +289,8 @@ impl AlertList {
 /// Typed text as one line of at most `max` characters.
 pub fn clean(text: &str, max: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let kept: String = line.chars().filter(|c| !c.is_control()).take(max).collect();
+    let kept = line.chars().filter(|c| !c.is_control() && *c != MARK);
+    let kept: String = kept.take(max).collect();
     kept.trim_end().to_owned()
 }
 
@@ -261,6 +316,8 @@ pub struct Sizes {
     pub nursery: Vec<(u32, u32)>,
     pub separator: (u32, u32),
     pub messages: Vec<(u32, u32)>,
+    /// Bit per message, in list order: its `Reading::over`.
+    pub over: u8,
 }
 
 /// What the renderer tells the operator about the list with `revision`.
@@ -273,6 +330,8 @@ pub struct Report {
     pub expired: u8,
     /// Passes finished per message, in list order.
     pub done: [u8; MAX_MESSAGES],
+    /// Bit per message, in list order: ended by its timer.
+    pub over: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,6 +363,8 @@ pub struct Player {
     ages: Vec<Duration>,
     /// Finished passes per message, in list order.
     done: Vec<u8>,
+    /// Bit per message, in list order: ended by its timer, for good.
+    over: u8,
     /// Index of the running message and the time into its pass.
     current: Option<(usize, Duration)>,
     turn: u32,
@@ -338,6 +399,12 @@ impl Player {
         let running = self
             .current
             .map(|(at, elapsed)| (at, messages[at].id, elapsed));
+        let over = list.messages.iter().enumerate().fold(0, |bits, (at, m)| {
+            let old = messages.iter().position(|o| o.id == m.id);
+            let ended = old.is_some_and(|old| self.over & 1 << old != 0);
+            bits | u8::from(ended) << at
+        });
+        self.over = over | sizes.over;
         self.ages = ages;
         self.done = done;
         self.sizes = sizes;
@@ -365,11 +432,22 @@ impl Player {
         };
     }
 
+    /// The texts of the list were drawn again with the time of now.
+    pub fn redrawn(&mut self, sizes: Sizes) {
+        self.over |= sizes.over;
+        self.sizes = sizes;
+        if let Some((at, _)) = self.current.filter(|(at, _)| !self.waiting(*at)) {
+            self.current = self.next_from(at + 1).map(|at| (at, Duration::ZERO));
+        }
+    }
+
     fn waiting(&self, at: usize) -> bool {
-        self.list
-            .as_ref()
-            .and_then(|l| l.messages.get(at))
-            .is_some_and(|m| m.passes.is_none_or(|passes| self.done[at] < passes))
+        self.over & 1 << at == 0
+            && self
+                .list
+                .as_ref()
+                .and_then(|l| l.messages.get(at))
+                .is_some_and(|m| m.passes.is_none_or(|passes| self.done[at] < passes))
     }
 
     /// The first unfinished message from `start` on, wrapping around.
@@ -485,6 +563,7 @@ impl Player {
                 .filter(|at| self.expired(*at))
                 .fold(0, |bits, at| bits | 1 << at),
             done,
+            over: self.over,
         }
     }
 
@@ -648,6 +727,7 @@ mod tests {
             nursery: vec![(60, 40); list.nursery.len()],
             separator: (20, 40),
             messages: vec![(200, 30); list.messages.len()],
+            over: 0,
         }
     }
 
@@ -896,5 +976,62 @@ mod tests {
         assert_eq!(on([0, 0, 0], 100), [255; 3]);
         assert_eq!(on([250, 204, 21], 100), [17; 3]);
         assert_eq!(on([250, 204, 21], 10), [255; 3], "the slide shows through");
+    }
+
+    #[test]
+    fn a_message_waits_for_its_timer_and_does_not_come_back_after_it() {
+        let mut both = list(1, &[], &[(1, 1), (2, 1)]);
+        let mut waits = Message::simple(1, format!("In {MARK}"), [255; 3]);
+        waits.passes = None;
+        waits.display = Display::Static;
+        waits.timers = vec![Timer::Clock("HH:NN".into())];
+        waits.until = Some(0);
+        both.messages[0] = waits;
+        assert!(both.is_valid());
+        let mut player = Player::default();
+        player.apply(Arc::new(both.clone()), sizes(&both));
+        assert_eq!(player.report().current, 1);
+        // Drawn again: a wider text, and the time is up.
+        let mut drawn = sizes(&both);
+        drawn.messages[0] = (300, 30);
+        player.redrawn(drawn.clone());
+        assert_eq!((player.report().current, player.report().over), (1, 0));
+        drawn.over = 1;
+        player.redrawn(drawn);
+        assert_eq!((player.report().current, player.report().over), (2, 1));
+        // A clock set back would show time again; the message stays over,
+        // also at another place in the next list.
+        both.revision = 2;
+        both.messages.reverse();
+        player.apply(Arc::new(both.clone()), sizes(&both));
+        assert_eq!((player.report().current, player.report().over), (2, 0b10));
+        player.advance(Duration::from_secs(600));
+        assert_eq!(player.report().current, 0);
+        assert!(player.place().is_empty());
+    }
+
+    #[test]
+    fn a_message_reads_with_its_timers_in_their_places() {
+        let mut message = Message::simple(1, format!("{MARK} - {MARK}!"), [0; 3]);
+        message.passes = None;
+        message.timers = vec![
+            Timer::Clock("HH:NN".into()),
+            Timer::Countdown {
+                target: crate::clocks::Target::After(10),
+                format: crate::clocks::Format::MinutesSeconds,
+                overrun: false,
+            },
+        ];
+        message.until = Some(1);
+        let now = Now {
+            unix_ms: 250,
+            second: 3600,
+        };
+        let first = message.read(now, Duration::from_millis(500));
+        assert_eq!((first.text.as_str(), first.over), ("01:00 - 00:10!", false));
+        assert_eq!(first.next, Some(Duration::from_millis(500)));
+        let last = message.read(now, Duration::from_secs(10));
+        assert_eq!((last.text.as_str(), last.over), ("01:00 - 00:00!", true));
+        assert_eq!(last.next, Some(Duration::from_millis(750)));
     }
 }

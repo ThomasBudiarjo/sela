@@ -10,7 +10,7 @@ use super::controls::{Look, dialog_surface, dialog_title};
 use super::*;
 use crate::text_input;
 use sela::{
-    alerts::{self, AlertList, Display, Jump, Message, Nursery, template::Template},
+    alerts::{self, AlertList, Display, Jump, Message, Nursery, template::Template, token::Filled},
     fonts::{Face, Resolved},
     format::Align,
 };
@@ -40,9 +40,11 @@ pub(crate) struct NurseryRow {
 
 pub(crate) struct MessageRow {
     pub(crate) id: u32,
-    /// The text and how it is shown. `passes` counts all passes asked for,
-    /// `done` the ones the renderer has finished.
+    /// The text, with the names of its timers, and how it is shown. `passes`
+    /// counts all passes asked for, `done` the ones the renderer has finished.
     pub(crate) look: Template,
+    /// The text as sent.
+    filled: Filled,
     done: u8,
     /// `None`: the bundled bold face.
     face: Option<Face>,
@@ -68,7 +70,7 @@ impl MessageRow {
         };
         Message {
             id: self.id,
-            text: look.text.clone(),
+            text: self.filled.text.clone(),
             passes: look.passes,
             display: look.display,
             style: sela::scene::TextStyle {
@@ -77,6 +79,8 @@ impl MessageRow {
                 ..look.style.text(automatic, align)
             },
             face: self.face.clone(),
+            timers: self.filled.timers.clone(),
+            until: self.filled.until,
         }
     }
 }
@@ -182,6 +186,13 @@ impl AlertsState {
             {
                 row.done = done;
                 changed = true;
+            }
+        }
+        for (at, message) in sent.messages.iter().enumerate() {
+            if report.over & (1 << at) != 0 {
+                let before = self.messages.len();
+                self.messages.retain(|row| row.id != message.id);
+                changed |= before != self.messages.len();
             }
         }
         self.messages.retain(|row| row.left() != Some(0));
@@ -364,16 +375,24 @@ impl Operator {
             return;
         }
         // Only its looks count; it is in no library.
-        let look = Template {
-            text,
-            ..Template::new(storage::Id([0; 16]))
-        };
+        let look = Template::new(storage::Id([0; 16]));
         let resolved = Resolved::bundled(&look.style.format());
-        self.add_message(look, resolved, cx);
+        let filled = Filled {
+            label: text.clone(),
+            text,
+            ..Filled::default()
+        };
+        self.add_message(look, filled, resolved, cx);
     }
 
     /// Puts a message with its font on the output.
-    fn add_message(&mut self, look: Template, resolved: Resolved, cx: &mut Context<Self>) {
+    fn add_message(
+        &mut self,
+        mut look: Template,
+        filled: Filled,
+        resolved: Resolved,
+        cx: &mut Context<Self>,
+    ) {
         if !self.alerts_ready() || !self.settings.current.alerts.message {
             return;
         }
@@ -407,9 +426,11 @@ impl Operator {
             ..Default::default()
         };
         let own = resolved.face() != Resolved::bundled(&bold).face();
+        look.text = filled.label.clone();
         let row = MessageRow {
             id: self.alerts.next_id(),
             look,
+            filled,
             done: 0,
             face: own.then(|| resolved.face().clone()),
             synth_bold: resolved.synth_bold(),
@@ -633,7 +654,10 @@ impl Operator {
             let (id, running) = (row.id, self.alerts.current == Some(row.id));
             let shown = running && !self.alerts.hidden;
             let text = &row.look.text;
+            let timed = row.filled.until.is_some();
             let label = match (row.left(), shown) {
+                (None, true) if timed => t!(Msg::AlertsCurrentTimed, name = text),
+                (None, false) if timed => t!(Msg::AlertsWaitingTimed, name = text),
                 (Some(left), true) => t!(Msg::AlertsCurrentRow, name = text, count = left),
                 (Some(left), false) => t!(Msg::AlertsWaitingRow, name = text, count = left),
                 (None, true) => t!(Msg::AlertsCurrentEndless, name = text),
@@ -699,6 +723,7 @@ impl Operator {
                                 .text_color(rgb(MUTED))
                                 .child(match row.left() {
                                     Some(left) => left.to_string(),
+                                    None if timed => "0:00".into(),
                                     None => "\u{221e}".into(),
                                 }),
                         )

@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 11 uses `application_id=0x53454c41`, `user_version=11`, foreign keys on,
+Current schema 12 uses `application_id=0x53454c41`, `user_version=12`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,23 +70,24 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 11. Existing schema 1 to 10 upgrades only after
-the verified backup gate documented below, straight to schema 11 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema10-backup`, N = the
+Fresh schema 0 initializes schema 12. Existing schema 1 to 11 upgrades only after
+the verified backup gate documented below, straight to schema 12 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema11-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
 adds [song collections](#song-collections-schema-10-m1-04) in three new tables
 and changes no existing row. Schema 11 adds
-[alert templates](#alert-templates-schema-11-m3-04) in one new table and changes no
-existing row either. A schema-0 database
+[alert templates](#alert-templates-schema-11-m3-04) in one new table, and schema 12
+their [tokens](#alert-tokens-schema-12-m3-05) in another, with one new column in the
+first. Neither changes an existing row. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 11 remain
+Backup verification never invokes upgrading open. Versions above 12 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -122,6 +123,19 @@ shows in DejaVu Sans, and the panel says so.
 
 Limits: 200 templates, 100 characters a name, 200 a message. A profile backup
 copies the library, so templates are in it.
+
+## Alert tokens (schema 12, M3-05)
+
+Type: `src/alerts/token.rs`. Table: `alert_tokens`, with the type's own columns
+empty for the others. A message mentions a token as `{Name}` in its text; capitals
+do not matter, so two names may not differ in them alone.
+
+- A new name goes into every message that has the old one, in the same
+  transaction. If a message would become too long, nothing changes.
+- Deleting a token leaves its name in the messages. A message that waited for it
+  then stays until it is removed.
+
+Limits: 100 tokens, 30 characters a name, 32 a clock format.
 
 ## Bounds and remaining parent work
 

@@ -22,7 +22,9 @@ messages a yellow band at the fastest speed. With a song live:
    audience pixel. Picked from the menu it shows and does not move. After a
    restart it is still in the menu, and nothing is on the audience until it is
    picked again.
-6. In a 720 px window with Indonesian labels every toolbar and panel control
+6. A message with a 12 second countdown token, until the token expires. With the
+   operator stopped by SIGSTOP the time goes on and the message ends with it.
+7. In a 720 px window with Indonesian labels every toolbar and panel control
    lies inside the window.
 """
 
@@ -241,6 +243,64 @@ def body(session):
         raise nx.Failure("an alert came back after a restart")
     click("alerts")
     pick_template()
+    click("alerts-message-remove-0")
+    seen(audience, (False, False), "the template taken away")
+
+    click("alerts-message-menu")
+    click("alerts-templates")
+    click("template-add")
+    nx.type_text(window, "Start")
+    click("template-text")
+    nx.type_text(window, "Starts in ")
+    click("template-tokens")
+    click("template-token-add")
+    nx.type_text(window, "Timer")
+    click("token-type")
+    click("token-type-3")
+    click("token-period")
+    nx.press(window, "ctrl+a")
+    nx.type_text(window, "00:12")
+    session.save(window, "token")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "template-tokens" in app.controls(window), 10, "the saved token"
+    )
+    click("template-method")
+    click("template-method-0")
+    click("template-count")
+    click("template-count-10")
+    session.save(window, "countdown-edit")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "template-edit" in app.controls(window), 10, "the saved countdown"
+    )
+    click("dialog-cancel")
+    click("alerts-message-menu")
+    begun = time.monotonic()
+    click("alerts-template-1")
+    seen(audience, (False, True), "the countdown on the audience")
+    os.kill(app.pid, signal.SIGSTOP)
+    try:
+        first = nx.capture(audience)
+        session.save(first, "audience-countdown")
+        for _ in range(3):
+            before = nx.capture(audience).digest()
+            nx.wait_until(
+                lambda before=before: nx.capture(audience).digest() != before,
+                2,
+                "the next second",
+            )
+        if slide(nx.capture(audience)) != slide(live):
+            raise nx.Failure("the countdown changed the slide")
+        seen(audience, (False, False), "the end of the countdown", 20)
+        lasted = time.monotonic() - begun
+    finally:
+        os.kill(app.pid, signal.SIGCONT)
+    if not 11.5 < lasted < 15:
+        raise nx.Failure(f"12 seconds took {lasted:.1f}")
+    nx.wait_until(
+        lambda: "alerts-no-messages" in app.controls(window), 10, "an empty panel"
+    )
     nx.press(window, "ctrl+q")
     if app.wait_exit() != 0:
         raise nx.Failure("the second template run must exit cleanly")
@@ -277,7 +337,7 @@ def body(session):
         raise nx.Failure(f"controls outside the window or panel: {edges}")
     nx.press(window, "ctrl+q")
     app.wait_exit()
-    return {"narrow": edges}
+    return {"narrow": edges, "countdown": round(lasted, 1)}
 
 
 if __name__ == "__main__":

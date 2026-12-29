@@ -1644,8 +1644,8 @@ the audience output (`src/alerts.rs`, `src/operator/alerts.rs`,
 - [x] Alert templates with formatting, display methods, count and alignment
   (EW8-OBS-094, 2026-12-29), kept in the profile library
   ([storage](storage.md#alert-templates-schema-11-m3-04)).
-- [ ] Tokens in a template (time, countdown) and "until a token expires"; they
-  need the timers of M3-05.
+- [x] Tokens in a template (text, clock, countdowns) and "until a token expires"
+  (EW8-OBS-096, with M3-05, 2026-12-29).
 - [ ] Font menus of the Options page; alerts now use the bundled bold face.
 - [ ] Alerts on the stage (Foldback › Alerts and Clocks) and on the alternate
   output (M3-03).
@@ -1658,20 +1658,30 @@ Acceptance: only intended recipients see an applied alert; stale alerts do not r
 
 Depends on: M3-02 for the stage clock, additionally M3-04 for overlays. Tests: U, R, N, H.
 
-Owner scope (Mission 2026-10): only the stage clock. Progress (stage-display,
+Scope: the owner's October mission had only the stage clock. On 2026-12-29 he
+asked to go on with the suggested order, which puts countdowns after alerts.
+
+Progress (2026-12-29): alert tokens show a clock, a countdown to a time of day or
+a countdown of a given length on the audience (`src/clocks.rs`,
+`src/alerts/token.rs`, [delivery](delivery.md#alerts-lane-m3-04)). The three
+countdowns to a service and its Options page (EW8-OBS-097) are not built.
+
+Progress (stage-display,
 2026-10-22): the stage process draws local time of day ("HH:MM", chrono
 `Local`) on its own clock worker, redrawn on the minute and independent of the
 operator UI (it keeps running when the operator stalls or exits). The clock
 worker's tick (`clock_step`) takes the clock source and upload as parameters
 and has fake-clock unit tests (minute change, full-slot retry, new frame,
 stale redraw dropped, upload failure ends the stage process; 2026-10-23).
-Countdowns, service timers, audience clocks, midnight/wall-clock-correction
-and suspension tests and the EW clock audit (PP-STG-04) are not started; no
-box below is ticked.
+Suspension and the EW clock audit (PP-STG-04) are not tested.
 
 - [ ] Audit timer modes/start/pause/reset/expiry and output visibility against reference.
-- [ ] Use monotonic elapsed time and explicit wall-clock/timezone conversion where needed.
-- [ ] Implement countdown/count-up/time-of-day composition without frame-path polling I/O.
+- [x] Use monotonic elapsed time and explicit wall-clock/timezone conversion where needed.
+- [x] Implement countdown/count-up/time-of-day composition without frame-path polling I/O.
+  (Counting up is a countdown that overruns.)
+- [ ] Service intervals: Options page, countdown to service start, end and either
+  (EW8-OBS-097), on the audience and on the stage.
+- [ ] Stage clock formats and place (EW8-OBS-097).
 - [ ] Test pause/resume, midnight, wall-clock correction, sleep/wake, negative/expired
   durations and restart policy with fake clocks and actual suspension.
 - [ ] Inspect audience/stage expiry and warning states without leaking stage-only timers.

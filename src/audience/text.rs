@@ -3,8 +3,8 @@
 //! fill (glyphs, underline, synthetic bold), outline and shadow. Colors and
 //! opacities are applied where the masks are blended, not here.
 use cosmic_text::{
-    Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache,
-    UnderlineStyle, Wrap,
+    Align, Attrs, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, Shaping, Style,
+    SwashCache, UnderlineStyle, Wrap,
 };
 use sela::{
     fonts,
@@ -256,6 +256,8 @@ pub struct StripSpec<'a> {
     pub scale: f32,
     /// Breaks the line at this width; `None` keeps one line.
     pub wrap: Option<f32>,
+    /// Digits of one width, where the font has them.
+    pub tabular: bool,
 }
 
 /// Rasters one alert text (M3-04). A character the face lacks is drawn as a
@@ -272,7 +274,10 @@ pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
     let line_height = (size * LINE_HEIGHT).ceil();
     let text =
         sela::stage::covered(text, spec.font, spec.face_index).ok_or(TextError::InvalidFont)?;
-    let attrs = attributes(&family, weight, style);
+    let mut attrs = attributes(&family, weight, style);
+    if spec.tabular {
+        attrs.font_features.enable(FeatureTag::new(b"tnum"));
+    }
     let mut buffer = Buffer::new_empty(Metrics::new(size, line_height));
     buffer.set_size(spec.wrap, None);
     buffer.set_wrap(if spec.wrap.is_some() {
@@ -1274,6 +1279,7 @@ mod tests {
                 style,
                 scale: 1.,
                 wrap,
+                tabular: false,
             };
             strip("Lunch is ready in the hall", &spec).unwrap()
         };

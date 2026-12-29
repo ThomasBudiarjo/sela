@@ -1,6 +1,6 @@
 //! Alert templates (M3-04, EW8-OBS-094): the Message Alert drop-down of the
 //! panel, and the Live Alert Editor with its Edit Alert page, laid out as in
-//! EasyWorship's manual. Tokens wait for the timers of M3-05.
+//! EasyWorship's manual. Its tokens (M3-05) are in `tokens`.
 //!
 //! The Edit Alert page draws the message with the raster of the audience
 //! output, so a font, a color or an outline is seen before it is public.
@@ -17,19 +17,24 @@ use sela::{
     alerts::{
         Display,
         template::{MAX_NAME_CHARS, MAX_TEMPLATES, Style, Template},
+        token::{self, MAX_TOKENS, Token},
     },
     arrangement::SectionId,
     format::Align,
     storage::{Command, Id},
 };
 
+mod tokens;
+use tokens::{FillPage, TokenPage};
+
 const EDITOR_W: f32 = 640.;
 const LIST_W: f32 = 200.;
 const LIST_H: f32 = 250.;
 const MENU_W: f32 = 240.;
-const FONT_W: f32 = 180.;
+const FONT_W: f32 = 160.;
 const FONT_ROW_H: f32 = 28.;
 const PICK_W: f32 = 170.;
+const TOKENS_W: f32 = 88.;
 /// The preview is as wide as the screen in small, so a line that fits here
 /// fits there; pixels are drawn at twice its size.
 const PREVIEW_W: f32 = EDITOR_W - 2. * DIALOG_PAD - 2.;
@@ -55,6 +60,8 @@ pub(crate) enum TemplateJob {
     Load,
     Saved(Id),
     Deleted,
+    /// A token saved, or deleted without its id.
+    Token(Option<Id>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +71,9 @@ enum Pick {
     Method,
     Count,
     Align,
+    Tokens,
+    /// Token Name: whose end is the end of the message.
+    Until,
 }
 
 /// B, I, U, S and O of the formatting row.
@@ -104,6 +114,8 @@ impl Toggle {
 pub(crate) struct AlertTemplates {
     /// By name.
     pub(crate) list: Vec<Template>,
+    /// By name.
+    pub(crate) tokens: Vec<Token>,
     /// The list has to be read from the library.
     stale: bool,
     /// One change waiting for the storage worker.
@@ -112,8 +124,8 @@ pub(crate) struct AlertTemplates {
     menu_button: FocusHandle,
     menu_rows: Vec<FocusHandle>,
     editor: Option<Editor>,
-    /// The template the open Edit Alert page just saved.
-    done: Option<Id>,
+    /// The change an open page waited for is in the library.
+    done: Option<TemplateJob>,
 }
 
 struct Editor {
@@ -130,6 +142,8 @@ enum Page {
     Edit(Box<EditPage>),
     /// Asks before the selected template is deleted.
     Delete,
+    /// Asks for the Text tokens of a message about to be shown.
+    Fill(Box<FillPage>),
 }
 
 struct EditPage {
@@ -143,6 +157,14 @@ struct EditPage {
     fonts: UniformListScrollHandle,
     preview: Option<Preview>,
     drawing: Option<Task<()>>,
+    /// Display Count is "until a token expires".
+    timed: bool,
+    /// The countdowns in the message that can end it.
+    enders: Vec<(Id, String)>,
+    /// The lit row of the open Tokens list (`press_token_row`).
+    token_at: Option<usize>,
+    /// Add/Edit Token, over this page.
+    token: Option<Box<TokenPage>>,
     _typed: Subscription,
 }
 
@@ -160,9 +182,11 @@ impl EditPage {
         &self.focus[match pick {
             Pick::Font => 1,
             Pick::Color => 2,
-            Pick::Method => 10,
-            Pick::Count => 11,
-            Pick::Align => 12,
+            Pick::Tokens => 8,
+            Pick::Method => 11,
+            Pick::Count => 12,
+            Pick::Align => 13,
+            Pick::Until => 14,
         }]
     }
 
@@ -185,14 +209,22 @@ impl EditPage {
             }
             Pick::Method => (Display::ALL.len(), draft.display as usize),
             Pick::Count => {
-                let endless = usize::from(alerts::MAX_PASSES);
-                let at = draft.passes.map_or(endless, |passes| passes as usize - 1);
-                (endless + 1, at)
+                let at = draft.passes.map_or(ENDLESS, |passes| passes as usize - 1);
+                (UNTIL + 1, if self.timed { UNTIL } else { at })
             }
             Pick::Align => {
                 let at = ALIGNS.iter().position(|(align, _)| *align == draft.align);
                 (ALIGNS.len(), at.unwrap_or_default())
             }
+            Pick::Until => {
+                let at = self
+                    .enders
+                    .iter()
+                    .position(|(id, _)| Some(*id) == draft.until);
+                (self.enders.len(), at.unwrap_or_default())
+            }
+            // Not a choice; its list is handled apart.
+            Pick::Tokens => (1, 0),
         }
     }
 
@@ -212,10 +244,22 @@ impl EditPage {
             }
             Pick::Method => draft.display = Display::ALL[choice],
             Pick::Count => {
-                draft.passes =
-                    (choice < usize::from(alerts::MAX_PASSES)).then_some(choice as u8 + 1);
+                self.timed = choice == UNTIL;
+                draft.passes = (choice < ENDLESS).then_some(choice as u8 + 1);
+                draft.until = None;
+                self.pick_ender();
             }
             Pick::Align => draft.align = ALIGNS[choice].0,
+            Pick::Until => draft.until = self.enders.get(choice).map(|(id, _)| *id),
+            Pick::Tokens => {}
+        }
+    }
+
+    /// The first countdown in the message, when it waits for none of them.
+    fn pick_ender(&mut self) {
+        let known = |id: &Id| self.enders.iter().any(|(ender, _)| ender == id);
+        if self.timed && !self.draft.until.as_ref().is_some_and(known) {
+            self.draft.until = self.enders.first().map(|(id, _)| *id);
         }
     }
 
@@ -231,26 +275,42 @@ impl EditPage {
                 None => t!(Msg::TemplateAutomatic).into(),
             },
             Pick::Method => t!(METHODS[at]).into(),
-            Pick::Count => count_label(self.draft.passes),
+            Pick::Count => count_label(at),
             Pick::Align => t!(ALIGNS[at].1).into(),
+            Pick::Until => {
+                let ender = self.enders.get(at).filter(|_| self.timed);
+                ender.map_or_else(SharedString::default, |(_, name)| name.clone().into())
+            }
+            Pick::Tokens => t!(Msg::TokenList).into(),
         }
     }
 }
 
-fn count_label(passes: Option<u8>) -> SharedString {
-    match passes {
-        Some(passes) => passes.to_string().into(),
-        None => t!(Msg::TemplateEndless).into(),
+/// Places in the Display Count list after 1 to 9.
+const ENDLESS: usize = alerts::MAX_PASSES as usize;
+const UNTIL: usize = ENDLESS + 1;
+
+fn count_label(choice: usize) -> SharedString {
+    match choice {
+        ENDLESS => t!(Msg::TemplateEndless).into(),
+        UNTIL => t!(Msg::TemplateUntil).into(),
+        times => (times + 1).to_string().into(),
     }
 }
 
 /// The message as `output` shows it, in small and in the audience's raster;
 /// of a scrolling one the start.
-fn draw_preview(template: &Template, automatic: [u8; 3], output: Extent) -> Option<Preview> {
+fn draw_preview(
+    template: &Template,
+    tokens: &[Token],
+    automatic: [u8; 3],
+    output: Extent,
+) -> Option<Preview> {
     // More than the preview is wide.
     let still = template.display == Display::Static;
     let kept = if still { usize::MAX } else { 150 };
-    let text: String = template.text.chars().take(kept).collect();
+    let text = token::example(&template.text, tokens);
+    let text: String = text.chars().take(kept).collect();
     let resolved = fonts::shared().resolve(&template.style.format());
     let align = if still { template.align } else { Align::Center };
     let style = sela::scene::TextStyle {
@@ -266,6 +326,7 @@ fn draw_preview(template: &Template, automatic: [u8; 3], output: Extent) -> Opti
         style: &style,
         scale: output.height as f32 / slides::REFERENCE_HEIGHT as f32 * small,
         wrap: still.then(|| alerts::still_width(output) * small),
+        tabular: true,
     };
     let strip = text::strip(&text, &spec).ok()?;
     let blend = compositor::Blend::from_style(&style);
@@ -293,6 +354,7 @@ impl AlertTemplates {
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             list: Vec::new(),
+            tokens: Vec::new(),
             stale: true,
             change: None,
             menu: DropDowns::default(),
@@ -342,9 +404,7 @@ impl Operator {
         let state = &mut self.alert_templates;
         let (command, job) = match state.change.take() {
             Some(change) => change,
-            None if std::mem::take(&mut state.stale) => {
-                (Command::AlertTemplates, TemplateJob::Load)
-            }
+            None if std::mem::take(&mut state.stale) => (Command::AlertBook, TemplateJob::Load),
             None => return None,
         };
         Some((command, Request::AlertTemplates(job)))
@@ -355,7 +415,7 @@ impl Operator {
             || matches!(
                 &self.request,
                 Some(Request::AlertTemplates(
-                    TemplateJob::Saved(_) | TemplateJob::Deleted
+                    TemplateJob::Saved(_) | TemplateJob::Deleted | TemplateJob::Token(_)
                 ))
             )
     }
@@ -366,15 +426,20 @@ impl Operator {
         reply: Result<Reply, storage::Error>,
     ) {
         match reply {
-            Ok(Reply::AlertTemplates(list)) => {
-                self.alert_templates.list = list;
-                if let TemplateJob::Saved(id) = job {
-                    self.alert_templates.done = Some(id);
+            Ok(Reply::AlertBook(book)) => {
+                self.alert_templates.list = book.templates;
+                self.alert_templates.tokens = book.tokens;
+                if let TemplateJob::Saved(_) | TemplateJob::Token(_) = job {
+                    self.alert_templates.done = Some(job);
                 }
             }
             Ok(_) => {}
             Err(error) => {
                 let message = match error {
+                    storage::Error::Conflict => t!(Msg::TokenNameTaken).into(),
+                    storage::Error::Budget if matches!(job, TemplateJob::Token(_)) => {
+                        t!(Msg::TokensFull, max = MAX_TOKENS)
+                    }
                     storage::Error::Missing => t!(Msg::TemplateGone).into(),
                     storage::Error::Budget => t!(Msg::TemplatesFull, max = MAX_TEMPLATES),
                     error => t!(Msg::TemplatesFailed, error = format!("{error:?}")),
@@ -399,31 +464,14 @@ impl Operator {
     // -----------------------------------------------------------------------
     // Showing one
 
-    /// Puts a template on the output, once its font is read.
-    fn use_template(&mut self, id: Id, cx: &mut Context<Self>) {
+    /// Shows a template, after asking for the texts it leaves open.
+    fn use_template(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let Some(template) = self.alert_templates.get(id).cloned() else {
             return;
         };
-        self.alerts.note = None;
-        let format = template.style.format();
-        if format.font.is_none() {
-            self.add_message(template, fonts::Resolved::bundled(&format), cx);
-            return;
+        if !self.ask_texts(&template, window, cx) {
+            self.show_template(template, Vec::new(), cx);
         }
-        let session = self.output_session;
-        let read = cx
-            .background_executor()
-            .spawn(async move { fonts::shared().resolve(&format) });
-        cx.spawn(async move |this, cx| {
-            let resolved = read.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.output_session == session {
-                    this.add_message(template, resolved, cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     // -----------------------------------------------------------------------
@@ -486,7 +534,7 @@ impl Operator {
                 let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     if on {
                         this.close_template_menu(window, cx);
-                        this.use_template(id, cx);
+                        this.use_template(id, window, cx);
                     }
                 };
                 drop_down_row(
@@ -587,6 +635,11 @@ impl Operator {
         if self.dialog.is_some() || self.worker.is_none() {
             return;
         }
+        self.open_template_dialog(window, cx);
+        self.focus_template_list(window, cx);
+    }
+
+    fn open_template_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(Dialog::AlertTemplates, window, cx);
         let stop = |at: isize, cx: &mut Context<Self>| {
             cx.focus_handle()
@@ -600,7 +653,6 @@ impl Operator {
             buttons: std::array::from_fn(|at| stop(1 + at as isize, cx)),
             scroll: ScrollHandle::new(),
         });
-        self.focus_template_list(window, cx);
     }
 
     /// The selected row, or + while there is none.
@@ -666,7 +718,7 @@ impl Operator {
             }
             (2, Some(template)) => {
                 self.close_dialog(window, cx);
-                self.use_template(template.id, cx);
+                self.use_template(template.id, window, cx);
             }
             (3, Some(template)) => self.edit_template(template, window, cx),
             _ => {}
@@ -684,7 +736,7 @@ impl Operator {
     }
 
     fn edit_template(&mut self, draft: Template, window: &mut Window, cx: &mut Context<Self>) {
-        let focus: Vec<FocusHandle> = (0..13)
+        let focus: Vec<FocusHandle> = (0..15)
             .map(|at| {
                 cx.focus_handle()
                     .tab_index(TEMPLATE_TAB + at)
@@ -712,7 +764,7 @@ impl Operator {
         let text = field(
             &draft.text,
             alerts::MAX_MESSAGE_CHARS,
-            9,
+            10,
             "template-text",
             t!(Msg::AlertsMessage),
             cx,
@@ -722,6 +774,10 @@ impl Operator {
         let typed = cx.observe(&text, |this, _, cx| this.draw_template(cx));
         if let Some(editor) = &mut self.alert_templates.editor {
             editor.page = Page::Edit(Box::new(EditPage {
+                timed: draft.until.is_some(),
+                enders: Vec::new(),
+                token_at: None,
+                token: None,
                 draft,
                 name,
                 text,
@@ -741,6 +797,7 @@ impl Operator {
     fn draw_template(&mut self, cx: &mut Context<Self>) {
         let automatic = self.settings.current.alerts.look.message.text_color();
         let output = self.slide_extent();
+        let tokens = self.alert_templates.tokens.clone();
         let Some(page) = self.alert_templates.page() else {
             return;
         };
@@ -748,9 +805,15 @@ impl Operator {
             text: alerts::clean(page.text.read(cx).text(), alerts::MAX_MESSAGE_CHARS),
             ..page.draft.clone()
         };
+        let enders = token::used(&template.text, &tokens).into_iter();
+        page.enders = enders
+            .filter(|token| token.kind.expires())
+            .map(|token| (token.id, token.name.clone()))
+            .collect();
+        page.pick_ender();
         let draw = cx.background_executor().spawn(async move {
             (!template.text.is_empty())
-                .then(|| draw_preview(&template, automatic, output))
+                .then(|| draw_preview(&template, &tokens, automatic, output))
                 .flatten()
         });
         page.drawing = Some(cx.spawn(async move |this, cx| {
@@ -795,6 +858,8 @@ impl Operator {
         };
         match &editor.page {
             Page::List => {}
+            Page::Fill(_) => self.confirm_texts(window, cx),
+            Page::Edit(page) if page.token.is_some() => self.confirm_token(window, cx),
             Page::Delete => {
                 let Some(id) = editor.selected else { return };
                 let list = &self.alert_templates.list;
@@ -835,6 +900,11 @@ impl Operator {
                     self.dialog_message = Some(message);
                     return;
                 }
+                if page.timed && page.enders.is_empty() {
+                    page.text.read(cx).focus_handle(cx).focus(window, cx);
+                    self.dialog_message = Some(t!(Msg::TemplateNoCountdown).into());
+                    return;
+                }
                 let id = template.id;
                 self.change_templates(
                     Command::SaveAlertTemplate(template),
@@ -848,19 +918,24 @@ impl Operator {
     /// Back to the list once the library holds the template. Called from
     /// `render`, which has the window.
     pub(crate) fn finish_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.alert_templates.done.take()
-            && self
-                .alert_templates
-                .page()
-                .is_some_and(|p| p.draft.id == id)
-        {
-            self.drop_template_page(cx);
-            self.select_template(id, window, cx);
+        match self.alert_templates.done.take() {
+            Some(TemplateJob::Saved(id)) => {
+                let page = self.alert_templates.page();
+                if page.is_some_and(|p| p.draft.id == id) {
+                    self.drop_template_page(cx);
+                    self.select_template(id, window, cx);
+                }
+            }
+            Some(TemplateJob::Token(id)) => self.finish_token(id, window, cx),
+            _ => {}
         }
     }
 
     /// Esc, Cancel, No and Close: an open list, the page, then the dialog.
     pub(crate) fn leave_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_token(window, cx) {
+            return;
+        }
         if let Some(page) = self.alert_templates.page()
             && page.lists.open.is_some()
         {
@@ -869,7 +944,7 @@ impl Operator {
         }
         self.dialog_message = None;
         match &self.alert_templates.editor {
-            Some(editor) if !matches!(editor.page, Page::List) => {
+            Some(editor) if !matches!(editor.page, Page::List | Page::Fill(_)) => {
                 self.drop_template_page(cx);
                 self.focus_template_list(window, cx);
             }
@@ -877,10 +952,37 @@ impl Operator {
         }
     }
 
-    fn pick_event(&mut self, pick: Pick, event: DropDownEvent, cx: &mut Context<Self>) {
+    fn pick_event(
+        &mut self,
+        pick: Pick,
+        event: DropDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let last_token = 2 * self.alert_templates.tokens.len();
         let Some(page) = self.alert_templates.page() else {
             return;
         };
+        if pick == Pick::Tokens {
+            // A list of commands: the arrows light a row, Enter presses it.
+            let open = page.lists.open == Some(pick);
+            match (event, page.token_at) {
+                (DropDownEvent::Step(forward), at) => {
+                    page.token_at = Some(match at.filter(|_| open) {
+                        Some(at) if forward => (at + 1).min(last_token),
+                        Some(at) => at.saturating_sub(1),
+                        None => 0,
+                    });
+                    page.lists.open = Some(pick);
+                }
+                (DropDownEvent::Toggle, Some(at)) if open => self.press_token_row(at, window, cx),
+                (event, _) => {
+                    page.token_at = None;
+                    page.lists.handle(pick, event);
+                }
+            }
+            return;
+        }
         let (count, at) = page.choice(pick);
         match event {
             DropDownEvent::Step(forward) => {
@@ -940,15 +1042,41 @@ impl Operator {
                 self.templates_page(editor, cx),
                 vec![cancel(self, t!(Msg::PreflightClose), cx)],
             ),
-            Page::Edit(page) => (
-                t!(Msg::TemplateEditHeading).to_string(),
-                EDITOR_W,
-                self.template_page(page, cx),
-                vec![
+            Page::Fill(page) => {
+                let (heading, body) = self.texts_body(page);
+                let buttons = vec![
                     ok(self, t!(Msg::ButtonOk), Look::Primary, cx),
                     cancel(self, t!(Msg::ButtonCancel), cx),
-                ],
-            ),
+                ];
+                (heading, 420., body, buttons)
+            }
+            Page::Edit(page) => match &page.token {
+                Some(token) => {
+                    let (heading, width, body, asks) = self.token_body(token, cx);
+                    let buttons = if asks {
+                        vec![
+                            ok(self, t!(Msg::ConfirmYes), Look::Secondary, cx)
+                                .text_color(rgb(ERROR)),
+                            cancel(self, t!(Msg::ButtonNo), cx),
+                        ]
+                    } else {
+                        vec![
+                            ok(self, t!(Msg::ButtonOk), Look::Primary, cx),
+                            cancel(self, t!(Msg::ButtonCancel), cx),
+                        ]
+                    };
+                    (heading, width, body, buttons)
+                }
+                None => (
+                    t!(Msg::TemplateEditHeading).to_string(),
+                    EDITOR_W,
+                    self.template_page(page, cx),
+                    vec![
+                        ok(self, t!(Msg::ButtonOk), Look::Primary, cx),
+                        cancel(self, t!(Msg::ButtonCancel), cx),
+                    ],
+                ),
+            },
             Page::Delete => {
                 let name = self.alert_templates.selected().map(|t| t.name.clone());
                 (
@@ -1214,14 +1342,14 @@ impl Operator {
         let list = (page.lists.open == Some(pick)).then(|| match pick {
             Pick::Font => self.font_list(page, count, at, cx),
             Pick::Color => self.color_list(at, cx),
+            Pick::Tokens => self.token_list(page, cx),
             _ => {
                 let label = |choice: usize| -> SharedString {
                     match pick {
                         Pick::Method => t!(METHODS[choice]).into(),
                         Pick::Align => t!(ALIGNS[choice].1).into(),
-                        _ => count_label(
-                            (choice < usize::from(alerts::MAX_PASSES)).then_some(choice as u8 + 1),
-                        ),
+                        Pick::Until => page.enders[choice].1.clone().into(),
+                        _ => count_label(choice),
                     }
                 };
                 let rows = (0..count).map(|choice| {
@@ -1259,14 +1387,15 @@ impl Operator {
             width: match pick {
                 Pick::Font => FONT_W,
                 Pick::Color => 62.,
+                Pick::Tokens => TOKENS_W,
                 _ => PICK_W,
             },
             enabled,
             focus: page.focus_of(pick),
             list,
         };
-        let on = move |this: &mut Self, event, _: &mut Window, cx: &mut Context<Self>| {
-            this.pick_event(pick, event, cx);
+        let on = move |this: &mut Self, event, window: &mut Window, cx: &mut Context<Self>| {
+            this.pick_event(pick, event, window, cx);
         };
         drop_down(spec, on, cx)
     }
@@ -1440,11 +1569,19 @@ impl Operator {
                 cx,
             ))
             .children(toggles)
+            .child(self.template_pick(
+                page,
+                Pick::Tokens,
+                "template-tokens",
+                Msg::TokenList,
+                true,
+                cx,
+            ))
             .child(
                 push_button(
                     "template-reset",
                     t!(Msg::TemplateReset),
-                    &page.focus[8],
+                    &page.focus[9],
                     None,
                     reset,
                     cx,
@@ -1516,6 +1653,17 @@ impl Operator {
                             "template-align",
                             Msg::TemplateAlign,
                             still,
+                            cx,
+                        ),
+                    ))
+                    .child(field(
+                        Msg::TemplateUntilToken,
+                        self.template_pick(
+                            page,
+                            Pick::Until,
+                            "template-until",
+                            Msg::TemplateUntilToken,
+                            page.timed && !page.enders.is_empty(),
                             cx,
                         ),
                     )),

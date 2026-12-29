@@ -466,6 +466,20 @@ keep working while the panel is open. `Esc` or **Alerts** closes it.
    screen, and **Scroll when needed** moves only when the line is too long.
 5. Choose how often it shows, or **Until removed**, and press **OK**.
 
+**Tokens** puts something into the message that changes. **Add…** makes one and
+places it at the cursor; the pencil changes or deletes it.
+
+| Type | Shows |
+| --- | --- |
+| Text | What you type each time you use the message, such as a license plate |
+| Clock | The time of day |
+| Countdown to Specific Time | The time left until, say, 10:00 |
+| Countdown Timer | A countdown that starts when you show the message |
+
+For “Service starts in 05:00”, add a countdown, choose **Static** and set the count
+to **Until a token expires**. The message goes away at zero. With **Allow Overrun**
+the time goes on below zero, and the message stays until you remove it.
+
 Changing or deleting a template does not touch a message that is already up.
 
 Colors, opacity, place, speed and the time a call stays are in **Edit ›

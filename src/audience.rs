@@ -17,6 +17,7 @@ mod timing;
 pub mod video;
 use sela::{
     alerts,
+    clocks::Now,
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
     masks::Layer,
     playback::{MediaStatus, PlayState},
@@ -29,7 +30,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
     time::{Duration, Instant},
 };
@@ -178,7 +179,9 @@ struct Audience {
     /// Alerts over the scene (M3-04): their worker, the drawn list waiting
     /// for its command's turn, and the one that is up.
     alert_jobs: Option<SyncSender<Frame>>,
-    alert_results: Option<Receiver<AlertCompletion>>,
+    alert_results: Option<Receiver<AlertDrawn>>,
+    /// The applied list, for the worker to keep its clocks going.
+    alert_slot: Arc<Mutex<Option<Arc<alerts::AlertList>>>>,
     alerts_ready: Option<(Stamp, DrawnAlerts)>,
     alerts: Alerts,
     detached: bool,
@@ -190,16 +193,20 @@ struct Audience {
 const SURFACE_SETTLE: Duration = Duration::from_millis(250);
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 const IDLE_REFRESH: Duration = Duration::from_secs(1);
+/// How soon the alert worker looks again for the list it has just drawn.
+const ALERT_RETRY: Duration = Duration::from_millis(100);
 struct Completion {
     stamp: Stamp,
     lane: Lane,
     took: Duration,
     result: Result<Prepared, PreparationFailure>,
 }
-/// The alert worker's answer to one list.
-struct AlertCompletion {
-    stamp: Stamp,
-    result: Result<(Command, DrawnAlerts), PreparationFailure>,
+/// What the alert worker has drawn.
+enum AlertDrawn {
+    /// The answer to one list.
+    List(Stamp, Result<(Command, DrawnAlerts), PreparationFailure>),
+    /// The applied list with this revision again, with the time of now.
+    Tick(u64, Result<DrawnAlerts, PreparationFailure>),
 }
 /// One alert text on the GPU.
 struct DrawnText {
@@ -221,6 +228,18 @@ struct DrawnAlerts {
     separator: Arc<DrawnText>,
     nursery: Vec<Arc<DrawnText>>,
     messages: Vec<Arc<DrawnText>>,
+    /// Bit per message: its timer has ended.
+    over: u8,
+}
+impl DrawnAlerts {
+    fn sizes(&self) -> alerts::Sizes {
+        alerts::Sizes {
+            nursery: self.nursery.iter().map(|t| t.size).collect(),
+            separator: self.separator.size,
+            messages: self.messages.iter().map(|t| t.size).collect(),
+            over: self.over,
+        }
+    }
 }
 /// The alerts of this session and how far they are.
 #[derive(Default)]
@@ -233,13 +252,18 @@ struct Alerts {
 }
 impl Alerts {
     fn apply(&mut self, list: Arc<alerts::AlertList>, drawn: DrawnAlerts) {
-        let sizes = alerts::Sizes {
-            nursery: drawn.nursery.iter().map(|t| t.size).collect(),
-            separator: drawn.separator.size,
-            messages: drawn.messages.iter().map(|t| t.size).collect(),
-        };
-        self.player.apply(list, sizes);
+        self.player.apply(list, drawn.sizes());
         self.drawn = Some(drawn);
+    }
+    /// Swaps in the texts of the list that is up, drawn again. False when
+    /// another list took its place meanwhile.
+    fn redrawn(&mut self, revision: u64, drawn: DrawnAlerts) -> bool {
+        if self.player.list().is_none_or(|l| l.revision != revision) {
+            return false;
+        }
+        self.player.redrawn(drawn.sizes());
+        self.drawn = Some(drawn);
+        true
     }
     /// Black covers alerts too, and a list drawn for another surface size
     /// waits for the operator's next one.
@@ -515,6 +539,32 @@ struct AlertPainter {
     /// Bounded by one list plus its separator.
     drawn: Vec<(AlertText, Arc<DrawnText>)>,
 }
+/// When the messages with timers were put up: their first list decides, so
+/// sending a list again does not start a countdown over.
+#[derive(Default)]
+struct PutUp(Vec<(u32, Instant)>);
+impl PutUp {
+    /// What each message says now.
+    fn read(&mut self, list: &alerts::AlertList, now: Instant, clock: Now) -> Vec<alerts::Reading> {
+        let read = |message: &alerts::Message| {
+            let known = self.0.iter().find(|(id, _)| *id == message.id);
+            let since = known.map_or(now, |(_, since)| *since);
+            if known.is_none() {
+                self.0.push((message.id, now));
+            }
+            message.read(clock, now.saturating_duration_since(since))
+        };
+        list.messages.iter().map(read).collect()
+    }
+    /// Forgets every message that is in none of `lists`.
+    fn keep(&mut self, lists: [Option<&Arc<alerts::AlertList>>; 2]) {
+        let mut messages = Vec::new();
+        for list in lists.into_iter().flatten() {
+            messages.extend(list.messages.iter().map(|m| m.id));
+        }
+        self.0.retain(|(id, _)| messages.contains(id));
+    }
+}
 /// Everything that decides the pixels of one alert text but its color.
 #[derive(Clone, PartialEq)]
 struct AlertText {
@@ -524,9 +574,16 @@ struct AlertText {
     face: Option<sela::fonts::Face>,
     /// A static message: broken into lines, at most half the screen high.
     still: bool,
+    /// Holds a clock: digits of one width, so the rest stays in its place.
+    timed: bool,
 }
 impl AlertPainter {
-    fn paint(&mut self, list: &alerts::AlertList) -> Result<DrawnAlerts, PreparationFailure> {
+    /// `readings`: the text of each message, in list order.
+    fn paint(
+        &mut self,
+        list: &alerts::AlertList,
+        readings: &[alerts::Reading],
+    ) -> Result<DrawnAlerts, PreparationFailure> {
         const SEPARATOR: &str = ", ";
         let call = |text: &str| AlertText {
             text: text.to_owned(),
@@ -534,19 +591,26 @@ impl AlertPainter {
             style: TextStyle::default(),
             face: None,
             still: false,
+            timed: false,
         };
         let wanted: Vec<AlertText> = std::iter::once(call(SEPARATOR))
             .chain(list.nursery.iter().map(|n| call(&n.text)))
-            .chain(list.messages.iter().map(|m| AlertText {
-                text: m.text.clone(),
-                font_size: alerts::message_size(list.extent),
-                style: TextStyle {
-                    color: TextStyle::default().color,
-                    ..m.style
-                },
-                face: m.face.clone(),
-                still: m.display == alerts::Display::Static,
-            }))
+            .chain(
+                list.messages
+                    .iter()
+                    .zip(readings)
+                    .map(|(m, now)| AlertText {
+                        text: now.text.clone(),
+                        font_size: alerts::message_size(list.extent),
+                        style: TextStyle {
+                            color: TextStyle::default().color,
+                            ..m.style
+                        },
+                        face: m.face.clone(),
+                        still: m.display == alerts::Display::Static,
+                        timed: !m.timers.is_empty(),
+                    }),
+            )
             .collect();
         let solid = match &self.solid {
             Some(solid) => solid.clone(),
@@ -584,6 +648,10 @@ impl AlertPainter {
             separator: texts.remove(0),
             nursery,
             messages,
+            over: readings
+                .iter()
+                .enumerate()
+                .fold(0, |bits, (at, now)| bits | u8::from(now.over) << at),
         })
     }
     fn draw(&self, text: &AlertText, extent: Extent) -> Result<DrawnText, PreparationFailure> {
@@ -597,6 +665,7 @@ impl AlertPainter {
             style: &text.style,
             scale: extent.height as f32 / sela::slides::REFERENCE_HEIGHT as f32,
             wrap: text.still.then(|| alerts::still_width(extent)),
+            tabular: text.timed,
         };
         let strip = loop {
             let strip = text::strip(&text.text, &spec).map_err(|_| PreparationFailure::Resource)?;
@@ -642,12 +711,15 @@ impl AlertPainter {
             .map_err(|_| PreparationFailure::Resource)
     }
 }
-/// Draws alert lists apart from slides, so neither waits for the other.
+/// Draws alert lists apart from slides, so neither waits for the other, and
+/// draws the applied one again whenever one of its clocks or countdowns reads
+/// differently. It runs on without the operator.
 fn alert_worker(
     jobs: Receiver<Frame>,
+    applied: Arc<Mutex<Option<Arc<alerts::AlertList>>>>,
     caps: RendererCapabilities,
     compositor: Arc<compositor::Compositor>,
-    results: SyncSender<AlertCompletion>,
+    results: SyncSender<AlertDrawn>,
     wake: EventLoopProxy<()>,
 ) {
     let mut painter = AlertPainter {
@@ -655,22 +727,68 @@ fn alert_worker(
         solid: None,
         drawn: Vec::new(),
     };
-    while let Ok(frame) = jobs.recv() {
-        let Ok(stamp) = frame.command_stamp() else {
+    let mut put_up = PutUp::default();
+    // The list drawn last. It is applied a moment later, or never.
+    let mut drawn: Option<Arc<alerts::AlertList>> = None;
+    let mut said: (u64, Vec<alerts::Reading>) = Default::default();
+    // Until a text may read differently; `None`: there are no timers.
+    let mut due: Option<Duration> = None;
+    let next = |readings: &[alerts::Reading]| readings.iter().filter_map(|r| r.next).min();
+    loop {
+        let job = match due {
+            None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(wait) => jobs.recv_timeout(wait),
+        };
+        let Ok(up) = applied.lock().map(|list| list.clone()) else {
             break;
         };
-        let result = frame
-            .into_command(Instant::now(), caps)
-            .map_err(|_| PreparationFailure::Resource)
-            .and_then(|command| {
-                let Payload::Alerts(list) = command.payload() else {
-                    return Err(PreparationFailure::Resource);
+        let answer = match job {
+            Ok(frame) => {
+                let Ok(stamp) = frame.command_stamp() else {
+                    break;
                 };
-                let drawn = painter.paint(list)?;
-                Ok((command, drawn))
-            });
-        let fatal = matches!(result, Err(PreparationFailure::Upload));
-        if results.send(AlertCompletion { stamp, result }).is_err() {
+                let command = frame.into_command(Instant::now(), caps);
+                let result =
+                    command
+                        .map_err(|_| PreparationFailure::Resource)
+                        .and_then(|command| {
+                            let Payload::Alerts(list) = command.payload() else {
+                                return Err(PreparationFailure::Resource);
+                            };
+                            let readings = put_up.read(list, Instant::now(), Now::local());
+                            due = next(&readings).or(due);
+                            let texts = painter.paint(list, &readings)?;
+                            drawn = Some(list.clone());
+                            said = (list.revision, readings);
+                            Ok((command, texts))
+                        });
+                AlertDrawn::List(stamp, result)
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let pending = drawn.as_ref().map(|l| l.revision) != up.as_ref().map(|l| l.revision);
+                let Some(list) = &up else {
+                    due = Some(ALERT_RETRY);
+                    continue;
+                };
+                let readings = put_up.read(list, Instant::now(), Now::local());
+                due = next(&readings).or(pending.then_some(ALERT_RETRY));
+                let same = said.1.iter().map(|r| (&r.text, r.over));
+                if said.0 == list.revision && same.eq(readings.iter().map(|r| (&r.text, r.over))) {
+                    continue;
+                }
+                let result = painter.paint(list, &readings);
+                said = (list.revision, readings);
+                AlertDrawn::Tick(list.revision, result)
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        put_up.keep([drawn.as_ref(), up.as_ref()]);
+        let fatal = matches!(
+            &answer,
+            AlertDrawn::List(_, Err(PreparationFailure::Upload))
+                | AlertDrawn::Tick(_, Err(PreparationFailure::Upload))
+        );
+        if results.send(answer).is_err() {
             break;
         }
         let _ = wake.send_event(());
@@ -1080,12 +1198,13 @@ impl ApplicationHandler for Audience {
             let (jobs, work) = mpsc::sync_channel::<Frame>(1);
             let (results, completions) = mpsc::sync_channel(1);
             let (painter, wake) = (compositor.clone(), self.wake.clone());
+            let applied = self.alert_slot.clone();
             let caps = RendererCapabilities {
                 max_texture_dimension: max,
             };
             if std::thread::Builder::new()
                 .name("audience-alerts".into())
-                .spawn(move || alert_worker(work, caps, painter, results, wake))
+                .spawn(move || alert_worker(work, applied, caps, painter, results, wake))
                 .is_err()
             {
                 return self.fail(el, "cannot start alert worker".into());
@@ -1176,6 +1295,7 @@ impl ApplicationHandler for Audience {
                     let mut sent = false;
                     let alerts = &mut self.alerts;
                     let alerts_ready = &mut self.alerts_ready;
+                    let alert_slot = &self.alert_slot;
                     if let Some(ack) = self.session.present(Instant::now(), |payload| {
                         let mut next_layer = layer;
                         let choice = match payload {
@@ -1227,6 +1347,9 @@ impl ApplicationHandler for Audience {
                                     return Err(DeliveryError::RenderFailed);
                                 };
                                 alerts.apply(list.clone(), drawn);
+                                if let Ok(mut slot) = alert_slot.lock() {
+                                    *slot = Some(list.clone());
+                                }
                                 draw(
                                     shown(
                                         layer,
@@ -1537,8 +1660,21 @@ impl Audience {
         let Some(results) = &self.alert_results else {
             return Ok(());
         };
-        let Ok(AlertCompletion { stamp, result }) = results.try_recv() else {
+        let Ok(drawn) = results.try_recv() else {
             return Ok(());
+        };
+        let (stamp, result) = match drawn {
+            AlertDrawn::List(stamp, result) => (stamp, result),
+            AlertDrawn::Tick(revision, Ok(drawn)) => {
+                self.redraw_wanted |= self.alerts.redrawn(revision, drawn);
+                return Ok(());
+            }
+            // The text before it stays; a new list may draw again.
+            AlertDrawn::Tick(_, Err(PreparationFailure::Resource)) => return Ok(()),
+            AlertDrawn::Tick(_, Err(PreparationFailure::Upload)) => {
+                el.exit();
+                return Err(());
+            }
         };
         let ack = match result {
             Ok((command, drawn)) => {
@@ -1742,6 +1878,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         alert_results: None,
         alerts_ready: None,
         alerts: Alerts::default(),
+        alert_slot: Arc::default(),
         detached: false,
         reported: None,
         resized_at: start,
@@ -2111,6 +2248,11 @@ mod tests {
             solid: None,
             drawn: Vec::new(),
         };
+        let clock = Now {
+            unix_ms: 0,
+            second: 0,
+        };
+        let read = |list: &alerts::AlertList| PutUp::default().read(list, Instant::now(), clock);
         let extent = Extent {
             width: 3840,
             height: 2160,
@@ -2127,7 +2269,7 @@ mod tests {
             jump: None,
         };
         assert!(list.is_valid());
-        let first = painter.paint(&list).ok().expect("drawn");
+        let first = painter.paint(&list, &read(&list)).ok().expect("drawn");
         let text = &first.messages[0];
         // 200 wide letters of 119 pixels.
         assert!((20_000..30_000).contains(&text.size.0), "{:?}", text.size);
@@ -2136,19 +2278,73 @@ mod tests {
 
         // One more message in front: only the new text is drawn.
         list.messages.insert(0, message(2, "New".into()));
-        let second = painter.paint(&list).ok().expect("drawn");
+        let second = painter.paint(&list, &read(&list)).ok().expect("drawn");
         assert!(Arc::ptr_eq(&second.messages[1], &first.messages[0]));
         list.messages.pop();
-        painter.paint(&list).ok().expect("drawn");
+        painter.paint(&list, &read(&list)).ok().expect("drawn");
         assert_eq!(painter.drawn.len(), 2, "the separator and one message");
 
         // Standing still, the same text is broken and made smaller to fit.
         list.messages[0].display = alerts::Display::Static;
         list.messages[0].text = "W".repeat(alerts::MAX_MESSAGE_CHARS);
-        let still = painter.paint(&list).ok().expect("drawn");
+        let still = painter.paint(&list, &read(&list)).ok().expect("drawn");
         let (width, height) = still.messages[0].size;
         assert!(width as f32 <= alerts::still_width(extent), "{width}");
         assert!(height > 200 && height <= extent.height / 2, "{height}");
+    }
+
+    #[test]
+    fn a_countdown_runs_on_when_its_list_is_sent_again() {
+        use sela::clocks::{Format, Target, Timer};
+        let message = |id| alerts::Message {
+            passes: None,
+            timers: vec![Timer::Countdown {
+                target: Target::After(60),
+                format: Format::MinutesSeconds,
+                overrun: false,
+            }],
+            until: Some(0),
+            ..alerts::Message::simple(id, alerts::MARK.into(), [255; 3])
+        };
+        let list = |ids: &[u32]| {
+            Arc::new(alerts::AlertList {
+                revision: 1,
+                extent: Extent {
+                    width: 640,
+                    height: 360,
+                },
+                look: Default::default(),
+                nursery: Vec::new(),
+                messages: ids.iter().map(|id| message(*id)).collect(),
+                hidden: false,
+                jump: None,
+            })
+        };
+        let clock = Now {
+            unix_ms: 0,
+            second: 0,
+        };
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut put_up = PutUp::default();
+        let mut says = |list: &alerts::AlertList, seconds| -> Vec<String> {
+            let readings = put_up.read(list, after(seconds), clock);
+            readings.into_iter().map(|r| r.text).collect()
+        };
+        assert_eq!(says(&list(&[1]), 0), ["01:00"]);
+        // Another message in front starts its own; the first goes on.
+        assert_eq!(says(&list(&[2, 1]), 10), ["01:00", "00:50"]);
+        assert_eq!(says(&list(&[2, 1]), 15), ["00:55", "00:45"]);
+        // One that is drawn but not up yet is not forgotten either.
+        put_up.keep([Some(&list(&[2])), Some(&list(&[1]))]);
+        assert_eq!(put_up.0.len(), 2);
+        put_up.keep([Some(&list(&[2])), None]);
+        let readings = put_up.read(&list(&[2]), after(70), clock);
+        assert_eq!(
+            (readings[0].text.as_str(), readings[0].over),
+            ("00:00", true)
+        );
+        assert_eq!(put_up.0.len(), 1);
     }
 
     #[test]

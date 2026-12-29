@@ -510,3 +510,141 @@ fn templates_are_edited_and_deleted_only_when_confirmed(cx: &mut TestAppContext)
     let said = note(&mut cx, &operator).unwrap();
     assert!(said.contains("No Such Font"), "{said}");
 }
+
+#[gpui::test]
+fn a_countdown_token_is_made_in_the_editor_and_ends_its_message(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    // A minute of the countdown is 100 ms.
+    let (mut cx, operator) = open(cx, &dir, "alerts:600");
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-templates");
+    click(&mut cx, "template-add");
+    cx.simulate_input("Start");
+    // The refusal leaves the cursor in the message.
+    click(&mut cx, "dialog-confirm");
+    cx.simulate_input("Starts in ");
+    // Until a token expires, but there is none yet.
+    click(&mut cx, "template-count");
+    click(&mut cx, "template-count-10");
+    click(&mut cx, "dialog-confirm");
+    let message =
+        |cx: &mut VisualTestContext| operator.read_with(cx, |o, _| o.dialog_message.clone());
+    assert!(message(&mut cx).unwrap().starts_with("Put a countdown"));
+
+    // Add… is the only row: Down opens the list on it, Enter presses it.
+    click(&mut cx, "template-tokens");
+    cx.simulate_keystrokes("down enter");
+    cx.simulate_input("Service {");
+    click(&mut cx, "token-type");
+    click(&mut cx, "token-type-3");
+    click(&mut cx, "dialog-confirm");
+    assert_eq!(
+        message(&mut cx).as_deref(),
+        Some("A name cannot have curly brackets")
+    );
+    cx.simulate_keystrokes("backspace backspace");
+    cx.simulate_keystrokes("tab tab ctrl-a");
+    cx.simulate_input("5");
+    click(&mut cx, "dialog-confirm");
+    assert!(message(&mut cx).unwrap().starts_with("Type a length"));
+    cx.simulate_input(":00");
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "the token saved", |o| {
+        o.alert_templates.settled() && o.alert_templates.tokens.len() == 1
+    });
+    // It is in the message now, and its end is the end of the message.
+    click(&mut cx, "dialog-confirm");
+    saved(&mut cx, &operator, "the template saved", 1);
+    operator.read_with(&cx, |o, _| {
+        let template = &o.alert_templates.list[0];
+        assert_eq!(template.text, "Starts in {Service}");
+        assert_eq!(template.until, Some(o.alert_templates.tokens[0].id));
+    });
+
+    click(&mut cx, "template-use");
+    settle(&mut cx, &operator, "the message running", |o| {
+        running(o) == Some("Starts in {Service}")
+    });
+    operator.read_with(&cx, |o, _| {
+        let message = &o.alerts.sent.as_ref().unwrap().messages[0];
+        assert_eq!(message.text, format!("Starts in {}", sela::alerts::MARK));
+        assert_eq!((message.passes, message.until), (None, Some(0)));
+    });
+    settle(&mut cx, &operator, "the end of the countdown", |o| {
+        messages(o).is_empty()
+    });
+}
+
+#[gpui::test]
+fn a_text_token_is_asked_for_and_follows_a_new_name(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir, "alerts:1");
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-templates");
+    click(&mut cx, "template-add");
+    cx.simulate_input("Car");
+    click(&mut cx, "dialog-confirm");
+    cx.simulate_input("Move  please");
+    cx.simulate_keystrokes("home right right right right right");
+    click(&mut cx, "template-tokens");
+    click(&mut cx, "template-token-add");
+    cx.simulate_input("Plate");
+    click(&mut cx, "dialog-confirm");
+    let tokens = |cx: &mut VisualTestContext, what: &str, names: &[&str]| {
+        settle(cx, &operator, what, |o| {
+            let list = o.alert_templates.tokens.iter();
+            o.alert_templates.settled() && list.map(|t| t.name.as_str()).eq(names.iter().copied())
+        });
+        cx.run_until_parked();
+    };
+    tokens(&mut cx, "the token saved", &["Plate"]);
+    // Its pencil opens it again; the name in the message changes with it.
+    click(&mut cx, "template-tokens");
+    click(&mut cx, "template-token-edit-0");
+    cx.simulate_input("Car plate");
+    click(&mut cx, "dialog-confirm");
+    tokens(&mut cx, "the new name", &["Car plate"]);
+    click(&mut cx, "dialog-confirm");
+    saved(&mut cx, &operator, "the template saved", 1);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.alert_templates.list[0].text, "Move {Car plate} please");
+    });
+    click(&mut cx, "dialog-cancel");
+
+    // Picked from the menu it asks; Cancel shows nothing.
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-template-0");
+    cx.simulate_input("B 1");
+    click(&mut cx, "dialog-cancel");
+    assert_eq!(dialog(&mut cx, &operator), None);
+    operator.read_with(&cx, |o, _| assert!(!o.alerts.any()));
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-template-0");
+    click(&mut cx, "dialog-confirm");
+    assert_eq!(
+        operator
+            .read_with(&cx, |o, _| o.dialog_message.clone())
+            .as_deref(),
+        Some("Type a message")
+    );
+    cx.simulate_input("B 1234 XY");
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "the message running", |o| {
+        running(o) == Some("Move B 1234 XY please")
+    });
+
+    // Deleting the token asks, and leaves its name in the message.
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-templates");
+    click(&mut cx, "template-edit");
+    click(&mut cx, "template-tokens");
+    click(&mut cx, "template-token-edit-0");
+    click(&mut cx, "token-delete");
+    click(&mut cx, "dialog-cancel");
+    click(&mut cx, "token-delete");
+    click(&mut cx, "dialog-confirm");
+    tokens(&mut cx, "the token deleted", &[]);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.alert_templates.list[0].text, "Move {Car plate} please");
+    });
+}

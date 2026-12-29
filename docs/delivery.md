@@ -624,7 +624,7 @@ outstanding command of its own like the others.
 
 | Kind | Lane | Content |
 | --- | --- | --- |
-| 10 ALERTS (version 2) | 3 Alerts only | The whole wanted list: revision, surface size, look, up to 8 nursery calls and 8 messages, Hide, and one jump with its turn. A message carries its style, display method and count. A font other than the bundled one travels once per list, at most 16 MiB together |
+| 10 ALERTS (version 2) | 3 Alerts only | The whole wanted list: revision, surface size, look, up to 8 nursery calls and 8 messages, Hide, and one jump with its turn. A message carries its style, display method, count and up to 4 timers. A font other than the bundled one travels once per list, at most 16 MiB together |
 | 11 ALERT REPORT | renderer to operator | The list's revision, the running message, finished passes per message, ended calls |
 
 - **The renderer owns time.** `alerts::Player` counts passes and call lifetimes
@@ -644,6 +644,13 @@ outstanding command of its own like the others.
   and shows it for 10 seconds per count. Scroll when needed is static while the
   line fits the screen. A message without an end takes turns with the others and
   stays until it is removed.
+- **Timers.** The operator sends what a timer counts to, never its text, so clocks
+  go on while the operator hangs. The alert worker sleeps until a text changes,
+  draws it again and hands it over; a frame reads no clock. A countdown to a time
+  of day follows the wall clock. A countdown of a given length uses monotonic time
+  from when the message was put up, and sending the list again does not start it
+  over. Black does not stop either. A message that waits for a timer ends with it
+  for good, also when the clock is set back.
 - **Refusals.** A stage renderer has no alert worker and refuses every list. A list
   for another surface size is refused and the alerts before it stay.
 - Reports are best effort, in a slot of their own beside the video status, so

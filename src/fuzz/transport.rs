@@ -178,7 +178,20 @@ fn seeds() -> Vec<Vec<u8>> {
                     ..Default::default()
                 }
                 .text([255; 3], crate::format::Align::Left),
-                ..crate::alerts::Message::simple(3, "Kids to room 2".into(), [255; 3])
+                timers: vec![
+                    crate::clocks::Timer::Clock("HH:NN".into()),
+                    crate::clocks::Timer::Countdown {
+                        target: crate::clocks::Target::After(300),
+                        format: crate::clocks::Format::MinutesSeconds,
+                        overrun: false,
+                    },
+                ],
+                until: Some(1),
+                ..crate::alerts::Message::simple(
+                    3,
+                    "\u{FFFC}: kids to room 2 in \u{FFFC}".into(),
+                    [255; 3],
+                )
             },
         ],
         hidden: false,
@@ -198,6 +211,7 @@ fn seeds() -> Vec<Vec<u8>> {
             current: 2,
             expired: 1,
             done: [1, 0, 0, 0, 0, 0, 0, 0],
+            over: 2,
         },
     )));
     seeds

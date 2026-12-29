@@ -110,9 +110,31 @@ fn fake_audience_child() {
         .map(|rate| rate.parse::<u32>().unwrap());
     let mut player = sela::alerts::Player::default();
     let (mut played, mut reported) = (Instant::now(), None);
+    let mut put_up: Vec<(u32, Instant)> = Vec::new();
+    let mut sizes_of = |list: &sela::alerts::AlertList, rate: u32| {
+        let mut sizes = sela::alerts::Sizes {
+            nursery: vec![(40, 20); list.nursery.len()],
+            separator: (8, 20),
+            messages: vec![(160, 20); list.messages.len()],
+            over: 0,
+        };
+        for (at, message) in list.messages.iter().enumerate() {
+            let known = put_up.iter().find(|(id, _)| *id == message.id).copied();
+            let (_, since) = known.unwrap_or_else(|| {
+                put_up.push((message.id, Instant::now()));
+                put_up[put_up.len() - 1]
+            });
+            let now = message.read(sela::clocks::Now::local(), since.elapsed() * rate);
+            sizes.over |= u8::from(now.over) << at;
+        }
+        sizes
+    };
     loop {
         if let Some(rate) = alert_rate {
             player.advance(std::mem::replace(&mut played, Instant::now()).elapsed() * rate);
+            if let Some(list) = player.list().cloned() {
+                player.redrawn(sizes_of(&list, rate));
+            }
             let report = player.report();
             if reported.replace(report) != Some(report) {
                 Frame::alert_report(epoch, report).write(out()).unwrap();
@@ -181,11 +203,7 @@ fn fake_audience_child() {
                         if list.nursery.iter().any(|call| call.text == "crash") {
                             std::process::exit(0);
                         }
-                        let sizes = sela::alerts::Sizes {
-                            nursery: vec![(40, 20); list.nursery.len()],
-                            separator: (8, 20),
-                            messages: vec![(160, 20); list.messages.len()],
-                        };
+                        let sizes = sizes_of(list, alert_rate.unwrap_or(1));
                         player.apply(list.clone(), sizes);
                         Ok(())
                     }

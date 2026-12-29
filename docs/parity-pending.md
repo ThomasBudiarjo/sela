@@ -955,6 +955,17 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   text breaks into lines and shrinks to at most half the height; 10 seconds per
   count; a message without an end takes turns with the others; shadow and outline
   are only on or off; a message that is up keeps its old look.
+- [ ] **PP-ALERT-05 Tokens** (EW8-OBS-096). Steps: record what the Tokens
+  drop-down lists and how a token is changed or deleted; how it looks in the
+  message; when a Text token asks for its text; whether Add also inserts it. Run
+  each countdown past zero with and without Allow Overrun, once "until a token
+  expires"; give a Specific Time that passed 5 minutes and 5 hours ago; look at
+  nn:ss with more than an hour left and at hh:nn{ss} in the last minute; press
+  Black during a countdown. Sela now (best guess): `{Name}` in the message; a
+  pencil on each row; the text is asked for at each use; Add inserts; at zero the
+  countdown stays 00:00, with overrun it reads -00:01 and never expires; a time
+  that passed within the last hour counts as over, any other means tomorrow;
+  90:00 for an hour and a half; seconds as 00:00:45; Black stops no countdown.
 - [ ] **PP-COL-01 Collections tree and menus** (EW8-OBS-087/088, M1-04).
   Steps, on a disposable profile: make a folder with two collections and one
   collection beside it; record the order of the rows, the menus of +, the gear

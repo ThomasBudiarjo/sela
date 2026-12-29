@@ -1,5 +1,8 @@
 //! Durable song history and ordered schedule snapshots. Use `Worker` on UI threads.
-use crate::alerts::template::Template;
+use crate::alerts::{
+    template::{Book, Template},
+    token::Token,
+};
 use crate::arrangement::{
     Arrangement, Occurrence, OccurrenceId, SectionId, SourceSnapshot, Variant, VariantId,
 };
@@ -25,7 +28,7 @@ use std::{
 
 mod alerts;
 mod collections;
-use alerts::SCHEMA11;
+use alerts::{SCHEMA11, SCHEMA12};
 use collections::SCHEMA10;
 
 const APP: i64 = 0x53454c41;
@@ -331,8 +334,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-const CURRENT: i64 = 11;
+const SCHEMA_VERSIONS: [i64; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const CURRENT: i64 = 12;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -799,6 +802,7 @@ impl Repository {
             tx.execute_batch(SCHEMA9)?;
             tx.execute_batch(SCHEMA10)?;
             tx.execute_batch(SCHEMA11)?;
+            tx.execute_batch(SCHEMA12)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -950,6 +954,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 12 && upgrade {
+            tx.execute_batch(SCHEMA12)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA12").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -991,6 +1002,10 @@ impl Repository {
         }
         if version >= 11 || upgrade {
             tx.prepare("SELECT id,name,text,font,color,bold,italic,underline,shadow,outline,display,align,passes FROM alert_templates")?;
+        }
+        if version >= 12 || upgrade {
+            tx.prepare("SELECT id,name,kind,pattern,seconds,format,overrun FROM alert_tokens")?;
+            tx.prepare("SELECT until FROM alert_templates")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -2010,9 +2025,11 @@ pub enum Command {
     ChangeCollectionSongs(Id, Vec<Id>, bool),
     CollectionSongs(Id),
     /// Alert templates (M3-04); every change replies with the list as well.
-    AlertTemplates,
+    AlertBook,
     SaveAlertTemplate(Template),
     DeleteAlertTemplate(Id),
+    SaveAlertToken(Token),
+    DeleteAlertToken(Id),
 }
 #[derive(Debug)]
 pub enum Reply {
@@ -2041,7 +2058,7 @@ pub enum Reply {
     ThemeGone(ThemeSet),
     Collections(Vec<Collection>),
     CollectionSongs(HashSet<Id>),
-    AlertTemplates(Vec<Template>),
+    AlertBook(Book),
 }
 struct Request {
     command: Command,
@@ -2093,11 +2110,11 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             repo.collections().map(Reply::Collections)
         }
         Command::CollectionSongs(id) => repo.collection_songs(id).map(Reply::CollectionSongs),
-        Command::AlertTemplates => repo.alert_templates().map(Reply::AlertTemplates),
-        Command::SaveAlertTemplate(t) => repo.save_alert_template(&t).map(Reply::AlertTemplates),
-        Command::DeleteAlertTemplate(id) => {
-            repo.delete_alert_template(id).map(Reply::AlertTemplates)
-        }
+        Command::AlertBook => repo.alert_book().map(Reply::AlertBook),
+        Command::SaveAlertTemplate(t) => repo.save_alert_template(&t).map(Reply::AlertBook),
+        Command::SaveAlertToken(t) => repo.save_alert_token(&t).map(Reply::AlertBook),
+        Command::DeleteAlertToken(id) => repo.delete_alert_token(id).map(Reply::AlertBook),
+        Command::DeleteAlertTemplate(id) => repo.delete_alert_template(id).map(Reply::AlertBook),
         Command::RepairSearch => repo.repair_search().map(Reply::SearchIndex),
         Command::RebuildSearch => repo.rebuild_search().map(Reply::SearchIndex),
         Command::FindDuplicates(keys) => repo.find_duplicates(&keys).map(Reply::Duplicates),
@@ -2872,7 +2889,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=12").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=13").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3127,7 +3144,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=12", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=13", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5445,7 +5462,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -5502,7 +5519,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE alert_templates; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v
