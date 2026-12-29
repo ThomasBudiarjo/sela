@@ -402,8 +402,11 @@ The same commands are in the **Live** menu.
 - They do not touch the stage display, a playing video or its sound.
 
 **Set a logo first.** On the **Media** tab, select an image under **Images** and
-press **Use As Logo Background**. Until then **Logo** is grey. While a logo is
-being prepared, Sela covers the output with Black.
+press **Use As Logo Background**. The logo fills the screen. If its shape differs
+from the screen's, the edges are cut off, so use an image as wide as the screen,
+such as 1920×1080, and keep words away from the edges. Until a logo is set,
+**Logo** is grey. While a logo is being prepared, Sela covers the output with
+Black.
 
 **Read the button.** Plain means off. An amber outline means the change is on
 its way, or waiting for Live output. Pale red means the output confirmed it.

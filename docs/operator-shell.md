@@ -340,11 +340,10 @@ follows EW8-OBS-014–019; cases listed in EW8-OBS-020 are marked provisional.
   M1-06c adds "Normalize text size across slides" after them while Songs is
   shown (see [arrangement](arrangement.md#m1-06c--better-slide-output)).
 
-Known divergence: EW8-OBS-019 says the logo fills the output. Sela draws image
-backgrounds with Contain (letterboxed on a different aspect ratio). Which fit
-EasyWorship uses for a non-matching logo is not observed; kept provisional
-rather than guessed. Video logos are deferred to M2-03. Image items as live
-items (where Clear does nothing, EW8-OBS-019) are not implemented.
+The logo fills the output (EW8-OBS-019). One of another shape is scaled evenly
+and loses its edges, like a new background image (Zoom, the owner's default).
+Whether EasyWorship crops or stretches it is not observed (PP-MASK-09). Video
+logos are deferred to M2-03. Image items as live items (where Clear does nothing, EW8-OBS-019) are not implemented.
 
 ### Windows native evidence — 2026-10-06 (UTC+7)
 

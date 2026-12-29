@@ -405,8 +405,8 @@ Operator toggles, picture logo and native agreement checks are M1-10c
   ordered command boundary, including repeated toggles and Go Live under mask.
   (Boundary and coalescing in M0-08a; operator wiring in M1-10c.)
 - [ ] Implement observed restoration, logo resolution, transition and output scope.
-  (Restoration and picture logo done for single static items; logo fit is
-  Contain vs. observed "fills the output", transitions and multi-output open.)
+  (Restoration and picture logo done for single static items; the logo fills
+  the output, PP-MASK-09. Transitions and multi-output open.)
 - [x] Test all mask combinations, stale acknowledgments, failed logo preparation,
   and masks while a scene transition is pending (headless and fake audience).
 - [x] Verify visible output and acknowledged operator indicators agree.

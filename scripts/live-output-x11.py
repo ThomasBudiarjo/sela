@@ -73,7 +73,8 @@ GOLD_SAMPLES = 400
 
 
 def seed_logo(profile: Path) -> None:
-    nx.solid_png(profile / "Resources" / "Images" / "sela-logo.png", 64, 36, LOGO_RGB)
+    # Square, so that it only reaches the sides when the logo fills the output.
+    nx.solid_png(profile / "Resources" / "Images" / "sela-logo.png", 48, 48, LOGO_RGB)
     (profile / "logo.txt").write_text("sela-logo.png\n", encoding="utf-8")
 
 
@@ -212,6 +213,9 @@ def is_logo(name: str, image: nx.Image) -> None:
         raise nx.Failure(
             f"{name}: audience center is {image.center()}, not the logo {LOGO_RGB}"
         )
+    for x in (4, image.width - 5):
+        if not nx.near(image.pixel(x, image.height // 2), LOGO_RGB):
+            raise nx.Failure(f"{name}: the logo does not fill the output")
     if image.ink_box() is not None:
         raise nx.Failure(f"{name}: slide text is visible over the logo")
 

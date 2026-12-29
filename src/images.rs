@@ -824,7 +824,7 @@ pub fn logo_version(image: ContentVersion, extent: Extent) -> ContentVersion {
     }
 }
 
-/// The logo as a scene: the image alone, fitted by the renderer.
+/// The logo as a scene: the image alone, filling the output (EW8-OBS-019).
 pub fn logo_spec(logo: &Logo, extent: Extent) -> SceneSpec {
     SceneSpec {
         version: logo_version(logo.resource.version, extent),
@@ -1308,6 +1308,53 @@ mod tests {
         assert_eq!(spec.extent, small);
         assert!(spec.text.is_none());
         assert!(matches!(spec.background, BackgroundSpec::Image(_)));
+    }
+
+    /// EW8-OBS-019: the logo fills the output. One of another shape is scaled
+    /// evenly and loses its edges, with no bars and no distortion.
+    #[test]
+    fn a_logo_of_another_shape_fills_the_output_and_loses_its_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let images = images_dir(dir.path());
+        fs::create_dir_all(&images).unwrap();
+        let caps = crate::scene::RendererCapabilities {
+            max_texture_dimension: 64,
+        };
+        let shown = |name: &str, width, height, pixel: fn(u32, u32) -> u8| {
+            image::RgbaImage::from_fn(width, height, |x, y| image::Rgba([pixel(x, y), 90, 7, 255]))
+                .save(images.join(name))
+                .unwrap();
+            let logo = load(dir.path(), name.into()).unwrap();
+            let extent = Extent {
+                width: 4,
+                height: 2,
+            };
+            let cue =
+                crate::scene::prepare(logo_spec(&logo, extent), caps, &AtomicBool::new(false))
+                    .unwrap();
+            let crate::scene::PreparedBackground::Image {
+                extent: filled,
+                rgba,
+                ..
+            } = cue.background()
+            else {
+                panic!("the logo is an image")
+            };
+            assert_eq!(*filled, extent);
+            let pixels = rgba.as_chunks::<4>().0;
+            assert!(pixels.iter().all(|p| p[1..] == [90, 7, 255]), "no bars");
+            pixels.iter().map(|p| p[0]).collect::<Vec<_>>()
+        };
+        // Wider than the output: columns 0, 1, 6 and 7 are cut.
+        assert_eq!(
+            shown("wide.png", 8, 2, |x, y| (x * 10 + y) as u8),
+            [20, 30, 40, 50, 21, 31, 41, 51]
+        );
+        // Taller: rows 0 and 3 are cut.
+        assert_eq!(
+            shown("tall.png", 4, 4, |x, y| (x * 10 + y) as u8),
+            [1, 11, 21, 31, 2, 12, 22, 32]
+        );
     }
 
     fn pinned(profile: &Path, name: &str, bytes: &[u8]) -> ImageRef {

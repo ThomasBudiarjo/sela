@@ -111,6 +111,10 @@ Common Windows prerequisites are listed once in
   Steps: right-click a video › Set as Logo Background, press Logo; record
   playback. Sela now: picture logos only. Re-run: none yet (stream
   `video-playback`).
+- [ ] **PP-MASK-09 Logo of another shape** (EW8-OBS-019; M0-08). Steps: set a
+  square and a very wide image as logo, press Logo with each and capture the
+  audience; note bars, distortion or cut edges. Sela now (best guess): fills
+  the output, scaled evenly, edges cut. Re-run: `live-output-windows.py`.
 
 ## Keyboard and focus (W04)
 

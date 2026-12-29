@@ -1392,7 +1392,13 @@ mod tests {
                 let PreparedBackground::Image { rgba, .. } = decoded_cue.background() else {
                     panic!("lost image")
                 };
-                assert_eq!(rgba.as_ref(), &[17, 53, 99, 255]);
+                assert_eq!(rgba.len(), 641 * 360 * 4);
+                assert!(
+                    rgba.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|p| *p == [17, 53, 99, 255])
+                );
             }
             for cut in [8, 11, 12, wire.len() - 1] {
                 assert!(Frame::read(&wire[..cut]).is_err());

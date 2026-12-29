@@ -130,6 +130,11 @@ fn main() -> Result<()> {
     let solid = prepare(spec.clone())?;
     let mut image_spec = spec;
     image_spec.version.revision = 7;
+    // Its own size: the renderer does the fitting here.
+    image_spec.extent = Extent {
+        width: 3,
+        height: 2,
+    };
     image_spec.background = BackgroundSpec::Image(image);
     let image_cue = prepare(image_spec)?;
     files.close()?;
@@ -166,8 +171,7 @@ fn main() -> Result<()> {
             PreparedBackground::Video { .. } => unreachable!("no video cue in this spike"),
         };
         let start = Instant::now();
-        let pixels =
-            compositor.render(cue.extent(), image, &coverage, &gpu::Blend::plain(), fit)?;
+        let pixels = compositor.render(SIZE, image, &coverage, &gpu::Blend::plain(), fit)?;
         println!(
             "{name}_compose_readback_ms={:.3}",
             start.elapsed().as_secs_f64() * 1000.

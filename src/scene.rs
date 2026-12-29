@@ -1,4 +1,5 @@
 //! Owned editable inputs and immutable, resolved scene snapshots. No GPUI types.
+use crate::background::{self, Aspect};
 use crate::format::{
     Align, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET, VAlign,
 };
@@ -44,6 +45,7 @@ pub struct ResourceRef {
 #[derive(Clone)]
 pub enum BackgroundSpec {
     Color([u8; 4]),
+    /// An image that fills the output: scaled evenly, the overflow cropped.
     Image(ResourceRef),
 }
 
@@ -689,9 +691,12 @@ pub(crate) fn prepare(
             let source = read_resource(&resource, cancel)?;
             let (extent, rgba) =
                 decode_image(&source, caps, MAX_SCENE_BYTES.saturating_sub(bytes), cancel)?;
+            cancelled(cancel)?;
+            let rgba = background::fit(&rgba, extent, spec.extent, Aspect::Zoom)
+                .ok_or(PrepareError::InvalidImage)?;
             PreparedBackground::Image {
                 version: resource.version,
-                extent,
+                extent: spec.extent,
                 rgba: rgba.into(),
             }
         }

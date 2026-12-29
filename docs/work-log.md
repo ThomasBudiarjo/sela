@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-28 · Windows technical preview · M1-10**. Audit baseline
+**2026-12-29 · Windows technical preview · M0-08**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -25,8 +25,9 @@ history. Later results supersede their "next" and "not run" notes.
 1. **M1-10 / M1-03**: RUN-W08 (2026-12-28) settled PP-W02-04, PP-MASK-01/02,
    PP-KEY-02/03/04/08/09 and auto-follow, and Sela follows them. The
    affected native scripts pass (`winrun-1228`). The "Advance Schedule after
-   Go Live" option is built (record at the end). Next: handover with audio
-   (PP-OUT-01), which needs Windows with real displays and sound.
+   Go Live" option is built, and the logo fills the output (M0-08; records
+   at the end). Next: handover with audio (PP-OUT-01), which needs Windows
+   with real displays and sound.
 2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
    Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
@@ -5162,3 +5163,22 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: every Windows script, Narrator, and EW with the option off.
 - Next: M0-08, the logo fills the output as in EW (EW8-OBS-019). Handover with
   audio (PP-OUT-01) needs Windows with real displays and sound.
+
+### M0-08 — The logo fills the output (2026-12-29)
+
+- State: M0-08 stays **implemented-unqualified**. EW8-OBS-019 saw the logo fill
+  the output; Sela drew it with bars when its shape differed.
+- Built: `scene::prepare` fits an image background to the cue's extent with
+  `background::fit` (Zoom) on the preparation worker. The logo is the only
+  production user; slide images were already fitted before they reach a scene.
+- Decision: crop, not stretch, like the owner's Zoom default for new images.
+  EW was only seen with a logo that fills, so its fit for another shape is
+  open (PP-MASK-09).
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 865, bins 458, all
+  other suites) passed. `live-output`, `scenario-s02` and `video` `-x11.py`
+  passed; `live-output` now uses a square logo and checks both sides of the
+  output. New test: `images::tests::
+  a_logo_of_another_shape_fills_the_output_and_loses_its_edges`.
+- Not run: every Windows script, and EW with a logo of another shape.
+- Next: M0-09, frame timing of the renderer in the support report.

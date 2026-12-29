@@ -74,6 +74,10 @@ fn real_worker_decodes_asymmetric_rgba_and_keeps_snapshot_after_file_removal() {
     let (encoded, pixels) = png();
     let image = resource(&directory.path().join("background.png"), &encoded);
     let mut draft = scene(3);
+    draft.extent = Extent {
+        width: 3,
+        height: 2,
+    };
     draft.background = BackgroundSpec::Image(image.clone());
     let mut preparer = Preparer::new(CAPS).unwrap();
     let now = Instant::now();
@@ -148,6 +152,10 @@ fn jpeg_is_normalized_to_opaque_rgba() {
         )
         .unwrap();
     let mut spec = scene(3);
+    spec.extent = Extent {
+        width: 3,
+        height: 2,
+    };
     spec.background = BackgroundSpec::Image(resource(&directory.path().join("image"), &encoded));
     let cue = scene::prepare(spec, CAPS, &AtomicBool::new(false)).unwrap();
     let PreparedBackground::Image { extent, rgba, .. } = cue.background() else {
