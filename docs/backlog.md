@@ -213,7 +213,7 @@ which replaces the limits of the October plan.
 
 | Ticket | What EasyWorship has and Sela lacks | State |
 | --- | --- | --- |
-| M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | planned |
+| M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TRN-01); Preview Output is open |
 | M1-09a | Edit Item… for the item in the Schedule only, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | planned |
 | M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look | planned |
 | M1-09c | Items open into their slides; icon sizes and Summary; Import Schedule File…; Check Schedule for changes… with Compare | planned |
@@ -423,7 +423,8 @@ Windows DX12 composition and video readback passed on Intel UHD and RTX 4060
   coordinates, aspect fit/crop, alpha and color-space assumptions.
 - [x] Establish shaping/font fallback/line-break ownership and deterministic
   reference fonts; include non-ASCII and overflow fixtures.
-- [ ] Implement cut/fade and interrupted-transition behavior from observations;
+- [ ] Implement cut/fade and interrupted-transition behavior from observations
+  (built from the manual on 2026-12-29, M0-07e; observation open, PP-TRN-01);
   retain immutable source/destination scenes for the required lifetime.
 - [x] Prototype text over a decoded video surface to settle decoder/GPU interop
   before M2; document copies, sync and licensing tradeoffs, not full video UX.
@@ -449,7 +450,8 @@ Operator toggles, picture logo and native agreement checks are M1-10c
   (Boundary and coalescing in M0-08a; operator wiring in M1-10c.)
 - [ ] Implement observed restoration, logo resolution, transition and output scope.
   (Restoration and picture logo done for single static items; the logo fills
-  the output, PP-MASK-09. Transitions and multi-output open.)
+  the output, PP-MASK-09. Transitions built from the manual, M0-07e. Multi-output
+  open.)
 - [x] Test all mask combinations, stale acknowledgments, failed logo preparation,
   and masks while a scene transition is pending (headless and fake audience).
 - [x] Verify visible output and acknowledged operator indicators agree.

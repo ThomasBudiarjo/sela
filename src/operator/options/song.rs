@@ -17,17 +17,19 @@ pub(crate) enum OptionsTab {
     #[default]
     General,
     Song,
+    Transitions,
     Alerts,
 }
 
 impl OptionsTab {
     /// Every choosable tab, in strip order (one focus handle each).
-    const ALL: [OptionsTab; 3] = [Self::General, Self::Song, Self::Alerts];
+    const ALL: [OptionsTab; 4] = [Self::General, Self::Song, Self::Transitions, Self::Alerts];
 
     fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
             Self::Song => "song",
+            Self::Transitions => "transitions",
             Self::Alerts => "alerts",
         }
     }
@@ -168,8 +170,8 @@ impl Operator {
         }
     }
 
-    /// The Main Output tab strip: General, Song and Alerts can be chosen, the
-    /// other observed tabs are shown as not available yet.
+    /// The Main Output tab strip: General, Song, Transitions and Alerts can be
+    /// chosen, the other observed tabs are shown as not available yet.
     pub(crate) fn options_tabs(
         &mut self,
         tabs: &[(Msg, &'static str, bool)],

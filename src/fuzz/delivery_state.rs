@@ -183,6 +183,7 @@ fn duplicate(command: &Command) -> Command {
         Payload::Mask(layer) => Payload::Mask(*layer),
         Payload::Media(action) => Payload::Media(*action),
         Payload::Level(level) => Payload::Level(*level),
+        Payload::Transitions(rows) => Payload::Transitions(*rows),
         Payload::Alerts(list) => Payload::Alerts(list.clone()),
     };
     Command::from_wire(command.stamp(), command.lane(), payload, command.deadline())
@@ -239,6 +240,7 @@ impl World {
             Payload::Mask(layer) => format!("mask {layer:?}"),
             Payload::Media(action) => format!("media {action:?}"),
             Payload::Level(level) => format!("level {level:?}"),
+            Payload::Transitions(rows) => format!("transitions {rows:?}"),
             Payload::Alerts(list) => format!("alerts {}", list.revision),
         }
     }

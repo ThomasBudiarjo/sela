@@ -44,5 +44,6 @@ pub mod storage;
 pub mod theme;
 pub mod timer;
 pub mod timing;
+pub mod transition;
 pub mod transport;
 pub mod videos;

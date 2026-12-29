@@ -1,5 +1,8 @@
 //! Opt-in synchronous offscreen diagnostic, never a live-frame API.
-use sela::scene::{Extent, MAX_SCENE_BYTES, TextStyle};
+use sela::{
+    scene::{Extent, MAX_SCENE_BYTES, TextStyle},
+    transition::{Direction, Kind, Transition},
+};
 use std::{error::Error, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -197,7 +200,11 @@ pub struct Compositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    /// The texts of a composition without its background.
+    text: wgpu::RenderPipeline,
+    change: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
     /// The quads of the frame being drawn; only the event loop writes it.
     quads: wgpu::Buffer,
     smooth: wgpu::Sampler,
@@ -205,8 +212,10 @@ pub struct Compositor {
 }
 
 /// Renderer-owned bindings uploaded on the preparation worker, not read back.
-/// `background_only` shares the textures with text coverage off.
+/// `background_only` shares the textures with text coverage off. A clone is
+/// the same picture.
 #[allow(dead_code)] // Used by native_cues; offscreen examples share this module.
+#[derive(Clone, PartialEq)]
 pub struct ReadyComposition {
     bindings: wgpu::BindGroup,
     background_only: wgpu::BindGroup,
@@ -220,6 +229,41 @@ pub enum Draw<'a> {
     Scene(&'a ReadyComposition),
     Background(&'a ReadyComposition),
     Black,
+}
+
+/// A change on its way from one picture to another.
+#[allow(dead_code)] // Used by the audience; offscreen examples share this module.
+#[derive(Clone, Copy)]
+pub struct Change<'a> {
+    /// `None` is what [`Compositor::keep`] kept.
+    pub from: Option<Draw<'a>>,
+    pub transition: Transition,
+    pub progress: f32,
+    /// Both have the background of the new one, which stands still: only the
+    /// texts change.
+    pub lock: bool,
+}
+
+/// The pictures of a change, each drawn into a texture of its own before both
+/// are mixed. Made once for an output size and used again.
+#[allow(dead_code)] // Used by the audience; offscreen examples share this module.
+pub struct Canvas {
+    pub extent: Extent,
+    /// The old picture, the new one, and the other old one: a change that is
+    /// interrupted is kept there while the first two are read.
+    layers: [wgpu::TextureView; 3],
+    /// Reads the old picture from layer 0, and from layer 2.
+    bindings: [wgpu::BindGroup; 2],
+    change: wgpu::Buffer,
+    /// Which of `bindings` holds the old picture.
+    from: usize,
+}
+
+#[allow(dead_code)] // Used by the audience; offscreen examples share this module.
+impl Canvas {
+    fn old(&self) -> &wgpu::TextureView {
+        &self.layers[self.from * 2]
+    }
 }
 
 fn byte_len(size: Extent, cap: u32) -> Result<usize> {
@@ -300,7 +344,127 @@ struct Placement { rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f }
 
     return vec4f(rgb, 1);
 }
+// The texts alone, premultiplied, over nothing.
+fn over(below: vec4f, layer: vec4f, covered: f32) -> vec4f {
+    let a = covered * layer.a;
+    return below * (1 - a) + vec4f(layer.rgb * a, a);
+}
+@fragment fn text(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let m = textureLoad(mask, vec2i(p.xy), 0);
+    var out = over(vec4f(0), placement.shadow, m.b);
+    out = over(out, placement.outline, m.g);
+    return over(out, placement.fill, m.r);
+}
 "#;
+
+/// `Transition::shares` for every pixel, then both pictures by their share.
+const CHANGE_SHADER: &str = r#"
+struct Change { step: vec2f, size: vec2f, t: f32, arriving: f32, leaving: f32, kind: u32 }
+@group(0) @binding(0) var old: texture_2d<f32>;
+@group(0) @binding(1) var fresh: texture_2d<f32>;
+@group(0) @binding(2) var between: sampler;
+@group(0) @binding(3) var<uniform> change: Change;
+const EDGE = 0.04;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    var p = array<vec2f, 3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
+    return vec4f(p[i], 0, 1);
+}
+fn inside(at: vec2f) -> f32 {
+    return select(0.0, 1.0, all(at >= vec2f(0)) && all(at < vec2f(1)));
+}
+fn edge(t: f32, along: f32) -> f32 {
+    return clamp((t * (1 + EDGE) - along) / EDGE, 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let place = p.xy / change.size;
+    let t = change.t;
+    var old_at = place;
+    var fresh_at = place;
+    var old_share = 0.0;
+    var fresh_share = 1.0;
+    switch change.kind {
+        case 1u: { // Blend
+            old_share = 1 - t;
+            fresh_share = t;
+        }
+        case 2u, 4u: { // Cover, Push
+            fresh_at = place + change.step * (1 - t);
+            fresh_share = inside(fresh_at) * change.arriving;
+            if change.kind == 4u {
+                old_at = place - change.step * t;
+            }
+            old_share = inside(old_at) * change.leaving * (1 - fresh_share);
+        }
+        case 5u: { // Reveal
+            old_at = place - change.step * t;
+            old_share = inside(old_at) * change.leaving;
+            fresh_share = change.arriving * (1 - old_share);
+        }
+        case 6u: { // Wipe
+            let reach = abs(change.step.x) + abs(change.step.y);
+            fresh_share = edge(t, dot(place - 0.5, change.step) / reach + 0.5);
+            old_share = 1 - fresh_share;
+        }
+        case 3u: { // Iris, opening
+            let radius = length((place - 0.5) * change.size) / (0.5 * length(change.size));
+            fresh_share = edge(t, radius);
+            old_share = 1 - fresh_share;
+        }
+        case 7u: { // Iris, closing
+            let radius = length((place - 0.5) * change.size) / (0.5 * length(change.size));
+            old_share = edge(1 - t, radius);
+            fresh_share = 1 - old_share;
+        }
+        default: {}
+    }
+    return textureSampleLevel(old, between, old_at, 0) * old_share
+        + textureSampleLevel(fresh, between, fresh_at, 0) * fresh_share;
+}
+"#;
+/// The kind of a closing Iris, behind the last of `Kind`.
+const IRIS_CLOSING: u32 = 7;
+
+/// A pass that starts from `clear`.
+fn clear_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    clear: wgpu::Color,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    })
+}
+
+/// A pipeline layout of one group, seen by the fragment stage.
+fn layout(device: &wgpu::Device, bindings: &[wgpu::BindingType]) -> wgpu::PipelineLayout {
+    let entries: Vec<_> = (0..)
+        .zip(bindings)
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: *ty,
+            count: None,
+        })
+        .collect();
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &entries,
+    });
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(&group)],
+        immediate_size: 0,
+    })
+}
 
 const OVERLAY_SHADER: &str = r#"
 @group(0) @binding(0) var coverage: texture_2d<f32>;
@@ -373,27 +537,61 @@ impl Compositor {
             label: Some("static composition"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("static composition"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(format.into())],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let numbers = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        // One layout for both: a composition is drawn whole or as text alone.
+        let layout = layout(&device, &[picture, picture, numbers]);
+        let fullscreen = |shader: &wgpu::ShaderModule,
+                          layout: &wgpu::PipelineLayout,
+                          entry: &str,
+                          blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = fullscreen(&shader, &layout, "fs", None);
+        let text = fullscreen(&shader, &layout, "text", None);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("change"),
+            source: wgpu::ShaderSource::Wgsl(CHANGE_SHADER.into()),
         });
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let change = fullscreen(
+            &shader,
+            &self::layout(&device, &[picture, picture, sampler, numbers]),
+            "fs",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("overlay"),
             source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
@@ -445,7 +643,10 @@ impl Compositor {
             device,
             queue,
             pipeline,
+            text,
+            change,
             overlay,
+            format,
             quads,
             smooth,
             info,
@@ -732,14 +933,132 @@ impl Compositor {
         })
     }
 
+    /// The textures of a change on an output of this size.
+    #[allow(dead_code)] // The audience's; offscreen examples share this module.
+    pub fn canvas(&self, extent: Extent) -> Canvas {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let layers = [(); 3].map(|()| {
+            self.texture(extent, self.format, usage)
+                .create_view(&Default::default())
+        });
+        let change = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("change"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bindings = [0, 2].map(|old: usize| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.change.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&layers[old]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&layers[1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.smooth),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: change.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+        Canvas {
+            extent,
+            layers,
+            bindings,
+            change,
+            from: 0,
+        }
+    }
+
+    /// Keeps the change as it was last drawn, as the old picture of another
+    /// one. `background` is what stood still behind it (`Change::lock`) when
+    /// it has to be part of the picture from now on.
+    #[allow(dead_code)] // The audience's; offscreen examples share this module.
+    pub fn keep(&self, canvas: &mut Canvas, background: Option<Draw<'_>>, lock: bool) {
+        let clear = match lock && background.is_none() {
+            true => wgpu::Color::TRANSPARENT,
+            false => wgpu::Color::BLACK,
+        };
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let other = &canvas.layers[2 - canvas.from * 2];
+            let mut pass = clear_pass(&mut encoder, other, clear);
+            if let Some(background) = background {
+                self.draw(&mut pass, background, &self.pipeline);
+            }
+            pass.set_pipeline(&self.change);
+            pass.set_bind_group(0, &canvas.bindings[canvas.from], &[]);
+            pass.draw(0..3, 0..1);
+        }
+        // Before the numbers of the next change are written.
+        self.queue.submit([encoder.finish()]);
+        canvas.from = 1 - canvas.from;
+    }
+
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        draw: Draw<'_>,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        let bindings = match draw {
+            Draw::Scene(ready) => &ready.bindings,
+            Draw::Background(ready) => &ready.background_only,
+            Draw::Black => return,
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bindings, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    fn write_change(&self, canvas: &Canvas, change: &Change<'_>) {
+        let Transition {
+            kind,
+            direction,
+            fade_in,
+            fade_out,
+            ..
+        } = change.transition;
+        let t = change.progress;
+        let [x, y] = direction.step();
+        let numbers = [
+            x,
+            y,
+            canvas.extent.width as f32,
+            canvas.extent.height as f32,
+            t,
+            if fade_in { t } else { 1. },
+            if fade_out { 1. - t } else { 1. },
+        ];
+        let kind = match (kind, direction) {
+            (Kind::Iris, Direction::In) => IRIS_CLOSING,
+            _ => kind as u32,
+        };
+        let mut bytes: Vec<u8> = numbers.iter().flat_map(|n| n.to_ne_bytes()).collect();
+        bytes.extend(kind.to_ne_bytes());
+        self.queue.write_buffer(&canvas.change, 0, &bytes);
+    }
+
     /// Nonblocking encode/submit boundary. No texture upload, wait, map or
-    /// readback; the only write is the overlay's quads, at most 4 KiB.
+    /// readback; it only writes the overlay's quads, at most 4 KiB, and the
+    /// numbers of a change.
     #[allow(dead_code)] // Native entry point, unused by offscreen examples.
     pub fn submit_native(
         &self,
         view: &wgpu::TextureView,
         surface: Extent,
         draw: Draw<'_>,
+        change: Option<(&Canvas, Change<'_>)>,
         overlay: &[Quad<'_>],
     ) {
         let overlay = &overlay[..overlay.len().min(MAX_QUADS)];
@@ -764,29 +1083,33 @@ impl Compositor {
             }
             self.queue.write_buffer(&self.quads, 0, &bytes);
         }
-        let bindings = match draw {
-            Draw::Scene(ready) => Some(&ready.bindings),
-            Draw::Background(ready) => Some(&ready.background_only),
-            Draw::Black => None,
-        };
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        if let Some((canvas, change)) = &change {
+            self.write_change(canvas, change);
+            let (clear, pipeline) = match change.lock {
+                true => (wgpu::Color::TRANSPARENT, &self.text),
+                false => (wgpu::Color::BLACK, &self.pipeline),
+            };
+            let old = change.from.map(|from| (canvas.old(), from));
+            for (layer, picture) in old.into_iter().chain([(&canvas.layers[1], draw)]) {
+                let mut pass = clear_pass(&mut encoder, layer, clear);
+                self.draw(&mut pass, picture, pipeline);
+            }
+        }
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            if let Some(bindings) = bindings {
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, bindings, &[]);
-                pass.draw(0..3, 0..1);
+            let mut pass = clear_pass(&mut encoder, view, wgpu::Color::BLACK);
+            match (&change, draw) {
+                (Some((canvas, change)), draw) => {
+                    if let (true, Draw::Scene(ready)) = (change.lock, draw) {
+                        self.draw(&mut pass, Draw::Background(ready), &self.pipeline);
+                    } else if change.lock {
+                        self.draw(&mut pass, draw, &self.pipeline);
+                    }
+                    pass.set_pipeline(&self.change);
+                    pass.set_bind_group(0, &canvas.bindings[canvas.from], &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                (None, draw) => self.draw(&mut pass, draw, &self.pipeline),
             }
             if !overlay.is_empty() {
                 pass.set_pipeline(&self.overlay);
@@ -1438,10 +1761,223 @@ mod tests {
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
         let view = target.create_view(&Default::default());
-        compositor.submit_native(&view, surface, Draw::Black, &quads);
+        compositor.submit_native(&view, surface, Draw::Black, None, &quads);
         let pixels = compositor.read_texture(&target).unwrap();
         let first: Vec<u8> = pixels[..32].iter().step_by(4).copied().collect();
         assert_eq!(first, [255, 255, 255, 0, 255, 255, 0, 255]);
         assert_eq!(pixels[..32], pixels[32..], "both rows");
+    }
+
+    const SMALL: Extent = Extent {
+        width: 32,
+        height: 18,
+    };
+
+    fn gpu() -> Option<std::sync::Arc<Compositor>> {
+        match Compositor::shared() {
+            Ok(compositor) => Some(compositor),
+            Err(error) => {
+                assert!(std::env::var_os("SELA_REQUIRE_GPU").is_none(), "{error}");
+                eprintln!("no GPU adapter ({error})");
+                None
+            }
+        }
+    }
+
+    /// A picture in which every place has a color of its own, or one color,
+    /// with white text on `rows`.
+    fn scene(
+        compositor: &Compositor,
+        color: impl Fn(u32, u32) -> [u8; 3],
+        rows: std::ops::Range<u32>,
+    ) -> (Vec<u8>, ReadyComposition) {
+        let places = (0..SMALL.height).flat_map(|y| (0..SMALL.width).map(move |x| (x, y)));
+        let (mut rgba, mut coverage) = (Vec::new(), Vec::new());
+        for (x, y) in places {
+            let [r, g, b] = color(x, y);
+            rgba.extend([r, g, b, 255]);
+            let lit = if rows.contains(&y) { 255 } else { 0 };
+            coverage.extend([lit, 0, 0, 255]);
+        }
+        let image = Image {
+            width: SMALL.width,
+            height: SMALL.height,
+            rgba: &rgba,
+        };
+        let plain = Blend::plain();
+        let ready = compositor
+            .prepare_native(SMALL, image, &coverage, &plain, Fit::Contain)
+            .unwrap();
+        (rgba, ready)
+    }
+
+    fn drawn(
+        compositor: &Compositor,
+        draw: Draw<'_>,
+        change: Option<(&Canvas, Change<'_>)>,
+    ) -> Vec<u8> {
+        let target = compositor.texture(
+            SMALL,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = target.create_view(&Default::default());
+        compositor.submit_native(&view, SMALL, draw, change, &[]);
+        compositor.read_texture(&target).unwrap()
+    }
+
+    /// What `Transition::shares` says is seen, read off both pictures.
+    fn expected(old: &[u8], new: &[u8], transition: &Transition, progress: f32) -> Vec<f32> {
+        let size = [SMALL.width as f32, SMALL.height as f32];
+        let read = |picture: &[u8], at: [f32; 2], channel: usize| {
+            // Between four pixels, as the sampler does.
+            let place = |axis: usize| (at[axis] * size[axis] - 0.5).clamp(0., size[axis] - 1.);
+            let (x, y) = (place(0), place(1));
+            let pixel = |x: f32, y: f32| {
+                let x = x.min(size[0] - 1.) as usize;
+                let y = y.min(size[1] - 1.) as usize;
+                linear(picture[(y * SMALL.width as usize + x) * 4 + channel])
+            };
+            let (u, v) = (x.fract(), y.fract());
+            let row = |y: f32| pixel(x.floor(), y) * (1. - u) + pixel(x.floor() + 1., y) * u;
+            row(y.floor()) * (1. - v) + row(y.floor() + 1.) * v
+        };
+        let mut out = Vec::new();
+        for y in 0..SMALL.height {
+            for x in 0..SMALL.width {
+                let place = [(x as f32 + 0.5) / size[0], (y as f32 + 0.5) / size[1]];
+                let shares = transition.shares(progress, place, size);
+                for channel in 0..3 {
+                    let part = |picture: &[u8], (at, share): ([f32; 2], f32)| match share > 0. {
+                        true => read(picture, at, channel) * share,
+                        false => 0.,
+                    };
+                    out.push(part(old, shares.from) + part(new, shares.to));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_transition_is_drawn_as_its_shares_say() {
+        let Some(compositor) = gpu() else { return };
+        // No two places alike, so a wrong direction or place cannot hide.
+        let (old, from) = scene(&compositor, |x, y| [x as u8 * 8, y as u8 * 14, 0], 0..0);
+        let (new, to) = scene(
+            &compositor,
+            |x, y| [0, 255 - x as u8 * 8, y as u8 * 14],
+            0..0,
+        );
+        let canvas = compositor.canvas(SMALL);
+        for kind in Kind::ALL.into_iter().skip(1) {
+            for direction in kind.directions().iter().chain(&[Direction::Left]) {
+                for (fades, progress) in [(false, 0.25), (true, 0.6)] {
+                    let transition = Transition {
+                        direction: *direction,
+                        fade_in: fades,
+                        fade_out: fades,
+                        ..Transition::default().with_kind(kind)
+                    };
+                    if !transition.is_valid() {
+                        continue;
+                    }
+                    let change = Change {
+                        from: Some(Draw::Scene(&from)),
+                        transition,
+                        progress,
+                        lock: false,
+                    };
+                    let seen = drawn(&compositor, Draw::Scene(&to), Some((&canvas, change)));
+                    let wanted = expected(&old, &new, &transition, progress);
+                    for (at, wanted) in wanted.into_iter().enumerate() {
+                        let got = linear(seen[at / 3 * 4 + at % 3]);
+                        assert!(
+                            (got - wanted).abs() < 0.02,
+                            "{transition:?} at {progress}, value {at}: {got} for {wanted}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Row `y` of what was drawn, one color for the whole row.
+    fn row(pixels: &[u8], y: u32) -> [u8; 3] {
+        let width = SMALL.width as usize * 4;
+        let row = &pixels[y as usize * width..][..width];
+        assert!(
+            row.as_chunks::<4>().0.iter().all(|p| p[..3] == row[..3]),
+            "row {y}"
+        );
+        [row[0], row[1], row[2]]
+    }
+
+    #[test]
+    fn a_locked_background_stands_still_and_an_interrupted_change_goes_on_from_there() {
+        let Some(compositor) = gpu() else { return };
+        let blue = |_, _| [0, 0, 200];
+        let (_, one) = scene(&compositor, blue, 2..4);
+        let (_, two) = scene(&compositor, blue, 10..12);
+        let (_, red) = scene(&compositor, |_, _| [200, 0, 0], 0..0);
+        let mut canvas = compositor.canvas(SMALL);
+        let change = |from, kind, direction, progress, lock| Change {
+            from,
+            transition: Transition {
+                direction,
+                ..Transition::default().with_kind(kind)
+            },
+            progress,
+            lock,
+        };
+        // Half way down: the text of the first slide has moved from row 2 to
+        // 11, that of the second one is at 1 on its way to 10.
+        let push = change(
+            Some(Draw::Scene(&one)),
+            Kind::Push,
+            Direction::Down,
+            0.5,
+            true,
+        );
+        let seen = drawn(&compositor, Draw::Scene(&two), Some((&canvas, push)));
+        let (white, blue) = ([255; 3], [0, 0, 200]);
+        for (y, color) in [
+            (0, blue),
+            (1, white),
+            (3, blue),
+            (8, blue),
+            (11, white),
+            (14, blue),
+        ] {
+            assert_eq!(row(&seen, y), color, "row {y}");
+        }
+        // Another change starts from exactly that, whether its background
+        // goes on standing still or comes along.
+        compositor.keep(&mut canvas, None, true);
+        let start = change(None, Kind::Blend, Direction::Left, 0., true);
+        let kept = drawn(&compositor, Draw::Scene(&one), Some((&canvas, start)));
+        assert_eq!(kept, seen, "the texts");
+        compositor.keep(&mut canvas, Some(Draw::Background(&one)), false);
+        let start = change(None, Kind::Blend, Direction::Left, 0., false);
+        let kept = drawn(&compositor, Draw::Scene(&red), Some((&canvas, start)));
+        assert_eq!(kept, seen, "with the background");
+        // And once more from a change that was whole.
+        let half = change(None, Kind::Wipe, Direction::Down, 0.5, false);
+        let seen = drawn(&compositor, Draw::Scene(&red), Some((&canvas, half)));
+        assert_eq!((row(&seen, 1), row(&seen, 11)), ([200, 0, 0], white));
+        compositor.keep(&mut canvas, None, false);
+        let start = change(None, Kind::Cover, Direction::Left, 0., false);
+        let kept = drawn(&compositor, Draw::Black, Some((&canvas, start)));
+        assert_eq!(kept, seen, "whole");
+        // To black and at its end nothing of it is left.
+        let end = change(None, Kind::Blend, Direction::Left, 1., false);
+        let black = drawn(&compositor, Draw::Black, Some((&canvas, end)));
+        assert!(
+            black
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
     }
 }

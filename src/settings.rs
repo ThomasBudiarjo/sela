@@ -12,6 +12,7 @@ use crate::pane_layout::{self, Layout};
 use crate::services::{MAX_SERVICES, Service};
 use crate::slides::CopyrightOptions;
 use crate::song_order::{SongOrder, SongSort};
+use crate::transition::{Transition, Transitions};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -64,6 +65,9 @@ pub struct Settings {
     /// Options › Main Output › Alerts (`alert_*`; written only when not the
     /// default).
     pub alerts: AlertSettings,
+    /// Options › Main Output › Transitions (`transition_slide`, `_black`,
+    /// `_clear`, `_logo`; written only when not the default).
+    pub transitions: Transitions,
     /// Options › Service Intervals, one `service=` line each, in the order
     /// they were added.
     pub services: Vec<Service>,
@@ -183,6 +187,9 @@ impl AlertSettings {
         );
     }
 }
+
+/// The rows of `Transitions`, as the file names them.
+const TRANSITIONS: [&str; 4] = ["slide", "black", "clear", "logo"];
 
 /// Values of `alert_corner` and the like, in `Corner::ALL` order.
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
@@ -401,6 +408,12 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.hold_schedule = value == "0";
         } else if key.starts_with("alert_") {
             settings.alerts.accept(key, value);
+        } else if let Some(row) = key.strip_prefix("transition_") {
+            if let Some(at) = TRANSITIONS.iter().position(|name| *name == row)
+                && let Some(transition) = Transition::parse(value)
+            {
+                *settings.transitions.row_mut(at) = transition;
+            }
         } else if key == "service" {
             if settings.services.len() < MAX_SERVICES {
                 settings.services.extend(Service::parse(value));
@@ -463,6 +476,11 @@ pub fn render(settings: &Settings) -> String {
         text.push_str("advance_schedule=0\n");
     }
     settings.alerts.render(&mut text);
+    for (name, row) in TRANSITIONS.iter().zip(settings.transitions.rows()) {
+        if row != Transition::default() {
+            text.push_str(&format!("transition_{name}={}\n", row.render()));
+        }
+    }
     for service in &settings.services {
         text.push_str(&format!("service={}\n", service.render()));
     }
@@ -1321,6 +1339,25 @@ mod tests {
         let many = "service=Sun 10:00:00 12:00:00\n".repeat(MAX_SERVICES + 1);
         let settings = parse(&format!("sela-settings 1\n{many}")).unwrap();
         assert_eq!(settings.services.len(), MAX_SERVICES);
+    }
+
+    #[test]
+    fn transitions_round_trip_and_bad_values_keep_the_default() {
+        use crate::transition::Kind;
+        assert!(!render(&Settings::default()).contains("transition_"));
+        let mut settings = Settings::default();
+        settings.transitions.slide = Transition::default().with_kind(Kind::Push);
+        settings.transitions.logo = Transition {
+            duration: 0,
+            lock: true,
+            ..Transition::default()
+        };
+        let text = render(&settings);
+        assert_eq!(text.matches("transition_").count(), 2, "{text}");
+        assert_eq!(parse(&text), Ok(settings));
+        let bad = "sela-settings 1\ntransition_slide=spin,500,50,left,0,0,0\n\
+                   transition_black=blend,9999,50,left,0,0,0\ntransition_side=x\n";
+        assert_eq!(parse(bad), Ok(Settings::default()));
     }
 
     #[test]

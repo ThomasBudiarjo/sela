@@ -15,6 +15,7 @@ use crate::{
         RendererCapabilities, VideoSource,
     },
     services::{self, Moment, Part},
+    transition::Transitions,
 };
 use std::{
     io::{self, Read, Write},
@@ -54,6 +55,9 @@ const ALERTS: u8 = 10;
 /// Version 1 only, renderer to operator: how far the alerts are. Best effort,
 /// latest wins, like STATUS.
 const ALERT_REPORT: u8 = 11;
+/// Version 1 only: stamp, lane, budget and the four transitions (M0-07e). Like
+/// MEDIA, never waits for preparation; always on the Transport lane.
+const TRANSITIONS: u8 = 12;
 /// Every text at its bound fits (8 x 200 and 8 x 12 characters of 4 bytes),
 /// with the styles, timers and fonts of the messages.
 const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
@@ -73,6 +77,7 @@ fn length(kind: u8) -> io::Result<usize> {
         MEDIA => Ok(38),
         STATUS => Ok(50),
         ALERT_REPORT => Ok(38),
+        TRANSITIONS => Ok(29 + Transitions::BYTES),
         _ => Err(invalid()),
     }
 }
@@ -177,6 +182,7 @@ impl Frame {
                 let value = u64::from(level.percent.min(100)) | u64::from(level.muted) << 8;
                 return Self::media(command, LEVEL, value, now);
             }
+            Payload::Transitions(rows) => return Self::transitions(command, *rows, now),
             Payload::Alerts(list) => return Self::alerts(command, list, now),
             Payload::Logo(cue) => return Self::resource_command(command, cue, LOGO, now),
             Payload::Scene(cue) if cue.stage().is_some() => {
@@ -244,6 +250,19 @@ impl Frame {
         b[25..29].copy_from_slice(&budget.to_le_bytes());
         b[29] = code;
         b[30..38].copy_from_slice(&value.to_le_bytes());
+        Ok(f)
+    }
+    fn transitions(command: &Command, rows: Transitions, now: Instant) -> io::Result<Self> {
+        if !rows.is_valid() {
+            return Err(invalid());
+        }
+        let budget = budget(command, now)?;
+        let mut f = Self::new(TRANSITIONS);
+        let b = &mut f.bytes[HEADER..];
+        put_stamp(b, command.stamp());
+        b[24] = lane_byte(command.lane());
+        b[25..29].copy_from_slice(&budget.to_le_bytes());
+        b[29..29 + Transitions::BYTES].copy_from_slice(&rows.to_bytes());
         Ok(f)
     }
     fn alerts(command: &Command, list: &AlertList, now: Instant) -> io::Result<Self> {
@@ -437,7 +456,7 @@ impl Frame {
     fn is_command_kind(&self) -> bool {
         matches!(
             self.bytes[5],
-            COMMAND | MASK | LOGO | STAGE | MEDIA | ALERTS
+            COMMAND | MASK | LOGO | STAGE | MEDIA | ALERTS | TRANSITIONS
         )
     }
     pub fn command_stamp(&self) -> io::Result<Stamp> {
@@ -459,7 +478,7 @@ impl Frame {
     /// Masks and media commands carry no resources and bypass the
     /// renderer's preparation worker.
     pub fn is_mask(&self) -> bool {
-        self.bytes[4] == 1 && matches!(self.bytes[5], MASK | MEDIA)
+        self.bytes[4] == 1 && matches!(self.bytes[5], MASK | MEDIA | TRANSITIONS)
     }
     /// Alerts are drawn on their own worker, so a slide in preparation and an
     /// alert never wait for each other.
@@ -513,6 +532,11 @@ impl Frame {
                 }),
                 _ => return Err(invalid()),
             };
+            return Ok(Command::from_wire(stamp, lane, payload, deadline));
+        }
+        if self.bytes[5] == TRANSITIONS {
+            let rows = Transitions::from_bytes(&b[29..29 + Transitions::BYTES]);
+            let payload = Payload::Transitions(rows.ok_or_else(invalid)?);
             return Ok(Command::from_wire(stamp, lane, payload, deadline));
         }
         if self.bytes[5] == ALERTS {
@@ -745,7 +769,7 @@ fn lane_of(kind: u8, byte: u8) -> io::Result<Lane> {
     match (kind, byte) {
         (COMMAND | LOGO | STAGE, 0) => Ok(Lane::Cue),
         (COMMAND | MASK, 1) => Ok(Lane::Safety),
-        (MEDIA, 2) => Ok(Lane::Transport),
+        (MEDIA | TRANSITIONS, 2) => Ok(Lane::Transport),
         (ALERTS, 3) => Ok(Lane::Alerts),
         _ => Err(invalid()),
     }
@@ -1400,6 +1424,7 @@ impl PipeWorkers {
 mod tests {
     use super::*;
     use crate::delivery::{Delivery, RendererSession};
+    use crate::transition::{Kind, Transition};
     fn command() -> Command {
         let now = Instant::now();
         let cue = PreparedCue::diagnostic_color(
@@ -2535,6 +2560,21 @@ mod tests {
             bytes[8 + 30] = 101;
             assert!(read(&bytes).is_err(), "louder than full");
         }
+        let rows = Transitions {
+            clear: Transition::default().with_kind(Kind::Push),
+            ..Transitions::default()
+        };
+        let mut d = Delivery::new(Epoch(42));
+        d.submit_transitions(rows, now, now + Duration::from_secs(1))
+            .unwrap();
+        let mut bytes = wire(&Frame::command(&d.take_next().unwrap(), now).unwrap());
+        let read = |bytes: &[u8]| Frame::read(bytes).unwrap().into_command(now, caps);
+        assert!(Frame::read(&bytes[..]).unwrap().is_mask(), "never waits");
+        let decoded = read(&bytes).unwrap();
+        assert_eq!(decoded.lane(), Lane::Transport);
+        assert!(matches!(decoded.payload(), Payload::Transitions(r) if *r == rows));
+        bytes[8 + 29] = 7;
+        assert!(read(&bytes).is_err(), "a kind nobody knows");
     }
 
     #[test]

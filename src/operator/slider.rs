@@ -58,7 +58,7 @@ impl Operator {
     pub(crate) fn slider(
         &self,
         spec: Slider,
-        on: impl Fn(&mut Self, SliderEvent) + Copy + 'static,
+        on: impl Fn(&mut Self, SliderEvent, &mut Context<Self>) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let Slider {
@@ -186,11 +186,11 @@ impl Operator {
 
     fn slid(
         this: &mut Self,
-        on: impl Fn(&mut Self, SliderEvent),
+        on: impl Fn(&mut Self, SliderEvent, &mut Context<Self>),
         event: SliderEvent,
         cx: &mut Context<Self>,
     ) {
-        on(this, event);
+        on(this, event, cx);
         cx.notify();
     }
 }

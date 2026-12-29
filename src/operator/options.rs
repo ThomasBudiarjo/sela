@@ -1,7 +1,7 @@
 //! Options dialog and the operator's view of the settings store. The sections
 //! follow the observed EW Options inventory (EW8-OBS-054); Main Output ›
 //! General (language, output monitor), Main Output › Song (Copyright Info,
-//! `song.rs`), Foldback › General (stage output, M3-01/02, drawn by
+//! `song.rs`), Transitions (`transitions.rs`) and Alerts (`alerts.rs`), Foldback › General (stage output, M3-01/02, drawn by
 //! `stage::foldback_page`) and Alerts and Clocks (`foldback.rs`), Service Intervals (`services.rs`) and Advanced
 //! (Schedule advance) exist so far, the rest are marked unavailable.
 
@@ -15,7 +15,9 @@ mod alerts;
 mod foldback;
 mod services;
 mod song;
+mod transitions;
 pub(crate) use song::OptionsTab;
+pub(crate) use transitions::{DURATION_TAB, EASE_TAB};
 
 /// The `--audience` monitor argument the audience launcher reads at spawn time.
 #[derive(Default)]
@@ -127,6 +129,8 @@ pub(crate) struct SettingsState {
     pub(crate) song: song::SongOptions,
     /// The Alerts tab's drafts (M3-04).
     pub(crate) alerts: alerts::AlertOptions,
+    /// The Transitions tab's drafts (M0-07e).
+    pub(crate) transitions: transitions::TransitionOptions,
     /// The Service Intervals being edited (M3-05).
     pub(crate) services: services::ServiceOptions,
     /// Foldback's tabs, and its Alerts and Clocks tab.
@@ -184,6 +188,7 @@ impl SettingsState {
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
+            transitions: transitions::TransitionOptions::new(cx),
             services: services::ServiceOptions::new(cx),
             clocks: foldback::ClockOptions::new(cx),
         };
@@ -245,7 +250,7 @@ const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
     (Msg::OptionsTabSong, "song", true),
     (Msg::OptionsTabScripture, "scripture", false),
     (Msg::TabPresentations, "presentations", false),
-    (Msg::OptionsTabTransitions, "transitions", false),
+    (Msg::OptionsTabTransitions, "transitions", true),
     (Msg::ToolbarAlerts, "alerts", true),
 ];
 
@@ -283,8 +288,12 @@ impl Operator {
                     self.settings.load_note = loaded.note;
                     if !self.settings.applied {
                         i18n::set_language(loaded.settings.language);
+                        let before = self.settings.current.transitions;
                         self.settings.current = loaded.settings;
                         self.settings.sync_slot();
+                        if self.settings.current.transitions != before {
+                            self.send_transitions();
+                        }
                         if self.settings.draft.is_some() {
                             self.settings.draft =
                                 Some(self.settings.current.output_monitor.clone());
@@ -294,6 +303,7 @@ impl Operator {
                             self.reset_song_options(copyright, cx);
                             self.stage.draft = Some(self.settings.current.stage.clone());
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
+                            self.begin_transitions();
                             self.begin_services(cx);
                             self.begin_clocks(cx);
                         }
@@ -443,6 +453,7 @@ impl Operator {
         self.settings.language_draft = Some(self.settings.current.language);
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
         self.settings.alerts.draft = Some(self.settings.current.alerts);
+        self.begin_transitions();
         self.begin_services(cx);
         self.begin_clocks(cx);
         self.begin_song_options(cx);
@@ -462,6 +473,7 @@ impl Operator {
         let services = self.drafted_services(cx);
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();
+        let transitions = self.settings.transitions.draft.take();
         if !self.settings.loaded {
             self.settings.language_draft = None;
             self.settings.hold_draft = None;
@@ -488,6 +500,8 @@ impl Operator {
         let stage_changed = self.apply_stage_options();
         let alerts = alerts.unwrap_or(self.settings.current.alerts);
         let alerts_changed = alerts != self.settings.current.alerts;
+        let transitions = transitions.unwrap_or(self.settings.current.transitions);
+        let transitions_changed = transitions != self.settings.current.transitions;
         // Reach the next message with a countdown to a service.
         let services = services.unwrap_or_else(|| self.settings.current.services.clone());
         let services_changed = services != self.settings.current.services;
@@ -497,6 +511,7 @@ impl Operator {
             && !hold_changed
             && !stage_changed
             && !alerts_changed
+            && !transitions_changed
             && !services_changed
         {
             return;
@@ -507,6 +522,7 @@ impl Operator {
         self.settings.current.copyright = copyright;
         self.settings.current.hold_schedule = hold;
         self.settings.current.alerts = alerts;
+        self.settings.current.transitions = transitions;
         self.settings.current.services = services;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
@@ -517,6 +533,9 @@ impl Operator {
             }
         } else {
             self.settings.save_error = Some(t!(Msg::SettingsNoProfile).into());
+        }
+        if transitions_changed {
+            self.send_transitions();
         }
         if language_changed {
             i18n::set_language(language);
@@ -940,6 +959,9 @@ impl Operator {
         let song_page = song_tab.then(|| self.song_options_page(cx));
         let alerts_tab = main_output && self.settings.song.tab == OptionsTab::Alerts;
         let alerts_page = alerts_tab.then(|| self.alert_options_page(cx));
+        let transitions_tab = main_output && self.settings.song.tab == OptionsTab::Transitions;
+        let transitions_page = transitions_tab.then(|| self.transitions_page(cx));
+        let general_tab = main_output && self.settings.song.tab == OptionsTab::General;
         let slow = self.waits.options.slow();
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
@@ -1032,6 +1054,15 @@ impl Operator {
                                         .p(px(DIALOG_PAD))
                                         .child(page)
                                 }))
+                                .children(transitions_page.map(|page| {
+                                    div()
+                                        .id("options-transitions")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
                                 .children(clocks_page.map(|page| {
                                     div()
                                         .id("options-clocks")
@@ -1054,7 +1085,7 @@ impl Operator {
                                         .gap(px(6.))
                                         .children(page)
                                 }))
-                                .when(main_output && !song_tab && !alerts_tab, |d| {
+                                .when(general_tab, |d| {
                                     d.child(
                                         div()
                                             .id("options-general")

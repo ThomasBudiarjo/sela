@@ -299,8 +299,13 @@ def body(session: nx.Session) -> str:
     assert zoom_sky > 2000, f"preview did not show the image ({zoom_sky})"
     # Aspect Ratio (Zoom checked): Up Up is Maintain.
     keys("tab", "enter", "up", "up", "enter")
-    image = capture("19-media-maintain")
-    bars = ink(image, scale, (0, 0, 0))
+    # The preview is drawn off the UI thread, later on a busy machine.
+    end = time.monotonic() + 10
+    while True:
+        image = capture("19-media-maintain")
+        bars = ink(image, scale, (0, 0, 0))
+        if bars > zoom_black + 2000 or time.monotonic() > end:
+            break
     summary["maintain_black_samples"] = bars
     assert bars > zoom_black + 2000, (
         f"Maintain shows no black bars ({bars} vs {zoom_black})"

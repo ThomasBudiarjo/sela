@@ -660,3 +660,37 @@ outstanding command of its own like the others.
 Tests: `alerts::tests`, `delivery::tests`, `transport::tests`, `audience::tests`,
 both state fuzzers, `tests/output_process.rs`, GPUI `tests::alerts`, and
 `scripts/alerts-x11.py`, which stops the operator with SIGSTOP.
+
+## Transitions (M0-07e)
+
+How one picture becomes the next is decided in the renderer (`src/transition.rs`,
+`src/audience/change.rs`), so no cue, mask or acknowledgment waits for it.
+
+| Kind | Lane | Content |
+| --- | --- | --- |
+| 12 TRANSITIONS (version 1) | 2 Transport only | Stamp, lane, budget, then the rows Slide, Black, Clear and Logo with 6 bytes each: kind, direction, flags (Fade In, Fade Out, Lock), ease 0 to 100, duration in ms as u16, at most 5,000. Anything else is refused |
+
+- **When it is sent.** The rows go out when loaded settings or OK change them, when a
+  profile with other rows is opened, and with a new Live session unless they are the
+  default, which a renderer starts with. They count from the next change on. The
+  supervisor keeps the newest in a slot of its own, like the volume.
+- **Applied on the first frame.** The new picture is acknowledged with the first frame
+  that shows it move. The way there is drawn by the frames after it, and a failed
+  preparation starts none.
+- **Interrupted.** A change that comes before the last one is over starts from the
+  picture that was on the output, which is kept in a texture of the output's size. There
+  is at most one set of these textures. After a change of the output's size the next
+  picture cuts, because the old one was made for another size.
+- **Lock.** With the same background on both sides only the words move, if Lock is on
+  or the kind is Blend. A video behind them plays on.
+- **What takes none.** A slide sent under Black or Logo, another slide with the same
+  background under Clear, the same slide sent again, and the clock of the stage. The
+  same slide with another theme or arrangement is another picture. The stage always cuts.
+- **Videos.** A replaced video goes silent at once and plays on while it is seen. Sent
+  again meanwhile, it starts from the beginning with a decoder of its own. Its decoder
+  ends with the transition's time, also while the window cannot be drawn.
+
+Tests: `transition::tests`, `audience::change::tests`, the GPU comparisons with the rule in
+`audience::compositor`, `transport::tests`, GPUI `tests::transitions` and
+`tests::profiles::the_output_learns_the_transitions_of_the_new_profile`, and
+`scripts/transitions-x11.py`, which reads the audience's own pixels.

@@ -47,6 +47,9 @@ Files:
   fills one collection by dragging and one by a rule. `playlist-x11.py`
   (M4-02 and M2-06, no Windows counterpart yet): combines two pictures and a clip, times
   them, and reads two and a half rounds of the loop from the audience's own pixels.
+  `transitions-x11.py` (M0-07e, no Windows counterpart yet): films blends, pushes, an
+  interrupted push, Black in the middle of one and a clip that leaves, and switches to a
+  profile with other transitions.
   `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then

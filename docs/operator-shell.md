@@ -886,6 +886,11 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - `options/foldback.rs` is Options › Foldback › Alerts and Clocks: the clock and the
   service interval of the stage. Its rows are inert while Foldback is off, and OK
   goes to a custom format it cannot use.
+- `options/transitions.rs` is Options › Main Output › Transitions: the four rows with what
+  each does, a preview beside them and the controls of the chosen row below. The preview
+  follows the same rule as the renderer ([delivery](delivery.md#transitions-m0-07e)) and
+  plays after each change and with Play Transition. Controls a kind has no use for are
+  left out.
 - The preview in Edit Alert is drawn at the scale of the output, so its lines
   break where they break on the screen.
 - `controls::drop_down` is the drop-down of these dialogs and of the collection

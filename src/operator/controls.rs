@@ -102,6 +102,9 @@ pub(crate) enum Control {
     /// Items of the Schedule made of media (M4-02).
     ItemMenuEdit,
     ItemMenuCombine,
+    /// The sliders of Options › Transitions (M0-07e).
+    TransitionDuration,
+    TransitionEase,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -113,7 +116,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 77] = [
+    pub(crate) const ALL: [Control; 79] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -191,6 +194,8 @@ impl Control {
         Self::MediaVolume,
         Self::ItemMenuEdit,
         Self::ItemMenuCombine,
+        Self::TransitionDuration,
+        Self::TransitionEase,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -266,6 +271,8 @@ impl Control {
             | Self::AlertPriority
             | Self::AlertNext => Self::PANEL_TAB,
             Self::ProfileAdd | Self::MediaVolume => DIALOG_TAB_INDEX - 2,
+            Self::TransitionDuration => super::options::DURATION_TAB,
+            Self::TransitionEase => super::options::EASE_TAB,
             Self::ProfileDelete => DIALOG_TAB_INDEX - 1,
             Self::ProfileNew => DIALOG_TAB_INDEX,
             Self::ProfileSwitch => DIALOG_TAB_INDEX + 1,
@@ -311,7 +318,11 @@ impl Control {
             | Self::MediaMenuLocation
             | Self::MediaMenuRefresh => Role::MenuItem,
             Self::SongList => Role::List,
-            Self::VideoSeek | Self::Volume | Self::MediaVolume => Role::Slider,
+            Self::VideoSeek
+            | Self::Volume
+            | Self::MediaVolume
+            | Self::TransitionDuration
+            | Self::TransitionEase => Role::Slider,
             _ => Role::Button,
         }
     }
@@ -1107,7 +1118,10 @@ impl Operator {
                 )
                 | None => return,
             },
-            Control::DialogCancel if self.close_service_list() || self.close_clock_list() => {}
+            Control::DialogCancel
+                if self.close_service_list()
+                    || self.close_clock_list()
+                    || self.close_transition_list() => {}
             Control::DialogCancel if self.dialog.is_some() => {
                 if self.dialog == Some(Dialog::UpdateItems) {
                     self.discard_update_review();

@@ -8,7 +8,7 @@ Usage: python3 scripts/playlist-x11.py [--display :123 | --kind xvfb|dual]
 
 Needs the pinned LGPL FFmpeg in the development folder (`scripts/fetch-ffmpeg`).
 A red and a blue picture and an original 3 s clip (green box over navy) are in
-the profile. Checks, in order:
+the profile, whose slides change without a transition. Checks, in order:
 
 1. The three are items of the Schedule. Selected together, their menu combines
    them into one, whose dialog opens.
@@ -87,6 +87,10 @@ def body(session: nx.Session) -> str:
     clip = make_clip(scratch / "motion.webm")
     nx.seed_library(
         profile / "library.sqlite", "--video-song", str(clip), seed=session.args.seed
+    )
+    # Cuts, so every color belongs to one slide and has a time of its own.
+    (profile / "settings.txt").write_text(
+        "sela-settings 1\ntransition_slide=none,500,50,left-down,0,0,0\n"
     )
     images = profile / "Resources" / "Images"
     images.mkdir(parents=True, exist_ok=True)

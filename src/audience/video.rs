@@ -133,6 +133,9 @@ pub struct Key {
 struct Inner {
     timeline: Timeline,
     wanted: Wanted,
+    /// Another scene took its place and it is only seen going. Silent, and
+    /// not to be shared: the same video sent again starts from the beginning.
+    left: bool,
     stop: bool,
     /// Time of the frame now in the texture.
     presented: Duration,
@@ -170,8 +173,21 @@ impl Playback {
     pub fn start(&self) {
         let mut inner = self.shared.lock();
         inner.timeline.start(Instant::now());
+        inner.left = false;
         drop(inner);
         self.shared.wake.notify_all();
+    }
+
+    /// Another scene was applied. The picture moves on for as long as a
+    /// transition shows it; the sound ends here.
+    pub fn leave(&self) {
+        self.shared.lock().left = true;
+        self.shared.wake.notify_all();
+    }
+
+    fn can_be_shared(&self) -> bool {
+        let inner = self.shared.lock();
+        !inner.left && inner.timeline.state() != PlayState::Failed
     }
 
     /// An operator command; the thread carries it out (another place reopens
@@ -214,6 +230,7 @@ impl Playback {
         (playing, std::mem::take(&mut inner.skipped))
     }
 
+    #[cfg(test)]
     pub fn state(&self) -> PlayState {
         self.shared.lock().timeline.state()
     }
@@ -236,7 +253,7 @@ impl Registry {
         all.retain(|weak| weak.strong_count() > 0);
         all.iter()
             .filter_map(Weak::upgrade)
-            .find(|playback| playback.key == *key && playback.state() != PlayState::Failed)
+            .find(|playback| playback.key == *key && playback.can_be_shared())
     }
 
     fn add(&self, playback: &Arc<Playback>) {
@@ -413,6 +430,7 @@ pub fn prime(
         inner: Mutex::new(Inner {
             timeline: Timeline::new(),
             wanted: Wanted::default(),
+            left: false,
             stop: false,
             presented: first.pts,
             skipped: 0,
@@ -534,7 +552,7 @@ impl Player {
             if let Some(sound) = &sound {
                 // Audio follows the video's clock and state (masks never
                 // mute it: best guess).
-                let playing = inner.timeline.state() == PlayState::Playing;
+                let playing = inner.timeline.state() == PlayState::Playing && !inner.left;
                 sound.output.follow(playing, inner.timeline.position(now));
                 inner.audio = sound.state();
             }
@@ -1302,5 +1320,39 @@ mod tests {
             "audio {} frames, video {video}",
             shared.played()
         );
+        drop(playback);
+        // Another scene took its place: seen for a while, not heard, and not
+        // the one the same video gets when it is sent again.
+        let registry = Registry::default();
+        let again = || {
+            let speaker = speaker(watched_audio);
+            let key = key(&path, true);
+            prime(
+                &cell,
+                &registry,
+                &compositor,
+                key,
+                deadline(),
+                noop(),
+                &speaker,
+            )
+            .unwrap()
+        };
+        let playback = again();
+        playback.start();
+        wait("its output", || {
+            playback.status(scene).audio == AudioState::NoDevice
+        });
+        let shared = OPENED.lock().unwrap().clone().unwrap();
+        wait("its sound", || shared.played() > 48_000 / 4);
+        playback.leave();
+        std::thread::sleep(Duration::from_millis(100));
+        let (heard, seen) = (shared.played(), playback.status(scene).position);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(shared.played() <= heard + 48_000 / 50, "it is still heard");
+        let moved = playback.status(scene).position.saturating_sub(seen);
+        assert!(moved > Duration::from_millis(250), "it stands: {moved:?}");
+        let next = again();
+        assert!(!Arc::ptr_eq(&playback, &next), "from the beginning");
     }
 }

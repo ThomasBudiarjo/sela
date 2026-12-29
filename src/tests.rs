@@ -45,6 +45,7 @@ mod song_import;
 mod songs_browser;
 mod stage_display;
 mod themes;
+mod transitions;
 mod video_assets;
 mod video_playback;
 
@@ -202,7 +203,10 @@ fn fake_audience_child() {
                 .present(Instant::now(), |payload| match payload {
                     // Mirrors the renderer: a Logo mask needs a logo to draw.
                     Payload::Mask(Layer::Logo) if !has_logo => Err(DeliveryError::RenderFailed),
-                    Payload::Mask(_) | Payload::Logo(_) | Payload::Level(_) => Ok(()),
+                    Payload::Mask(_)
+                    | Payload::Logo(_)
+                    | Payload::Level(_)
+                    | Payload::Transitions(_) => Ok(()),
                     Payload::Alerts(_) if mode == "reject-alerts" => {
                         Err(DeliveryError::RenderFailed)
                     }

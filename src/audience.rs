@@ -2,6 +2,8 @@
 //! Bounded worker preparation and native submission. No operator/mask policy.
 #[path = "audience/audio.rs"]
 pub mod audio;
+#[path = "audience/change.rs"]
+mod change;
 // Offscreen readback helpers are shared with the diagnostic examples.
 #[allow(dead_code)]
 #[path = "audience/compositor.rs"]
@@ -15,6 +17,7 @@ pub mod text;
 mod timing;
 #[path = "audience/video.rs"]
 pub mod video;
+use change::{Applied, Backdrop, Changes, Picture};
 use sela::{
     alerts,
     clocks::Now,
@@ -23,6 +26,7 @@ use sela::{
     playback::{MediaStatus, PlayState},
     scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle},
     stage::{StagePanel, Times},
+    transition::Transitions,
     transport::{Frame, PipeWorkers},
 };
 use std::{
@@ -101,33 +105,10 @@ struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
-    queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
 }
 impl Gpu {
     // No readback, device wait, file work, decoding, rasterization or logging.
-    fn clear(&self, frame: wgpu::SurfaceTexture) {
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
-            // Unconfirmed startup diagnostic black, not Black mask semantics.
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-        }
-        self.queue.submit([encoder.finish()]);
-        self.window.pre_present_notify();
-        frame.present();
-    }
     fn extent(&self) -> Extent {
         Extent {
             width: self.config.width,
@@ -162,7 +143,7 @@ struct Audience {
         Option<compositor::ReadyComposition>,
         Option<Arc<video::Playback>>,
     )>,
-    applied_ready: Option<(Extent, compositor::ReadyComposition)>,
+    applied_ready: Option<Applied>,
     /// The applied scene's video; dropping it (a scene without that video
     /// applied) stops the decoder.
     applied_video: Option<Arc<video::Playback>>,
@@ -178,7 +159,9 @@ struct Audience {
     stage_applied: Option<Arc<StageFrame>>,
     clock_slot: Arc<Mutex<Option<Arc<StageFrame>>>>,
     clock_results: Option<Receiver<ClockResult>>,
-    logo_ready: Option<(Extent, compositor::ReadyComposition)>,
+    logo_ready: Option<Applied>,
+    /// How the picture on the output becomes the next one.
+    changes: Changes,
     /// Alerts over the scene (M3-04): their worker, the drawn list waiting
     /// for its command's turn, and the one that is up.
     alert_jobs: Option<SyncSender<Frame>>,
@@ -430,21 +413,18 @@ fn shown(layer: Layer, scene: Option<bool>, logo: Option<bool>) -> Shown {
         (Layer::Clear, Some(true)) => Shown::SceneBackground,
     }
 }
-fn fits(ready: &Option<(Extent, compositor::ReadyComposition)>, surface: Extent) -> Option<bool> {
-    ready.as_ref().map(|(extent, _)| *extent == surface)
+/// What is seen under `layer`; `None` keeps the last presented frame.
+fn picture(
+    layer: Layer,
+    scene: &Option<Applied>,
+    logo: &Option<Applied>,
+    surface: Extent,
+) -> Option<Picture> {
+    let shown = shown(layer, fits(scene, surface), fits(logo, surface));
+    Picture::of(layer, shown, scene.as_ref(), logo.as_ref())
 }
-fn draw<'a>(
-    shown: Shown,
-    scene: Option<&'a compositor::ReadyComposition>,
-    logo: Option<&'a compositor::ReadyComposition>,
-) -> Option<compositor::Draw<'a>> {
-    Some(match shown {
-        Shown::Scene => compositor::Draw::Scene(scene?),
-        Shown::SceneBackground => compositor::Draw::Background(scene?),
-        Shown::Logo => compositor::Draw::Background(logo?),
-        Shown::Black => compositor::Draw::Black,
-        Shown::Keep => return None,
-    })
+fn fits(ready: &Option<Applied>, surface: Extent) -> Option<bool> {
+    ready.as_ref().map(|applied| applied.extent == surface)
 }
 /// One cue's fill, outline and shadow coverage layers, prepared on this
 /// worker. The 32 px inset, explicit font, alignment and no-wrap policy come
@@ -1230,7 +1210,6 @@ impl ApplicationHandler for Audience {
             window,
             surface,
             device,
-            queue,
             config,
         });
         self.resized_at = Instant::now();
@@ -1290,76 +1269,47 @@ impl ApplicationHandler for Audience {
                         el.exit();
                         return;
                     };
-                    let is_logo =
-                        matches!(self.session.pending().unwrap().payload(), Payload::Logo(_));
                     let compositor = self.compositor.as_ref().unwrap();
                     let surface = g.extent();
                     let layer = self.session.layer();
-                    let (applied_ready, logo_ready) = (&self.applied_ready, &self.logo_ready);
-                    let applied_video = self.applied_video.as_ref();
-                    let scene = applied_ready.as_ref().map(|(_, r)| r);
-                    let logo = logo_ready.as_ref().map(|(_, r)| r);
-                    let mut extent = None;
+                    let now = Instant::now();
                     let mut sent = false;
-                    let alerts = &mut self.alerts;
+                    let mut applied = None;
+                    let (scene, logo) = (&mut self.applied_ready, &mut self.logo_ready);
+                    let (alerts, changes) = (&mut self.alerts, &mut self.changes);
+                    let (video, gain) = (self.applied_video.as_ref(), &self.gain);
                     let alerts_ready = &mut self.alerts_ready;
                     let alert_slot = &self.alert_slot;
-                    let gain = &self.gain;
-                    if let Some(ack) = self.session.present(Instant::now(), |payload| {
+                    if let Some(ack) = self.session.present(now, |payload| {
                         let mut next_layer = layer;
-                        let choice = match payload {
+                        match payload {
                             Payload::Scene(cue) | Payload::Logo(cue) => {
                                 if cue.extent() != surface {
                                     return Err(DeliveryError::RenderFailed);
                                 }
-                                extent = Some(cue.extent());
-                                let new = ready.as_ref().ok_or(DeliveryError::RenderFailed)?;
-                                if matches!(payload, Payload::Scene(_)) {
-                                    draw(
-                                        shown(layer, Some(true), fits(logo_ready, surface)),
-                                        Some(new),
-                                        logo,
-                                    )
-                                } else {
-                                    draw(
-                                        shown(layer, fits(applied_ready, surface), Some(true)),
-                                        scene,
-                                        Some(new),
-                                    )
-                                }
-                            }
-                            Payload::Media(action) => {
-                                // Only the applied scene's video can be
-                                // controlled; the scene itself is redrawn
-                                // unchanged.
-                                let Some(video) = applied_video else {
-                                    return Err(DeliveryError::RenderFailed);
+                                let new = Applied {
+                                    extent: cue.extent(),
+                                    ready: ready.ok_or(DeliveryError::RenderFailed)?,
+                                    version: cue.version(),
+                                    words: change::words(cue),
+                                    backdrop: Backdrop::of(cue.background(), playback.as_ref()),
                                 };
-                                if !video.command(*action) {
+                                let is_logo = matches!(payload, Payload::Logo(_));
+                                *(if is_logo { &mut *logo } else { &mut *scene }) = Some(new);
+                                applied = Some(is_logo);
+                            }
+                            // Only the applied scene's video can be controlled;
+                            // the scene itself is redrawn unchanged.
+                            Payload::Media(action) => {
+                                if !video.is_some_and(|video| video.command(*action)) {
                                     return Err(DeliveryError::RenderFailed);
                                 }
-                                draw(
-                                    shown(
-                                        layer,
-                                        fits(applied_ready, surface),
-                                        fits(logo_ready, surface),
-                                    ),
-                                    scene,
-                                    logo,
-                                )
                             }
                             Payload::Level(level) => {
                                 gain.store(level.gain().to_bits(), Ordering::Relaxed);
-                                draw(
-                                    shown(
-                                        layer,
-                                        fits(applied_ready, surface),
-                                        fits(logo_ready, surface),
-                                    ),
-                                    scene,
-                                    logo,
-                                )
                             }
+                            // Counts from the next change on.
+                            Payload::Transitions(rows) => changes.rows = *rows,
                             Payload::Alerts(list) => {
                                 // Refused lists leave the alerts before
                                 // them up; the scene is redrawn unchanged.
@@ -1373,48 +1323,34 @@ impl ApplicationHandler for Audience {
                                 if let Ok(mut slot) = alert_slot.lock() {
                                     *slot = Some(list.clone());
                                 }
-                                draw(
-                                    shown(
-                                        layer,
-                                        fits(applied_ready, surface),
-                                        fits(logo_ready, surface),
-                                    ),
-                                    scene,
-                                    logo,
-                                )
                             }
                             Payload::Mask(next) => {
-                                next_layer = *next;
-                                if *next == Layer::Logo && fits(logo_ready, surface) != Some(true) {
+                                if *next == Layer::Logo && fits(logo, surface) != Some(true) {
                                     return Err(DeliveryError::RenderFailed);
                                 }
-                                draw(
-                                    shown(
-                                        *next,
-                                        fits(applied_ready, surface),
-                                        fits(logo_ready, surface),
-                                    ),
-                                    scene,
-                                    logo,
-                                )
+                                next_layer = *next;
                             }
-                        };
-                        if let Some(choice) = choice {
-                            let overlay = if alerts.visible(next_layer, surface) {
-                                alerts.quads()
-                            } else {
-                                Vec::new()
-                            };
-                            compositor.submit_native(
-                                &frame.texture.create_view(&Default::default()),
-                                surface,
-                                choice,
-                                &overlay,
-                            );
-                            g.window.pre_present_notify();
-                            frame.present();
-                            sent = true;
                         }
+                        let Some(picture) = picture(next_layer, scene, logo, surface) else {
+                            changes.give_up();
+                            return Ok(());
+                        };
+                        let overlay = if alerts.visible(next_layer, surface) {
+                            alerts.quads()
+                        } else {
+                            Vec::new()
+                        };
+                        changes.submit(
+                            compositor,
+                            &frame.texture.create_view(&Default::default()),
+                            surface,
+                            picture,
+                            &overlay,
+                            now,
+                        );
+                        g.window.pre_present_notify();
+                        frame.present();
+                        sent = true;
                         Ok(())
                     }) {
                         if sent {
@@ -1423,60 +1359,50 @@ impl ApplicationHandler for Audience {
                         } else {
                             self.timing.not_shown();
                         }
-                        if ack.outcome == Outcome::Applied
-                            && let (Some(extent), Some(ready)) = (extent, ready)
-                        {
-                            if is_logo {
-                                self.logo_ready = Some((extent, ready));
-                            } else {
-                                self.applied_ready = Some((extent, ready));
-                                // The video starts with its scene; the one
-                                // replaced stops unless this scene shares it.
-                                if let Some(playback) = &playback {
-                                    playback.start();
-                                }
-                                self.applied_video = playback;
-                                self.reported_media = None;
-                                self.apply_stage(ack.stamp);
+                        if ack.outcome == Outcome::Applied && applied == Some(false) {
+                            // The video starts with its scene; the one replaced
+                            // ends unless this scene shares it.
+                            if let Some(before) = &self.applied_video
+                                && !playback.as_ref().is_some_and(|p| Arc::ptr_eq(p, before))
+                            {
+                                before.leave();
                             }
+                            if let Some(playback) = &playback {
+                                playback.start();
+                            }
+                            self.applied_video = playback;
+                            self.reported_media = None;
+                            self.apply_stage(ack.stamp);
                         }
-                        let reconfigure_after = reconfigure;
                         self.send(el, Frame::acknowledgment(ack));
-                        if reconfigure_after && let Some(g) = &self.gpu {
+                        if reconfigure && let Some(g) = &self.gpu {
                             g.surface.configure(&g.device, &g.config);
                         }
                         return;
                     }
                 } else {
                     let surface = g.extent();
-                    let scene = self.applied_ready.as_ref().map(|(_, r)| r);
-                    let logo = self.logo_ready.as_ref().map(|(_, r)| r);
-                    let choice = shown(
-                        self.session.layer(),
-                        fits(&self.applied_ready, surface),
-                        fits(&self.logo_ready, surface),
-                    );
-                    let mut sent = true;
-                    let overlay = if self.alerts.visible(self.session.layer(), surface) {
+                    let layer = self.session.layer();
+                    let picture = picture(layer, &self.applied_ready, &self.logo_ready, surface);
+                    let overlay = if self.alerts.visible(layer, surface) {
                         self.alerts.quads()
                     } else {
                         Vec::new()
                     };
-                    if self.applied_ready.is_none()
-                        && self.session.layer() == Layer::None
-                        && overlay.is_empty()
-                    {
-                        g.clear(frame);
-                    } else if let Some(choice) = draw(choice, scene, logo) {
-                        self.compositor.as_ref().unwrap().submit_native(
+                    let mut sent = true;
+                    if let Some(picture) = picture {
+                        self.changes.submit(
+                            self.compositor.as_ref().unwrap(),
                             &frame.texture.create_view(&Default::default()),
                             surface,
-                            choice,
+                            picture,
                             &overlay,
+                            Instant::now(),
                         );
                         g.window.pre_present_notify();
                         frame.present();
                     } else {
+                        self.changes.give_up();
                         sent = false;
                     }
                     if sent {
@@ -1517,6 +1443,8 @@ impl ApplicationHandler for Audience {
             self.redraw_wanted = true;
             self.timing.video_frame();
         }
+        self.changes.rest(Instant::now());
+        self.redraw_wanted |= self.changes.running();
         self.report_media();
         let now = Instant::now();
         let alerts_due = self.run_alerts(now);
@@ -1639,10 +1567,10 @@ impl Audience {
             }
         };
         let applied = self.stage_applied.as_ref();
-        if let Some((extent, ready)) = &mut self.applied_ready
-            && redraw_applies(applied, *extent, &clock.frame)
+        if let Some(scene) = &mut self.applied_ready
+            && redraw_applies(applied, scene.extent, &clock.frame)
         {
-            *ready = clock.ready;
+            scene.ready = clock.ready;
             self.redraw_wanted = true;
         }
         Ok(())
@@ -1869,6 +1797,11 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         })?;
     let name = if config.stage { "stage" } else { "audience" };
+    // The stage follows at once; EW has no transition for Foldback.
+    let changes = Changes::new(match config.stage {
+        true => Transitions::NONE,
+        false => Transitions::default(),
+    });
     let mut app = Audience {
         timing: timing::Timing::new(name, start, lines),
         session: RendererSession::new(config.epoch),
@@ -1898,6 +1831,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         clock_slot: Arc::default(),
         clock_results: None,
         logo_ready: None,
+        changes,
         alert_jobs: None,
         alert_results: None,
         alerts_ready: None,

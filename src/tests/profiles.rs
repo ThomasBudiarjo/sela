@@ -196,6 +196,38 @@ fn a_switch_keeps_the_audience_and_swaps_library_and_schedule(cx: &mut TestAppCo
     assert!(held(profiles.default.path()) && !held(&profiles.youth));
 }
 
+/// The renderer goes on running, so it has to learn the new profile's
+/// transitions; an equal page sends nothing (the test above).
+#[gpui::test]
+fn the_output_learns_the_transitions_of_the_new_profile(cx: &mut TestAppContext) {
+    use sela::{
+        settings::{self, Settings},
+        transition::Transitions,
+    };
+    let profiles = two();
+    let cuts = Settings {
+        transitions: Transitions::NONE,
+        ..Settings::default()
+    };
+    settings::save(&settings::path_in(&profiles.youth), &cuts).unwrap();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    click(&mut cx, "song-0");
+    go_live(&mut cx, &operator, "Signal Hymn · Verse 1");
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    for (row, sends) in [("bar-profiles-1", 1), ("bar-profiles-0", 2)] {
+        choose(&mut cx, row);
+        finish_switch(&mut cx, &operator);
+        settle(&mut cx, &operator, "settings and rows", |o| {
+            o.settings_loaded() && o.autosave_ready() && submitted(o) >= sent + sends
+        });
+        operator.read_with(&cx, |o, _| {
+            assert_eq!(submitted(o), sent + sends, "once, and nothing else");
+            assert_eq!(o.on_screen(), Some("Signal Hymn · Verse 1"));
+        });
+    }
+}
+
 #[gpui::test]
 fn a_target_that_cannot_be_opened_changes_nothing(cx: &mut TestAppContext) {
     let profiles = two();

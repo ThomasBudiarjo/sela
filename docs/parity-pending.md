@@ -102,7 +102,8 @@ Common Windows prerequisites are listed once in
   Re-run: `alerts-x11.py`.
 - [ ] **PP-MASK-06 Transition durations** (EW8-OBS-020). Steps: measure the
   slide and mask transitions with a camera or frame capture (Options ›
-  Transitions shows 00:500 blends). Sela now: cuts only. Re-run: none yet.
+  Transitions shows 00:500 blends). Sela now: blends of half a second for all
+  four, see PP-TRN-01. Re-run: `transitions-x11.py`.
 - [ ] **PP-MASK-07 Logo failure cases** (W03 failure records). Steps: set a
   logo, then delete or corrupt the image file and press Logo; also alternate
   Go Live and masks rapidly. Sela now: a failed logo keeps the previous one;
@@ -396,9 +397,24 @@ Common Windows prerequisites are listed once in
   picture; Automatic turns Repeating off; masks do not stop the time, a paused clip does; a
   missing file is passed after one second; a joined presentation loops if a part of it
   did; Live keeps its slides. Known differences: no Loop Slide, no "Always start slide from
-  beginning", no transitions; times are set in a dialog of its own, not in the
+  beginning", no transition per slide; times are set in a dialog of its own, not in the
   presentation editor; a file dropped on a song is an item before it, not its background.
   Re-run: `playlist-x11.py`, `cargo test --bin sela tests::playlist`.
+- [ ] **PP-TRN-01 Transitions** (EW8-OBS-107, M0-07e). Steps, with two pictures, two
+  slides over the same picture, a clip and a logo, filmed at 60 frames a second: record the
+  ends of the Duration slider and the directions of each kind. Film each kind at two
+  seconds with Ease at both ends and in the middle. Film Fade In and Fade Out, Lock on and
+  off, and a soft or hard edge of Wipe and Iris. Press Black, Clear and Logo on and off:
+  record whether a mask leaves the way it came. Go from Black to Logo. Send a third slide
+  in the middle of a change, and Black in the middle of one. Replace a clip with sound:
+  listen for when it goes silent. Sela now (best guess): at most five seconds; ease up to
+  the third power; eight directions for Cover, Reveal and Wipe, four for Push, out and in
+  for Iris; an edge 4 percent wide; a mask leaves the way it came, and from one mask to
+  another the arriving one decides; a new change goes on from what is on the output; the
+  sound of a replaced clip ends at once; a blend over the same background moves only the
+  words, locked or not. Known differences: no Preview Output (Options has a small preview
+  of its own), no transition per slide, so no Cube, Drop, Hex Tile or Page Flip. Re-run:
+  `transitions-x11.py`, `cargo test --bin sela audience::`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

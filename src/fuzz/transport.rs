@@ -176,6 +176,24 @@ fn seeds() -> Vec<Vec<u8>> {
             audio: crate::playback::AudioState::Playing,
         },
     )));
+    // How pictures change (kind 12).
+    use crate::transition::{Kind, Transition, Transitions};
+    let rows = Transitions {
+        slide: Transition {
+            fade_in: true,
+            lock: true,
+            ..Transition::default().with_kind(Kind::Push)
+        },
+        logo: Transition::default().with_kind(Kind::Iris),
+        ..Transitions::default()
+    };
+    let rows = Command::from_wire(
+        stamp(),
+        Lane::Transport,
+        Payload::Transitions(rows),
+        deadline,
+    );
+    seeds.push(encoded(&Frame::command(&rows, now).unwrap()));
     // Alerts (kind 10) and the renderer's report about them (kind 11).
     let alerts = crate::alerts::AlertList {
         revision: 4,

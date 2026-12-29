@@ -426,7 +426,7 @@ impl Operator {
         }
     }
 
-    fn change_media_volume(&mut self, event: SliderEvent) {
+    fn change_media_volume(&mut self, event: SliderEvent, _: &mut Context<Self>) {
         if let Some(editor) = &mut self.media_details.editor
             && let Some(level) = moved(editor.chosen.clip.level, event)
         {

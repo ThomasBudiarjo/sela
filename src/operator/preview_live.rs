@@ -1,7 +1,7 @@
 use super::controls::chrome_button;
 use super::*;
 use crate::song_library::kind;
-use sela::preparation::cue::LIVE_DEPTH;
+use sela::{preparation::cue::LIVE_DEPTH, transition::Transitions};
 
 /// Thumbnails kept for tiles at once: every slide of the largest item.
 const MAX_THUMBNAILS: usize = sela::arrangement::MAX_SECTIONS;
@@ -1049,6 +1049,9 @@ impl Operator {
         }
         if self.level != Level::default() {
             self.set_level(self.level);
+        }
+        if self.settings.current.transitions != Transitions::default() {
+            self.send_transitions();
         }
         self.live_message = None;
         // A new session never replays earlier intent; Go Live must be repeated.

@@ -105,7 +105,7 @@ fn fake_audience() {
                         Payload::Mask(layer) => *layer == Layer::Logo && !has_logo,
                         // Mirrors the renderer: no applied video to control.
                         Payload::Media(_) => !has_scene,
-                        Payload::Alerts(_) | Payload::Level(_) => false,
+                        Payload::Alerts(_) | Payload::Level(_) | Payload::Transitions(_) => false,
                     };
                     if reject {
                         Err(DeliveryError::RenderFailed)

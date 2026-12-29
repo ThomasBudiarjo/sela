@@ -28,6 +28,9 @@ history. Later results supersede their "next" and "not run" notes.
    settings per file, for a video also its part and volume, on Linux (records at the end).
    Several of them play one after another as a presentation with timed slides (M4-02).
    Next: PP-MED-03..09 and PP-VP-07 with EW, and a listen on Windows.
+0. **M0-07e transitions**: slides, Black, Clear and Logo change with a transition of
+   their own, set in Options, on Linux (record at the end). Next: PP-TRN-01 with EW, and
+   smoothness on Windows with a projector.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -325,7 +328,7 @@ of the acceptance criteria. Row numbers refer to the
 | M0-04 | implemented-unqualified | Separate audience process measured under UI stalls, synthetic preparation and operator exit/kill on Linux and Windows DX12 physical displays, incl. mixed-DPI moves, fullscreen, both GPUs, and an idle-machine rerun; hotplug, device loss, present pacing open. |
 | M0-05 | implemented-unqualified | Bounded preparation workers, including live `CuePreparer`. Verify late intent ordering in M1-10 and hardware behavior in M0-10. |
 | M0-06 | implemented-unqualified | Bounded IPC, acknowledgments, supervision and separate safety, cue and transport lanes. Recheck loss and control timing under load. |
-| M0-07 | implemented-unqualified | Explicit-font/image native worker preparation/submission plus static/FFV1 GPU readback; resized output, transitions, performance and physical qualification open. |
+| M0-07 | implemented-unqualified | Explicit-font/image native worker preparation/submission plus static/FFV1 GPU readback; transitions between slides and masks (M0-07e, 2026-12-29). Resized output, comparison with EW (PP-TRN-01), performance and physical qualification open. |
 | M0-08 | implemented-unqualified | M0-08a mask layer and logo slot: `masks` (None/Black/Logo plus independent Clear), Safety-lane masks and Cue-lane logo over the delivery wire (kinds 5 MASK, 6 LOGO), per-lane ordering, audience Black/Clear/Logo rendering. Operator side is M1-10c. Native hardware capture, reference mask semantics for combined masks (EW8-OBS-020) and video logo (M2-03) open. |
 | M0-09 | active | Surface resize, outdated, timeout and occlusion handling in `src/audience.rs`; frame timing lines in the renderer log (2026-12-29). Measure them on Windows and verify recovery paths, hotplug and explicit reassignment. |
 | M0-10 | blocked | Needs remaining EW observations, M0-09 and physical Windows failure and timing evidence. See the M0-10 checklist. |
@@ -5816,3 +5819,43 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   dialog with each kind of slide and each way to advance, and the drop on a row.
 - Not run: Windows, Narrator, speakers, a projector, comparison with EW.
 - Next: transitions between slides and masks (M0-07e).
+
+### M0-07e — Transitions (2026-12-29)
+
+- State: M0-07e becomes **implemented-unqualified**. Slides, Black, Clear and Logo each have
+  a transition: None, Blend, Cover, Iris, Push, Reveal or Wipe, with a duration, ease,
+  direction, Fade In, Fade Out and Lock background (EW8-OBS-107). As installed, all four
+  blend in half a second.
+- Code: `src/transition.rs` (the rule), `src/audience/change.rs` (which change, and what is
+  kept of one that is interrupted), the change shader in `src/audience/compositor.rs`, wire
+  kind 12, `src/operator/options/transitions.rs` (Options › Main Output › Transitions).
+- Decisions: the new picture is applied and acknowledged with the first frame of its
+  transition, so no cue or mask waits. An interrupted change goes on from what is on the
+  output. A replaced video goes silent at once and plays on while it is seen. The stage
+  always cuts. After a change of the output's size the next picture cuts.
+- Best guesses: PP-TRN-01.
+- Not built, known differences: Preview Output in Options; a transition per slide with Cube,
+  Drop, Hex Tile and Page Flip.
+- Found by review and fixed: Logo turned off before any slide jumped to black and left the
+  renderer drawing without end; after a change of size the old picture was drawn in a corner;
+  the same slide under another theme or arrangement did not blend; a replaced video kept
+  decoding while the window could not be drawn; the preview in Options went on after the
+  dialog closed. Each has a test that fails without its rule.
+- Found by the gate: `playlist-x11.py` reads one color per slide, so its profile now cuts.
+- Native run (`transitions-x11.py`), read from the audience's own pixels: a blend as
+  installed; a push of two seconds with one edge; a push interrupted half way that goes on
+  from there; Black in the middle of one; a clip that plays on while it leaves; the logo
+  blending out with no slide live and the renderer at rest after it; the rows kept after a
+  restart; another profile's rows used by the renderer that is running.
+- Continuity: 350 interrupted changes in random walks over all kinds, directions, fades,
+  locks and masks. The first frame of each new change was equal to the last frame before it.
+- Verification (Linux orb, software Vulkan, debug build): `scripts/gate.sh` on the commit in
+  a worktree of its own: `cargo fmt --check`; clippy with `-D warnings`; `cargo test
+  --locked --all-targets` (lib 961, bins 531, all other suites); the Windows cross-check;
+  20 of 21 X11 scripts. `transitions-x11.py` failed there because it looked for the logo's
+  tile by its bare name; with the script corrected, and no other file changed, it passed.
+- The rules found by review were taken out one at a time, seven in all: each time a test
+  failed.
+- Captures inspected in English and Indonesian at 1280x800, and in English at 720x440.
+- Not run: Windows, a graphics card, a projector (smoothness), comparison with EW.
+- Next: M1-09a, items of the Schedule edited, named, noted, copied and pasted.

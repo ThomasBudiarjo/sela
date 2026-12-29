@@ -551,8 +551,12 @@ impl Operator {
         self.settings.monitors = old_settings.monitors;
         // Until the settings worker answers with the same file: the stage
         // must not show a moment of default options.
+        let transitions_differ = settings.transitions != old_settings.current.transitions;
         self.settings.current = settings;
         self.settings.sync_slot();
+        if transitions_differ {
+            self.send_transitions();
+        }
         self.video.cue_request = video.cue_request;
         self.video.take_posters(video.thumb_cache, cx);
         self.themes.thumbs = themes.thumbs;

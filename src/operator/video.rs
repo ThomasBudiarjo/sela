@@ -648,7 +648,7 @@ impl Operator {
         Some((place.min(length), length))
     }
 
-    fn seek_video(&mut self, event: SliderEvent) {
+    fn seek_video(&mut self, event: SliderEvent, _: &mut Context<Self>) {
         let held = self.video.held;
         let Some((place, length)) = self.seekable() else {
             return;
@@ -719,7 +719,7 @@ impl Operator {
         });
     }
 
-    fn change_volume(&mut self, event: SliderEvent) {
+    fn change_volume(&mut self, event: SliderEvent, _: &mut Context<Self>) {
         if let Some(level) = moved(self.level, event) {
             self.set_level(level);
         }

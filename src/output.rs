@@ -8,6 +8,7 @@ use crate::{
     masks::{Layer, Submission, SubmissionState, Submissions, UNTAGGED},
     playback::{Level, MediaAction, MediaStatus},
     scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
+    transition::Transitions,
     transport::{Frame, PipeWorkers},
 };
 use std::{
@@ -124,6 +125,9 @@ pub struct Supervisor {
     /// the volume never replaces a Pause still to be sent.
     wanted_level: Option<Level>,
     level_in_flight: Option<Stamp>,
+    /// How pictures change (M0-07e), on the same lane too.
+    wanted_transitions: Option<Transitions>,
+    transitions_in_flight: Option<Stamp>,
     /// Alerts (M3-04): the newest wanted list, the one in flight on the
     /// Alerts lane and the renderer's latest report.
     wanted_alerts: Option<Arc<AlertList>>,
@@ -173,6 +177,8 @@ impl Supervisor {
             media_status: None,
             wanted_level: None,
             level_in_flight: None,
+            wanted_transitions: None,
+            transitions_in_flight: None,
             wanted_alerts: None,
             alerts_in_flight: None,
             alerts_rejected: None,
@@ -285,6 +291,16 @@ impl Supervisor {
             return Err(Refusal::NotConnected);
         }
         self.wanted_level = Some(level);
+        self.pump(now);
+        Ok(())
+    }
+
+    /// How pictures change from now on. Accepted while starting, like a mask.
+    pub fn set_transitions(&mut self, rows: Transitions, now: Instant) -> Result<(), Refusal> {
+        if matches!(self.status, Status::Lost(_)) {
+            return Err(Refusal::NotConnected);
+        }
+        self.wanted_transitions = Some(rows);
         self.pump(now);
         Ok(())
     }
@@ -541,6 +557,8 @@ impl Supervisor {
             settle(&mut self.media_rejected, action, ack.outcome);
         } else if self.level_in_flight == Some(ack.stamp) {
             self.level_in_flight = None;
+        } else if self.transitions_in_flight == Some(ack.stamp) {
+            self.transitions_in_flight = None;
         } else if let Some((stamp, revision)) = self.alerts_in_flight
             && stamp == ack.stamp
         {
@@ -569,7 +587,9 @@ impl Supervisor {
         }
         // Transport has its own lane: it neither waits for a mask nor holds
         // one back. Sent after a mask wanted at the same time.
-        let transport_idle = self.media_in_flight.is_none() && self.level_in_flight.is_none();
+        let transport_idle = self.media_in_flight.is_none()
+            && self.level_in_flight.is_none()
+            && self.transitions_in_flight.is_none();
         if transport_idle && let Some(action) = self.wanted_media.take() {
             match self.delivery.submit_media(action, now, deadline) {
                 Ok(stamp) if self.send(now) => self.media_in_flight = Some((stamp, action)),
@@ -579,6 +599,12 @@ impl Supervisor {
         } else if transport_idle && let Some(level) = self.wanted_level.take() {
             match self.delivery.submit_level(level, now, deadline) {
                 Ok(stamp) if self.send(now) => self.level_in_flight = Some(stamp),
+                Ok(_) => return,
+                Err(error) => return self.lose(Loss::Delivery(error)),
+            }
+        } else if transport_idle && let Some(rows) = self.wanted_transitions.take() {
+            match self.delivery.submit_transitions(rows, now, deadline) {
+                Ok(stamp) if self.send(now) => self.transitions_in_flight = Some(stamp),
                 Ok(_) => return,
                 Err(error) => return self.lose(Loss::Delivery(error)),
             }
@@ -650,6 +676,8 @@ impl Supervisor {
         self.media_status = None;
         self.wanted_level = None;
         self.level_in_flight = None;
+        self.wanted_transitions = None;
+        self.transitions_in_flight = None;
         self.wanted_alerts = None;
         self.alerts_in_flight = None;
         self.alert_report = None;

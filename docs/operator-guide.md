@@ -468,6 +468,25 @@ Go Live. **Normalize text size across slides** in the Songs footer uses one
 text size for the whole item. It applies to Live at once and resets when Sela
 restarts.
 
+### Choose how slides change
+
+Slides blend into each other in half a second. To change that, open **Edit ›
+Options...**, choose **Main Output** and then **Transitions**. Pick a row and set how
+it changes; the small picture plays it.
+
+| Row | Used when |
+| --- | --- |
+| **Slide Transition** | One slide or item replaces another |
+| **Black Transition**, **Clear Transition**, **Logo Transition** | That button goes on or off |
+
+- **None** changes at once.
+- **Ease In** starts slowly and **Ease Out** ends slowly.
+- **Lock background when possible** keeps a shared background still and moves only
+  the words.
+- You never have to wait for a transition. A new slide, or **Black**, goes on from what
+  is on the screen at that moment.
+- The stage display always changes at once.
+
 ## Safety controls: Black, Clear, Logo
 
 | Control | Keys | What the audience sees |
