@@ -715,10 +715,11 @@ impl Operator {
             Plan::Color(_) => return None,
         };
         let key = (image.clone(), aspect, thumbnail_extent(self.slide_extent()));
-        self.tile_images
-            .iter()
-            .find(|(k, _)| *k == key)
-            .and_then(|(_, rendered)| rendered.clone())
+        match self.tile_images.iter().find(|(k, _)| *k == key) {
+            Some((_, rendered)) => rendered.clone(),
+            // The Media tab's picture until then, not a moment of black.
+            None => self.image_picture(&image.name),
+        }
     }
 
     /// Keeps a landed thumbnail (a failed one is remembered as `None` so it is

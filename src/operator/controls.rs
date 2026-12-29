@@ -785,7 +785,7 @@ impl Operator {
                     && (self.controls.resources_focused(window)
                         || self.song_rows.values().any(|f| f.is_focused(window))
                         || self.collections.focus.is_focused(window)
-                        || self.image_rows.iter().any(|f| f.is_focused(window))
+                        || self.media_grid.focused(window)
                         || self.presentations.row_focused(window))
                 {
                     self.controls[Control::CollapseResources].focus(window, cx);
@@ -822,13 +822,13 @@ impl Operator {
             Control::ImportPresentation => self.prompt_presentation(cx),
             Control::DeletePresentation => self.delete_presentation(window, cx),
             Control::MediaVideos if !self.collapsed && self.tab == 2 => {
-                self.show_media_category(video::Category::Videos);
+                self.show_media_category(video::Category::Videos, cx);
                 // Videos imported elsewhere (the Song Editor's Select
                 // Media…) show up without a restart.
                 self.video.rescan();
             }
             Control::MediaImages if !self.collapsed && self.tab == 2 => {
-                self.show_media_category(video::Category::Images);
+                self.show_media_category(video::Category::Images, cx);
             }
             Control::VideoPlayPause => self.toggle_video_playback(),
             Control::VideoRestart => self.restart_video(),

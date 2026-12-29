@@ -343,6 +343,8 @@ pub enum Msg {
     MediaNotDeleted,
     MediaOpenLocation,
     MediaRefresh,
+    MediaSearchLabel,
+    MediaNoResults,
     ImagesNoProfile,
     ImagesNoProfileHint,
     ImagesEmptyTitle,
@@ -1573,6 +1575,8 @@ impl Msg {
         Msg::MediaNotDeleted,
         Msg::MediaOpenLocation,
         Msg::MediaRefresh,
+        Msg::MediaSearchLabel,
+        Msg::MediaNoResults,
         Msg::ImagesNoProfile,
         Msg::ImagesNoProfileHint,
         Msg::ImagesEmptyTitle,
@@ -2810,6 +2814,8 @@ impl Msg {
             Self::MediaNotDeleted => "“{name}” was not deleted: {error}",
             Self::MediaOpenLocation => "Open File Location",
             Self::MediaRefresh => "Refresh",
+            Self::MediaSearchLabel => "Search images and videos",
+            Self::MediaNoResults => "Nothing found",
             Self::ImagesNoProfile => "Images · no profile",
             Self::ImagesNoProfileHint => {
                 "Launch Sela without arguments to use the default profile."
@@ -4321,6 +4327,8 @@ impl Msg {
             Self::MediaNotDeleted => "“{name}” tidak dihapus: {error}",
             Self::MediaOpenLocation => "Buka Lokasi File",
             Self::MediaRefresh => "Segarkan",
+            Self::MediaSearchLabel => "Cari gambar dan video",
+            Self::MediaNoResults => "Tidak ada yang cocok",
             Self::ImagesNoProfile => "Gambar · tidak ada profil",
             Self::ImagesNoProfileHint => "Jalankan Sela tanpa argumen untuk memakai profil bawaan.",
             Self::ImagesEmptyTitle => "Gambar",
@@ -5678,7 +5686,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1213);
+        assert_eq!(Msg::ALL.len(), 1215);
     }
 
     #[test]

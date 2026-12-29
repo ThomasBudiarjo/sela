@@ -90,6 +90,8 @@ pub(super) use options::{MonitorSlot, SettingsConfig};
 use options::{RecentChange, SettingsState};
 pub(super) use profiles::{HeldProfiles, ProfileRegistry};
 #[cfg(test)]
+pub(crate) use resources::WANTED_PICTURES;
+#[cfg(test)]
 pub(crate) use resources::translation_label;
 use resources::{
     ClearSongSearch, DeleteSongRow, ExtendFirstSongRow, ExtendLastSongRow, ExtendNextSongRow,
@@ -346,7 +348,7 @@ pub(super) struct Operator {
     pub(super) new_menu: bool,
     library: Option<PathBuf>,
     pub(super) worker: Option<Worker>,
-    request: Option<Request>,
+    pub(super) request: Option<Request>,
     catalog_stale: bool,
     pub(super) catalog: Vec<(Version, String)>,
     pub(super) search: SongSearch,
@@ -430,8 +432,7 @@ pub(super) struct Operator {
     pub(super) bundles: bundles::Bundles,
     pub(super) presentations: resources::PresentationsTab,
     pub(super) diagnostics: diagnostics::DiagnosticsView,
-    pub(super) images: Vec<String>,
-    pub(super) image_rows: Vec<FocusHandle>,
+    pub(super) images: Vec<sela::videos::Listed>,
     pub(super) selected_image: Option<String>,
     /// The right-click menu of a row of the Media tab.
     pub(super) media_menu: Option<Point<Pixels>>,
@@ -552,6 +553,7 @@ pub(super) struct Operator {
     volume_track: ScrollHandle,
     pub(super) media_items: resources::MediaItems,
     pub(super) media_files: resources::MediaFiles,
+    pub(super) media_grid: resources::MediaGrid,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
     /// The profile list and a switch in progress (M1-12b).
@@ -743,7 +745,6 @@ impl Operator {
             diagnostics: Default::default(),
             presentations: Default::default(),
             images: Vec::new(),
-            image_rows: Vec::new(),
             selected_image: None,
             media_menu: None,
             media_message,
@@ -808,6 +809,7 @@ impl Operator {
             alert_templates: alerts::AlertTemplates::new(cx),
             media_items: resources::MediaItems::start(profile_for_video.clone()),
             media_files: Default::default(),
+            media_grid: resources::MediaGrid::new(cx),
             level: Level::default(),
             volume_track: ScrollHandle::new(),
             video: video::VideoState::start(profile_for_video, visited.clone()),

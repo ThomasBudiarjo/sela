@@ -24,8 +24,8 @@ history. Later results supersede their "next" and "not run" notes.
    and PP-STG-04 with EW, and a Windows script.
 0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
    own, with Stop, a position slider, volume and Mute; several files come in at once and
-   can be deleted, on Linux (records at the end). Next: thumbnails and search in Images,
-   media collections, then PP-MED-03/04 and PP-VP-07 with EW, and a listen on Windows.
+   can be deleted; the Media tab shows tiles with a search, on Linux (records at the
+   end). Next: media collections, titles of their own, then PP-MED-03/04 and PP-VP-07 with EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -348,8 +348,8 @@ of the acceptance criteria. Row numbers refer to the
 | M2-02 | active | Video backgrounds, pinned media, transport and preflight (rows 28 and 33). Check Windows parent death, preload, GPU path, native video relink and format hints. |
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
-| M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Settings per file, Clear over an item, thumbnails, search, collections and rename remain; compare with EW (PP-MED-03/04). |
+| M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (32 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. 2026-12-29: pictures of images on a thread of their own, and a virtual Media grid. Open: next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys. Settings per file, Clear over an item, collections and rename remain; compare with EW (PP-MED-03/04/05). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
@@ -5637,3 +5637,38 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   test sends the platform's drop event), so nobody has seen the frame drawn around the
   list while files hang over it.
 - Next: thumbnails and search in Images, then media collections.
+
+### M2-06 — Tiles with pictures, search and arrow keys in Media (2026-12-29)
+
+- State: M2-06 stays **active**; M2-05 stays **active**. **Implemented-unqualified**:
+  images and videos are tiles with their picture and name, with one search field.
+- Code: `src/operator/resources/media_grid.rs` replaces the two row lists;
+  `images::thumbnails`, `videos::Listed::in_folder`, `songs::search_field` (shared with
+  Songs). No change to the library schema or any file.
+- Decisions: the field sits under the tiles, as in Songs, not in the left column as in
+  EW, so both tabs work alike. It finds part of the name without the extension and
+  ignores punctuation. Names lost their extension in Images, as in Videos.
+- Only the rows in view are drawn. The first version drew every tile; drawing the window
+  took 13.6 ms with 300 images, 49.4 ms with 1,000 and 236 ms with 4,000. Now it takes
+  1.7 to 1.9 ms for 24 to 4,000 (median of 20, release build, headless GPUI test window,
+  4-core orb, a temporary test that is not kept). Not a GPU or display measurement.
+- The grid is one Tab stop now, and arrow keys go on from it. Each row was a stop before.
+- Preview was black for 0.10 to 0.31 s after a click on an image of 1920x1080 or 2560x1440
+  (release build, same orb), while the full-size background was made first for Go Live.
+  It shows the tile's picture until its own is ready. A missing or replaced file stays
+  black.
+- Two test modules typed a search while the library still answered its first questions
+  and failed now and then under load (4 of 25 runs). They wait for it now: 0 of 60.
+- Not built: a list view, sorting, the count of items, Home and End, collections.
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets`: lib 929,
+  bins 504 and all other suites passed, but the test program of `native_cues` crashed
+  once (SIGSEGV) in the Vulkan loader. That is about the tests, not this change: see the
+  next record. X11 scripts: alerts, live-output, schedule, collections, stage-display,
+  profiles, scenario-s01, scenario-s02, songs-browser and media-files exit 0 in that run.
+  `video-x11.py` failed once: the clip was paused where the script then waited for it to
+  be moved to. It now wants another place than before, and passes.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: 60 images with
+  one damaged, selected, keyboard focus, scrolled by keys, a search, nothing found, videos.
+- Not run: Windows, Narrator, comparison with EW.
+- Next: media collections, with the tree and dialogs of song collections.

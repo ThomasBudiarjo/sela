@@ -548,7 +548,7 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   `Thumbnailer` decodes poster frames (the first frame, `Fit` by aspect) one
   FFmpeg child at a time; `Checker` verifies pins.
 - `videos::Lru`: least recently used values with a byte budget and an entry
-  cap. Posters: 16 MiB / 256 entries (`THUMB_BUDGET`, `THUMB_ENTRIES`);
+  cap. Pictures: 32 MiB / 256 entries (`THUMB_BUDGET`, `THUMB_ENTRIES`);
   pin checks: 32 entries. Keys carry the identity (a listed file's name,
   length and mtime; a pin's fingerprint), so a changed file gets new keys;
   a rescan of the Videos folder drops posters of files that changed or left
@@ -560,23 +560,24 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   from the Song Editor appear without a restart.
 - Priority: the live video is decoded in the renderer process by its own
   child, so posters never delay it; the operator wants posters for the
-  previewed and live items' tiles first, then the Videos-list rows in view
-  (read from the list's `ScrollHandle` each poll), then up to 8 rows past
-  each edge, at most 64 (`LIST_THUMBS`): scrolling moves that window, and
-  posters already made stay in the LRU. The list itself is still built
-  eagerly (at most `MAX_VIDEOS` = 4,096 rows, each a focus stop); a
-  `uniform_list` would drop off-screen rows from the Tab order, so it waits
-  for the list's keyboard model (open, M2-05). Next-cue preload, GPU
+  previewed and live items' tiles first, then the Media tab's tiles in view
+  (the rows its list drew last), then up to 16 tiles past
+  each edge, at most 64 (`WANTED_PICTURES`): scrolling moves that window, and
+  pictures already made stay in the LRU. Next-cue preload, GPU
   budgets and the shared preparation scheduler of M2-05 are open.
+- Pictures of images (`images::thumbnails`, 2026-12-29) are made on a thread of their
+  own, so they need no FFmpeg and never wait for a video's poster. They share the
+  cache, the wanted list and the size (`videos::THUMB`, 288x162, two pixels per logical
+  pixel of a tile).
 - Upstream GPUI patterns (zed-industries/zed at the pinned
   `a84689073d296dfd39987bc7dd478e43ef76d83a`, Apache-2.0 for `crates/gpui`):
   posters are `gpui::img(Arc<RenderImage>)` (`crates/gpui/src/elements/img.rs`);
   evicted posters are released with `App::drop_image(image, None)`
   (`crates/gpui/src/app.rs:2983`, which visits only windows not being
   updated, so it is called from the poll task outside any window update,
-  as in docs/themes.md); the visible rows come from `ScrollHandle::top_item`
-  / `bottom_item` / `bounds_for_item` (`crates/gpui/src/elements/div.rs`,
-  `impl ScrollHandle`); the category buttons use the `accesskit::Role`
+  as in docs/themes.md); the rows in view come
+  from the range `uniform_list` asks for (`crates/gpui/src/elements/uniform_list.rs`);
+  the category buttons use the `accesskit::Role`
   `TabList`/`Tab` roles through `InteractiveElement::role`
   (`crates/gpui/src/elements/div.rs`). Only public GPUI API is used; no Zed
   application code was copied.
@@ -585,10 +586,24 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
 
 - Media tab sidebar: Videos and Images categories (`media-category-videos`,
   `media-category-images`, AccessKit tabs; Images stays the first view, as
-  before). The Videos list (`video-N` rows) shows a poster and the name
-  without its extension (EW8-OBS-039). Both lists share a footer: Import…,
-  Cancel while files come in, Add to Schedule, Use As Logo Background for images,
-  and a status line (`media-message`).
+  before). Both lists share a footer: Import…, Cancel while files come in, Add to
+  Schedule, Use As Logo Background for images, and a status line (`media-message`).
+- Files are tiles (EW8-OBS-101, `resources/media_grid.rs`, 2026-12-29): a 144x81 picture
+  that fills its frame, and the name without its extension (EW8-OBS-039). The picture
+  is cut to the frame; Preview shows the whole of it. A file whose picture cannot be
+  made keeps an empty frame. `video-N` and `image-N` count the tiles shown.
+- One search field under both lists finds names that contain the words typed, ignoring
+  case and punctuation (`title_key`, as for duplicate songs). It stays when the other
+  category is opened. The list is filtered in memory; no worker is asked.
+- Only the rows in view are drawn (`uniform_list`, a row of tiles per item), as in Songs.
+  The grid is one stop for Tab: the selected tile, or the first in view. The arrow keys
+  go from tile to tile and Preview follows; the list keeps the keys when a focused tile
+  is scrolled away. Drawing the window took 13.6 ms with 300 images and 49 ms with 1,000
+  while every tile was drawn; it takes 1.9 ms with 24 to 4,000 now (median of 20, release
+  build, headless GPUI test window, 4-core Linux orb; not a GPU or display measurement).
+- Preview shows a tile's picture at once and the exact one when it is ready. Without it
+  the slide was black for 0.1 s (1920x1080) to 0.3 s (2560x1440) after each step. A
+  missing or replaced file is still black.
 - Import takes several files at once (M2-06, 2026-12-29), from the file dialog or
   dropped from a file manager anywhere on the list. `media_files::MediaFiles` hands
   them one by one to the image or video worker, by extension, and keeps at most 4,096
@@ -727,7 +742,6 @@ or hardware claim (M2-08).
   as Logo Background"); videos as schedule items of their own; the Videos
   list context menu (delete, rename, relink; the preflight report's Locate…
   already repairs videos).
-- A virtualized Videos list (`uniform_list`) with a keyboard model.
 - Resizing the audience restarts a background video (the new extent is a new
   playback).
 - Next-cue preload, GPU memory budgets, hardware decode, 1080p60 and 4K

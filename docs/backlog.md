@@ -1491,14 +1491,14 @@ Depends on: M2-02, M1-04, M1-11. Tests: U, I, P.
 Progress (video-playback, 2026-10-23; basic slice, implemented-unqualified):
 video posters and pin checks run on latest-wins worker threads with
 in-flight deduplication (`videos::Lookups`), cached in a byte- and
-entry-bounded LRU (16 MiB / 256 posters) keyed by content identity, so a
+entry-bounded LRU (32 MiB / 256 pictures) keyed by content identity, so a
 changed file gets new keys and a rescan drops stale posters and their GPUI
 atlas sprites. The live video never waits for them (it decodes in the
 renderer process). Videos-list posters follow the rows scrolled into
 view (at most 64 wanted at once); slide posters follow their pin checks.
-Open: next-cue preload, the shared preparation scheduler, GPU and disk
-budgets, a virtualized Videos list, scrolling/import storm and allocation
-profiling.
+Since 2026-12-29 images have pictures too, and the Media tab draws only the rows in
+view. Open: next-cue preload, the shared preparation scheduler, GPU and disk
+budgets, scrolling/import storm and allocation profiling.
 
 - [ ] Share bounded preparation ownership where appropriate; prioritize live-ready
   cues over visible previews and background thumbnails.
@@ -1518,7 +1518,8 @@ Depends on: M2-03, M2-04, M2-05. Tests: U, I, N.
 Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
 item of its own. The Media tab previews it, sends it live and adds it to the Schedule
 ([media](media.md#images-and-videos-as-items-m2-06)). Several files are imported at once,
-from the file dialog or dropped on the list, and a file can be deleted.
+from the file dialog or dropped on the list, and a file can be deleted. Files are tiles
+with pictures, a search field and arrow keys.
 
 - [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
 - [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-03).
@@ -1526,8 +1527,10 @@ from the file dialog or dropped on the list, and a file can be deleted.
   (EW8-OBS-098).
 - [x] Import of several files with progress, cancellation and the reason for each file
   that was refused; delete, after naming what shows the file (EW8-OBS-100, PP-MED-04).
-- [ ] Finish observed media tabs: thumbnails for images, search, collections, titles of
-  their own (EW's rename) and sequence/playlist workflows.
+- [x] Tiles with pictures of images and videos, search by name, arrow keys (EW8-OBS-101,
+  PP-MED-05).
+- [ ] Finish observed media tabs: collections, titles of their own (EW's rename) and
+  sequence/playlist workflows.
 - [ ] Add media metadata/unsupported-format diagnostics and relink actions.
 - [ ] Preserve ordering and live ownership when a playing item moves or is deleted.
   (Deleting the file that is live is refused.)

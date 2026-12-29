@@ -876,6 +876,8 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - `options/services.rs` is Options › Service Intervals: a list of days, two times
   and an X per row. Up, Down and the small arrows change the part of a time the
   cursor is in. OK goes to a time it cannot read, from any section.
+- `resources/media_grid.rs` draws the tiles of the Media tab, their search and keys
+  ([media](media.md#media-tab-and-editor)).
 - `resources/media_items.rs` turns a row of the Media tab into an item
   ([media](media.md#images-and-videos-as-items-m2-06)).
 - `options/foldback.rs` is Options › Foldback › Alerts and Clocks: the clock and the

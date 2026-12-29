@@ -47,15 +47,15 @@ const COPY_CHUNK: usize = 1 << 20;
 const MAX_NAME_ATTEMPTS: u32 = 1000;
 /// ffprobe bound for an import check.
 pub const IMPORT_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Media tab thumbnail size (2x a 80x45 row picture for high-DPI displays).
+/// Media tab picture size: 2x a 144x81 tile, for high-DPI displays.
 pub const THUMB: Extent = Extent {
-    width: 160,
-    height: 90,
+    width: 288,
+    height: 162,
 };
 /// One poster frame decode, probe included.
 pub const THUMB_TIMEOUT: Duration = Duration::from_secs(10);
-/// Thumbnails kept by default: bytes (about 270 at [`THUMB`]) and entries.
-pub const THUMB_BUDGET: usize = 16 * 1024 * 1024;
+/// Thumbnails kept by default: bytes (about 170 at [`THUMB`]) and entries.
+pub const THUMB_BUDGET: usize = 32 * 1024 * 1024;
 pub const THUMB_ENTRIES: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -885,6 +885,8 @@ impl<K: PartialEq, V> Lru<K, V> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThumbKey {
     File(Listed),
+    /// A listed image (`images::thumbnails`).
+    Image(Listed),
     Pinned(VideoRef, Aspect, Extent),
 }
 
@@ -892,7 +894,7 @@ impl ThumbKey {
     /// The picture size this key decodes to.
     pub fn extent(&self) -> Extent {
         match self {
-            Self::File(_) => THUMB,
+            Self::File(_) | Self::Image(_) => THUMB,
             Self::Pinned(_, _, extent) => *extent,
         }
     }
@@ -901,7 +903,7 @@ impl ThumbKey {
 /// RGBA of `key.extent()`, or why there is none.
 pub type Thumb = Result<Arc<[u8]>, Substitute>;
 
-/// One listed video file: its name and the metadata that changes with it.
+/// One listed file: its name and the metadata that changes with it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Listed {
     pub name: String,
@@ -911,20 +913,23 @@ pub struct Listed {
 
 /// [`list`] with each file's length and modification time (metadata only).
 pub fn list_entries(profile: &Path) -> Result<Vec<Listed>, Error> {
-    let dir = videos_dir(profile);
-    list(profile).map(|names| {
-        names
-            .into_iter()
-            .map(|name| {
-                let metadata = fs::metadata(dir.join(&name)).ok();
-                Listed {
-                    bytes: metadata.as_ref().map_or(0, fs::Metadata::len),
-                    modified: metadata.and_then(|m| m.modified().ok()),
-                    name,
-                }
-            })
-            .collect()
-    })
+    let names = list(profile)?;
+    Ok(Listed::in_folder(&videos_dir(profile), names))
+}
+
+impl Listed {
+    /// Files of `folder` by name, with their metadata.
+    pub fn in_folder(folder: &Path, names: Vec<String>) -> Vec<Self> {
+        let listed = |name: String| {
+            let metadata = fs::metadata(folder.join(&name)).ok();
+            Self {
+                bytes: metadata.as_ref().map_or(0, fs::Metadata::len),
+                modified: metadata.and_then(|m| m.modified().ok()),
+                name,
+            }
+        };
+        names.into_iter().map(listed).collect()
+    }
 }
 
 struct Wanted<K> {
@@ -980,6 +985,7 @@ impl Lookups<ThumbKey, Thumb> {
                 let video = video_ref(&profile, &listed.name).map_err(|_| Substitute::Invalid)?;
                 poster(&profile, Some(&tools), &video, Aspect::Zoom, THUMB)
             }
+            ThumbKey::Image(_) => Err(Substitute::Invalid),
             ThumbKey::Pinned(video, aspect, extent) => find_in(&profile, &others, |folder| {
                 poster(folder, Some(&tools), video, *aspect, *extent)
             }),

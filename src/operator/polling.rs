@@ -3,7 +3,7 @@ use super::*;
 impl Operator {
     pub(crate) fn poll(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.poll_library(cx)
-            | self.poll_images()
+            | self.poll_images(cx)
             | self.take_next_logo()
             | self.poll_preflight()
             | self.poll_settings(cx)
@@ -46,7 +46,7 @@ impl Operator {
         self.output_extent = None;
     }
 
-    pub(crate) fn poll_images(&mut self) -> bool {
+    pub(crate) fn poll_images(&mut self, cx: &App) -> bool {
         let mut changed = false;
         let mut retry = false;
         // Two replies are buffered at most; bound the loop anyway.
@@ -80,17 +80,18 @@ impl Operator {
                         retry = true;
                     }
                 }
-                Ok(images::Reply::Images(Ok(names))) => {
+                Ok(images::Reply::Images(Ok(listed))) => {
                     // The folder changed: a missing image may be back.
                     self.backgrounds.forget_substitutes();
                     if self
                         .selected_image
                         .as_ref()
-                        .is_some_and(|s| !names.contains(s))
+                        .is_some_and(|s| !listed.iter().any(|l| l.name == *s))
                     {
                         self.selected_image = None;
                     }
-                    self.images = names;
+                    self.images = listed;
+                    self.search_media(cx);
                 }
                 Ok(images::Reply::Images(Err(error))) => {
                     self.media_message =

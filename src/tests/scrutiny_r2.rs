@@ -408,7 +408,7 @@ fn show_keys_stay_inert_while_the_new_and_image_menus_are_open(cx: &mut TestAppC
     std::fs::write(images.join("logo.png"), png(4, 2, [200, 10, 10, 255])).unwrap();
     let (mut cx, operator) = two_songs_live(cx, &dir);
     settle(&mut cx, &operator, "image list", |o| {
-        o.images == ["logo.png"]
+        image_names(o) == ["logo.png"]
     });
     preview_song(&mut cx, &operator, "Signal Hymn");
 
@@ -441,7 +441,7 @@ fn show_keys_stay_inert_while_the_new_and_image_menus_are_open(cx: &mut TestAppC
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(operator.read_with(&cx, |o, _| o.media_menu.is_none()));
-    cx.update(|w, cx| assert!(operator.read(cx).image_rows[0].is_focused(w)));
+    cx.update(|w, cx| assert!(operator.read(cx).media_grid.tiles[0].is_focused(w)));
     cx.simulate_keystrokes("ctrl-b");
     settle(&mut cx, &operator, "Black after the menus closed", |o| {
         confirmed_mask(o) == Some(Layer::Black)

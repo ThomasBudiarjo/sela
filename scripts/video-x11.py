@@ -15,7 +15,7 @@ background names a missing video, and "Still Hymn" on a navy color. Checks,
 in order:
 
 1. Media tab › Videos lists "sela-motion" (named without its extension,
-   EW8-OBS-039) and its row thumbnail, made off the UI thread, shows the
+   EW8-OBS-039) and its picture, made off the UI thread, shows the
    clip's navy and green.
 2. Go Live on Motion Hymn: the audience shows the video under the white
    lyrics; two captures 0.8 s apart differ in the video strip above the text
@@ -210,14 +210,14 @@ def body(session: nx.Session) -> str:
 
     def thumbnail():
         shot = nx.capture(operator)
-        # The picture is the row's left 80x45 after its 12 px padding.
-        thumb = shot.crop(row.x + 12, row.y + 4, 80, 45)
+        # The picture is 144x81, inside the tile's 6 px padding.
+        thumb = shot.crop(row.x + 6, row.y + 6, 144, 81)
         navy = thumb.count(NAVY, 24)
         green = thumb.count(GREEN, 60)
         return (navy, green) if navy > 20 and green > 2 else None
 
     summary["thumbnail_navy_green"] = nx.wait_until(
-        thumbnail, 20, "the Videos row thumbnail"
+        thumbnail, 20, "the picture in Videos"
     )
     session.save(operator, "01-videos-list")
 
@@ -441,7 +441,13 @@ def body(session: nx.Session) -> str:
     nx.mouse_up()
     sought = nx.wait_until(
         lambda: next(
-            (x for x in [box_x(nx.capture(screen))] if x and 200 < x < 270), None
+            (
+                x
+                for x in [box_x(nx.capture(screen))]
+                # Where it was paused can be in the middle too.
+                if x and x != before and 200 < x < 270
+            ),
+            None,
         ),
         10,
         "the picture of the middle",

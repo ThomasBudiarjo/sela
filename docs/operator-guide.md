@@ -289,11 +289,12 @@ copied into the profile. Originals stay where they are.
 
 | Task | How |
 | --- | --- |
-| Preview | Click a row |
-| Go live | Double-click a row, or use **Go Live** after a click |
-| Add to the schedule | Press **Add to Schedule**, or drag the row onto the Schedule pane |
+| Preview | Click a picture, or move with the arrow keys |
+| Go live | Double-click a picture, or use **Go Live** after a click |
+| Add to the schedule | Press **Add to Schedule**, or drag the picture onto the Schedule pane |
+| Find a file | Type part of its name in the field under the pictures |
 
-The whole picture shows, with black around it if its shape differs from the
+The pictures in the list are cut to one shape. On Live the whole picture shows, with black around it if its shape differs from the
 screen's. A video plays once and stays on its last frame. **Go Live** again plays it
 from the start.
 

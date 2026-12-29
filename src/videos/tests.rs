@@ -363,7 +363,7 @@ fn key(name: &str) -> ThumbKey {
 fn name_of(key: &ThumbKey) -> &str {
     match key {
         ThumbKey::Pinned(video, ..) => &video.name,
-        ThumbKey::File(listed) => &listed.name,
+        ThumbKey::File(listed) | ThumbKey::Image(listed) => &listed.name,
     }
 }
 

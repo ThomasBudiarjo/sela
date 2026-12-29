@@ -340,6 +340,15 @@ Common Windows prerequisites are listed once in
   menu has no Media Usage, Repeating, Aspect Ratio, Properties, Copy to Theme, View or
   Sort by; a video cannot be the logo. Re-run: `media-files-x11.py`,
   `cargo test --bin sela tests::media_items`.
+- [ ] **PP-MED-05 Tiles and search in Media** (EW8-OBS-101, M2-06). Steps, on a profile
+  with some 30 images: record what Search Any Field finds (title, file name, part of a
+  word), whether it stays when Videos is opened after Images, what the arrow keys, Home,
+  End and Page Down do on a tile and whether Preview follows, the view menu at the right
+  of the bar, and the order of the tiles. Sela now (best guess): the field is under the
+  tiles, as in Songs, finds part of the file name without its extension and stays; arrow
+  keys move and preview; Page Down is still Next. Known differences: no list view, sort
+  menu or count of items. Re-run: `media-files-x11.py`,
+  `cargo test --bin sela tests::media_items`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

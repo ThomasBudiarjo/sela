@@ -18,7 +18,6 @@ use super::controls::Look;
 use super::slider::{Slider, SliderEvent};
 use super::*;
 use crate::ui::icons;
-use resources::{DeleteMediaRow, MediaUse};
 use sela::{
     background::{Aspect, VideoRef},
     media::backend::Availability,
@@ -26,19 +25,8 @@ use sela::{
     videos::{self, Checked, Listed, Lru, Substitute, ThumbKey},
 };
 
-/// Videos-list posters wanted at once: the rows scrolled into view first,
-/// then their neighbours, never more than this (scrolling moves the window;
-/// posters already made stay in the bounded cache).
-pub(crate) const LIST_THUMBS: usize = 64;
-/// Rows beyond each edge of the visible ones whose posters are wanted too.
-const LIST_THUMB_MARGIN: usize = 8;
 /// Pin checks remembered (live, preview and their neighbours).
 const CHECKS: usize = 32;
-/// List row picture, in logical pixels (half of `videos::THUMB`).
-const ROW_THUMB_W: f32 = 80.;
-const ROW_THUMB_H: f32 = 45.;
-/// First tab index of the Videos list rows.
-pub(crate) const VIDEO_TAB_INDEX: isize = 2500;
 /// How far an arrow key moves the position of a video, and its volume.
 const SEEK_STEP: Duration = Duration::from_secs(5);
 const VOLUME_STEP: u8 = 5;
@@ -68,11 +56,9 @@ pub(crate) struct VideoState {
     pub(crate) listed: Vec<Listed>,
     scanned: bool,
     pub(crate) selected: Option<String>,
-    pub(crate) rows: Vec<FocusHandle>,
-    /// The Videos list's scroll state: which rows are in view decides
-    /// which posters are wanted.
-    pub(crate) scroll: gpui::ScrollHandle,
     thumbs: Option<videos::Thumbnailer>,
+    /// Pictures of the Images list, which need no FFmpeg.
+    image_thumbs: Option<videos::Thumbnailer>,
     /// Decoded posters (BGRA images for GPUI); `None` = could not be made.
     pub(crate) thumb_cache: Lru<ThumbKey, Option<Arc<gpui::RenderImage>>>,
     /// The list last handed to the thumbnailer, so an unchanged list is
@@ -102,6 +88,9 @@ impl VideoState {
         let checks = profile
             .clone()
             .and_then(|profile| videos::Checker::checks(profile, visited.clone()).ok());
+        let image_thumbs = profile
+            .clone()
+            .and_then(|profile| images::thumbnails(profile).ok());
         let mut state = Self {
             category: Category::default(),
             profile,
@@ -110,9 +99,8 @@ impl VideoState {
             listed: Vec::new(),
             scanned: false,
             selected: None,
-            rows: Vec::new(),
-            scroll: gpui::ScrollHandle::new(),
             thumbs: None,
+            image_thumbs,
             thumb_cache: Lru::new(videos::THUMB_BUDGET, videos::THUMB_ENTRIES),
             wanted_thumbs: Vec::new(),
             checks,
@@ -145,13 +133,8 @@ impl VideoState {
         }
     }
 
-    /// The listed file's poster, once made.
-    pub(crate) fn list_thumb(&self, listed: &Listed) -> Option<Arc<gpui::RenderImage>> {
-        self.peek(&ThumbKey::File(listed.clone()))
-    }
-
-    /// A cached poster; `Lru::get` would reorder, a render only reads.
-    fn peek(&self, key: &ThumbKey) -> Option<Arc<gpui::RenderImage>> {
+    /// A cached picture; `Lru::get` would reorder, a render only reads.
+    pub(crate) fn picture(&self, key: &ThumbKey) -> Option<Arc<gpui::RenderImage>> {
         self.thumb_cache
             .iter()
             .find(|(k, _)| *k == key)
@@ -193,33 +176,6 @@ fn release(
             cx.drop_image(image, None);
         }
     }
-}
-
-/// Videos-list rows whose posters are wanted, most urgent first: the rows
-/// in view, then up to [`LIST_THUMB_MARGIN`] past each edge, at most
-/// [`LIST_THUMBS`]. Before the list was laid out, its first rows.
-pub(crate) fn list_thumb_rows(scroll: &gpui::ScrollHandle, rows: usize) -> Vec<usize> {
-    if rows == 0 {
-        return Vec::new();
-    }
-    if scroll.bounds_for_item(0).is_none() {
-        return (0..rows.min(LIST_THUMBS)).collect();
-    }
-    let last = rows - 1;
-    let top = scroll.top_item().min(last);
-    let bottom = scroll.bottom_item().clamp(top, last);
-    let mut wanted: Vec<usize> = (top..=bottom).take(LIST_THUMBS).collect();
-    for step in 1..=LIST_THUMB_MARGIN {
-        for index in [bottom.checked_add(step), top.checked_sub(step)]
-            .into_iter()
-            .flatten()
-        {
-            if index <= last && wanted.len() < LIST_THUMBS {
-                wanted.push(index);
-            }
-        }
-    }
-    wanted
 }
 
 /// The transport row's report: state, position and the sound note.
@@ -336,8 +292,8 @@ impl Operator {
     }
 
     /// Posters wanted: the previewed and live items' video tiles first,
-    /// then the Videos list rows while that list is showing.
-    fn wanted_video_thumbs(&self) -> Vec<ThumbKey> {
+    /// then the Media tab's while it is open.
+    fn wanted_pictures(&self) -> Vec<ThumbKey> {
         let tile = super::preview_live::thumbnail_extent(self.slide_extent());
         let mut wanted = Vec::new();
         for item in self.preview.iter().chain(self.live.iter()) {
@@ -350,13 +306,7 @@ impl Operator {
                 }
             }
         }
-        if !self.collapsed && self.tab == 2 && self.video.category == Category::Videos {
-            wanted.extend(
-                list_thumb_rows(&self.video.scroll, self.video.listed.len())
-                    .into_iter()
-                    .map(|index| ThumbKey::File(self.video.listed[index].clone())),
-            );
-        }
+        wanted.extend(self.wanted_media_pictures());
         wanted
     }
 
@@ -366,11 +316,19 @@ impl Operator {
         video: &VideoRef,
         aspect: Aspect,
     ) -> Option<Arc<gpui::RenderImage>> {
-        self.video.peek(&ThumbKey::Pinned(
+        let key = ThumbKey::Pinned(
             video.clone(),
             aspect,
             super::preview_live::thumbnail_extent(self.slide_extent()),
-        ))
+        );
+        let gone =
+            |(checked, found): (&VideoRef, &Checked)| checked == video && found.result.is_err();
+        if self.video.thumb_cache.contains(&key) || self.video.checked.iter().any(gone) {
+            return self.video.picture(&key);
+        }
+        // The Media tab's picture until then, not a moment of black.
+        let listed = self.video.listed.iter().find(|l| l.name == video.name)?;
+        self.video.picture(&ThumbKey::File(listed.clone()))
     }
 
     /// The cue background for a video slide: the playable path once its pin
@@ -495,11 +453,13 @@ impl Operator {
                             ThumbKey::File(file) => keep.contains(file),
                             // A slide poster that failed is tried again.
                             ThumbKey::Pinned(..) => poster.is_some(),
+                            ThumbKey::Image(_) => true,
                         });
                     release(before, &self.video.thumb_images(), cx);
                     self.video.checked.retain(|_| false);
                     self.video.wanted_checks.clear();
                     self.video.listed = listed;
+                    self.search_media(cx);
                     retry = true;
                 }
                 Ok(videos::Reply::Videos(Err(error))) => {
@@ -559,9 +519,13 @@ impl Operator {
         {
             let visited = self.video.visited.clone();
             self.video.thumbs = videos::Thumbnailer::thumbnails(profile, visited, tools).ok();
+            // It is asked for what was wanted before it was there.
+            self.video.wanted_thumbs.clear();
         }
         for _ in 0..4 {
-            let Some((key, thumb)) = self.video.thumbs.as_ref().and_then(|t| t.poll()) else {
+            let makers = [&self.video.thumbs, &self.video.image_thumbs];
+            let mut made = makers.into_iter().flatten().filter_map(|t| t.poll());
+            let Some((key, thumb)) = made.next() else {
                 break;
             };
             changed = true;
@@ -587,15 +551,23 @@ impl Operator {
             self.video.wanted_checks = missing;
         }
         let thumbs: Vec<ThumbKey> = self
-            .wanted_video_thumbs()
+            .wanted_pictures()
             .into_iter()
             .filter(|k| !self.video.thumb_cache.contains(k))
             .collect();
-        if thumbs != self.video.wanted_thumbs
-            && let Some(thumbnailer) = &self.video.thumbs
-        {
-            thumbnailer.want(thumbs.clone());
-            self.video.wanted_thumbs = thumbs;
+        if thumbs != self.video.wanted_thumbs {
+            self.video.wanted_thumbs = thumbs.clone();
+            let (pictures, posters): (Vec<_>, Vec<_>) = thumbs
+                .into_iter()
+                .partition(|key| matches!(key, ThumbKey::Image(_)));
+            for (maker, keys) in [
+                (&self.video.image_thumbs, pictures),
+                (&self.video.thumbs, posters),
+            ] {
+                if let Some(maker) = maker {
+                    maker.want(keys);
+                }
+            }
         }
         changed
     }
@@ -967,122 +939,6 @@ impl Operator {
                     .text_color(rgb(MUTED))
                     .child(t!(Msg::NoCollections)),
             )
-            .into_any_element()
-    }
-
-    /// The Videos list: a poster and the name without its extension per row
-    /// (EW8-OBS-039 names media without extensions).
-    pub(crate) fn video_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        while self.video.rows.len() < self.video.listed.len() {
-            let index = self.video.rows.len() as isize;
-            self.video.rows.push(
-                cx.focus_handle()
-                    .tab_index(VIDEO_TAB_INDEX + index)
-                    .tab_stop(true),
-            );
-        }
-        if self.profile.is_none() {
-            return resources::empty_detail(t!(Msg::VideosNoProfile), t!(Msg::ImagesNoProfileHint));
-        }
-        if self.video.listed.is_empty() {
-            return resources::empty_detail(t!(Msg::VideosHeader), t!(Msg::VideosEmptyHint));
-        }
-        div()
-            .id("video-list")
-            .debug_selector(|| "video-list".into())
-            .track_scroll(&self.video.scroll)
-            .role(Role::List)
-            .aria_label(t!(Msg::VideosHeader))
-            .accessibility_id("video-list")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .children(self.video.listed.iter().enumerate().map(|(index, listed)| {
-                let selected = self.video.selected.as_ref() == Some(&listed.name);
-                let row = self.video.rows[index].clone();
-                let label = videos::stem(&listed.name).to_owned();
-                let thumb = self.video.list_thumb(listed);
-                let drag = MediaDrag(MediaFile::Video(listed.name.clone()));
-                let select = move |this: &mut Self, to: MediaUse| {
-                    this.video.selected = this.video.listed.get(index).map(|l| l.name.clone());
-                    if let Some(file) = this.selected_media() {
-                        this.want_media(file, to);
-                    }
-                };
-                div()
-                    .id(("video", index))
-                    .debug_selector(move || format!("video-{index}"))
-                    .role(Role::ListItem)
-                    .aria_label(label.clone())
-                    .aria_selected(selected)
-                    .accessibility_id(format!("video-{index}"))
-                    .track_focus(&self.video.rows[index])
-                    .key_context("SelaControl SelaMediaRow")
-                    .flex_shrink_0()
-                    .h(px(ROW_THUMB_H + 8.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .cursor_pointer()
-                    .bg(rgb(if selected { SELECTED_ROW } else { SURFACE }))
-                    .hover(|d| d.bg(rgb(HOVER)))
-                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
-                    .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                        window.prevent_default();
-                        select(this, MediaUse::Preview);
-                        cx.notify();
-                    }))
-                    .on_action(cx.listener(move |this, _: &DeleteMediaRow, window, cx| {
-                        this.video.selected = this.video.listed.get(index).map(|l| l.name.clone());
-                        this.delete_media(window, cx);
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            select(this, MediaUse::Preview);
-                            // The menu takes the keys and the focus, not the row
-                            // (SC2-FOCUS-02).
-                            window.prevent_default();
-                            this.open_media_menu(row.clone(), event.position, window, cx);
-                        }),
-                    )
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if matches!(event, gpui::ClickEvent::Keyboard(_))
-                                || event.is_right_click()
-                            {
-                                return;
-                            }
-                            this.video.rows[index].focus(window, cx);
-                            select(this, MediaUse::clicked(event));
-                            cx.notify();
-                        }),
-                    )
-                    .on_drag(drag, |drag, grabbed, _, cx| {
-                        let text = drag.0.title().to_owned().into();
-                        cx.new(|_| DragLabel { text, grabbed })
-                    })
-                    .child(
-                        div()
-                            .debug_selector(move || format!("video-thumb-{index}"))
-                            .w(px(ROW_THUMB_W))
-                            .h(px(ROW_THUMB_H))
-                            .flex_shrink_0()
-                            .rounded(px(RADIUS_SMALL))
-                            .overflow_hidden()
-                            .bg(rgb(BLACK))
-                            .children(thumb.map(|image| {
-                                gpui::img(image)
-                                    .size_full()
-                                    .object_fit(gpui::ObjectFit::Cover)
-                            })),
-                    )
-                    .child(div().min_w_0().truncate().child(label))
-            }))
             .into_any_element()
     }
 }

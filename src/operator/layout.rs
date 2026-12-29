@@ -361,7 +361,8 @@ impl Render for Operator {
             .when(!self.collapsed, |d| d.child(self.splitter(2, cx)))
             .child(self.resources_bar(cx))
             .when(!self.collapsed, |d| {
-                let detail = self.resource_detail(window, cx);
+                let detail_w = self.shell_width(window) - left;
+                let detail = self.resource_detail(detail_w, window, cx);
                 let sidebar = match self.tab {
                     0 if self.library.is_some() => Some(self.collection_sidebar(cx)),
                     1 => Some(self.scripture_sidebar(cx)),
@@ -859,13 +860,14 @@ impl Operator {
     /// First render only: window subscriptions, detached because they last
     /// as long as the operator (the keystroke interceptor checks its window).
     fn watch_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A Songs row that scrolled out of the list or was deleted leaves
-        // focus on an element GPUI no longer renders. Keys then dispatch from
+        // A song or media file that scrolled out of its list or was deleted
+        // leaves focus on an element GPUI no longer renders. Keys then dispatch from
         // the root view, which has no key context, so every operator key is
-        // dead. The list takes that focus and keeps the Songs keys.
+        // dead. The list takes that focus and keeps its keys.
         cx.on_focus_lost(window, |this, window, cx| {
-            let list = &this.controls[Control::SongList];
-            if window.focus_lost_restore_target(cx).as_ref() == Some(list) {
+            let target = window.focus_lost_restore_target(cx);
+            let lists = [&this.controls[Control::SongList], &this.media_grid.list];
+            if let Some(list) = target.filter(|target| lists.contains(&target)) {
                 list.focus(window, cx);
             }
         })

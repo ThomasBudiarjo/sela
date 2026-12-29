@@ -125,57 +125,8 @@ impl Operator {
             input.set_placeholder(t!(Msg::SongSearchPlaceholder));
             input.set_accessible("song-search", t!(Msg::SongSearchLabel));
         });
-        let has_text = !self.search_input.read(cx).text().is_empty();
-        div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px(px(PANE_PAD_X))
-            .py_1()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .key_context("SelaSongSearch")
-                    .on_action(cx.listener(|this, _: &ClearSongSearch, window, cx| {
-                        if this.search_input.read(cx).text().is_empty() {
-                            cx.propagate();
-                        } else {
-                            this.clear_search(window, cx);
-                        }
-                    }))
-                    .child(self.search_input.clone()),
-            )
-            .when(has_text, |d| {
-                d.child(
-                    div()
-                        .id("song-search-clear")
-                        .debug_selector(|| "song-search-clear".into())
-                        .role(Role::Button)
-                        .aria_label(t!(Msg::SongSearchClear))
-                        .accessibility_id("song-search-clear")
-                        .flex_shrink_0()
-                        .w(px(24.))
-                        .h(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS))
-                        .text_color(rgb(MUTED))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(rgb(HOVER)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, window, _| window.prevent_default()),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx)))
-                        .child("\u{00d7}"),
-                )
-            })
-            .into_any_element()
+        let search = self.search_input.clone();
+        search_field(search, "song-search-clear", Self::clear_search, cx)
     }
 
     pub(crate) fn song_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -522,4 +473,65 @@ impl Operator {
             }))
             .into_any_element()
     }
+}
+
+/// The search under a list, with a button that empties it.
+pub(super) fn search_field(
+    input: Entity<TextInput>,
+    clear_id: &'static str,
+    clear: fn(&mut Operator, &mut Window, &mut Context<Operator>),
+    cx: &mut Context<Operator>,
+) -> gpui::AnyElement {
+    let has_text = !input.read(cx).text().is_empty();
+    let typed = input.clone();
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(PANE_PAD_X))
+        .py_1()
+        .border_t_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .key_context("SelaSongSearch")
+                .on_action(cx.listener(move |this, _: &ClearSongSearch, window, cx| {
+                    if typed.read(cx).text().is_empty() {
+                        cx.propagate();
+                    } else {
+                        clear(this, window, cx);
+                    }
+                }))
+                .child(input.clone()),
+        )
+        .when(has_text, |d| {
+            d.child(
+                div()
+                    .id(clear_id)
+                    .debug_selector(move || clear_id.into())
+                    .role(Role::Button)
+                    .aria_label(t!(Msg::SongSearchClear))
+                    .accessibility_id(clear_id)
+                    .flex_shrink_0()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS))
+                    .text_color(rgb(MUTED))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(HOVER)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, window, _| window.prevent_default()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| clear(this, window, cx)))
+                    .child("\u{00d7}"),
+            )
+        })
+        .into_any_element()
 }

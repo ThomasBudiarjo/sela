@@ -622,7 +622,7 @@ fn the_media_tab_lists_videos_by_name_and_imports_off_the_ui_thread(cx: &mut Tes
     // and the folder is unchanged; the UI never waited for it.
     let source = dir.path().join("outside.mp4");
     std::fs::write(&source, b"not really a video").unwrap();
-    operator.update(&mut cx, |o, _| o.import_media(vec![source.clone()]));
+    operator.update(&mut cx, |o, cx| o.import_media(vec![source.clone()], cx));
     assert!(operator.read_with(&cx, |o, _| o.media_files.importing.is_some()));
     settle(&mut cx, &operator, "import reply", |o| {
         o.media_files.importing.is_none()
@@ -648,14 +648,14 @@ fn the_media_tab_lists_videos_by_name_and_imports_off_the_ui_thread(cx: &mut Tes
 }
 
 /// Posters follow the Videos list's scroll position: rows past the first
-/// [`LIST_THUMBS`] get theirs once scrolled into view (M2-05 basic).
+/// [`WANTED_PICTURES`] get theirs once scrolled into view (M2-05 basic).
 #[gpui::test]
 fn videos_list_posters_follow_the_rows_scrolled_into_view(cx: &mut TestAppContext) {
-    use crate::operator::video::LIST_THUMBS;
+    use crate::operator::WANTED_PICTURES;
     let dir = tempfile::tempdir().unwrap();
     let (library, _) = library_with_video_song(&dir);
     let folder = sela::videos::videos_dir(dir.path());
-    let total = LIST_THUMBS + 16;
+    let total = WANTED_PICTURES + 16;
     for n in 1..total {
         std::fs::write(folder.join(format!("clip {n:03}.mp4")), format!("clip {n}")).unwrap();
     }
@@ -728,7 +728,7 @@ fn a_real_import_lists_the_video_and_its_thumbnail_lands(cx: &mut TestAppContext
     settle(&mut cx, &operator, "located", ready);
     click(&mut cx, "Media");
     click(&mut cx, "media-category-videos");
-    operator.update(&mut cx, |o, _| o.import_media(vec![clip.clone()]));
+    operator.update(&mut cx, |o, cx| o.import_media(vec![clip.clone()], cx));
     settle(&mut cx, &operator, "imported and listed", |o| {
         o.media_files.importing.is_none() && o.video.listed.len() == 2
     });
@@ -749,7 +749,7 @@ fn a_real_import_lists_the_video_and_its_thumbnail_lands(cx: &mut TestAppContext
                 .listed
                 .iter()
                 .find(|l| l.name == "Sunrise Loop.mkv")
-                .and_then(|l| o.video.list_thumb(l))
+                .and_then(|l| o.video.picture(&sela::videos::ThumbKey::File(l.clone())))
                 .is_some()
         });
         if landed {

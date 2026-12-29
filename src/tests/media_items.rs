@@ -180,7 +180,7 @@ fn many_files_come_in_together_and_a_bad_one_stops_none(cx: &mut TestAppContext)
     ];
     drop_files(&mut cx, picked.clone(), "library-detail");
     settle(&mut cx, &operator, "listed", |o| {
-        !o.media_files.busy() && o.images == ["a.png", "b.png"]
+        !o.media_files.busy() && image_names(o) == ["a.png", "b.png"]
     });
     operator.read_with(&cx, |o, _| {
         assert_eq!(
@@ -228,8 +228,8 @@ fn cancelling_an_import_of_many_leaves_the_rest_out(cx: &mut TestAppContext) {
         })
         .collect();
     click(&mut cx, "Media");
-    operator.update(&mut cx, |o, _| {
-        o.import_media(picked);
+    operator.update(&mut cx, |o, cx| {
+        o.import_media(picked, cx);
         o.cancel_import();
     });
     settle(&mut cx, &operator, "ended", |o| !o.media_files.busy());
@@ -314,7 +314,7 @@ fn deleting_a_file_says_what_shows_it_and_spares_what_is_on_screen(cx: &mut Test
     );
     click(&mut cx, "dialog-confirm");
     settle(&mut cx, &operator, "deleted", |o| {
-        o.images == ["dawn.png", "logo.png"] && previewed(o, "logo")
+        image_names(o) == ["dawn.png", "logo.png"] && previewed(o, "logo")
     });
     operator.read_with(&cx, |o, _| {
         assert_eq!(o.media_message.as_deref(), Some("Deleted “dusk”"));
@@ -322,4 +322,104 @@ fn deleting_a_file_says_what_shows_it_and_spares_what_is_on_screen(cx: &mut Test
         assert!(o.live_video().is_some(), "Live goes on");
     });
     assert!(!images.join("dusk.png").exists());
+}
+
+#[gpui::test]
+fn tiles_show_their_pictures_and_answer_search_and_arrows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let images = sela::images::images_dir(dir.path());
+    std::fs::create_dir_all(&images).unwrap();
+    // More rows of tiles than the list has room for.
+    for n in 0..40 {
+        let name = format!("Slide_{n:02}.png");
+        std::fs::write(images.join(name), png(4, 3, [n, 0, 0, 255])).unwrap();
+    }
+    std::fs::write(images.join("Broken.png"), b"not a picture").unwrap();
+    let (library, _) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library, Arc::new(|| Ok(located())));
+    click(&mut cx, "Media");
+    let picture = |o: &Operator, index: usize| {
+        let key = sela::videos::ThumbKey::Image(o.images[index].clone());
+        let known = o.video.thumb_cache.contains(&key);
+        known.then(|| o.video.picture(&key).is_some())
+    };
+    settle(&mut cx, &operator, "pictures", |o| {
+        o.images.len() == 41 && picture(o, 0) == Some(false) && picture(o, 12) == Some(true)
+    });
+    cx.run_until_parked();
+
+    // Down goes to the tile below, not to the next one.
+    let place = |cx: &mut VisualTestContext, index: usize| {
+        let selector: &'static str = Box::leak(format!("image-{index}").into_boxed_str());
+        cx.debug_bounds(selector).unwrap()
+    };
+    click(&mut cx, "image-1");
+    let selected =
+        |o: &Operator, index: usize| o.selected_image.as_ref() == Some(&o.images[index].name);
+    cx.simulate_keystrokes("right");
+    assert!(operator.read_with(&cx, |o, _| selected(o, 2)));
+    cx.simulate_keystrokes("left down");
+    let below = (2..13)
+        .find(|&index| {
+            let (from, to) = (place(&mut cx, 1), place(&mut cx, index));
+            to.left() == from.left() && to.top() > from.top()
+        })
+        .expect("a second row");
+    assert!(below > 2);
+    assert!(operator.read_with(&cx, |o, _| selected(o, below)));
+    let title = format!("Slide_{:02}", below - 1);
+    settle(&mut cx, &operator, "preview", move |o| previewed(o, &title));
+    // Preview is never black first: it has the picture of the tile at once.
+    assert!(operator.read_with(&cx, |o, _| {
+        let slide = &o.preview.as_ref().unwrap().slides[0];
+        o.thumbnail(slide).is_some()
+    }));
+
+    // Past the edge the list follows, and the keys go on from a tile that was
+    // scrolled out of view.
+    assert!(
+        cx.debug_bounds("image-40").is_none(),
+        "only what is in view"
+    );
+    let columns = below - 1;
+    let far = 1 + 5 * columns;
+    cx.simulate_keystrokes("down down down down");
+    cx.run_until_parked();
+    let list = cx.debug_bounds("image-list").unwrap();
+    let tile = place(&mut cx, far);
+    assert!(tile.top() >= list.top() && tile.bottom() <= list.bottom());
+    for _ in 0..10 {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(400.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    place(&mut cx, 0);
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(operator.read_with(&cx, |o, _| selected(o, far + 1)));
+    place(&mut cx, far + 1);
+
+    // Punctuation makes no difference. The tile found is the first one now.
+    let type_search = |cx: &mut VisualTestContext, text: &str| {
+        let field = operator.read_with(cx, |o, _| o.media_grid.search.clone());
+        field.update(cx, |field, cx| field.set_text(text, cx).unwrap());
+        cx.run_until_parked();
+    };
+    type_search(&mut cx, "slide 07");
+    assert!(cx.debug_bounds("image-1").is_none());
+    click(&mut cx, "image-0");
+    assert!(operator.read_with(&cx, |o, _| selected(o, 8)));
+    type_search(&mut cx, "easter");
+    assert!(cx.debug_bounds("media-no-results").is_some());
+    // The other list is searched for the same words.
+    click(&mut cx, "media-category-videos");
+    settle(&mut cx, &operator, "videos", |o| o.video.listed.len() == 1);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("video-0").is_none());
+    click(&mut cx, "media-search-clear");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("video-0").is_some());
 }

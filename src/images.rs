@@ -11,6 +11,7 @@ use crate::{
         self, BackgroundSpec, ContentVersion, Extent, MAX_SCENE_BYTES, MAX_SOURCE_BYTES,
         PrepareError, RendererCapabilities, ResourceRef, SceneSpec,
     },
+    videos::{self, Listed, Lookups, THUMB, ThumbKey, Thumbnailer},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -1026,6 +1027,16 @@ impl BackgroundCache {
     }
 }
 
+/// Pictures of listed images for the Media tab, on a thread of their own.
+pub fn thumbnails(profile: PathBuf) -> io::Result<Thumbnailer> {
+    Lookups::start_with("sela-image-thumbs", move |key| match key {
+        ThumbKey::Image(listed) => thumbnail(&profile, &listed.name, THUMB)
+            .map(Into::into)
+            .map_err(|_| videos::Substitute::Invalid),
+        _ => Err(videos::Substitute::Invalid),
+    })
+}
+
 pub enum Job {
     Scan,
     /// Copy a file in; a photo over the decode budget is shrunk to fit the
@@ -1041,7 +1052,7 @@ pub enum Job {
 }
 
 pub enum Reply {
-    Images(Result<Vec<String>, Error>),
+    Images(Result<Vec<Listed>, Error>),
     Imported(Result<Imported, Error>),
     Deleted(String, Result<(), Error>),
     Logo(Result<Option<Logo>, Error>),
@@ -1072,7 +1083,10 @@ impl Worker {
                 let mut imports = 0;
                 while let Ok(job) = incoming.recv() {
                     let reply = match job {
-                        Job::Scan => Reply::Images(list(&profile)),
+                        Job::Scan => Reply::Images(
+                            list(&profile)
+                                .map(|names| Listed::in_folder(&images_dir(&profile), names)),
+                        ),
                         Job::Import(source, fit) => {
                             imports += 1;
                             let mut cancelled = || cancel.load(Ordering::Acquire) >= imports;

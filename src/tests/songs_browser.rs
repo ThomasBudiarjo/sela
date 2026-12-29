@@ -80,7 +80,10 @@ fn open(
 ) -> (VisualTestContext, Entity<Operator>) {
     let (mut cx, operator, _) = with_library(cx, Some(path), "apply");
     cx.simulate_resize(size(px(1280.), px(800.)));
-    settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == count);
+    // Idle too: a search waits for whatever else was asked of the library.
+    settle(&mut cx, &operator, "catalog", |o| {
+        o.catalog.len() == count && o.request.is_none()
+    });
     cx.run_until_parked();
     (cx, operator)
 }

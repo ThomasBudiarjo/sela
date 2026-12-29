@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Linux/X11 native check: several files into the Media tab at once, and
-deleting one while another is live (M2-06, EW8-OBS-100).
+deleting one while another is live (M2-06, EW8-OBS-100/101).
 
 Built on the shared harness (scripts/native_x11.py, docs/e2e-linux.md).
 
@@ -10,7 +10,9 @@ Usage: python3 scripts/media-files-x11.py [--display :122 | --kind xvfb|dual]
 Import image… opens the file chooser on a folder of five files, and all of
 them are chosen together: three pictures, a file that only claims to be one,
 and a document. The three come in, the other two are named with the reason,
-and the files in the folder stay as they were.
+and the files in the folder stay as they were. Each tile shows its own picture,
+the arrow keys go from tile to tile with Preview following, and the search
+field leaves only the names that match.
 
 "Blue" then goes live. Its own menu refuses to delete it. "Green" is deleted
 from its menu: No keeps it, Yes removes the file from the profile and selects
@@ -87,6 +89,23 @@ def body(session):
         ]
         return [name for _, name in sorted(found)]
 
+    def previews(name):
+        """Waits until Preview shows the picture of that color."""
+
+        def shown():
+            slide = app.controls(window).get("preview-slide-0")
+            return slide and nx.near(
+                nx.capture(window).pixel(*slide.center), COLORS[name], 12
+            )
+
+        nx.wait_until(shown, 15, f"{name} in Preview")
+
+    def tile_color(aid):
+        tile = app.control(aid, window)
+        # The picture is above the name.
+        x, y = tile.center
+        return nx.capture(window).pixel(x, y - 12)
+
     def expect(what, read, wanted, timeout=15):
         end = time.monotonic() + timeout
         while (got := read()) != wanted:
@@ -109,14 +128,39 @@ def body(session):
     click("import-image")
     choose_all(app, folder)
     nx.activate(window)
-    expect("the pictures", images, ["Blue.png", "Green.png", "Red.png"])
+    expect("the pictures", images, ["Blue", "Green", "Red"])
     expect("the count", lambda: says("media-message"), "Imported 3 of 5 files")
     notes = says("import-notes") or ""
     if "Damaged.png: " not in notes or "Notes.docx: " not in notes:
         raise nx.Failure(f"both refused files must be named, got {notes!r}")
     if {path.name: path.read_bytes() for path in folder.iterdir()} != before:
         raise nx.Failure("the chosen files must stay as they were")
+    for index, color in enumerate(COLORS.values()):
+        nx.wait_until(
+            lambda aid=f"image-{index}", color=color: nx.near(
+                tile_color(aid), color, 12
+            ),
+            20,
+            f"the picture in tile {index}",
+        )
     session.save(window, "imported")
+
+    # The arrow keys go from tile to tile, and Preview follows.
+    click("image-0")
+    nx.press(window, "Right")
+    previews("Green")
+    nx.press(window, "Left")
+    previews("Blue")
+
+    # The search finds part of a name; Escape empties it.
+    click("media-search")
+    nx.press(window, "e", "e")
+    expect("the picture found", images, ["Green"])
+    session.save(window, "searched")
+    nx.press(window, "x")
+    expect("nothing found", images, [])
+    nx.press(window, "Escape")
+    expect("every picture again", images, ["Blue", "Green", "Red"])
 
     click("live-output")
     renderer, audience = app.audience(30)
@@ -128,21 +172,21 @@ def body(session):
     )
     live = nx.capture_stable(audience)
 
-    menu("Blue.png", "media-menu-delete")
+    menu("Blue", "media-menu-delete")
     if "dialog-confirm" in app.controls(window):
         raise nx.Failure("a live picture must not be offered for deletion")
     if not (stored / "Blue.png").is_file():
         raise nx.Failure("the live picture must stay in the profile")
     session.save(window, "live-stays")
 
-    menu("Green.png", "media-menu-delete")
+    menu("Green", "media-menu-delete")
     session.save(window, "asks")
     click("dialog-cancel")
     if not (stored / "Green.png").is_file():
         raise nx.Failure("No must keep the file")
-    menu("Green.png", "media-menu-delete")
+    menu("Green", "media-menu-delete")
     click("dialog-confirm")
-    expect("Green gone", images, ["Blue.png", "Red.png"])
+    expect("Green gone", images, ["Blue", "Red"])
     if (stored / "Green.png").exists():
         raise nx.Failure("Yes must remove the file from the profile")
     session.save(window, "deleted")
@@ -157,7 +201,7 @@ def body(session):
     session.close_app(app)
     app, window = start("next")
     click("Media")
-    expect("the rest after a restart", images, ["Blue.png", "Red.png"])
+    expect("the rest after a restart", images, ["Blue", "Red"])
     nx.press(window, "ctrl+q")
     app.wait_exit()
     return {"notes": notes}

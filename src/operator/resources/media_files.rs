@@ -16,16 +16,6 @@ const SHOWN_FAILURES: usize = 4;
 /// Titles named in the delete dialog.
 const SHOWN_USERS: usize = 3;
 
-actions!(operator, [DeleteMediaRow]);
-
-pub(crate) fn bind_media_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "delete",
-        DeleteMediaRow,
-        Some("SelaMediaRow"),
-    )]);
-}
-
 struct Deleting {
     file: MediaFile,
     /// `None` until the library answers.
@@ -103,7 +93,7 @@ impl Operator {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.import_media(paths);
+                this.import_media(paths, cx);
                 cx.notify();
             });
         })
@@ -113,7 +103,7 @@ impl Operator {
     /// Copies files into the profile one after another: videos by their
     /// extension, anything else as an image. More of them join an import that
     /// is running.
-    pub(crate) fn import_media(&mut self, paths: Vec<PathBuf>) {
+    pub(crate) fn import_media(&mut self, paths: Vec<PathBuf>, cx: &App) {
         let is_video = |path: &PathBuf| videos::extension(&file_name(path)).is_some();
         if paths.is_empty() {
             return;
@@ -124,6 +114,7 @@ impl Operator {
         } else if !paths.iter().any(is_video) {
             self.video.category = Category::Images;
         }
+        self.search_media(cx);
         let files = &mut self.media_files;
         if !files.busy() {
             files.total = 0;
@@ -266,12 +257,16 @@ impl Operator {
     }
 
     /// The two lists share their message; it is about the one that was open.
-    pub(crate) fn show_media_category(&mut self, category: Category) {
-        if self.video.category != category && !self.media_files.busy() {
-            self.media_message = None;
-            self.media_files.notes.clear();
+    pub(crate) fn show_media_category(&mut self, category: Category, cx: &App) {
+        if self.video.category != category {
+            self.media_grid.scroll_to_top();
+            if !self.media_files.busy() {
+                self.media_message = None;
+                self.media_files.notes.clear();
+            }
         }
         self.video.category = category;
+        self.search_media(cx);
     }
 
     /// Why this file must stay: the audience sees it, or may at any moment.
@@ -376,28 +371,13 @@ impl Operator {
             Err(error) => self.media_deleted(&file, Err(error)),
             // The last row goes away with the focus the dialog gave back.
             Ok(()) => {
-                let rows = self.media_names();
+                let rows = self.media_shown();
                 if rows.last() == Some(&file) {
-                    let handles = match file {
-                        MediaFile::Image(_) => &self.image_rows,
-                        MediaFile::Video(_) => &self.video.rows,
-                    };
                     match rows.len().checked_sub(2) {
-                        Some(before) => handles[before].clone().focus(window, cx),
+                        Some(before) => self.media_grid.tiles[before].clone().focus(window, cx),
                         None => self.focus.clone().focus(window, cx),
                     }
                 }
-            }
-        }
-    }
-
-    /// The list that is open.
-    fn media_names(&self) -> Vec<MediaFile> {
-        match self.video.category {
-            Category::Images => self.images.iter().cloned().map(MediaFile::Image).collect(),
-            Category::Videos => {
-                let names = self.video.listed.iter().map(|l| l.name.clone());
-                names.map(MediaFile::Video).collect()
             }
         }
     }
@@ -411,7 +391,7 @@ impl Operator {
         self.media_message = Some(t!(Msg::MediaDeleted, name = file.title()));
         // Its neighbour takes its place in the list and in Preview.
         if self.selected_media().as_ref() == Some(file) {
-            let rows = self.media_names();
+            let rows = self.media_shown();
             let at = rows.iter().position(|row| row == file);
             let next = at.and_then(|at| rows.get(at + 1).or(rows.get(at.checked_sub(1)?)));
             match next.cloned() {
@@ -529,7 +509,7 @@ impl Operator {
             .child(list)
             .when(self.profile.is_some(), |d| {
                 d.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
-                    this.import_media(dropped.paths().to_vec());
+                    this.import_media(dropped.paths().to_vec(), cx);
                     cx.notify();
                 }))
                 .child(

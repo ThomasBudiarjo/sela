@@ -1465,7 +1465,7 @@ fn media_logo_is_imported_persisted_and_shown(cx: &mut TestAppContext) {
     let (mut cx, operator, _) = with_library(cx, Some(library.clone()), "apply");
     cx.simulate_resize(size(px(1280.), px(800.)));
     settle(&mut cx, &operator, "image list", |o| {
-        o.images == ["logo.png"]
+        image_names(o) == ["logo.png"]
     });
     assert!(operator.read_with(&cx, |o, _| o.logo.is_none()));
     click(&mut cx, "Media");
@@ -2130,6 +2130,11 @@ fn library_double_click_goes_straight_to_live(cx: &mut TestAppContext) {
     settle(&mut cx, &operator, "verse again", |o| {
         o.on_screen() == Some("Signal Hymn · Verse 1")
     });
+}
+
+/// The Images list of the Media tab.
+fn image_names(o: &Operator) -> Vec<&str> {
+    o.images.iter().map(|listed| listed.name.as_str()).collect()
 }
 
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -4846,7 +4851,10 @@ mod song_search_ui {
         let dir = tempfile::tempdir().unwrap();
         let (mut cx, operator, _) = with_library(cx, Some(library_with_songs(&dir)), "apply");
         cx.simulate_resize(size(px(1280.), px(800.)));
-        settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
+        // Idle too: a search waits for whatever else was asked of the library.
+        settle(&mut cx, &operator, "catalog", |o| {
+            o.catalog.len() == 2 && o.request.is_none()
+        });
         (cx, operator, dir)
     }
 
