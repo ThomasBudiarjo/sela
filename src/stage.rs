@@ -6,7 +6,13 @@
 //! audience renderer refuses any cue that carries one (see
 //! `scene::PreparedCue::for_stage`), so stage notes, the next slide and the stage
 //! message can never be drawn on the audience output.
-use crate::scene::Extent;
+use crate::{
+    alerts::Corner,
+    clocks::{self, Format, Now, Target, Timer},
+    scene::Extent,
+    services::{self, Part, Services},
+};
+use std::time::Duration;
 
 /// Each panel text field, the same bound as the renderer's text raster.
 pub const MAX_FIELD_BYTES: usize = 4096;
@@ -20,9 +26,64 @@ pub const BACKGROUND: [u8; 3] = [16, 17, 20];
 /// operator run, so a stage version never collides with a slide version.
 pub const STAGE_ID: u128 = u128::from_le_bytes(*b"sela-stage-panel");
 
-/// Everything one stage frame shows except the clock, which the stage
+/// The time of day in a corner of the stage (EW8-OBS-097).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// `clocks::clock`.
+    pub format: String,
+    pub corner: Corner,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            format: "HH:NN".into(),
+            corner: Corner::TopRight,
+        }
+    }
+}
+
+/// The time to the start of the next service, then to its end, in a corner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interval {
+    pub services: Services,
+    pub format: Format,
+    pub overrun: bool,
+    pub corner: Corner,
+}
+
+impl Interval {
+    /// Empty while a service runs and its end is not counted yet, unless the
+    /// time since its start is wanted (`overrun`).
+    fn text<Z: chrono::TimeZone>(&self, now: &chrono::DateTime<Z>) -> String {
+        let late = if self.overrun { services::LATE } else { 0 };
+        let unix_ms = now.timestamp_millis();
+        let part = Part::Either;
+        self.services
+            .nearest(part, late, now)
+            .filter(|moment| self.overrun || moment.left(part, unix_ms).0 > 0)
+            .map_or_else(String::new, |moment| {
+                let timer = Timer::Countdown {
+                    target: Target::Service(part, moment, self.services.language),
+                    format: self.format,
+                    overrun: self.overrun,
+                };
+                let now = Now { unix_ms, second: 0 };
+                timer.read(now, Duration::ZERO).text
+            })
+    }
+}
+
+/// What the clock and the service interval of a panel read at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Times {
+    pub clock: String,
+    pub service: String,
+}
+
+/// Everything one stage frame shows except the times, which the stage
 /// renderer draws from its own wall clock so a stalled operator UI never
-/// stops it.
+/// stops them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StagePanel {
     /// Item title and slide name of the current slide.
@@ -35,8 +96,8 @@ pub struct StagePanel {
     pub next: String,
     /// Operator message to the stage only; empty when none is shown.
     pub message: String,
-    /// Draw the time of day in the header.
-    pub show_clock: bool,
+    pub clock: Option<Clock>,
+    pub service: Option<Interval>,
     /// Draw the next-slide area; off gives the current slide the whole body.
     pub show_next: bool,
 }
@@ -60,6 +121,37 @@ impl StagePanel {
             && !self.message.contains('\n')
             && !self.current_label.contains('\n')
             && !self.next_label.contains('\n')
+            && self
+                .clock
+                .as_ref()
+                .is_none_or(|clock| clocks::is_pattern(&clock.format))
+            && self.service.as_ref().is_none_or(|service| {
+                service.services.are_valid()
+                    && self
+                        .clock
+                        .as_ref()
+                        .is_none_or(|clock| clock.corner != service.corner)
+            })
+    }
+
+    /// It shows something that changes with the time.
+    pub fn ticks(&self) -> bool {
+        self.clock.is_some() || self.service.is_some()
+    }
+
+    pub fn times<Z: chrono::TimeZone>(&self, now: &chrono::DateTime<Z>) -> Times {
+        use chrono::Timelike;
+        let second = now.num_seconds_from_midnight();
+        Times {
+            clock: self
+                .clock
+                .as_ref()
+                .map_or_else(String::new, |c| clocks::clock(&c.format, second)),
+            service: self
+                .service
+                .as_ref()
+                .map_or_else(String::new, |service| service.text(now)),
+        }
     }
 }
 
@@ -102,12 +194,6 @@ pub fn clean_message(text: &str) -> String {
     one_line.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
-/// Clock text for a local time of day: 24-hour "HH:MM" (EW's Foldback
-/// preview showed "02:35"; 12/24-hour choice and seconds are UNOBSERVED).
-pub fn clock_text(hour: u32, minute: u32) -> String {
-    format!("{:02}:{:02}", hour.min(23), minute.min(59))
-}
-
 /// A pixel box on the stage surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {
@@ -134,13 +220,15 @@ impl Region {
 
 /// Where each part of the panel is drawn. Sela's layout (EW's foldback layout
 /// controls are UNOBSERVED beyond a clock and a "next line" strip in the
-/// Options preview, EW8-OBS-056): a header with the current label on the
-/// left and the clock on the right, an optional message band, the current
-/// slide large, then a divider, the next label and the next slide smaller.
+/// Options preview, EW8-OBS-056): a header with the current label, an
+/// optional message band, the current slide large, then a divider, the next
+/// label and the next slide smaller. The clock and the service interval take
+/// a corner each: beside the label, or in a footer the body makes room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub label: Region,
     pub clock: Option<Region>,
+    pub service: Option<Region>,
     pub message: Option<Region>,
     pub current: Region,
     pub divider: Option<Region>,
@@ -153,6 +241,7 @@ impl Layout {
     pub fn regions(&self) -> Vec<Region> {
         let mut all = vec![self.label, self.current];
         all.extend(self.clock);
+        all.extend(self.service);
         all.extend(self.message);
         all.extend(self.divider);
         all.extend(self.next_label);
@@ -179,33 +268,37 @@ pub fn layout(extent: Extent, panel: &StagePanel) -> Option<Layout> {
     let gap = (margin / 2).max(4);
     let inner = w - 2 * margin;
     let header = share(h, 0.09).max(16);
-    let (label, clock) = if panel.show_clock {
-        let clock_width = share(inner, 0.3);
-        (
-            Region {
-                x: margin,
-                y: margin,
-                width: inner - clock_width - gap,
-                height: header,
-            },
-            Some(Region {
-                x: margin + inner - clock_width,
-                y: margin,
-                width: clock_width,
-                height: header,
-            }),
-        )
-    } else {
-        (
-            Region {
-                x: margin,
-                y: margin,
-                width: inner,
-                height: header,
-            },
-            None,
-        )
+    // Room for "3 days 22:59".
+    let slot = share(inner, 0.3);
+    let place = |corner: Corner| Region {
+        x: if corner.left() {
+            margin
+        } else {
+            margin + inner - slot
+        },
+        y: if corner.top() {
+            margin
+        } else {
+            h - margin - header
+        },
+        width: slot,
+        height: header,
     };
+    let corners = [
+        panel.clock.as_ref().map(|clock| clock.corner),
+        panel.service.as_ref().map(|service| service.corner),
+    ];
+    let [clock, service] = corners.map(|corner| corner.map(place));
+    let taken = |corner| u32::from(corners.contains(&Some(corner)));
+    let before = taken(Corner::TopLeft) * (slot + gap);
+    let label = Region {
+        x: margin + before,
+        y: margin,
+        width: inner - before - taken(Corner::TopRight) * (slot + gap),
+        height: header,
+    };
+    let footer = taken(Corner::BottomLeft).max(taken(Corner::BottomRight));
+    let floor = h - margin - footer * (header + gap);
     let mut top = margin + header + gap;
     let message = (!panel.message.is_empty()).then(|| {
         let band = Region {
@@ -217,11 +310,12 @@ pub fn layout(extent: Extent, panel: &StagePanel) -> Option<Layout> {
         top = band.bottom() + gap;
         band
     });
-    let body = h - margin - top;
+    let body = floor - top;
     if !panel.show_next {
         return Some(Layout {
             label,
             clock,
+            service,
             message,
             current: Region {
                 x: margin,
@@ -258,11 +352,12 @@ pub fn layout(extent: Extent, panel: &StagePanel) -> Option<Layout> {
         x: margin,
         y: next_top,
         width: inner,
-        height: (h - margin).saturating_sub(next_top).max(1),
+        height: floor.saturating_sub(next_top).max(1),
     };
     Some(Layout {
         label,
         clock,
+        service,
         message,
         current,
         divider: Some(divider),
@@ -481,7 +576,8 @@ mod tests {
             next_label: "Next · Chorus".into(),
             next: "Original refrain".into(),
             message: String::new(),
-            show_clock: true,
+            clock: Some(Clock::default()),
+            service: None,
             show_next: true,
         }
     }
@@ -557,12 +653,83 @@ mod tests {
         );
     }
 
+    fn interval(corner: Corner, overrun: bool) -> Interval {
+        Interval {
+            services: Services {
+                list: vec![
+                    services::Service {
+                        day: chrono::Weekday::Sun,
+                        start: 9 * 3600,
+                        stop: 10 * 3600,
+                    },
+                    services::Service {
+                        day: chrono::Weekday::Sun,
+                        start: 11 * 3600,
+                        stop: 12 * 3600,
+                    },
+                ],
+                ..Services::default()
+            },
+            format: Format::HoursMinutesLastSeconds,
+            overrun,
+            corner,
+        }
+    }
+
     #[test]
-    fn clock_is_zero_padded_24_hour() {
-        assert_eq!(clock_text(2, 35), "02:35");
-        assert_eq!(clock_text(23, 5), "23:05");
-        assert_eq!(clock_text(0, 0), "00:00");
-        assert_eq!(clock_text(99, 99), "23:59");
+    fn the_service_interval_goes_from_one_start_to_its_end_and_to_the_next() {
+        use chrono::TimeZone;
+        // 2026-12-27 is a Sunday.
+        let at = |hour, minute, second| {
+            chrono::Utc
+                .with_ymd_and_hms(2026, 12, 27, hour, minute, second)
+                .unwrap()
+        };
+        let plain = interval(Corner::TopLeft, false);
+        let over = interval(Corner::TopLeft, true);
+        for (now, shown, overrun) in [
+            (at(8, 58, 0), "00:02", "00:02"),
+            (at(8, 59, 30), "00:00:30", "00:00:30"),
+            // Begun; the last 20 minutes of the hour are counted.
+            (at(9, 0, 0), "", "00:00:00"),
+            (at(9, 30, 0), "", "-00:30"),
+            (at(9, 40, 0), "00:20", "00:20"),
+            // Over: on to the next one, or late until that one is nearer.
+            (at(10, 0, 0), "01:00", "00:00:00"),
+            (at(10, 20, 0), "00:40", "-00:20"),
+            (at(10, 40, 0), "00:20", "00:20"),
+            (at(13, 0, 0), "6 days 20:00", "6 days 20:00"),
+        ] {
+            assert_eq!(plain.text(&now), shown, "{now}");
+            assert_eq!(over.text(&now), overrun, "{now} with overrun");
+        }
+        let panel = StagePanel {
+            clock: Some(Clock {
+                format: "hh:nn:ss am/pm".into(),
+                ..Clock::default()
+            }),
+            service: Some(plain),
+            ..panel()
+        };
+        let times = panel.times(&at(13, 5, 9));
+        assert_eq!(
+            (times.clock.as_str(), times.service.as_str()),
+            ("01:05:09 pm", "6 days 19:54")
+        );
+        assert_eq!(StagePanel::default().times(&at(9, 0, 0)), Times::default());
+    }
+
+    #[test]
+    fn two_times_never_share_a_corner() {
+        let with = |corner| StagePanel {
+            service: Some(interval(corner, false)),
+            ..panel()
+        };
+        assert!(with(Corner::TopLeft).is_valid());
+        assert!(!with(Corner::TopRight).is_valid());
+        let mut bad = with(Corner::TopLeft);
+        bad.clock.as_mut().unwrap().format = "\n".into();
+        assert!(!bad.is_valid());
     }
 
     fn inside(region: Region, extent: Extent) -> bool {
@@ -592,11 +759,17 @@ mod tests {
         ];
         for extent in extents {
             for message in ["", "Two minutes left"] {
-                for show_clock in [false, true] {
+                let corners = || std::iter::once(None).chain(Corner::ALL.map(Some));
+                let pairs = corners().flat_map(|a| corners().map(move |b| (a, b)));
+                for (clock, service) in pairs.filter(|(a, b)| a.is_none() || a != b) {
                     for show_next in [false, true] {
                         let panel = StagePanel {
                             message: message.into(),
-                            show_clock,
+                            clock: clock.map(|corner| Clock {
+                                corner,
+                                ..Clock::default()
+                            }),
+                            service: service.map(|corner| interval(corner, false)),
                             show_next,
                             ..panel()
                         };
@@ -608,7 +781,8 @@ mod tests {
                                 assert!(!a.overlaps(b), "{extent:?} {a:?} {b:?}");
                             }
                         }
-                        assert_eq!(layout.clock.is_some(), show_clock);
+                        assert_eq!(layout.clock.is_some(), clock.is_some());
+                        assert_eq!(layout.service.is_some(), service.is_some());
                         assert_eq!(layout.message.is_some(), !message.is_empty());
                         assert_eq!(layout.next.is_some(), show_next);
                         // The current slide always gets the largest share.

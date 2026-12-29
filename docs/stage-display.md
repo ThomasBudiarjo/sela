@@ -4,8 +4,8 @@ State: **implemented-unqualified** (stage-display stream, 2026-10-22). Linux
 GPUI, Linux X11 and Windows row 30 passed. Physical viewing distance and
 EasyWorship behavior remain open. EasyWorship calls
 this output **Foldback** (EW8-OBS-054/056); Sela's UI uses that name in
-Options and "stage" elsewhere. Owner scope (plan.md, Mission 2026-10) keeps
-only the stage clock from clocks/timers (M3-05).
+Options and "stage" elsewhere. The clock formats, the corners and the service
+interval (M3-05, 2026-12-29) ran on Linux only.
 
 ## What exists
 
@@ -27,7 +27,7 @@ only the stage clock from clocks/timers (M3-05).
   text, "title · slide name", the next slide of the same live item, else
   "Next item · <title>" of the following schedule entry (only while the live
   entry is still scheduled), else "End of schedule"; the optional stage
-  message line; clock and next-area switches. Next is computed from the live
+  message line; the clock, the service interval and the next-area switch. Next is computed from the live
   item's own slide snapshot, so a repeated chorus is next exactly where the
   arrangement repeats it and an arrangement or song edit after Go Live
   changes nothing until the item goes live again.
@@ -39,16 +39,18 @@ only the stage clock from clocks/timers (M3-05).
   strings copied, the face's `Arc` cloned) and sent when it or its face
   differs from the one handed to the stage session: when a slide cue is
   handed to the audience supervisor, when the stage (re)connects or changes
-  extent, and when the message, clock/next options or the schedule
-  neighbour change. A slide, or a newly chosen item, that fails to prepare
+  extent, and when the message, the stage options, the services or
+  the schedule neighbour change. A slide, or a newly chosen item, that fails to prepare
   or is refused by the audience changes neither output (GPUI test
   `a_new_item_that_fails_to_prepare_never_changes_the_stage`, which also
   covers the time while the new item's cue is still preparing).
   The Live pane shows each output's own acknowledged state ("On screen: …"
   for the audience, "Stage W×H · showing …" for the stage).
 - **Composition** (`src/audience/stage.rs`, stage preparation worker only):
-  `stage::layout` places a header (amber current label left, white clock
-  right), an optional amber message band, the current slide large in white,
+  `stage::layout` places a header with the amber current label, the white clock
+  and service interval in a corner each (beside the label, which is centered
+  when one is on its left, or in a footer the body makes room for), an optional
+  amber message band, the current slide large in white,
   a dim divider, the sky-blue next label and the next slide (at most 0.6 of
   the current size). `stage::fit` estimates sizes from the face's advances;
   the raster steps down at most six times if shaping still overflows. The
@@ -70,10 +72,16 @@ only the stage clock from clocks/timers (M3-05).
   already drew in this face, so a glyph in the next slide never holds the
   stage a slide behind. The next slide is drawn in the current slide's face
   even when its own slide uses another one (one face per stage cue).
-- **Clock.** The stage process draws local time ("HH:MM", 24-hour, chrono
-  `Local`) itself: a `stage-clock` worker checks every 250 ms and, when the
-  minute changes, re-uploads the applied panel's coverage with the new time
-  (one frame held, one result slot, retried when full). The event loop only
+- **Clock and service interval.** The stage process reads the local time
+  (chrono `Local`) itself: a `stage-clock` worker checks every 250 ms and, when
+  one of the two reads differently, re-uploads the applied panel's coverage with
+  the new texts (one frame held, one result slot, retried when full). With
+  seconds in a format that is one upload a second. `StagePanel` carries the
+  clock's format and corner, and the services of the profile with the format,
+  corner and overrun of their interval; `StagePanel::times` turns them into the
+  two texts. The service is chosen again at each reading: the running one, else
+  the nearest. Its corner stays blank while a service runs and its end is not
+  counted yet, unless Allow Overrun shows the time since the start. The event loop only
   swaps in a redraw of the panel that is still applied at the same extent
   (`redraw_applies`). A clock upload failure is reported to the event loop,
   which ends the stage process (never a silently frozen clock); the
@@ -102,8 +110,15 @@ only the stage clock from clocks/timers (M3-05).
   over the audience by default; choosing any monitor explicitly is honoured.
   `SELA_STAGE_MONITOR` (index, `secondary`, `window`, `name:DEVICE`)
   overrides the placement for development and the X11 harness.
+- **Options.** Foldback › General has the monitor and the next slide. Alerts
+  and Clocks (`src/operator/options/foldback.rs`) has the clock (corner, EW's
+  six formats or a custom one) and the service interval (corner, four formats,
+  Allow Overrun). The two never share a corner: choosing a taken one swaps them.
+  Fonts, background colors and the message alerts of EW's page are not built.
 - **Settings** (profile `settings.txt`, version 1 unchanged): `stage_enabled`,
-  `stage_monitor`, `stage_clock=0`, `stage_next=0`, written only when not
+  `stage_monitor`, `stage_clock=0`, `stage_clock_format`, `stage_clock_corner`,
+  `stage_next=0`, `stage_service=1`, `stage_service_format`,
+  `stage_service_overrun=1`, `stage_service_corner`, written only when not
   the default; older builds ignore them. No SQLite schema change.
 
 ## Wire: kind 7 STAGE (version 2)
@@ -114,15 +129,19 @@ plus opaque RGBA; an image background is refused for stage cues), then:
 
 | Field | Bytes |
 | --- | --- |
-| flags (bit 0 clock, bit 1 next area; other bits invalid) | 1 |
+| flags (bit 0 clock, bit 1 next area, bit 2 service interval; other bits invalid) | 1 |
 | font version (id u128, revision u64) | 24 |
 | face index | u32 |
 | font bytes | u32 length + ≤ 8 MiB |
 | current label, current, next label, next, message | each u32 length + ≤ 4096 bytes UTF-8 |
+| with bit 0: corner, format | 1, u32 length + UTF-8 (`clocks::is_pattern`) |
+| with bit 2: corner, format, overrun, language, count ≤ 20 | 1 each |
+| then per service: day, start, stop (seconds of the day) | 1, u32, u32 |
 
 Trailing bytes, unknown flags, oversize fields, invalid UTF-8 and a panel
 outside `StagePanel::is_valid` (more than 32 lines, a label or message with
-a line break, a message over 160 characters) fail before a cue exists.
+a line break, a message over 160 characters, two times in one corner, an
+invalid service) fail before a cue exists.
 Content id `stage::STAGE_ID`, revision = panels sent in this operator run,
 so a stage version never collides with a slide version.
 
@@ -165,15 +184,15 @@ as well.
 
 Listed in [reference-observations.md](reference-observations.md#stage-output-foldback--unobserved-best-guesses-2026-10-22-stage-display)
 and as PP-STG items in [parity-pending.md](parity-pending.md#stream-stage-display):
-foldback content/layout/colours, 24-hour clock without seconds, masks do not
+foldback content/layout/colours, the clock's first format and corner, masks do not
 affect the stage, the stage follows Live output on/off, the Live menu
-additions, the stage message, the no-free-monitor refusal, and only the
-Foldback › General tab.
+additions, the stage message and the no-free-monitor refusal. PP-STG-04 has the
+questions about the service interval.
 
 ## Verification (2026-10-22, Linux container)
 
-- U: `stage::tests` (next/last/repeated/empty-next, message bounds, clock
-  text, layout bounds and non-overlap at five extents, fit),
+- U: `stage::tests` (next/last/repeated/empty-next, message bounds, the
+  service interval over a Sunday with two services, layout bounds and non-overlap at five extents, fit),
   `settings::tests::stage_*`, `transport::tests::stage_panels_round_trip_as_their_own_kind`,
   `transport::tests::malformed_stage_frames_fail_before_becoming_cues`,
   `audience::tests::each_renderer_admits_only_its_own_cue_kind`,
@@ -192,7 +211,7 @@ Foldback › General tab.
 - Performance: `examples/stage_frame_cost.rs` (UI-thread encode budget,
   see Bounds).
 - I/E (GPUI with fake renderer children that mirror the routing rules and log
-  every scene): `src/tests/stage_display.rs`, fourteen tests.
+  every scene): `src/tests/stage_display.rs`, fifteen tests.
 - N (X11): `scripts/stage-display-x11.py --display :118` PASS; captures in
   `.amp/in/artifacts/stage-display-x11/`.
 - Windows `scripts/stage-display-windows.py` passed (PP-STG-08).

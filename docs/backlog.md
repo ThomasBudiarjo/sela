@@ -1665,12 +1665,13 @@ Progress (2026-12-29): alert tokens show a clock, a countdown to a time of day o
 a countdown of a given length on the audience (`src/clocks.rs`,
 `src/alerts/token.rs`, [delivery](delivery.md#alerts-lane-m3-04)). Options ›
 Service Intervals keeps the services of the week, and a token counts to the start,
-the end or either of the nearest one (`src/services.rs`). The stage does not show
-them yet.
+the end or either of the nearest one (`src/services.rs`). The stage has a clock and
+a service interval, each with a corner and a format, in Options › Foldback › Alerts
+and Clocks ([stage display](stage-display.md)).
 
 Progress (stage-display,
 2026-10-22): the stage process draws local time of day ("HH:MM", chrono
-`Local`) on its own clock worker, redrawn on the minute and independent of the
+`Local`) on its own clock worker, redrawn when it changes and independent of the
 operator UI (it keeps running when the operator stalls or exits). The clock
 worker's tick (`clock_step`) takes the clock source and upload as parameters
 and has fake-clock unit tests (minute change, full-slot retry, new frame,
@@ -1683,8 +1684,10 @@ Suspension and the EW clock audit (PP-STG-04) are not tested.
   (Counting up is a countdown that overruns.)
 - [x] Service intervals: Options page, and tokens that count to the start, the end
   or either (EW8-OBS-097, 2026-12-29).
-- [ ] Service interval on the stage, with its format and place; stage clock formats
-  and place (EW8-OBS-097).
+- [x] Service interval on the stage, with its format and place; stage clock formats
+  and place (EW8-OBS-097, 2026-12-29).
+- [ ] Font and background color of both stage times; message alerts on the stage
+  (EW8-OBS-095/097).
 - [ ] Test pause/resume, midnight, wall-clock correction, sleep/wake, negative/expired
   durations and restart policy with fake clocks and actual suspension.
 - [ ] Inspect audience/stage expiry and warning states without leaking stage-only timers.

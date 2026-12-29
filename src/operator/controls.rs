@@ -961,7 +961,7 @@ impl Operator {
                     self.proceed(then, window, cx);
                 }
                 Some(Dialog::Options) => {
-                    if !self.check_services(window, cx) {
+                    if !self.check_services(window, cx) || !self.check_clock(window, cx) {
                         cx.notify();
                         return;
                     }
@@ -997,7 +997,7 @@ impl Operator {
                 )
                 | None => return,
             },
-            Control::DialogCancel if self.close_service_list() => {}
+            Control::DialogCancel if self.close_service_list() || self.close_clock_list() => {}
             Control::DialogCancel if self.dialog.is_some() => {
                 if self.dialog == Some(Dialog::UpdateItems) {
                     self.discard_update_review();

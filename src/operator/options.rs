@@ -2,16 +2,17 @@
 //! follow the observed EW Options inventory (EW8-OBS-054); Main Output ›
 //! General (language, output monitor), Main Output › Song (Copyright Info,
 //! `song.rs`), Foldback › General (stage output, M3-01/02, drawn by
-//! `stage::foldback_page`), Service Intervals (`services.rs`) and Advanced
+//! `stage::foldback_page`) and Alerts and Clocks (`foldback.rs`), Service Intervals (`services.rs`) and Advanced
 //! (Schedule advance) exist so far, the rest are marked unavailable.
 
-use super::controls::{Look, check_box, dialog_surface, dialog_title};
+use super::controls::{Look, check_box, dialog_surface, dialog_title, mark_disabled};
 use super::stage::OptionsSection;
 use super::*;
 use sela::settings::{self, MonitorInfo, Settings};
 use std::sync::Mutex;
 
 mod alerts;
+mod foldback;
 mod services;
 mod song;
 pub(crate) use song::OptionsTab;
@@ -128,6 +129,8 @@ pub(crate) struct SettingsState {
     pub(crate) alerts: alerts::AlertOptions,
     /// The Service Intervals being edited (M3-05).
     pub(crate) services: services::ServiceOptions,
+    /// Foldback's tabs, and its Alerts and Clocks tab.
+    pub(crate) clocks: foldback::ClockOptions,
 }
 
 impl SettingsState {
@@ -182,6 +185,7 @@ impl SettingsState {
             song: song::SongOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
             services: services::ServiceOptions::new(cx),
+            clocks: foldback::ClockOptions::new(cx),
         };
         state.sync_slot();
         state
@@ -245,13 +249,12 @@ const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
     (Msg::ToolbarAlerts, "alerts", true),
 ];
 
-/// Foldback tabs (EW8-OBS-056: General, Song, Scripture, Alerts and Clocks);
-/// only General is built.
+/// Foldback tabs (EW8-OBS-056).
 const FOLDBACK_TABS: [(Msg, &str, bool); 4] = [
     (Msg::OptionsTabGeneral, "general", true),
     (Msg::OptionsTabSong, "song", false),
     (Msg::OptionsTabScripture, "scripture", false),
-    (Msg::OptionsTabAlertsClocks, "alerts-clocks", false),
+    (Msg::OptionsTabAlertsClocks, "alerts-clocks", true),
 ];
 
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
@@ -292,6 +295,7 @@ impl Operator {
                             self.stage.draft = Some(self.settings.current.stage.clone());
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
                             self.begin_services(cx);
+                            self.begin_clocks(cx);
                         }
                     } else {
                         self.settings.current.recent_schedules = loaded.settings.recent_schedules;
@@ -440,6 +444,7 @@ impl Operator {
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
         self.settings.alerts.draft = Some(self.settings.current.alerts);
         self.begin_services(cx);
+        self.begin_clocks(cx);
         self.begin_song_options(cx);
         self.open_stage_options();
         self.open_dialog(Dialog::Options, window, cx);
@@ -641,18 +646,19 @@ impl Operator {
         }
     }
 
-    /// One check box row of an Options page, inert until the settings load.
+    /// One check box row of an Options page: whether it is on, and whether it
+    /// can be changed. Inert until the settings load.
     pub(crate) fn option_check(
         &self,
         id: &'static str,
         label: &'static str,
-        on: bool,
+        (on, enabled): (bool, bool),
         focus: &FocusHandle,
         toggle: impl Fn(&mut Self) + Copy + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let (key_focus, click_focus) = (focus.clone(), focus.clone());
-        div()
+        let row = div()
             .id(id)
             .debug_selector(move || id.into())
             .role(Role::CheckBox)
@@ -667,13 +673,15 @@ impl Operator {
             .items_center()
             .gap_2()
             .rounded(px(RADIUS))
-            .cursor_pointer()
-            .hover(|d| d.bg(rgb(HOVER)))
+            .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(rgb(HOVER))))
+            .when(!enabled, |d| d.text_color(rgb(DISABLED)))
             .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
             .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
                 if key_focus.is_focused(window) {
                     window.prevent_default();
-                    toggle(this);
+                    if enabled {
+                        toggle(this);
+                    }
                     cx.notify();
                 }
             }))
@@ -683,13 +691,15 @@ impl Operator {
                         return;
                     }
                     click_focus.focus(window, cx);
-                    toggle(this);
+                    if enabled {
+                        toggle(this);
+                    }
                     cx.notify();
                 }),
             )
-            .child(check_box(on, self.settings.loaded))
-            .child(div().flex_1().truncate().child(label))
-            .into_any_element()
+            .child(check_box(on, enabled && self.settings.loaded))
+            .child(div().flex_1().truncate().child(label));
+        if enabled { row } else { mark_disabled(row) }.into_any_element()
     }
 
     /// Options › Advanced: the "Live Options" group (EW8-OBS-056). Its other
@@ -709,7 +719,7 @@ impl Operator {
             .child(self.option_check(
                 "options-advance-schedule",
                 t!(Msg::OptionsAdvanceSchedule),
-                !self.settings.hold_draft.unwrap_or_default(),
+                (!self.settings.hold_draft.unwrap_or_default(), true),
                 &self.settings.advance_row,
                 Self::toggle_advance_schedule,
                 cx,
@@ -919,26 +929,7 @@ impl Operator {
                 })
         });
         let tabs: Vec<gpui::AnyElement> = if foldback {
-            FOLDBACK_TABS
-                .iter()
-                .copied()
-                .map(|(msg, slug, available)| {
-                    div()
-                        .debug_selector(move || format!("options-tab-{slug}"))
-                        .h_full()
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .border_b_2()
-                        .border_color(rgb(if available { ACCENT } else { SURFACE }))
-                        .when(available, |d| {
-                            d.font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT))
-                        })
-                        .when(!available, |d| d.text_color(rgb(DISABLED)))
-                        .child(t!(msg))
-                        .into_any_element()
-                })
-                .collect()
+            self.foldback_tabs(cx)
         } else {
             self.options_tabs(&MAIN_OUTPUT_TABS, cx)
         };
@@ -952,7 +943,9 @@ impl Operator {
         let slow = self.waits.options.slow();
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
-        let foldback_page = foldback.then(|| self.foldback_page(cx));
+        let clocks = foldback && self.settings.clocks.shown;
+        let clocks_page = clocks.then(|| self.clocks_page(cx));
+        let foldback_page = (foldback && !clocks).then(|| self.foldback_page(cx));
         let services_page = services.then(|| self.services_page(cx));
         let advanced_page = advanced.then(|| self.advanced_page(cx));
         let dialog = {
@@ -1033,6 +1026,15 @@ impl Operator {
                                 .children(alerts_page.map(|page| {
                                     div()
                                         .id("options-alerts")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
+                                .children(clocks_page.map(|page| {
+                                    div()
+                                        .id("options-clocks")
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()
@@ -1154,6 +1156,21 @@ impl Operator {
         };
         Some(self.modal("options-backdrop", dialog, cx))
     }
+}
+
+/// A tab of the observed dialog that is not built yet.
+fn dead_tab(msg: Msg, slug: &'static str) -> gpui::AnyElement {
+    div()
+        .debug_selector(move || format!("options-tab-{slug}"))
+        .h_full()
+        .px_2()
+        .flex()
+        .items_center()
+        .border_b_2()
+        .border_color(rgb(SURFACE))
+        .text_color(rgb(DISABLED))
+        .child(t!(msg))
+        .into_any_element()
 }
 
 fn short(name: &str) -> &str {

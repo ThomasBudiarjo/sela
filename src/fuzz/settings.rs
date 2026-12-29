@@ -146,6 +146,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 monitor,
                 clock,
                 next,
+                ..StageSettings::default()
             }),
     )
         .prop_map(

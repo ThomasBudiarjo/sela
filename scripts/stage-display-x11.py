@@ -39,7 +39,11 @@ each output. Checks, in order:
    monitor rows and the content check boxes (AT-SPI roles and names are
    recorded and the page is captured); Esc cancels without touching either
    output.
-9. Ctrl+Q exits 0 and ends both children.
+9. Options › Foldback › Alerts and Clocks: a service is added, the clock goes
+   to the bottom right and the service interval counts seconds at the top
+   left; both are on the stage and change by themselves, the audience frame
+   is byte-identical.
+10. Ctrl+Q exits 0 and ends both children.
 
 With three monitors (`--kind triple`, Xorg dummy DUMMY0 primary plus DUMMY1
 and DUMMY2, or an attached display with three RandR monitors) no placement
@@ -403,7 +407,65 @@ def body(session: nx.Session) -> str:
     if not nx.alive(stage_pid) or not nx.alive(audience_pid):
         raise nx.Failure("cancelling Options ended an output")
 
-    # 9. Quit ends both children.
+    # 9. A clock with seconds and the service interval, on the stage only.
+    nx.press(operator, "alt+e", "Return")
+    nx.wait_until(
+        lambda: "options-section-foldback" in app.controls(operator),
+        5,
+        "the Options dialog",
+    )
+
+    def choose(field: str, row: int) -> None:
+        run.click(field)
+        nx.wait_until(
+            lambda: f"{field}-{row}" in app.controls(operator), 5, f"{field}'s list"
+        )
+        run.click(f"{field}-{row}")
+
+    run.click("options-section-service-intervals")
+    run.click("service-add")
+    run.click("options-section-foldback")
+    nx.wait_until(foldback_page, 5, "the Foldback page")
+    run.click("options-tab-alerts-clocks")
+    nx.wait_until(
+        lambda: "options-stage-service" in app.controls(operator),
+        5,
+        "the Alerts and Clocks tab",
+    )
+    choose("options-clock-corner", 3)  # bottom right
+    choose("options-clock-format", 0)
+    run.click("options-stage-service")
+    choose("options-service-format", 1)  # hh:nn:ss
+    run.click("options-service-overrun")  # never blank, also during a service
+    run.save(operator, "options-clocks")
+    audience_frame = nx.digest(audience_wid)
+    run.click("dialog-confirm")
+
+    def times() -> dict[str, int]:
+        image = nx.capture(stage_wid)
+        w, h = image.width, image.height
+        places = {
+            "service": (0, 0, w // 3, h // 7),
+            "clock": (w * 2 // 3, h * 6 // 7, w, h),
+        }
+        return {
+            name: image.count(WHITE, tolerance=40, step=1, region=region)
+            for name, region in places.items()
+        }
+
+    nx.wait_until(lambda: min(times().values()) >= 10, 10, "both times on the stage")
+    summary["stage_times"] = times()
+    before = nx.digest(stage_wid)
+    nx.wait_for_change(stage_wid, before, 3, "the next second on the stage")
+    run.save(stage_wid, "stage-times")
+    if nx.digest(audience_wid) != audience_frame:
+        raise nx.Failure("the times of the stage changed the audience frame")
+    stored = (data / "settings.txt").read_text(encoding="utf-8")
+    for line in ("stage_clock_corner=bottom-right", "stage_service=1", "service="):
+        if line not in stored:
+            raise nx.Failure(f"{line} is not in the settings file: {stored}")
+
+    # 10. Quit ends both children.
     nx.press(operator, "ctrl+q")
     summary["operator_exit"] = app.wait_exit()
     if summary["operator_exit"] != 0:
@@ -416,7 +478,8 @@ def body(session: nx.Session) -> str:
         "stage and audience run as separate processes; Go Live/Next reach both with "
         "their own acknowledgments; the stage message and next slide never reach the "
         "audience; killing the stage leaves the audience running and responsive; the "
-        "stage restarts alone on the current slide"
+        "stage restarts alone on the current slide; its clock and service interval "
+        "run on the stage only"
     )
 
 

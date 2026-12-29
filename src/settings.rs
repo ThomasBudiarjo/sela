@@ -6,6 +6,7 @@
 //! (newer) version is treated as unreadable rather than guessed at.
 
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
+use crate::clocks::{self, Format};
 use crate::i18n::Language;
 use crate::pane_layout::{self, Layout};
 use crate::services::{MAX_SERVICES, Service};
@@ -183,7 +184,7 @@ impl AlertSettings {
     }
 }
 
-/// `alert_corner` values, in `Corner::ALL` order.
+/// Values of `alert_corner` and the like, in `Corner::ALL` order.
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /// Options › Foldback › General (EW8-OBS-056: "Enable support for Foldback
@@ -195,10 +196,17 @@ pub struct StageSettings {
     /// Device name of the stage monitor; `None` means the first monitor that
     /// is neither primary nor the audience monitor.
     pub monitor: Option<String>,
-    /// Time of day in the stage header (default on).
+    /// Time of day (default on), its `clocks::clock` format and its corner.
     pub clock: bool,
+    pub clock_format: String,
+    pub clock_corner: Corner,
     /// Next slide area (default on).
     pub next: bool,
+    /// Time to a service (default off); never in the corner of the clock.
+    pub service: bool,
+    pub service_format: Format,
+    pub service_overrun: bool,
+    pub service_corner: Corner,
 }
 
 impl Default for StageSettings {
@@ -207,8 +215,82 @@ impl Default for StageSettings {
             enabled: false,
             monitor: None,
             clock: true,
+            clock_format: "HH:NN".into(),
+            clock_corner: Corner::TopRight,
             next: true,
+            service: false,
+            service_format: Format::HoursMinutesLastSeconds,
+            service_overrun: false,
+            service_corner: Corner::TopLeft,
         }
+    }
+}
+
+impl StageSettings {
+    /// Takes one `stage_*` line; a value it does not know keeps the default.
+    fn accept(&mut self, key: &str, value: &str) {
+        let corner = CORNERS.iter().position(|code| *code == value);
+        let corner = corner.map(|at| Corner::ALL[at]);
+        match key {
+            "stage_enabled" => self.enabled = value == "1",
+            "stage_monitor" if !value.is_empty() && !value.chars().any(char::is_control) => {
+                self.monitor = Some(value.to_owned());
+            }
+            "stage_clock" => self.clock = value != "0",
+            "stage_clock_format" if clocks::is_pattern(value) => {
+                self.clock_format = value.to_owned();
+            }
+            "stage_clock_corner" => self.clock_corner = corner.unwrap_or(self.clock_corner),
+            "stage_next" => self.next = value != "0",
+            "stage_service" => self.service = value == "1",
+            "stage_service_format" => {
+                let known = Format::ALL.into_iter().find(|f| f.name() == value);
+                self.service_format = known.unwrap_or(self.service_format);
+            }
+            "stage_service_overrun" => self.service_overrun = value == "1",
+            "stage_service_corner" => {
+                self.service_corner = corner.unwrap_or(self.service_corner);
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, text: &mut String) {
+        let was = Self::default();
+        let mut line = |changed: bool, key: &str, value: &str| {
+            if changed {
+                text.push_str(&format!("{key}={value}\n"));
+            }
+        };
+        line(self.enabled, "stage_enabled", "1");
+        if let Some(name) = &self.monitor {
+            let writable = !name.is_empty() && !name.chars().any(char::is_control);
+            line(writable, "stage_monitor", name);
+        }
+        line(!self.clock, "stage_clock", "0");
+        line(
+            self.clock_format != was.clock_format && clocks::is_pattern(&self.clock_format),
+            "stage_clock_format",
+            &self.clock_format,
+        );
+        line(
+            self.clock_corner != was.clock_corner,
+            "stage_clock_corner",
+            CORNERS[self.clock_corner as usize],
+        );
+        line(!self.next, "stage_next", "0");
+        line(self.service, "stage_service", "1");
+        line(
+            self.service_format != was.service_format,
+            "stage_service_format",
+            self.service_format.name(),
+        );
+        line(self.service_overrun, "stage_service_overrun", "1");
+        line(
+            self.service_corner != was.service_corner,
+            "stage_service_corner",
+            CORNERS[self.service_corner as usize],
+        );
     }
 }
 
@@ -323,14 +405,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             if settings.services.len() < MAX_SERVICES {
                 settings.services.extend(Service::parse(value));
             }
-        } else if key == "stage_enabled" {
-            settings.stage.enabled = value == "1";
-        } else if key == "stage_monitor" && usable {
-            settings.stage.monitor = Some(value.to_owned());
-        } else if key == "stage_clock" {
-            settings.stage.clock = value != "0";
-        } else if key == "stage_next" {
-            settings.stage.next = value != "0";
+        } else if key.starts_with("stage_") {
+            settings.stage.accept(key, value);
         } else if key == "recent" && usable {
             // Lines are newest first; keep the first occurrence of a path.
             let path = PathBuf::from(value);
@@ -340,6 +416,11 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
                 settings.recent_schedules.push(path);
             }
         }
+    }
+    let stage = &mut settings.stage;
+    if stage.clock_corner == stage.service_corner {
+        let was = StageSettings::default();
+        (stage.clock_corner, stage.service_corner) = (was.clock_corner, was.service_corner);
     }
     settings.layout = layout.finish();
     Ok(settings)
@@ -385,18 +466,7 @@ pub fn render(settings: &Settings) -> String {
     for service in &settings.services {
         text.push_str(&format!("service={}\n", service.render()));
     }
-    if settings.stage.enabled {
-        text.push_str("stage_enabled=1\n");
-    }
-    if let Some(name) = settings.stage.monitor.as_deref().filter(|n| writable(n)) {
-        text.push_str(&format!("stage_monitor={name}\n"));
-    }
-    if !settings.stage.clock {
-        text.push_str("stage_clock=0\n");
-    }
-    if !settings.stage.next {
-        text.push_str("stage_next=0\n");
-    }
+    settings.stage.render(&mut text);
     for path in settings.recent_schedules.iter().take(MAX_RECENT) {
         // A path that is not valid Unicode cannot be written back either.
         if let Some(path) = path.to_str().filter(|p| writable(p)) {
@@ -608,7 +678,7 @@ enum Job {
 
 #[derive(Debug)]
 pub enum Reply {
-    Loaded(Loaded),
+    Loaded(Box<Loaded>),
     Saved(Result<(), String>),
 }
 
@@ -633,7 +703,7 @@ impl Worker {
             .spawn(move || {
                 for job in job_rx {
                     let reply = match job {
-                        Job::Load => Reply::Loaded(loader(&path)),
+                        Job::Load => Reply::Loaded(Box::new(loader(&path))),
                         Job::Save(settings) => Reply::Saved(
                             writer(&path, &settings).map_err(|error| error.to_string()),
                         ),
@@ -1045,11 +1115,25 @@ mod tests {
             enabled: true,
             monitor: Some(r"\\.\DISPLAY7".into()),
             clock: false,
+            clock_format: "hh:nn:ss am/pm".into(),
+            clock_corner: Corner::TopLeft,
             next: false,
+            service: true,
+            service_format: Format::MinutesSeconds,
+            service_overrun: true,
+            service_corner: Corner::BottomRight,
         };
         let text = render(&settings);
         assert!(text.contains("stage_enabled=1\n") && text.contains("stage_clock=0\n"));
+        assert!(text.contains("stage_service_format=nn:ss\nstage_service_overrun=1\n"));
         assert_eq!(parse(&text), Ok(settings));
+        // Values it does not know, and two times in one corner.
+        let bad = "stage_clock_format= \nstage_service_format=x\nstage_clock_corner=middle\n\
+                   stage_service_corner=top-right\n";
+        assert_eq!(
+            parse(&format!("sela-settings 1\n{bad}")).unwrap().stage,
+            StageSettings::default()
+        );
         // A file from before the stage keys loads with the defaults.
         assert_eq!(
             parse("sela-settings 1\noutput_monitor=X\n").unwrap().stage,

@@ -3,7 +3,7 @@
 //!
 //! One RGBA coverage texture carries three independently coloured layers, so
 //! the existing compositor shader draws the stage without new GPU code:
-//! r (fill, white) holds the current slide and the clock, g (the outline
+//! r (fill, white) holds the current slide and the times, g (the outline
 //! layer, sky blue) the next label, divider and next slide, b (the shadow
 //! layer, amber) the current label and the stage message. No dilation or
 //! blur is applied; the regions never overlap (`stage::layout`).
@@ -14,7 +14,7 @@ use super::{
 use sela::{
     format::{Align, VAlign},
     scene::{Extent, OutlineStyle, PreparedStage, ShadowStyle, TextStyle},
-    stage::{self, Region},
+    stage::{self, Region, StagePanel, Times},
 };
 
 /// Next slide text and its label (Sela's choice of colour; EW unobserved).
@@ -63,14 +63,15 @@ pub fn blend() -> Blend {
     })
 }
 
-/// Everything but the clock, rastered once per stage cue.
+/// Everything but the times, rastered once per stage cue.
 pub struct Base {
     pub extent: Extent,
     pub coverage: Vec<u8>,
     pub clock: Option<Region>,
+    pub service: Option<Region>,
 }
 
-/// Coverage for every panel field except the clock. The current and next
+/// Coverage for every panel field except the times. The current and next
 /// slides come in the live slide's face; the labels, clock and message in
 /// the bundled DejaVu Sans unless only the live face draws them
 /// (`stage::chrome_face`). A character the chosen face lacks is drawn as a
@@ -102,7 +103,12 @@ pub fn base(stage: &PreparedStage, extent: Extent) -> Result<Base, TextError> {
         Channel::Note,
         &panel.current_label,
         layout.label,
-        (Align::Left, VAlign::Middle),
+        // Between two times it belongs to neither side.
+        if layout.label.x == layout.current.x {
+            (Align::Left, VAlign::Middle)
+        } else {
+            (Align::Center, VAlign::Middle)
+        },
         None,
     );
     if let Some(region) = layout.message {
@@ -151,14 +157,21 @@ pub fn base(stage: &PreparedStage, extent: Extent) -> Result<Base, TextError> {
         extent,
         coverage,
         clock: layout.clock,
+        service: layout.service,
     })
 }
 
-/// The base coverage with `clock` drawn right-aligned in the header, in the
-/// bundled face (`stage::chrome_face`; left blank if it cannot be drawn).
-pub fn with_clock(base: &Base, stage: &PreparedStage, clock: &str) -> Vec<u8> {
+/// The base coverage with the times drawn towards their side of the screen, in
+/// the bundled face (`stage::chrome_face`; left blank if it cannot be drawn).
+pub fn with_times(base: &Base, stage: &PreparedStage, times: &Times) -> Vec<u8> {
     let mut coverage = base.coverage.clone();
-    if let Some(region) = base.clock {
+    for (region, text) in [(base.clock, &times.clock), (base.service, &times.service)] {
+        let Some(region) = region else { continue };
+        let align = if region.x < base.extent.width / 2 {
+            Align::Left
+        } else {
+            Align::Right
+        };
         let _ = Canvas {
             coverage: &mut coverage,
             extent: base.extent,
@@ -167,21 +180,19 @@ pub fn with_clock(base: &Base, stage: &PreparedStage, clock: &str) -> Vec<u8> {
         .draw(
             Ink::Chrome,
             Channel::Fill,
-            clock,
+            text,
             region,
-            (Align::Right, VAlign::Middle),
+            (align, VAlign::Middle),
             None,
         );
     }
     coverage
 }
 
-/// The stage process's local time of day. Reads the system time zone, so it
-/// runs on a worker, never in a redraw.
-pub fn local_clock() -> String {
-    use chrono::Timelike;
-    let now = chrono::Local::now();
-    stage::clock_text(now.hour(), now.minute())
+/// The times of `panel` now. Reads the system time zone, so it runs on a
+/// worker, never in a redraw.
+pub fn local_times(panel: &StagePanel) -> Times {
+    panel.times(&chrono::Local::now())
 }
 
 struct Canvas<'a> {
@@ -273,7 +284,7 @@ mod tests {
     use super::*;
     use sela::{
         scene::{ContentVersion, PreparedCue, RendererCapabilities},
-        stage::StagePanel,
+        stage::Clock,
     };
     use std::sync::Arc;
 
@@ -308,8 +319,16 @@ mod tests {
             next_label: "Next · Chorus".into(),
             next: "Original refrain".into(),
             message: "Two minutes".into(),
-            show_clock: true,
+            clock: Some(Clock::default()),
+            service: None,
             show_next: true,
+        }
+    }
+
+    fn clock(text: &str) -> Times {
+        Times {
+            clock: text.into(),
+            ..Times::default()
         }
     }
 
@@ -338,10 +357,10 @@ mod tests {
         assert!(ink(&base.coverage, layout.message.unwrap(), Channel::Note) > 0);
         assert!(ink(&base.coverage, layout.label, Channel::Note) > 0);
         // The clock region stays empty until a clock is drawn.
-        let clock = base.clock.unwrap();
-        assert_eq!(ink(&base.coverage, clock, Channel::Fill), 0);
-        let timed = with_clock(&base, stage, "02:35");
-        assert!(ink(&timed, clock, Channel::Fill) > 0);
+        let place = base.clock.unwrap();
+        assert_eq!(ink(&base.coverage, place, Channel::Fill), 0);
+        let timed = with_times(&base, stage, &clock("02:35"));
+        assert!(ink(&timed, place, Channel::Fill) > 0);
         assert_eq!(
             ink(&timed, layout.current, Channel::Fill),
             ink(&base.coverage, layout.current, Channel::Fill),
@@ -382,10 +401,11 @@ mod tests {
                 pixels(&b.coverage, region, channel)
             );
         }
-        let clock = a.clock.unwrap();
+        let place = a.clock.unwrap();
+        let now = clock("02:35");
         assert_eq!(
-            pixels(&with_clock(&a, regular, "02:35"), clock, Channel::Fill),
-            pixels(&with_clock(&b, bold, "02:35"), clock, Channel::Fill),
+            pixels(&with_times(&a, regular, &now), place, Channel::Fill),
+            pixels(&with_times(&b, bold, &now), place, Channel::Fill),
         );
         assert_ne!(
             pixels(&a.coverage, layout.current, Channel::Fill),
@@ -403,7 +423,7 @@ mod tests {
         let cue = cue(StagePanel {
             next: String::new(),
             message: String::new(),
-            show_clock: false,
+            clock: None,
             ..panel()
         });
         let stage = cue.stage().unwrap();
@@ -467,9 +487,34 @@ mod tests {
     }
 
     #[test]
-    fn local_clock_has_the_hh_mm_shape() {
-        let text = local_clock();
-        assert_eq!(text.len(), 5);
-        assert_eq!(&text[2..3], ":");
+    fn two_times_are_drawn_at_their_own_sides() {
+        let service = stage::Interval {
+            services: Default::default(),
+            format: Default::default(),
+            overrun: false,
+            corner: sela::alerts::Corner::BottomLeft,
+        };
+        let cue = cue(StagePanel {
+            service: Some(service),
+            ..panel()
+        });
+        let stage = cue.stage().unwrap();
+        let base = base(stage, EXTENT).unwrap();
+        let (top, bottom) = (base.clock.unwrap(), base.service.unwrap());
+        let half = |region: Region, right: bool| Region {
+            x: region.x + if right { region.width / 2 } else { 0 },
+            width: region.width / 2,
+            ..region
+        };
+        let times = Times {
+            clock: "1:1".into(),
+            service: "1:1".into(),
+        };
+        let drawn = with_times(&base, stage, &times);
+        let ink = |region, right| ink(&drawn, half(region, right), Channel::Fill);
+        assert!(ink(top, true) > 0 && ink(top, false) == 0);
+        assert!(ink(bottom, false) > 0 && ink(bottom, true) == 0);
+        let clock = with_times(&base, stage, &clock("1:1"));
+        assert_ne!(clock, drawn, "an empty time leaves its corner blank");
     }
 }

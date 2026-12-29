@@ -359,7 +359,9 @@ docstring and [stage-display.md](stage-display.md). Harness additions:
 `STAGE_TITLE`, `App.stage(timeout)`, an Openbox rule placing the `window`
 stage (`SELA_STAGE_MONITOR=window`, 624x351) below the audience on the `xvfb`
 kind, and a `triple` display kind (Xorg dummy, DUMMY0 primary plus DUMMY1 and
-DUMMY2 at 1920x1080) for the production placement of both outputs.
+DUMMY2 at 1920x1080) for the production placement of both outputs. Since
+2026-12-29 step 9 also sets the clock and the service interval in Options and
+sees them count on the stage only.
 
 What works for two or more outputs on Linux (checked on `:118`):
 

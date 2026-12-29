@@ -1389,9 +1389,14 @@ Design note: [stage-display.md](stage-display.md). Linux evidence (GPUI tests,
 - [ ] **PP-STG-04 Foldback clock** (EW8-OBS-STG-3). Steps: read the clock's
   format (12/24 h, seconds), position, whether it is time of day or a
   service timer, and the Alerts and Clocks settings that change it; change
-  the PC clock's minute boundary and watch it update. Sela now: 24-hour
-  "HH:MM" local time, updated on the minute by the stage process. Re-run:
-  `stage-display-windows.py` (clock region inked), unit `local_clock_has_the_hh_mm_shape`.
+  the PC clock's minute boundary and watch it update. For the service interval:
+  its first format and corner, both times in one corner, the texts before, during
+  and after a service with and without Allow Overrun, and with no service. Sela now
+  (best guess): local time, first `HH:NN` at the top right; the service interval is
+  off, first `hh:nn{ss}` at the top left; a taken corner swaps the two; the corner is
+  blank during a service until its end is counted. No fonts, background colors or
+  message alerts on the stage. Re-run: `stage-display-windows.py` (clock region
+  inked), unit `the_service_interval_goes_from_one_start_to_its_end_and_to_the_next`.
 - [ ] **PP-STG-05 Masks and the foldback** (EW8-OBS-STG-4; PP-MASK-05). Steps:
   with a slide live and Foldback on, press Black, Clear and Logo; capture the
   foldback each time. Sela now: masks never touch the stage. Re-run:

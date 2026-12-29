@@ -115,7 +115,7 @@ fn fake_output_child() {
                                 p.next_label,
                                 p.next,
                                 p.message,
-                                u8::from(p.show_clock),
+                                u8::from(p.clock.is_some()) + 2 * u8::from(p.service.is_some()),
                                 u8::from(p.show_next),
                                 face_field(stage.font_version(), stage.face_index()),
                             )
@@ -1344,4 +1344,96 @@ fn options_monitor_changes_restart_the_right_outputs(cx: &mut TestAppContext) {
     });
     let spawned = rig.monitors.lock().unwrap().clone();
     assert_eq!(spawned.last().unwrap(), "name:AUD", "{spawned:?}");
+}
+
+#[gpui::test]
+fn the_times_of_the_stage_are_set_on_their_own_options_tab(cx: &mut TestAppContext) {
+    use sela::{alerts::Corner, clocks::Format, stage::Clock};
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        vec!["apply"],
+        ENABLED,
+        true,
+        Vec::new(),
+    );
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "both outputs", |o| {
+        connected(o) && stage_connected(o)
+    });
+    let tab = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("alt-e enter");
+        click(cx, "options-section-foldback");
+        click(cx, "options-tab-alerts-clocks");
+        assert!(cx.debug_bounds("options-clocks-page").is_some());
+    };
+    let options = |o: &Operator| o.settings.current.stage.clone();
+
+    tab(&mut rig.cx);
+    // Off with its box: the drop-down does nothing.
+    click(&mut rig.cx, "options-service-corner");
+    assert!(rig.cx.debug_bounds("options-service-corner-1").is_none());
+    click(&mut rig.cx, "options-stage-service");
+    assert!(
+        rig.cx.debug_bounds("options-clocks-no-service").is_some(),
+        "there is no service to count to"
+    );
+    click(&mut rig.cx, "options-section-service-intervals");
+    click(&mut rig.cx, "service-add");
+    click(&mut rig.cx, "options-section-foldback");
+    assert!(rig.cx.debug_bounds("options-clocks-no-service").is_none());
+    // The service goes to the corner of the clock, and the clock to its.
+    click(&mut rig.cx, "options-service-corner");
+    click(&mut rig.cx, "options-service-corner-1");
+    // Down from hh:nn{ss} in EW's order: hh:nn:ss.
+    click(&mut rig.cx, "options-service-format");
+    rig.cx.simulate_keystrokes("escape down");
+    click(&mut rig.cx, "options-service-overrun");
+    // Custom starts with the format it had; an empty one is refused.
+    click(&mut rig.cx, "options-clock-format");
+    click(&mut rig.cx, "options-clock-format-6");
+    let pattern = rig.cx.debug_bounds("options-clock-pattern-row").unwrap();
+    rig.cx
+        .simulate_click(pattern.center(), gpui::Modifiers::default());
+    rig.cx.simulate_keystrokes("ctrl-a backspace");
+    click(&mut rig.cx, "options-tab-general");
+    click(&mut rig.cx, "dialog-confirm");
+    assert!(
+        rig.cx.debug_bounds("options-clocks-message").is_some(),
+        "back on the tab with the reason"
+    );
+    rig.cx.simulate_input("HH.nn");
+    click(&mut rig.cx, "dialog-confirm");
+    operator.read_with(&rig.cx, |o, _| {
+        let saved = options(o);
+        assert_eq!(o.dialog, None);
+        assert_eq!(saved.clock_format, "HH.nn");
+        assert_eq!(
+            (saved.clock_corner, saved.service_corner),
+            (Corner::TopLeft, Corner::TopRight)
+        );
+        assert_eq!(saved.service_format, Format::HoursMinutesSeconds);
+        assert!(saved.service && saved.service_overrun);
+        let panel = o.stage_panel();
+        assert_eq!(
+            panel.clock,
+            Some(Clock {
+                format: "HH.nn".into(),
+                corner: Corner::TopLeft
+            })
+        );
+        assert_eq!(panel.service.unwrap().services.list.len(), 1);
+    });
+    let shown = wait_for_panel(&mut rig, "both times on the stage", |p| p[5] == "31");
+    assert_eq!(shown[0], "Nothing live");
+    assert_audience_private(&rig.log);
+
+    // Without a service the stage keeps the clock and shows no empty corner.
+    rig.cx.simulate_keystrokes("alt-e enter");
+    click(&mut rig.cx, "options-section-service-intervals");
+    click(&mut rig.cx, "service-remove-0");
+    click(&mut rig.cx, "dialog-confirm");
+    wait_for_panel(&mut rig, "the clock alone", |p| p[5] == "11");
 }

@@ -332,7 +332,7 @@ impl Operator {
                 .child(self.option_check(
                     "collection-delete-song",
                     t!(Msg::CollectionDeleteToo),
-                    taking.delete,
+                    (taking.delete, true),
                     &taking.delete_row,
                     |this| {
                         if let Some(taking) = &mut this.collections.taking {

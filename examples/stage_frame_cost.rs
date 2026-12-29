@@ -33,7 +33,8 @@ fn panel() -> StagePanel {
         next_label: "Next · Chorus".into(),
         next: "Original refrain".into(),
         message: "Two minutes".into(),
-        show_clock: true,
+        clock: Some(stage::Clock::default()),
+        service: None,
         show_next: true,
     }
 }

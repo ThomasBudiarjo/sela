@@ -55,10 +55,10 @@ impl Corner {
         Self::BottomLeft,
         Self::BottomRight,
     ];
-    fn top(self) -> bool {
+    pub(crate) fn top(self) -> bool {
         matches!(self, Self::TopLeft | Self::TopRight)
     }
-    fn left(self) -> bool {
+    pub(crate) fn left(self) -> bool {
         matches!(self, Self::TopLeft | Self::BottomLeft)
     }
 }

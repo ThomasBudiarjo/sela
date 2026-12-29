@@ -76,7 +76,20 @@ fn seeds() -> Vec<Vec<u8>> {
         next_label: "Next: Chorus".into(),
         next: "Chorus line".into(),
         message: "Two minutes".into(),
-        show_clock: true,
+        clock: Some(crate::stage::Clock::default()),
+        service: Some(crate::stage::Interval {
+            services: crate::services::Services {
+                list: vec![crate::services::Service {
+                    day: crate::services::DAYS[6],
+                    start: 36_000,
+                    stop: 43_200,
+                }],
+                ..Default::default()
+            },
+            format: crate::clocks::Format::HoursMinutes,
+            overrun: true,
+            corner: crate::alerts::Corner::TopLeft,
+        }),
         show_next: true,
     };
     let stage = PreparedCue::for_stage(

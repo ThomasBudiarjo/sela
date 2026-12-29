@@ -944,8 +944,12 @@ pub enum Msg {
     FoldbackMonitorHeading,
     FoldbackAutoMonitor,
     FoldbackContentHeading,
-    FoldbackShowClock,
     FoldbackShowNext,
+    ClocksHeading,
+    ClocksEnable,
+    ClocksOff,
+    StageServiceHeading,
+    StageServiceEnable,
     OptionsTabAlertsClocks,
     StageMonitorMissing,
     // Alerts panel and Options › Main Output › Alerts (M3-04).
@@ -2138,8 +2142,12 @@ impl Msg {
         Msg::FoldbackMonitorHeading,
         Msg::FoldbackAutoMonitor,
         Msg::FoldbackContentHeading,
-        Msg::FoldbackShowClock,
         Msg::FoldbackShowNext,
+        Msg::ClocksHeading,
+        Msg::ClocksEnable,
+        Msg::ClocksOff,
+        Msg::StageServiceHeading,
+        Msg::StageServiceEnable,
         Msg::OptionsTabAlertsClocks,
         Msg::StageMonitorMissing,
         Msg::AlertsNursery,
@@ -3505,7 +3513,11 @@ impl Msg {
             Self::FoldbackMonitorHeading => "Foldback monitor",
             Self::FoldbackAutoMonitor => "Automatic (a monitor the audience does not use)",
             Self::FoldbackContentHeading => "Stage content",
-            Self::FoldbackShowClock => "Show clock",
+            Self::ClocksHeading => "Clock Options",
+            Self::ClocksEnable => "Enable Foldback Clock",
+            Self::ClocksOff => "Turn on Foldback under General first",
+            Self::StageServiceHeading => "Service Interval Options",
+            Self::StageServiceEnable => "Enable Service Interval",
             Self::FoldbackShowNext => "Show next slide",
             Self::AlertsNursery => "Nursery Alert",
             Self::AlertsNurseryField => "Nursery alert text",
@@ -5031,7 +5043,11 @@ impl Msg {
             Self::FoldbackMonitorHeading => "Monitor foldback",
             Self::FoldbackAutoMonitor => "Otomatis (monitor yang tidak dipakai jemaat)",
             Self::FoldbackContentHeading => "Isi panggung",
-            Self::FoldbackShowClock => "Tampilkan jam",
+            Self::ClocksHeading => "Opsi Jam",
+            Self::ClocksEnable => "Aktifkan Jam Foldback",
+            Self::ClocksOff => "Aktifkan Foldback di Umum dahulu",
+            Self::StageServiceHeading => "Opsi Interval Ibadah",
+            Self::StageServiceEnable => "Aktifkan Interval Ibadah",
             Self::FoldbackShowNext => "Tampilkan slide berikutnya",
             Self::AlertsNursery => "Panggilan Anak",
             Self::AlertsNurseryField => "Teks panggilan anak",
@@ -5576,7 +5592,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1188);
+        assert_eq!(Msg::ALL.len(), 1192);
     }
 
     #[test]

@@ -877,6 +877,9 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - `options/services.rs` is Options › Service Intervals: a list of days, two times
   and an X per row. Up, Down and the small arrows change the part of a time the
   cursor is in. OK goes to a time it cannot read, from any section.
+- `options/foldback.rs` is Options › Foldback › Alerts and Clocks: the clock and the
+  service interval of the stage. Its rows are inert while Foldback is off, and OK
+  goes to a custom format it cannot use.
 - The preview in Edit Alert is drawn at the scale of the output, so its lines
   break where they break on the screen.
 - `controls::drop_down` is the drop-down of these dialogs and of the collection

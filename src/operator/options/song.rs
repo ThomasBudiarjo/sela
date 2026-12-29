@@ -8,7 +8,7 @@ use super::*;
 use sela::slides::{CopyrightOptions, MAX_LICENSE_INFO};
 
 /// Tab headers sit before the page controls in the Tab order.
-const TAB_HEADER_INDEX: isize = 760;
+pub(super) const TAB_HEADER_INDEX: isize = 760;
 const COPYRIGHT_TAB_INDEX: isize = 790;
 
 /// The Main Output tab shown in Options.
@@ -160,11 +160,6 @@ impl Operator {
         Some(draft)
     }
 
-    fn choose_options_tab(&mut self, tab: OptionsTab, cx: &mut Context<Self>) {
-        self.settings.song.tab = tab;
-        cx.notify();
-    }
-
     fn toggle_copyright(&mut self, check: Check) {
         if self.settings.loaded
             && let Some(draft) = &mut self.settings.song.draft
@@ -184,63 +179,66 @@ impl Operator {
         tabs.iter()
             .map(|&(msg, slug, _)| {
                 let Some(tab) = OptionsTab::of(slug) else {
-                    return div()
-                        .debug_selector(move || format!("options-tab-{slug}"))
-                        .h_full()
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .border_b_2()
-                        .border_color(rgb(SURFACE))
-                        .text_color(rgb(DISABLED))
-                        .child(t!(msg))
-                        .into_any_element();
+                    return dead_tab(msg, slug);
                 };
-                let handle = self.settings.song.tabs[tab as usize].clone();
-                let selected = tab == shown;
-                div()
-                    .id(("options-tab", tab as usize))
-                    .debug_selector(move || format!("options-tab-{slug}"))
-                    .role(Role::Tab)
-                    .aria_label(t!(msg))
-                    .aria_selected(selected)
-                    .accessibility_id(match tab {
-                        OptionsTab::General => "options-tab-general",
-                        OptionsTab::Song => "options-tab-song",
-                        OptionsTab::Alerts => "options-tab-alerts",
-                    })
-                    .track_focus(&handle)
-                    .key_context("SelaControl")
-                    .h_full()
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .border_b_2()
-                    .border_color(rgb(if selected { ACCENT } else { SURFACE }))
-                    .text_color(rgb(if selected { TEXT } else { MUTED }))
-                    .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(rgb(TEXT)))
-                    .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
-                    .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                        if this.settings.song.tabs[tab as usize].is_focused(window) {
-                            window.prevent_default();
-                            this.choose_options_tab(tab, cx);
-                        }
-                    }))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                                return;
-                            }
-                            this.settings.song.tabs[tab as usize].focus(window, cx);
-                            this.choose_options_tab(tab, cx);
-                        }),
-                    )
-                    .child(t!(msg))
-                    .into_any_element()
+                let focus = &self.settings.song.tabs[tab as usize];
+                let choose = move |this: &mut Self| this.settings.song.tab = tab;
+                self.page_tab(msg, slug, tab == shown, focus, choose, cx)
             })
             .collect()
+    }
+
+    /// One tab of a strip that can be chosen.
+    pub(super) fn page_tab(
+        &self,
+        msg: Msg,
+        slug: &'static str,
+        selected: bool,
+        focus: &FocusHandle,
+        choose: impl Fn(&mut Self) + Copy + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let id = format!("options-tab-{slug}");
+        let (key, click) = (focus.clone(), focus.clone());
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || format!("options-tab-{slug}"))
+            .role(Role::Tab)
+            .aria_label(t!(msg))
+            .aria_selected(selected)
+            .accessibility_id(id)
+            .track_focus(focus)
+            .key_context("SelaControl")
+            .h_full()
+            .px_2()
+            .flex()
+            .items_center()
+            .border_b_2()
+            .border_color(rgb(if selected { ACCENT } else { SURFACE }))
+            .text_color(rgb(if selected { TEXT } else { MUTED }))
+            .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+            .cursor_pointer()
+            .hover(|d| d.text_color(rgb(TEXT)))
+            .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
+            .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+                if key.is_focused(window) {
+                    window.prevent_default();
+                    choose(this);
+                    cx.notify();
+                }
+            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        return;
+                    }
+                    click.focus(window, cx);
+                    choose(this);
+                    cx.notify();
+                }),
+            )
+            .child(t!(msg))
+            .into_any_element()
     }
 
     /// The Song tab page: the Copyright Info group.
@@ -262,7 +260,7 @@ impl Operator {
                 self.option_check(
                     check.id(),
                     check.label(),
-                    check.get(&draft),
+                    (check.get(&draft), true),
                     &self.settings.song.checks[index],
                     move |this| this.toggle_copyright(check),
                     cx,

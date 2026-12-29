@@ -417,7 +417,7 @@ impl Operator {
                         d.child(div().ml(px(-SPACE_S)).child(self.option_check(
                             "profile-start",
                             t!(Msg::ProfileStart),
-                            start,
+                            (start, true),
                             &start_row,
                             Self::toggle_profile_start,
                             cx,

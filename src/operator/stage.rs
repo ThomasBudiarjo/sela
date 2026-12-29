@@ -300,7 +300,18 @@ impl Operator {
         let options = &self.settings.current.stage;
         let mut panel = StagePanel {
             message: self.stage.message.clone(),
-            show_clock: options.clock,
+            clock: options.clock.then(|| stage::Clock {
+                format: options.clock_format.clone(),
+                corner: options.clock_corner,
+            }),
+            service: (options.service && !self.settings.current.services.is_empty()).then(|| {
+                stage::Interval {
+                    services: self.services(),
+                    format: options.service_format,
+                    overrun: options.service_overrun,
+                    corner: options.service_corner,
+                }
+            }),
             show_next: options.next,
             ..StagePanel::default()
         };
@@ -546,7 +557,7 @@ impl Operator {
         self.stage.sections[section as usize].clone()
     }
 
-    fn edit_stage_draft(&mut self, edit: impl FnOnce(&mut StageSettings)) {
+    pub(crate) fn edit_stage_draft(&mut self, edit: impl FnOnce(&mut StageSettings)) {
         if self.settings_loaded_for_options()
             && let Some(draft) = self.stage.draft.as_mut()
         {
@@ -554,7 +565,7 @@ impl Operator {
         }
     }
 
-    /// Options › Foldback › General: enable, monitor and stage content.
+    /// Options › Foldback › General: enable, monitor and the next slide.
     pub(crate) fn foldback_page(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let draft = self.stage.draft.clone().unwrap_or_default();
         let monitors = self.settings.monitors.clone();
@@ -575,7 +586,7 @@ impl Operator {
                 Some(info.name.clone()),
             ));
         }
-        let count = 3 + monitor_rows.len();
+        let count = 2 + monitor_rows.len();
         while self.stage.rows.len() < count {
             let index = self.stage.rows.len() as isize;
             self.stage.rows.push(
@@ -676,7 +687,7 @@ impl Operator {
             .into_iter()
             .enumerate()
             .map(|(offset, (label, name))| {
-                let index = 3 + offset;
+                let index = 2 + offset;
                 let selected = draft.monitor == name;
                 let id: &'static str = STAGE_MONITOR_IDS
                     .get(offset)
@@ -780,19 +791,6 @@ impl Operator {
             check(
                 self,
                 1,
-                "options-stage-clock",
-                t!(Msg::FoldbackShowClock),
-                draft.clock,
-                enabled,
-                |d| d.clock = !d.clock,
-                cx,
-            )
-            .into_any_element(),
-        );
-        page.push(
-            check(
-                self,
-                2,
                 "options-stage-next",
                 t!(Msg::FoldbackShowNext),
                 draft.next,

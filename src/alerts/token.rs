@@ -4,7 +4,7 @@
 use super::{MARK, MAX_TIMERS, Message, clean};
 use crate::{
     clocks::{self, Format, Now, Timer},
-    services::{Part, Services},
+    services::{self, Part, Services},
     storage::Id,
 };
 use std::time::Duration;
@@ -52,7 +52,7 @@ impl Kind {
     /// `None` for a blank, and to a service when there is none.
     pub fn timer<Z: chrono::TimeZone>(
         &self,
-        services: &Services,
+        known: &Services,
         now: &chrono::DateTime<Z>,
     ) -> Option<Timer> {
         Some(match self {
@@ -65,8 +65,8 @@ impl Kind {
             } => Timer::Countdown {
                 target: clocks::Target::Service(
                     *part,
-                    services.nearest(*part, now)?,
-                    services.language,
+                    known.nearest(*part, services::LATE, now)?,
+                    known.language,
                 ),
                 format: *format,
                 overrun: *overrun,

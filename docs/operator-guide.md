@@ -570,14 +570,22 @@ slide and a clock.
 1. Open **Edit › Options...** and choose **Foldback**.
 2. Tick **Enable support for Foldback Output**.
 3. Under **Foldback monitor**, keep the Automatic row or choose a monitor.
-4. Under **Stage content**, set **Show clock** and **Show next slide**.
-5. Press **OK**.
+4. Under **Stage content**, set **Show next slide**.
+5. On the **Alerts and Clocks** tab, choose the corner and format of the clock.
+6. Press **OK**.
 
 The stage starts and stops with Live output. Automatic needs a monitor that is
 neither primary nor the audience's. If there is none, the Live pane says "No
 free monitor for the stage output; choose one in Options › Foldback". After an
 item's last slide the stage shows the next item's title, then "End of
-schedule". The clock is local time, 24-hour, without seconds.
+schedule".
+
+The stage can also count down to the next service, and near its end to the end.
+Add your services under **Options… › Service Intervals**, then tick **Enable
+Service Interval** on the **Alerts and Clocks** tab. The corner is blank from the
+start of a service until its last 15 minutes (or last third, if that is longer).
+Tick **Allow Overrun** to see how long ago it began instead. The clock and the
+service interval never share a corner: choose a taken one and they swap.
 
 To send a private note, choose **Live › Stage Message…**, type one line of up
 to 160 characters and press **Show on Stage**. **Clear Message** removes it. The

@@ -14,7 +14,7 @@ use crate::{
         ContentVersion, Extent, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
         RendererCapabilities, VideoSource,
     },
-    services::{Moment, Part},
+    services::{self, Moment, Part},
 };
 use std::{
     io::{self, Read, Write},
@@ -778,7 +778,7 @@ impl<'a> Reader<'a> {
         &mut self,
     ) -> io::Result<(crate::stage::StagePanel, (ContentVersion, Arc<[u8]>, u32))> {
         let flags = self.byte()?;
-        if flags > 0b11 {
+        if flags > 0b111 {
             return Err(invalid());
         }
         let version = self.version()?;
@@ -791,10 +791,46 @@ impl<'a> Reader<'a> {
             next_label: self.string(limit)?,
             next: self.string(limit)?,
             message: self.string(limit)?,
-            show_clock: flags & 1 != 0,
             show_next: flags & 2 != 0,
+            clock: (flags & 1 != 0).then(|| self.stage_clock()).transpose()?,
+            service: (flags & 4 != 0).then(|| self.interval()).transpose()?,
         };
         Ok((panel, (version, font, face_index)))
+    }
+    fn stage_clock(&mut self) -> io::Result<crate::stage::Clock> {
+        Ok(crate::stage::Clock {
+            corner: self.pick(&Corner::ALL)?,
+            format: self.string(clocks::MAX_PATTERN * 4)?,
+        })
+    }
+    fn interval(&mut self) -> io::Result<crate::stage::Interval> {
+        let corner = self.pick(&Corner::ALL)?;
+        let format = self.pick(&clocks::Format::ALL)?;
+        let overrun = self.pick(&[false, true])?;
+        let language = self.pick(&Language::ALL)?;
+        let count = usize::from(self.byte()?);
+        if count > services::MAX_SERVICES {
+            return Err(invalid());
+        }
+        let service = |_| {
+            Ok(services::Service {
+                day: self.pick(&services::DAYS)?,
+                start: self.u32()?,
+                stop: self.u32()?,
+            })
+        };
+        let list = (0..count).map(service).collect::<io::Result<_>>()?;
+        Ok(crate::stage::Interval {
+            services: services::Services { list, language },
+            format,
+            overrun,
+            corner,
+        })
+    }
+    /// The choice a byte stands for.
+    fn pick<T: Copy>(&mut self, choices: &[T]) -> io::Result<T> {
+        let at = usize::from(self.byte()?);
+        choices.get(at).copied().ok_or_else(invalid)
     }
     /// The rest of an ALERTS body; see `put_alerts`.
     fn alerts(&mut self) -> io::Result<AlertList> {
@@ -903,16 +939,15 @@ impl<'a> Reader<'a> {
             1 => Target::At(i64::from_le_bytes(self.take(8)?.try_into().unwrap())),
             2 => Target::After(self.u32()?),
             3 => {
-                let pick = |at: u8| usize::from(at);
-                let part = Part::ALL.get(pick(self.byte()?)).ok_or_else(invalid)?;
-                let language = Language::ALL.get(pick(self.byte()?)).ok_or_else(invalid)?;
+                let part = self.pick(&Part::ALL)?;
+                let language = self.pick(&Language::ALL)?;
                 let mut second =
                     || io::Result::Ok(i64::from_le_bytes(self.take(8)?.try_into().unwrap()));
                 let moment = Moment {
                     start: second()?,
                     end: second()?,
                 };
-                Target::Service(*part, moment, *language)
+                Target::Service(part, moment, language)
             }
             _ => return Err(invalid()),
         };
@@ -1013,11 +1048,13 @@ impl<'a> Reader<'a> {
         }
     }
 }
-/// Flags (bit 0 clock, bit 1 next area), the face (version, index, bytes),
-/// then the five panel fields as length-prefixed UTF-8.
+/// Flags (bit 0 clock, bit 1 next area, bit 2 service interval), the face
+/// (version, index, bytes), the five panel fields as length-prefixed UTF-8,
+/// then the clock and the service interval when they are on.
 fn put_stage(bytes: &mut Vec<u8>, stage: &crate::scene::PreparedStage) {
     let panel = stage.panel();
-    bytes.push(u8::from(panel.show_clock) | u8::from(panel.show_next) << 1);
+    let (clock, service) = (panel.clock.is_some(), panel.service.is_some());
+    bytes.push(u8::from(clock) | u8::from(panel.show_next) << 1 | u8::from(service) << 2);
     put_version(bytes, stage.font_version());
     bytes.extend_from_slice(&stage.face_index().to_le_bytes());
     put_blob(bytes, stage.font());
@@ -1029,6 +1066,21 @@ fn put_stage(bytes: &mut Vec<u8>, stage: &crate::scene::PreparedStage) {
         &panel.message,
     ] {
         put_blob(bytes, field.as_bytes());
+    }
+    if let Some(clock) = &panel.clock {
+        bytes.push(clock.corner as u8);
+        put_blob(bytes, clock.format.as_bytes());
+    }
+    if let Some(interval) = &panel.service {
+        let services::Services { list, language } = &interval.services;
+        let (corner, format) = (interval.corner as u8, interval.format as u8);
+        let overrun = u8::from(interval.overrun);
+        bytes.extend_from_slice(&[corner, format, overrun, *language as u8, list.len() as u8]);
+        for service in list {
+            bytes.push(service.day.num_days_from_monday() as u8);
+            bytes.extend_from_slice(&service.start.to_le_bytes());
+            bytes.extend_from_slice(&service.stop.to_le_bytes());
+        }
     }
 }
 /// Revision, extent, look, hidden, jump, then each nursery call, font and
@@ -1934,7 +1986,25 @@ mod tests {
             next_label: "Next · Chorus".into(),
             next: "Refrain".into(),
             message: "Two minutes".into(),
-            show_clock: false,
+            clock: Some(crate::stage::Clock {
+                format: "hh:nn:ss am/pm".into(),
+                corner: Corner::BottomRight,
+            }),
+            service: Some(crate::stage::Interval {
+                services: services::Services {
+                    list: services::DAYS
+                        .map(|day| services::Service {
+                            day,
+                            start: 36_000,
+                            stop: 300,
+                        })
+                        .into(),
+                    language: Language::Indonesian,
+                },
+                format: clocks::Format::HoursMinutesSeconds,
+                overrun: true,
+                corner: Corner::TopLeft,
+            }),
             show_next: true,
         };
         let wire = stage_wire(panel.clone()).unwrap();

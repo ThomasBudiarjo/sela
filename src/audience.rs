@@ -22,6 +22,7 @@ use sela::{
     masks::Layer,
     playback::{MediaStatus, PlayState},
     scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle},
+    stage::{StagePanel, Times},
     transport::{Frame, PipeWorkers},
 };
 use std::{
@@ -322,7 +323,7 @@ struct VideoContext {
     audio: fn() -> audio::Output,
 }
 /// A stage cue's static coverage, kept so the clock worker can redraw only
-/// the clock on top of it.
+/// the times on top of it.
 struct StageFrame {
     cue: Arc<PreparedCue>,
     base: stage::Base,
@@ -344,7 +345,7 @@ enum ClockResult<R = compositor::ReadyComposition> {
 /// One clock worker step's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClockStep {
-    /// Nothing to redraw (no frame, clock off, or this minute already drawn).
+    /// Nothing to redraw (no frame, no times, or these already drawn).
     Idle,
     Sent,
     /// The result slot still holds an undrained redraw; retried next tick.
@@ -352,7 +353,8 @@ enum ClockStep {
     /// The worker ends (upload failure reported, or the event loop is gone).
     Stop,
 }
-/// How often the clock worker checks the time; the text changes per minute.
+/// How often the clock worker checks the time; a text changes per second at
+/// most.
 const CLOCK_TICK: Duration = Duration::from_millis(250);
 enum PreparationFailure {
     Resource,
@@ -462,7 +464,7 @@ fn prepare_frame(
     }
     if stage_role {
         let cue = cue.clone();
-        let (ready, frame) = prepare_stage(cue, compositor, &stage::local_clock())?;
+        let (ready, frame) = prepare_stage(cue, compositor)?;
         return Ok((command, ready, Some(frame), None));
     }
     let size = cue.extent();
@@ -803,25 +805,25 @@ fn alert_worker(
 fn admits(cue: &PreparedCue, stage_role: bool) -> bool {
     cue.stage().is_some() == stage_role
 }
-/// Stage composition: static fields once, then the clock over them.
+/// Stage composition: static fields once, then the times over them.
 fn prepare_stage(
     cue: Arc<PreparedCue>,
     compositor: &compositor::Compositor,
-    clock: &str,
 ) -> Result<(compositor::ReadyComposition, Arc<StageFrame>), PreparationFailure> {
     let panel = cue.stage().ok_or(PreparationFailure::Resource)?;
     let base = stage::base(panel, cue.extent()).map_err(|_| PreparationFailure::Resource)?;
+    let times = stage::local_times(panel.panel());
     let frame = Arc::new(StageFrame { cue, base });
-    let ready = upload_stage(&frame, compositor, clock)?;
+    let ready = upload_stage(&frame, compositor, &times)?;
     Ok((ready, frame))
 }
 fn upload_stage(
     frame: &StageFrame,
     compositor: &compositor::Compositor,
-    clock: &str,
+    times: &Times,
 ) -> Result<compositor::ReadyComposition, PreparationFailure> {
     let panel = frame.cue.stage().ok_or(PreparationFailure::Resource)?;
-    let coverage = stage::with_clock(&frame.base, panel, clock);
+    let coverage = stage::with_times(&frame.base, panel, times);
     let PreparedBackground::Color(rgba) = frame.cue.background() else {
         return Err(PreparationFailure::Resource);
     };
@@ -839,7 +841,7 @@ fn upload_stage(
         )
         .map_err(|_| PreparationFailure::Upload)
 }
-/// Stage only: redraws the applied stage frame when the minute changes, off
+/// Stage only: redraws the applied stage frame when a time reads differently, off
 /// the event loop. Holds one frame and sends at most one result ahead; a full
 /// result slot just retries on the next tick. Ends with the event loop, or
 /// after reporting an upload failure (the event loop then ends the process).
@@ -855,8 +857,8 @@ fn clock_worker(
         let step = clock_step(
             &slot,
             &mut drawn,
-            &stage::local_clock,
-            |frame, clock| upload_stage(frame, &compositor, clock),
+            &stage::local_times,
+            |frame, times| upload_stage(frame, &compositor, times),
             &results,
         );
         match step {
@@ -873,30 +875,31 @@ fn clock_worker(
 }
 /// One clock worker tick, apart from the thread, the GPU and the wall clock
 /// (tests drive it with a fake clock and upload). `drawn` is the frame and
-/// minute last handed over; a `Weak` keeps a freed frame's address from
+/// times last handed over; a `Weak` keeps a freed frame's address from
 /// being mistaken for a new frame's. The clock is read only when a frame
-/// with the clock on is applied.
+/// with a time on it is applied.
 fn clock_step<R>(
     slot: &Mutex<Option<Arc<StageFrame>>>,
-    drawn: &mut Option<(std::sync::Weak<StageFrame>, String)>,
-    clock: &dyn Fn() -> String,
-    upload: impl FnOnce(&StageFrame, &str) -> Result<R, PreparationFailure>,
+    drawn: &mut Option<(std::sync::Weak<StageFrame>, Times)>,
+    read: &dyn Fn(&StagePanel) -> Times,
+    upload: impl FnOnce(&StageFrame, &Times) -> Result<R, PreparationFailure>,
     results: &SyncSender<ClockResult<R>>,
 ) -> ClockStep {
     let Some(frame) = slot.lock().ok().and_then(|slot| slot.clone()) else {
         return ClockStep::Idle;
     };
-    if !frame.cue.stage().is_some_and(|s| s.panel().show_clock) {
+    let panel = frame.cue.stage().map(|stage| stage.panel());
+    let Some(panel) = panel.filter(|panel| panel.ticks()) else {
         return ClockStep::Idle;
-    }
-    let clock = clock();
+    };
+    let times = read(panel);
     if drawn
         .as_ref()
-        .is_some_and(|(weak, at)| weak.as_ptr() == Arc::as_ptr(&frame) && *at == clock)
+        .is_some_and(|(weak, at)| weak.as_ptr() == Arc::as_ptr(&frame) && *at == times)
     {
         return ClockStep::Idle;
     }
-    let Ok(ready) = upload(&frame, &clock) else {
+    let Ok(ready) = upload(&frame, &times) else {
         // Blocks only until the event loop drains the slot; a gone event
         // loop drops the receiver and ends the send.
         let _ = results.send(ClockResult::Failed);
@@ -905,7 +908,7 @@ fn clock_step<R>(
     let weak = Arc::downgrade(&frame);
     match results.try_send(ClockResult::Redraw(ClockFrame { frame, ready })) {
         Ok(()) => {
-            *drawn = Some((weak, clock));
+            *drawn = Some((weak, times));
             ClockStep::Sent
         }
         Err(mpsc::TrySendError::Full(_)) => ClockStep::Full,
@@ -2467,7 +2470,7 @@ mod tests {
     }
 
     /// A stage frame as the preparation worker keeps it (no GPU involved).
-    fn stage_frame(show_clock: bool, extent: Extent) -> Arc<StageFrame> {
+    fn stage_frame(clock: bool, extent: Extent) -> Arc<StageFrame> {
         let cue = Arc::new(
             PreparedCue::for_stage(
                 ContentVersion { id: 5, revision: 1 },
@@ -2476,7 +2479,7 @@ mod tests {
                 sela::stage::StagePanel {
                     current_label: "Signal Hymn · Verse 1".into(),
                     current: "First original line".into(),
-                    show_clock,
+                    clock: clock.then(Default::default),
                     show_next: true,
                     ..Default::default()
                 },
@@ -2501,8 +2504,15 @@ mod tests {
     };
 
     /// The fake upload: the clock text it was asked to draw.
-    fn drew(_: &StageFrame, clock: &str) -> Result<String, PreparationFailure> {
-        Ok(clock.to_owned())
+    fn drew(_: &StageFrame, times: &Times) -> Result<String, PreparationFailure> {
+        Ok(times.clock.clone())
+    }
+
+    fn at(clock: &str) -> Times {
+        Times {
+            clock: clock.into(),
+            ..Times::default()
+        }
     }
 
     fn redrawn(results: &Receiver<ClockResult<String>>) -> Option<(Arc<StageFrame>, String)> {
@@ -2519,7 +2529,7 @@ mod tests {
         let (results, received) = mpsc::sync_channel(1);
         let mut drawn = None;
         let now = std::cell::RefCell::new("10:41".to_owned());
-        let clock = || now.borrow().clone();
+        let clock = |_: &StagePanel| at(&now.borrow());
         // Nothing applied yet, then a frame with the clock off: idle, and the
         // clock is not even read.
         assert_eq!(
@@ -2528,7 +2538,7 @@ mod tests {
         );
         *slot.lock().unwrap() = Some(stage_frame(false, STAGE_EXTENT));
         assert_eq!(
-            clock_step(&slot, &mut drawn, &|| unreachable!(), drew, &results),
+            clock_step(&slot, &mut drawn, &|_| unreachable!(), drew, &results),
             ClockStep::Idle
         );
 
@@ -2579,11 +2589,11 @@ mod tests {
         let slot = Mutex::new(Some(stage_frame(true, STAGE_EXTENT)));
         let (results, received) = mpsc::sync_channel(1);
         let mut drawn = None;
-        let failing = |_: &StageFrame, _: &str| -> Result<String, PreparationFailure> {
+        let failing = |_: &StageFrame, _: &Times| -> Result<String, PreparationFailure> {
             Err(PreparationFailure::Upload)
         };
         assert_eq!(
-            clock_step(&slot, &mut drawn, &|| "10:41".to_owned(), failing, &results),
+            clock_step(&slot, &mut drawn, &|_| at("10:41"), failing, &results),
             ClockStep::Stop
         );
         // Review finding (stage-display round 2): the event loop's reading
@@ -2609,7 +2619,7 @@ mod tests {
         let mut drawn = None;
         assert!(matches!(next_clock(&received), ClockPoll::Idle));
         assert_eq!(
-            clock_step(&slot, &mut drawn, &|| "10:41".to_owned(), drew, &results),
+            clock_step(&slot, &mut drawn, &|_| at("10:41"), drew, &results),
             ClockStep::Sent
         );
         let ClockPoll::Swap(clock) = next_clock(&received) else {

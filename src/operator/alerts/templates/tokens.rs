@@ -155,7 +155,7 @@ fn token_label(pick: TokenPick, choice: usize) -> SharedString {
 }
 
 impl Operator {
-    pub(super) fn services(&self) -> Services {
+    pub(in crate::operator) fn services(&self) -> Services {
         Services {
             list: self.settings.current.services.clone(),
             language: i18n::language(),

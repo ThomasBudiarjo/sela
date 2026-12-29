@@ -19,9 +19,9 @@ history. Later results supersede their "next" and "not run" notes.
    collections and rules work in the Songs tab on Linux (record at the end).
    Next: a Windows script, then PP-COL-01..03 with EW.
 0. **M3-04 alerts and M3-05 timers**: nursery calls, messages, alert templates,
-   tokens with clocks and countdowns, and the Options page work on Linux (records
-   at the end). Next: service intervals, then PP-ALERT-01..05 with EW and a
-   Windows script.
+   tokens with clocks, countdowns and service intervals, and the clock and service
+   interval of the stage work on Linux (records at the end). Next: PP-ALERT-01..06
+   and PP-STG-04 with EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5503,3 +5503,34 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, Narrator, comparison with EW, a projector, a change to summer
   time on a real clock.
 - Next: the stage's service interval, clock formats and places.
+
+### M3-05 — Stage clock and service interval (2026-12-29)
+
+- State: M3-05 stays **active**. Options › Foldback › Alerts and Clocks is
+  **implemented-unqualified**: a corner and a format for the stage clock, and a
+  service interval beside it (EW8-OBS-097).
+- Code: `stage::{Clock, Interval, Times}` and `stage::layout`,
+  `audience::stage::with_times`, wire flag bit 2 of kind 7,
+  `src/operator/options/foldback.rs`. "Show clock" moved there from General.
+  Details in [stage display](stage-display.md).
+- Decisions: the clock and the service interval never share a corner, so choosing a
+  taken one swaps them. A bottom corner gets a footer that the slide makes room for.
+  The corner is blank during a service until its end is counted, because "00:00"
+  for an hour tells singers nothing; Allow Overrun shows the time since the start.
+  Unlike an alert, the stage chooses its service again at each reading, so it goes
+  on to the next one by itself.
+- Not built: fonts and background colors of both times, message alerts on the stage.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 928, bins 494, all other
+  suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02` and `songs-browser`
+  `-x11.py` passed.
+- `stage-display-x11.py` now also adds a service in Options, moves the clock to the
+  bottom right, sees both times on the stage and the seconds change, and finds the
+  audience frame byte-identical.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: the tab with
+  Foldback off and on, without a service, a list open, a refused custom format, and
+  the stage with its times in the top and in the bottom corners.
+- Not run: Windows, Narrator, comparison with EW, a real stage monitor, a suspended
+  computer. Not measured: the time one redraw takes at 3840x2160 in a release build.
+- Next: M2-03/M2-04, video controls.

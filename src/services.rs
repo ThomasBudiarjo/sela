@@ -14,8 +14,8 @@ pub const DAYS: [Weekday; 7] = [
     Weekday::Sat,
     Weekday::Sun,
 ];
-/// A moment that passed less than this many seconds ago is still counted from.
-const LATE: i64 = 3600;
+/// Seconds a countdown put up late still counts from what it is late for.
+pub const LATE: i64 = 3600;
 /// The countdown to the end begins at this many seconds, or at a third of the
 /// service when that is more (EW8-OBS-096).
 const END_LEAD: i64 = 15 * 60;
@@ -93,16 +93,21 @@ impl Moment {
 }
 
 /// The services of a profile, and the language of the words in a countdown.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Services {
     pub list: Vec<Service>,
     pub language: Language,
 }
 
 impl Services {
-    /// The service a countdown to `part` is about at `now`: one it is running
-    /// in, else the nearest, whether that is to come or passed within the hour.
-    pub fn nearest<Z: TimeZone>(&self, part: Part, now: &DateTime<Z>) -> Option<Moment> {
+    pub fn are_valid(&self) -> bool {
+        self.list.len() <= MAX_SERVICES && self.list.iter().all(Service::is_valid)
+    }
+
+    /// The service a countdown to `part` is about at `now`: one that is
+    /// running, else the nearest, whether that is to come or passed less than
+    /// `late` seconds ago.
+    pub fn nearest<Z: TimeZone>(&self, part: Part, late: i64, now: &DateTime<Z>) -> Option<Moment> {
         let (zone, today, second) = (now.timezone(), now.date_naive(), now.timestamp());
         // From yesterday, for a service that ends after midnight.
         let days = (-1..=7).map(|days| today + Duration::days(days));
@@ -123,7 +128,7 @@ impl Services {
             };
             let away = (from - second).max(second - to).max(0);
             // Clocks set forward can swallow a whole service.
-            (moment.is_valid() && second - to < LATE).then_some((away, moment.end, moment))
+            (moment.is_valid() && second - to < late).then_some((away, moment.end, moment))
         })
         .min_by_key(|(away, end, _)| (*away, *end))
         .map(|(_, _, moment)| moment)
@@ -158,7 +163,7 @@ mod tests {
             ],
             ..Services::default()
         };
-        let start = |now| services.nearest(Part::Start, &now).unwrap().start;
+        let start = |now| services.nearest(Part::Start, LATE, &now).unwrap().start;
         let first = at(27, 9, 0).timestamp();
         let second = at(27, 10, 30).timestamp();
         assert_eq!(start(at(26, 9, 0)), first);
@@ -172,10 +177,10 @@ mod tests {
             list: last.into(),
             ..Services::default()
         };
-        let next = weekly.nearest(Part::Start, &at(20, 12, 0)).unwrap();
+        let next = weekly.nearest(Part::Start, LATE, &at(20, 12, 0)).unwrap();
         assert_eq!(next.start, first);
 
-        let end = |part, now| services.nearest(part, &now).unwrap().end;
+        let end = |part, now| services.nearest(part, LATE, &now).unwrap().end;
         assert_eq!(
             end(Part::End, at(27, 9, 50)),
             at(27, 10, 0).timestamp(),
@@ -185,7 +190,10 @@ mod tests {
         let first_end = at(27, 10, 0).timestamp();
         assert_eq!(end(Part::Either, at(27, 10, 5)), first_end);
         assert_eq!(end(Part::Either, at(27, 10, 20)), at(27, 12, 0).timestamp());
-        assert_eq!(Services::default().nearest(Part::End, &at(27, 9, 0)), None);
+        assert_eq!(
+            Services::default().nearest(Part::End, LATE, &at(27, 9, 0)),
+            None
+        );
     }
 
     #[test]
@@ -196,7 +204,7 @@ mod tests {
         };
         // New Year's Eve 2026 is a Thursday.
         let now = at(31, 23, 50) + Duration::minutes(20);
-        let found = services.nearest(Part::Either, &now).unwrap();
+        let found = services.nearest(Part::Either, LATE, &now).unwrap();
         assert_eq!(found.start, at(31, 23, 0).timestamp());
         assert_eq!(found.end - found.start, 5400);
     }
