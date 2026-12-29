@@ -711,10 +711,16 @@ schedule; never on a service in use.
   recording each prompt (wording, buttons, default), whether a running
   schedule/Live output is closed or kept on switch, and which data (songs,
   media, schedules, settings, backups) is per profile (list
-  `%ProgramData%\Softouch\EasyWorship\` before and after). Sela has one
-  profile per library folder. Backup and restore work. Default and Profiles
-  Manager are inert. M1-12b is blocked on this observation.
-  **RUN-W08, 2026-12-28**: see "Profiles" in that run. M1-12b is unblocked.
+  `%ProgramData%\Softouch\EasyWorship\` before and after). Sela now: the
+  menu switches between profiles; Profiles Manager… is inert.
+  **RUN-W08, 2026-12-28**: see "Profiles" in that run.
+- [ ] **PP-PROF-01 Switching edge cases in EW** (M1-12b). Steps: switch
+  profiles with Black, then Logo on; switch to a profile whose folder was
+  renamed away; switch while a second computer has the shared folder open.
+  Record what the audience sees and each message. Sela now (best guess):
+  masks stay, the old logo stays until its mask is off, and a target that is
+  missing or in use is named in the Schedule pane and changes nothing.
+  Re-run: `cargo test --bin sela tests::profiles`.
 - [ ] **PP-AUTO-11 EW crash between a Save and the next autosave**
   (EW8-OBS-078). Steps: open a saved schedule, add an item and wait until
   EW has autosaved it (if PP-AUTO-01 shows EW autosaves at all), add one

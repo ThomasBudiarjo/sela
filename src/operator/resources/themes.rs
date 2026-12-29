@@ -390,6 +390,7 @@ impl Operator {
             theme_unloaded: unloaded,
             song_theme,
             footers: None,
+            foreign: false,
         }
     }
 

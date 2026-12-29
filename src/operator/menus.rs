@@ -661,7 +661,8 @@ impl TopMenu {
         }
     }
 
-    /// Menu rows; File grows one row per recent schedule file.
+    /// Menu rows; File grows one row per recent schedule file and Profiles
+    /// one per profile (EW8-OBS-077).
     fn entries(self, operator: &Operator) -> Vec<BarEntry> {
         match self {
             TopMenu::File => {
@@ -679,7 +680,10 @@ impl TopMenu {
             }
             TopMenu::Edit => EDIT_MENU.to_vec(),
             TopMenu::Live => LIVE_MENU.to_vec(),
-            TopMenu::Profiles => PROFILES_MENU.to_vec(),
+            TopMenu::Profiles => (0..operator.profile_rows())
+                .map(|index| BarEntry::Item(BarItem::Profile(index as u8)))
+                .chain(PROFILES_MENU.iter().copied())
+                .collect(),
             TopMenu::View => VIEW_MENU.to_vec(),
             TopMenu::Help => HELP_MENU.to_vec(),
         }
@@ -698,6 +702,12 @@ const RECENT_IDS: [&str; sela::settings::MAX_RECENT] = [
     "bar-file-recent-8",
     "bar-file-recent-9",
 ];
+
+static PROFILE_IDS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    (0..=u8::MAX)
+        .map(|index| format!("bar-profiles-{index}"))
+        .collect()
+});
 
 /// A menu row, or a separator between groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -747,7 +757,8 @@ pub(crate) enum BarItem {
     ShowStageOutput,
     /// Sela addition (UNOBSERVED): the stage-only message line.
     StageMessage,
-    ProfileDefault,
+    /// One profile, by its place in the list.
+    Profile(u8),
     ProfilesManager,
     /// Sela addition (UNOBSERVED placement, M1-13): whole-profile backup.
     BackupProfile,
@@ -802,7 +813,7 @@ impl BarItem {
             BarItem::ShowLiveOutput => Msg::BarShowLiveOutput,
             BarItem::ShowStageOutput => Msg::BarShowStageOutput,
             BarItem::StageMessage => Msg::BarStageMessage,
-            BarItem::ProfileDefault => Msg::BarDefault,
+            BarItem::Profile(_) => Msg::BarDefault,
             BarItem::ProfilesManager => Msg::BarProfilesManager,
             BarItem::BackupProfile => Msg::BarBackupProfile,
             BarItem::RestoreProfile => Msg::BarRestoreProfile,
@@ -869,7 +880,7 @@ impl BarItem {
             BarItem::ShowLiveOutput => "bar-live-show",
             BarItem::ShowStageOutput => "bar-live-stage",
             BarItem::StageMessage => "bar-live-stage-message",
-            BarItem::ProfileDefault => "bar-profiles-default",
+            BarItem::Profile(index) => &PROFILE_IDS[usize::from(index)],
             BarItem::ProfilesManager => "bar-profiles-manager",
             BarItem::BackupProfile => "bar-profiles-backup",
             BarItem::RestoreProfile => "bar-profiles-restore",
@@ -932,6 +943,7 @@ impl BarItem {
             BarItem::StageMessage => operator.stage_enabled() || operator.stage.output.is_some(),
             BarItem::OpenRecent => !operator.recent_schedules().is_empty(),
             BarItem::Recent(index) => (index as usize) < operator.recent_schedules().len(),
+            BarItem::Profile(index) => operator.profile_at(usize::from(index)).is_some(),
             _ => false,
         }
     }
@@ -942,7 +954,8 @@ impl BarItem {
             BarItem::ShowStageOutput => operator.stage.output.is_some(),
             BarItem::PreviewText => operator.settings.current.preview_text,
             BarItem::LiveText => operator.settings.current.live_text,
-            BarItem::ProfileDefault | BarItem::ViewPreviewLive => true,
+            BarItem::Profile(index) => operator.is_current_profile(usize::from(index)),
+            BarItem::ViewPreviewLive => true,
             _ => false,
         }
     }
@@ -954,7 +967,7 @@ impl BarItem {
             self,
             BarItem::ShowLiveOutput
                 | BarItem::ShowStageOutput
-                | BarItem::ProfileDefault
+                | BarItem::Profile(_)
                 | BarItem::ViewPreviewLive
                 | BarItem::ViewCombined
                 | BarItem::ViewResourcePreview
@@ -980,7 +993,7 @@ impl BarItem {
 /// A menu row as the assistant's `run_command` sees it.
 pub(crate) struct Command {
     pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) label: String,
     pub(crate) enabled: bool,
     pub(crate) item: BarItem,
 }
@@ -993,7 +1006,7 @@ pub(crate) fn commands(operator: &Operator) -> Vec<Command> {
         .filter_map(|entry| match entry {
             BarEntry::Item(item) if !item.is_header() => Some(Command {
                 id: item.id(),
-                label: item.label(),
+                label: operator.bar_label(item),
                 enabled: item.selectable(operator),
                 item,
             }),
@@ -1047,7 +1060,6 @@ const LIVE_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::StageMessage),
 ];
 const PROFILES_MENU: &[BarEntry] = &[
-    BarEntry::Item(BarItem::ProfileDefault),
     BarEntry::Item(BarItem::ProfilesManager),
     BarEntry::Item(BarItem::BackupProfile),
     BarEntry::Item(BarItem::RestoreProfile),
@@ -1139,6 +1151,10 @@ impl Operator {
             highlight: None,
         });
         self.bar_menu_focus.focus(window, cx);
+        if top == TopMenu::Profiles {
+            // Another Sela may have changed the list.
+            self.load_profiles(cx);
+        }
         cx.notify();
     }
 
@@ -1261,6 +1277,7 @@ impl Operator {
             BarItem::ClearOnLive => self.toggle_mask(Mask::Clear),
             BarItem::ShowLiveOutput => self.toggle_output(),
             BarItem::ExportStandalone => self.prompt_export_standalone(cx),
+            BarItem::Profile(index) => self.choose_profile(usize::from(index), window, cx),
             BarItem::BackupProfile => self.prompt_backup_profile(cx),
             BarItem::RestoreProfile => self.prompt_restore_profile(cx),
             BarItem::ImportSongs => self.begin_song_import(false, cx),
@@ -1354,16 +1371,22 @@ impl Operator {
             .accessibility_id("menu-bar")
     }
 
+    /// A row's shown name: a file's or a profile's own, else the item's.
+    fn bar_label(&self, item: BarItem) -> String {
+        match item {
+            BarItem::Recent(index) => self.recent_label(usize::from(index)),
+            BarItem::Profile(index) => self.profile_label(usize::from(index)),
+            _ => item.label().into(),
+        }
+    }
+
     fn bar_row(&self, item: BarItem, index: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let enabled = item.enabled(self);
         let highlighted = self
             .bar_menu
             .is_some_and(|menu| menu.highlight == Some(index));
         let checked = item.checked(self);
-        let label: SharedString = match item {
-            BarItem::Recent(index) => self.recent_label(usize::from(index)).into(),
-            _ => item.label().into(),
-        };
+        let label: SharedString = self.bar_label(item).into();
         let shortcut = item.shortcut();
         let is_header = item.is_header();
         let recent = matches!(item, BarItem::Recent(_));

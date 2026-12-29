@@ -22,6 +22,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod registry;
+
 pub const LOCK_FILE: &str = "sela.lock";
 
 #[derive(Debug)]
@@ -42,6 +44,18 @@ pub fn qualified_library(library: PathBuf) -> PathBuf {
         Some(parent) if parent.as_os_str().is_empty() => Path::new(".").join(library),
         _ => library,
     }
+}
+
+/// `find` in the open profile, else in `others`: the profiles opened earlier
+/// in this run, whose songs may still be on Live. Files are pinned by their
+/// content, so whichever folder has it has the right one. When none has, the
+/// open profile's error stands.
+pub(crate) fn find_in<T, E>(
+    profile: &Path,
+    others: &[PathBuf],
+    find: impl Fn(&Path) -> Result<T, E>,
+) -> Result<T, E> {
+    find(profile).or_else(|why| others.iter().find_map(|o| find(o).ok()).ok_or(why))
 }
 
 /// Holds the profile until dropped (or until the process ends).

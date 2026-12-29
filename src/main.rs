@@ -343,10 +343,27 @@ fn operator_window_options(
     }
 }
 
-/// The operator's profile lock, held for the life of the process.
-struct HeldProfile(#[allow(dead_code)] sela::profile::ProfileLock);
+/// The list of profiles beside the default one.
+fn registry(default_library: &std::path::Path) -> Option<sela::profile::registry::Registry> {
+    let default = default_library.parent()?;
+    Some(sela::profile::registry::Registry::beside(default))
+}
 
-impl gpui::Global for HeldProfile {}
+/// The library of the profile chosen last (M1-12b), else the default one: a
+/// folder that is gone, such as an unplugged drive, is not made again.
+fn chosen_library(default: std::path::PathBuf) -> std::path::PathBuf {
+    let profiles = registry(&default).map(|registry| registry.load());
+    match profiles {
+        Some(Ok(profiles)) if profiles.current.is_dir() => {
+            sela::bundle::library_in(&profiles.current)
+        }
+        Some(Err(error)) => {
+            sela::diagnostics::stderr_line(&format!("sela: profile list unavailable: {error:?}"));
+            default
+        }
+        _ => default,
+    }
+}
 
 enum Mode {
     Operator(Option<std::path::PathBuf>),
@@ -387,7 +404,7 @@ fn main() {
         }
     }
     let mode = match args.as_slice() {
-        [] => Mode::Operator(song_library::default_path()),
+        [] => Mode::Operator(song_library::default_path().map(chosen_library)),
         [flag, path] if flag == "--library" => Mode::Editor(path.into()),
         [flag, path] if flag == "--operator-library" => {
             Mode::Operator(Some(sela::profile::qualified_library(path.into())))
@@ -434,7 +451,8 @@ fn main() {
         if let Some(profile) = profile {
             match sela::profile::ProfileLock::acquire(profile) {
                 Ok(lock) => {
-                    cx.set_global(HeldProfile(lock));
+                    cx.default_global::<operator::HeldProfiles>()
+                        .hold(profile.to_path_buf(), lock);
                     sela::diagnostics::init(profile);
                     sela::diagnostics::note(format!("sela {} started", env!("CARGO_PKG_VERSION")));
                 }
@@ -456,6 +474,9 @@ fn main() {
         }
         if !cx.has_global::<operator::AutosaveRefused>() {
             cx.set_global(operator::AutosaveSetup(sela::autosave::Config::system()));
+        }
+        if let Some(registry) = song_library::default_path().as_deref().and_then(registry) {
+            cx.set_global(operator::ProfileRegistry(registry));
         }
         let layout = library
             .as_deref()

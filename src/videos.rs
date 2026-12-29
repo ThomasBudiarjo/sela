@@ -16,6 +16,7 @@ use crate::{
         decode::{self, Tools},
         probe,
     },
+    profile::find_in,
     scene::Extent,
 };
 use sha2::{Digest, Sha256};
@@ -964,15 +965,15 @@ impl Checked {
 
 impl Lookups<ThumbKey, Thumb> {
     /// Poster frames of profile videos (first frames, Zoom for listed files).
-    pub fn thumbnails(profile: PathBuf, tools: Tools) -> io::Result<Self> {
+    pub fn thumbnails(profile: PathBuf, others: Vec<PathBuf>, tools: Tools) -> io::Result<Self> {
         Self::start_with("sela-video-thumbs", move |key: &ThumbKey| match key {
             ThumbKey::File(listed) => {
                 let video = video_ref(&profile, &listed.name).map_err(|_| Substitute::Invalid)?;
                 poster(&profile, Some(&tools), &video, Aspect::Zoom, THUMB)
             }
-            ThumbKey::Pinned(video, aspect, extent) => {
-                poster(&profile, Some(&tools), video, *aspect, *extent)
-            }
+            ThumbKey::Pinned(video, aspect, extent) => find_in(&profile, &others, |folder| {
+                poster(folder, Some(&tools), video, *aspect, *extent)
+            }),
         })
     }
 }
@@ -980,11 +981,11 @@ impl Lookups<ThumbKey, Thumb> {
 impl Lookups<VideoRef, Checked> {
     /// [`verify`] of each wanted pin (reads at most 2 MiB per video),
     /// stamped with the time the read started.
-    pub fn checks(profile: PathBuf) -> io::Result<Self> {
+    pub fn checks(profile: PathBuf, others: Vec<PathBuf>) -> io::Result<Self> {
         Self::start_with("sela-video-check", move |video: &VideoRef| {
             let started = Instant::now();
             Checked {
-                result: verify(&profile, video),
+                result: find_in(&profile, &others, |folder| verify(folder, video)),
                 started,
             }
         })

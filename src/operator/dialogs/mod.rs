@@ -16,6 +16,8 @@ pub(crate) enum Then {
     Recent(PathBuf),
     /// New Schedule and Close Schedule.
     New,
+    /// Another profile, by its folder (M1-12b).
+    Switch(PathBuf),
     Quit,
 }
 
@@ -221,6 +223,7 @@ impl Operator {
             Then::Open => self.prompt_open(cx),
             Then::Recent(path) => self.open_recent(path),
             Then::New => self.clear_schedule(),
+            Then::Switch(folder) => self.begin_switch(folder, window, cx),
             // A Save-then-Quit resumes after the write; an import preview
             // opened meanwhile still holds the close back (PP-IMPF-09).
             Then::Quit if self.song_import.holds_dialog() => {

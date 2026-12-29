@@ -540,22 +540,9 @@ impl Operator {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let state = &self.autosave;
-        // With the previous run's offer unanswered the close commits nothing
-        // (the store records the run as `offered` instead of clean, so the
-        // offer is not acknowledged unseen). That also holds while the worker
-        // is still Starting: its Opened reply, and any offer, comes first.
-        let flushed = state.closed
-            && (state.offer.is_some()
-                || save::fingerprint(&self.schedule) == state.policy.committed());
-        if state.worker.is_none()
-            || matches!(state.health, Health::Absent | Health::Off(_))
-            || state.forced
-            || flushed
-        {
+        if self.autosave.forced || self.autosave_flushed() {
             return true;
         }
-        self.submit_close();
         if self.autosave.closing.is_none() {
             let started = cx.background_executor().now();
             self.autosave.closing = Some(cx.spawn_in(window, async move |this, cx| {
@@ -601,6 +588,27 @@ impl Operator {
             }));
         }
         cx.notify();
+        false
+    }
+
+    /// The schedule as it is now is committed and the run marked clean, or
+    /// there is no autosave to wait for. Asks the worker for it otherwise.
+    pub(crate) fn autosave_flushed(&mut self) -> bool {
+        let state = &self.autosave;
+        // With the previous run's offer unanswered the close commits nothing
+        // (the store records the run as `offered` instead of clean, so the
+        // offer is not acknowledged unseen). That also holds while the worker
+        // is still Starting: its Opened reply, and any offer, comes first.
+        let flushed = state.closed
+            && (state.offer.is_some()
+                || save::fingerprint(&self.schedule) == state.policy.committed());
+        if state.worker.is_none()
+            || matches!(state.health, Health::Absent | Health::Off(_))
+            || flushed
+        {
+            return true;
+        }
+        self.submit_close();
         false
     }
 

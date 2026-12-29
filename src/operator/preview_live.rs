@@ -628,7 +628,7 @@ impl Operator {
         if self
             .preview
             .as_ref()
-            .is_some_and(|p| p.version == version && p.entry.is_none())
+            .is_some_and(|p| p.version == version && p.entry.is_none() && !p.foreign)
         {
             self.live_on_load = None;
             self.go_live_requested();
@@ -1084,7 +1084,8 @@ impl Operator {
             // the new one (SC2-LIVE-01). Until a cue of the new item lands,
             // nothing of it is on screen.
             let same = |live: &Item| {
-                (live.version, live.entry, live.chosen) == (item.version, item.entry, item.chosen)
+                (live.version, live.entry, live.chosen, live.foreign)
+                    == (item.version, item.entry, item.chosen, item.foreign)
             };
             if !self.live.as_ref().is_some_and(same) {
                 self.cancel_cues();

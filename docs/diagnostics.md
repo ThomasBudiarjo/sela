@@ -7,7 +7,8 @@ to anyone.
 
 ## What is written
 
-All files live in `<profile>/Logs/`.
+All files live in `<profile>/Logs/` of the profile Sela started with; switching
+to another profile (M1-12b) does not move them.
 
 | File | Written by | Bound |
 | --- | --- | --- |

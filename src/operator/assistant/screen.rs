@@ -394,7 +394,9 @@ impl Operator {
             Some(shown) => {
                 shown.resolved.is_some()
                     && (entry.is_none() || shown.entry == entry)
-                    && song.is_none_or(|v| shown.version == v && shown.entry.is_none())
+                    && song.is_none_or(|v| {
+                        shown.version == v && shown.entry.is_none() && !shown.foreign
+                    })
             }
             None => entry.is_none() && song.is_none(),
         };

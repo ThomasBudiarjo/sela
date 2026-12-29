@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M0-09**. Audit baseline
+**2026-12-29 · Windows technical preview · M1-12b**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -28,8 +28,8 @@ history. Later results supersede their "next" and "not run" notes.
    Go Live" option is built, and the logo fills the output (M0-08; records
    at the end). Next: handover with audio (PP-OUT-01), which needs Windows
    with real displays and sound.
-2. **M1-12b is unblocked**: PP-AUTO-10 is observed ("Profiles" in RUN-W08).
-   Still open with the reference: label keys on a labelled song (PP-KEY-05),
+2. **M1-12b**: the Profiles menu switches between profiles (record at the
+   end). Next: Profiles Manager… (new, rename, delete, Switch To). Still open with the reference: label keys on a labelled song (PP-KEY-05),
    autosave (PP-AUTO-01..05), standalone schedules (PP-BUN), themes (PP-TH).
 3. **Without the reference**, M0-09 recovery measurements (frame timing is now
    in the support report, record at the end) and the M1-15 named-theme round
@@ -327,7 +327,7 @@ of the acceptance criteria. Row numbers refer to the
 | M1-10 | active | Acknowledged output, navigation, preparation and masks implemented. Black indicator fixed (PP-TIME-01). Go Live order, schedule advance and auto-follow follow RUN-W08, native scripts passed 2026-12-28. Then handover with audio (PP-OUT-01) and hardware timing. |
 | M1-11 | active | PNG/JPEG, downscale, preflight and relink, including video pins. Windows rows 16 and 32 cover missing images and repair. Verify video Locate…, import limits, hints and lazy thumbnails. |
 | M1-12 | implemented-unqualified | Revision recovery, rotation, close flush and profile lock, including Windows S03 (row 26). Real disk/ACL faults, power loss, older hardware and EW behavior remain. |
-| M1-12b | planned | EW behavior observed (RUN-W08). Preserve locks, unsaved work and recovery across failed switches; keep Live output on. |
+| M1-12b | active | The menu lists and switches profiles; Live and Preview stay. Profiles Manager… is next, then a Windows run. |
 | M1-13 | implemented-unqualified | Package and backup manifests v1/v2, including videos. Row 32 passed on local profiles. Test a second machine, real write failures and EW export options. |
 | M1-14 | implemented-unqualified | OpenLyrics, staged duplicates, transactional import and cancellation. Row 23 and PP-IMPF-07 passed. EW comparison, Indonesian and Narrator checks remain. |
 | M1-15 | active | Windows script subsets of S01–S04 passed. Extend named-theme persistence, test safety controls under load, transfer between physical machines and rehearse 90 minutes on the older iGPU laptop with a projector. |
@@ -5210,3 +5210,38 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   machine. These numbers end at the hand-over to the system; only a camera
   shows what the display did.
 - Next: M1-12b, the Profiles menu.
+
+### M1-12b — Switching between profiles (2026-12-29)
+
+- State: M1-12b is **active**. Slice 1 of 2 is implemented-unqualified.
+- Built: the Profiles menu has one row per profile with a check mark on the
+  open one (EW8-OBS-077). The list is `sela-profiles/profiles.txt` beside the
+  default profile's folder, where new profiles get theirs. A start without
+  arguments opens the profile chosen last.
+- A switch locks the target and opens its library in the background first, so
+  a target that is in use, damaged or missing changes nothing. Then the open
+  profile is flushed as at a close (settings, autosave marked clean, at most
+  5 s) and the operator is built again for the new folder. `Operator::adopt`
+  names what is carried over: the outputs with Live, the masks, Preview and
+  the window. Everything else starts empty.
+- A kept song's images and videos are found in the profile that was left
+  (`profile::find_in`), by their content hash.
+- Decisions: a missing folder is never made again, since it may be on a drive
+  that is not plugged in. The first profile's lock is held until Sela ends,
+  because its `Logs` folder names the running renderers. The logo on screen
+  stays until its mask is off. A running import, backup or assistant turn
+  refuses the switch. Song editor windows stay open and save to the library
+  they came from.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 872, bins 468, all other
+  suites) passed. `profiles` (new), `autosave`, `bundle`, `live-output`,
+  `schedule`, `stage-display` and `video` `-x11.py` passed. New tests: eleven in
+  `profile::registry` and seven in `tests::profiles`; three of the seven were
+  seen to fail with their rule taken out.
+- Native run on Xvfb: with a slide live, the audience picture was the same
+  pixel for pixel after the switch, from the same renderer process.
+- Not run: Windows (`profiles-windows.py` does not exist yet), a video kept on
+  Live across a switch, a profile on a slow or unplugged drive.
+- Unobserved in EW: a profile in use elsewhere, a missing folder, masks across
+  a switch.
+- Next: Profiles Manager….

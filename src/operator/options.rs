@@ -38,6 +38,7 @@ impl MonitorSlot {
 type MonitorLister = Arc<dyn Fn() -> Vec<MonitorInfo> + Send + Sync>;
 
 /// Process-level collaborators of the settings slice; tests inject fakes.
+#[derive(Clone)]
 pub(crate) struct SettingsConfig {
     pub(crate) slot: Arc<MonitorSlot>,
     pub(crate) list_monitors: MonitorLister,
@@ -188,7 +189,7 @@ impl SettingsState {
         self.loaded = true;
     }
 
-    fn sync_slot(&self) {
+    pub(super) fn sync_slot(&self) {
         self.slot.set(settings::monitor_arg(
             self.current.output_monitor.as_deref(),
             self.monitors.as_deref(),
@@ -386,7 +387,7 @@ impl Operator {
         self.settings.loaded
     }
 
-    #[cfg(test)]
+    /// Every settings write asked for has landed.
     pub(crate) fn settings_idle(&self) -> bool {
         self.settings.pending_saves == 0
     }

@@ -49,6 +49,8 @@ pub(crate) enum Category {
 pub(crate) struct VideoState {
     pub(crate) category: Category,
     profile: Option<PathBuf>,
+    /// Profiles opened earlier in this run (`profile::find_in`).
+    visited: Vec<PathBuf>,
     worker: Option<videos::Worker>,
     pub(crate) listed: Vec<Listed>,
     scanned: bool,
@@ -77,16 +79,17 @@ pub(crate) struct VideoState {
 }
 
 impl VideoState {
-    pub(crate) fn start(profile: Option<PathBuf>) -> Self {
+    pub(crate) fn start(profile: Option<PathBuf>, visited: Vec<PathBuf>) -> Self {
         let worker = profile
             .clone()
             .and_then(|profile| videos::Worker::start(profile).ok());
         let checks = profile
             .clone()
-            .and_then(|profile| videos::Checker::checks(profile).ok());
+            .and_then(|profile| videos::Checker::checks(profile, visited.clone()).ok());
         let mut state = Self {
             category: Category::default(),
             profile,
+            visited,
             worker,
             listed: Vec::new(),
             scanned: false,
@@ -139,6 +142,20 @@ impl VideoState {
     }
 
     /// Every cached poster image, to find the ones an update evicted.
+    /// Slide posters made before a profile switch. Those of the other
+    /// profile's Videos list are released.
+    pub(crate) fn take_posters(
+        &mut self,
+        posters: Lru<ThumbKey, Option<Arc<gpui::RenderImage>>>,
+        cx: &mut Context<Operator>,
+    ) {
+        self.thumb_cache = posters;
+        let before = self.thumb_images();
+        self.thumb_cache
+            .retain_entries(|key, _| matches!(key, ThumbKey::Pinned(..)));
+        release(before, &self.thumb_images(), cx);
+    }
+
     fn thumb_images(&self) -> Vec<Arc<gpui::RenderImage>> {
         self.thumb_cache
             .iter()
@@ -507,7 +524,8 @@ impl Operator {
         if self.video.thumbs.is_none()
             && let (Some(profile), Some(tools)) = (self.video.profile.clone(), self.media_tools())
         {
-            self.video.thumbs = videos::Thumbnailer::thumbnails(profile, tools).ok();
+            let visited = self.video.visited.clone();
+            self.video.thumbs = videos::Thumbnailer::thumbnails(profile, visited, tools).ok();
         }
         for _ in 0..4 {
             let Some((key, thumb)) = self.video.thumbs.as_ref().and_then(|t| t.poll()) else {

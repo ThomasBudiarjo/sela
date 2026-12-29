@@ -31,6 +31,7 @@ mod media_backend;
 mod navigation;
 mod pending_go_live;
 mod presentations;
+mod profiles;
 mod resource_browser;
 mod safety_lane;
 mod scripture;
@@ -3355,7 +3356,7 @@ mod menu_bar {
             (
                 "alt-p",
                 &[
-                    "bar-profiles-default",
+                    "bar-profiles-0",
                     "bar-profiles-manager",
                     // Sela rows the captures do NOT show (known deviation,
                     // PP-BUN-02, UNOBSERVED, M1-13).
@@ -5173,6 +5174,7 @@ mod preflight_ui {
         let gate = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let mut worker = sela::preflight::Worker::start_gated(
             dir.path().to_path_buf(),
+            Vec::new(),
             sela::fonts::shared(),
             Some(gate.clone()),
         )

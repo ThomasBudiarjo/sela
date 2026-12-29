@@ -1112,7 +1112,7 @@ impl Operator {
         if self
             .preview
             .as_ref()
-            .is_some_and(|p| p.version == item.version)
+            .is_some_and(|p| p.version == item.version && !p.foreign)
         {
             return;
         }
@@ -1802,5 +1802,6 @@ pub(crate) fn passage_item(
         theme_unloaded: false,
         song_theme: None,
         footers: Some(footers),
+        foreign: false,
     }
 }

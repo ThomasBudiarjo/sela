@@ -71,6 +71,9 @@ impl Operator {
     /// The schedule pane's message row: the last result, or what a slow disk
     /// is still busy with.
     pub(crate) fn schedule_note(&self) -> Option<String> {
+        if let Some(name) = self.profile_opening() {
+            return Some(t!(Msg::ProfileOpening, name = name));
+        }
         self.schedule_message.clone().or_else(|| {
             self.waits.schedule.slow().then(|| {
                 if self.saving_file() {

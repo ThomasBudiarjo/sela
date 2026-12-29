@@ -119,9 +119,9 @@ pub(crate) fn import_notes(imported: &images::Imported) -> Vec<String> {
 }
 
 impl Assets {
-    pub(crate) fn start(profile: Option<&Path>) -> Self {
+    pub(crate) fn start(profile: Option<&Path>, visited: Vec<PathBuf>) -> Self {
         Self {
-            worker: profile.and_then(|p| preflight::Worker::start(p.to_path_buf()).ok()),
+            worker: profile.and_then(|p| preflight::Worker::start(p.to_path_buf(), visited).ok()),
             ..Self::default()
         }
     }

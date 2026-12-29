@@ -41,11 +41,11 @@ and `Schedule::baseline` in `src/schedule.rs`.
 - The standalone editor mode (`--library PATH`) takes no lock; SQLite's own
   locking covers its database writes.
 
-Each library folder is one implicit profile. In Sela's Profiles menu,
-Default and Profiles Manager… are inert. Backup and restore are available
-through M1-13. EW profile creation, switching,
-renaming and deletion are observed (EW8-OBS-077); building them is M1-12b.
-The lock, `Recovery/` and settings already belong to the profile folder.
+Each library folder is one profile. The Profiles menu switches between them
+(M1-12b): the profile that is left commits its schedule and is marked clean as
+at a close, and the new one runs its own start-up scan, with its own recovery
+question. The lock of the first profile is held until Sela ends, the lock of
+any other only while that profile is open.
 
 ## Committed, dirty, uncommitted
 
@@ -245,7 +245,7 @@ marker or commit.
 - Restore replaces the schedule shown at that moment without the unsaved
   guard. The prompt opens a few milliseconds after start, before anything
   can be edited, so in practice it replaces the empty start schedule.
-- Local profile management (create, switch, rename): M1-12b, not built.
+- Profiles Manager… (create, rename, delete): M1-12b, not built.
 - An edit that is undone while a commit is running keeps its marker until
   the next step after that commit (conservative, never a false "no loss").
 - The folder `fsync` after a rename is Unix-only; on Windows the rename's

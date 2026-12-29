@@ -429,6 +429,7 @@ fn a_full_check_queue_holds_a_video_go_live_until_the_check_answers(cx: &mut Tes
     let gate = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let mut worker = sela::preflight::Worker::start_gated(
         dir.path().to_path_buf(),
+        Vec::new(),
         sela::fonts::shared(),
         Some(gate.clone()),
     )

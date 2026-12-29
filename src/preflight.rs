@@ -421,13 +421,15 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(profile: PathBuf) -> io::Result<Self> {
-        Self::start_with(profile, fonts::shared())
+    /// A file a Go Live needs and `profile` lacks is looked up in `others`
+    /// (`profile::find_in`); schedule checks and relinks stay in `profile`.
+    pub fn start(profile: PathBuf, others: Vec<PathBuf>) -> io::Result<Self> {
+        Self::start_gated(profile, others, fonts::shared(), None)
     }
 
     /// `start` with an explicit font store (tests, other catalogs).
     pub fn start_with(profile: PathBuf, fonts: &'static Fonts) -> io::Result<Self> {
-        Self::start_gated(profile, fonts, None)
+        Self::start_gated(profile, Vec::new(), fonts, None)
     }
 
     /// `start_with` whose thread waits while `hold` is true before each
@@ -435,6 +437,7 @@ impl Worker {
     #[doc(hidden)]
     pub fn start_gated(
         profile: PathBuf,
+        others: Vec<PathBuf>,
         fonts: &'static Fonts,
         hold: Option<Arc<AtomicBool>>,
     ) -> io::Result<Self> {
@@ -463,11 +466,25 @@ impl Worker {
                             }
                         }
                         Request::Images(refs) => match check_images(&profile, &refs, &|| false) {
-                            Some(problems) => Reply::ImagesChecked(generation, problems),
+                            Some(mut problems) => {
+                                problems.retain(|(image, _)| {
+                                    !others.iter().any(|other| {
+                                        images::content_hash(other, &image.name) == Ok(image.sha256)
+                                    })
+                                });
+                                Reply::ImagesChecked(generation, problems)
+                            }
                             None => continue,
                         },
                         Request::Videos(refs) => match check_videos(&profile, &refs, &|| false) {
-                            Some(problems) => Reply::VideosChecked(generation, problems),
+                            Some(mut problems) => {
+                                problems.retain(|(video, _)| {
+                                    !others
+                                        .iter()
+                                        .any(|other| videos::verify(other, video).is_ok())
+                                });
+                                Reply::VideosChecked(generation, problems)
+                            }
                             None => continue,
                         },
                         Request::RelinkVideo {
@@ -1043,7 +1060,7 @@ mod tests {
     #[test]
     fn worker_relinks_only_a_video_whose_fingerprint_matches() {
         let c = clips();
-        let mut worker = Worker::start(c.profile.clone()).unwrap();
+        let mut worker = Worker::start(c.profile.clone(), Vec::new()).unwrap();
         let generation = worker.check_videos(vec![c.gone.clone()]).unwrap();
         assert!(matches!(wait_reply(&worker),
             Reply::VideosChecked(g, problems)
@@ -1103,7 +1120,8 @@ mod tests {
         let c = clips();
         let hold = Arc::new(AtomicBool::new(true));
         let fonts: &'static Fonts = Box::leak(Box::new(Fonts::new()));
-        let mut worker = Worker::start_gated(c.profile.clone(), fonts, Some(hold.clone())).unwrap();
+        let mut worker =
+            Worker::start_gated(c.profile.clone(), Vec::new(), fonts, Some(hold.clone())).unwrap();
         worker
             .relink_video(c.gone.clone(), c.gone_at.clone())
             .unwrap();
@@ -1119,7 +1137,7 @@ mod tests {
     #[test]
     fn worker_checks_just_the_images_without_superseding_a_schedule_check() {
         let f = fixture();
-        let mut worker = Worker::start(f.profile.clone()).unwrap();
+        let mut worker = Worker::start(f.profile.clone(), Vec::new()).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let first = worker.check(f.songs.clone()).unwrap();
         let second = worker.check_images(vec![f.moved.clone()]).unwrap();

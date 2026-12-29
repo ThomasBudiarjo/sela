@@ -173,6 +173,11 @@ pub fn child_log(name: &str) -> Option<File> {
         .ok()
 }
 
+/// The folder of this process's log, once it was started.
+pub fn log_dir() -> Option<PathBuf> {
+    LOG.get().map(|log| log.dir.clone())
+}
+
 /// Where the id of a renderer child is kept between runs, while there is a
 /// log folder for it (`output::previous`).
 pub fn child_pid_file(name: &str) -> Option<PathBuf> {

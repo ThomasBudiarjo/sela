@@ -4,6 +4,7 @@ impl Operator {
     pub(crate) fn poll(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.poll_library(cx)
             | self.poll_images()
+            | self.take_next_logo()
             | self.poll_preflight()
             | self.poll_settings(cx)
             | self.poll_schedule_files()
@@ -106,14 +107,10 @@ impl Operator {
                         t!(Msg::ImportFailed, error = error.to_string())
                     });
                 }
-                Ok(images::Reply::Logo(Ok(logo))) => {
-                    self.logo = logo;
-                    self.logo_error = None;
-                    self.logo_requested = None;
-                    self.logo_sent = None;
-                }
+                Ok(images::Reply::Logo(Ok(logo))) => self.logo_landed(logo),
                 // The previous logo, if any, stays in use.
                 Ok(images::Reply::Logo(Err(error))) => {
+                    self.logo_failed();
                     self.logo_error = Some(t!(Msg::LogoUnavailable, error = error.to_string()));
                 }
             }
@@ -370,6 +367,7 @@ impl Operator {
                             self.selected_entry,
                             schedule::entry_arrangement(&self.schedule, self.selected_entry),
                         )
+                        || p.foreign
                         || p.theme_view() != self.wanted_theme(p)
                 })
             });

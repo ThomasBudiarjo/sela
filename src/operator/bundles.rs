@@ -146,7 +146,7 @@ fn error_line(error: &bundle::Error, name: &str) -> String {
 
 /// A file system failure in the operator's language (never the Rust
 /// `io::ErrorKind` text, which is English).
-fn io_line(kind: std::io::ErrorKind) -> String {
+pub(crate) fn io_line(kind: std::io::ErrorKind) -> String {
     match sela::i18n::io_reason(kind) {
         Msg::IoReasonDiskFull => t!(Msg::BundleErrDiskFull).into(),
         Msg::IoReasonDenied => t!(Msg::BundleErrDenied).into(),
@@ -155,7 +155,7 @@ fn io_line(kind: std::io::ErrorKind) -> String {
 }
 
 /// A library failure in the operator's language (never a Rust name).
-fn library_line(error: sela::storage::Error) -> String {
+pub(crate) fn library_line(error: sela::storage::Error) -> String {
     use sela::storage::Error as S;
     let reason = match error {
         S::Full => return t!(Msg::BundleErrDiskFull).into(),

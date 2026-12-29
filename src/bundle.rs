@@ -929,7 +929,7 @@ pub struct ImportSummary {
 }
 
 /// A file name for a schedule title: the characters every system accepts.
-fn file_stem(title: &str) -> String {
+pub(crate) fn file_stem(title: &str) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| {

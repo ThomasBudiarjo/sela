@@ -921,6 +921,13 @@ pub enum Msg {
     BundleCancelled,
     BundleBusy,
     BundleNoProfile,
+    ProfileOpening,
+    ProfileBusy,
+    ProfileMissing,
+    ProfileInUse,
+    ProfileOpenFailed,
+    ProfileNotRemembered,
+    ProfileListUnreadable,
     BundleExported,
     BundleEmbedded,
     BundleEmbeddedVideos,
@@ -1906,6 +1913,13 @@ impl Msg {
         Msg::BundleCancelled,
         Msg::BundleBusy,
         Msg::BundleNoProfile,
+        Msg::ProfileOpening,
+        Msg::ProfileBusy,
+        Msg::ProfileMissing,
+        Msg::ProfileInUse,
+        Msg::ProfileOpenFailed,
+        Msg::ProfileNotRemembered,
+        Msg::ProfileListUnreadable,
         Msg::BundleExported,
         Msg::BundleEmbedded,
         Msg::BundleEmbeddedVideos,
@@ -3067,6 +3081,13 @@ impl Msg {
                 "An export, backup or restore is still running; wait for it to finish"
             }
             Self::BundleNoProfile => "No profile folder is open",
+            Self::ProfileOpening => "Opening {name}…",
+            Self::ProfileBusy => "Finish the running task first",
+            Self::ProfileMissing => "The folder of {name} is missing",
+            Self::ProfileInUse => "{name} is open in another Sela",
+            Self::ProfileOpenFailed => "{name} could not be opened: {error}",
+            Self::ProfileNotRemembered => "The next start may open another profile",
+            Self::ProfileListUnreadable => "The list of profiles could not be read",
             Self::BundleExported => "Saved “{name}”: {items} item(s), {size}",
             Self::BundleEmbedded => "Images included: {names}",
             Self::BundleEmbeddedVideos => "Videos included: {names}",
@@ -4376,6 +4397,13 @@ impl Msg {
                 "Ekspor, pencadangan, atau pemulihan masih berjalan; tunggu sampai selesai"
             }
             Self::BundleNoProfile => "Tidak ada folder profil yang terbuka",
+            Self::ProfileOpening => "Membuka {name}…",
+            Self::ProfileBusy => "Selesaikan dulu tugas yang berjalan",
+            Self::ProfileMissing => "Folder {name} tidak ditemukan",
+            Self::ProfileInUse => "{name} sedang dibuka di Sela lain",
+            Self::ProfileOpenFailed => "{name} tidak dapat dibuka: {error}",
+            Self::ProfileNotRemembered => "Sela mungkin membuka profil lain nanti",
+            Self::ProfileListUnreadable => "Daftar profil tidak dapat dibaca",
             Self::BundleExported => "“{name}” disimpan: {items} item, {size}",
             Self::BundleEmbedded => "Gambar yang disertakan: {names}",
             Self::BundleEmbeddedVideos => "Video yang disertakan: {names}",
@@ -4725,7 +4753,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 981);
+        assert_eq!(Msg::ALL.len(), 988);
     }
 
     #[test]

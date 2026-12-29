@@ -624,8 +624,11 @@ equivalent; Options is Edit › Options).
   **Black on Live Output**, **Clear Text on Live Output** and **Show Live
   Output** — the same code paths as the toolbar buttons and Ctrl+L/B/C, with
   a ✓ on Show Live Output while the audience output is on.
-- **Profiles/View/Help** render their captured items disabled (Default ✓,
-  Profiles Manager…, Add/Remove Demo Data…, Utilities ▸; the captured view
+- **Profiles** lists the profiles, ✓ on the open one; a row switches to it
+  (M1-12b, EW8-OBS-077). Unsaved schedule changes are asked about first. The
+  library and the Schedule are swapped, Live and Preview stay as they are.
+- **Profiles/View/Help** render their other captured items disabled (Profiles
+  Manager…, Add/Remove Demo Data…, Utilities ▸; the captured view
   items; Help topics, Sela Help and About Sela…); unbuilt features stay inert
   instead of being hidden. M1-13 adds two enabled Sela rows after Profiles
   Manager…: **Back Up Profile…** and **Restore Profile…** (UNOBSERVED

@@ -252,7 +252,7 @@ fn a_pin_check_is_fresh_only_for_cues_asked_for_before_its_read() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("a.mp4"), b"first").unwrap();
     let pinned = video_ref(profile.path(), "a.mp4").unwrap();
-    let checks = Checker::checks(profile.path().to_owned()).unwrap();
+    let checks = Checker::checks(profile.path().to_owned(), Vec::new()).unwrap();
     let check = |checks: &Checker| {
         checks.want([pinned.clone()]);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -642,7 +642,7 @@ fn a_real_thumbnail_is_the_first_frame_at_the_thumbnail_size() {
         "1",
     );
     let pinned = video_ref(profile.path(), "a.mp4").unwrap();
-    let thumbs = Thumbnailer::thumbnails(profile.path().to_owned(), tools).unwrap();
+    let thumbs = Thumbnailer::thumbnails(profile.path().to_owned(), Vec::new(), tools).unwrap();
     let missing = VideoRef {
         name: "gone.mp4".into(),
         ..pinned.clone()
@@ -667,7 +667,7 @@ fn a_real_thumbnail_is_the_first_frame_at_the_thumbnail_size() {
     let listed = got[2].1.as_ref().unwrap();
     assert_eq!(listed.len(), (THUMB.width * THUMB.height * 4) as usize);
     // Pin checks share the worker shape.
-    let checks = Checker::checks(profile.path().to_owned()).unwrap();
+    let checks = Checker::checks(profile.path().to_owned(), Vec::new()).unwrap();
     let asked = Instant::now();
     checks.want([pinned.clone()]);
     let deadline = Instant::now() + Duration::from_secs(10);

@@ -35,9 +35,10 @@ impl Operator {
         let snapshot = self.diagnostics_snapshot(cx);
         let profile = self.profile.clone();
         let read = cx.background_executor().spawn(async move {
-            let evidence = profile
-                .as_ref()
-                .map(|profile| Evidence::read(&profile.join(LOG_DIR)))
+            // The log stays in the profile this run started with.
+            let evidence = diagnostics::log_dir()
+                .or_else(|| Some(profile.as_ref()?.join(LOG_DIR)))
+                .map(|dir| Evidence::read(&dir))
                 .unwrap_or_default();
             let redaction = Redaction::system(profile.as_deref());
             diagnostics::support_text(&snapshot, &evidence, &redaction)

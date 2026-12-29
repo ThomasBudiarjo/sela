@@ -6,6 +6,7 @@
 use crate::{
     background::{self, Aspect, ImageRef},
     i18n::{self, Msg},
+    profile::find_in,
     scene::{
         self, BackgroundSpec, ContentVersion, Extent, MAX_SCENE_BYTES, MAX_SOURCE_BYTES,
         PrepareError, RendererCapabilities, ResourceRef, SceneSpec,
@@ -1047,7 +1048,9 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(profile: PathBuf) -> io::Result<Self> {
+    /// Slide backgrounds missing in `profile` are looked up in `others`
+    /// (`profile::find_in`).
+    pub fn start(profile: PathBuf, others: Vec<PathBuf>) -> io::Result<Self> {
         let (jobs, incoming) = mpsc::sync_channel::<Job>(2);
         let (outgoing, replies) = mpsc::sync_channel(2);
         let cancelled = Arc::new(AtomicU64::new(0));
@@ -1074,7 +1077,9 @@ impl Worker {
                                 .and_then(|name| name.map(|n| load(&profile, n)).transpose()),
                         ),
                         Job::Background(key) => {
-                            let fitted = fitted_background(&profile, &key.0, key.1, key.2);
+                            let fitted = find_in(&profile, &others, |folder| {
+                                fitted_background(folder, &key.0, key.1, key.2)
+                            });
                             Reply::Background(key, fitted)
                         }
                     };
@@ -1507,7 +1512,7 @@ mod tests {
     fn worker_fits_backgrounds_and_reports_substitutes() {
         let dir = tempfile::tempdir().unwrap();
         let good = pinned(dir.path(), "a.png", &png(2, 2));
-        let worker = Worker::start(dir.path().to_path_buf()).unwrap();
+        let worker = Worker::start(dir.path().to_path_buf(), Vec::new()).unwrap();
         let out = Extent {
             width: 3,
             height: 2,
@@ -1543,7 +1548,7 @@ mod tests {
         let profile = dir.path().join("profile");
         let source = dir.path().join("logo.png");
         fs::write(&source, png(2, 2)).unwrap();
-        let worker = Worker::start(profile.clone()).unwrap();
+        let worker = Worker::start(profile.clone(), Vec::new()).unwrap();
         let wait = || {
             let end = Instant::now() + Duration::from_secs(10);
             loop {
@@ -2112,7 +2117,7 @@ mod tests {
         let profile = dir.path().join("profile");
         let source = dir.path().join("a.png");
         fs::write(&source, png(2, 2)).unwrap();
-        let worker = Worker::start(profile.clone()).unwrap();
+        let worker = Worker::start(profile.clone(), Vec::new()).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         let submit = |job: fn(&Path) -> Job| loop {
             match worker.submit(job(&source)) {

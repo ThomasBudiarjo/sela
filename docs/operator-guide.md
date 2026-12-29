@@ -75,7 +75,7 @@ and the grey sections and tabs in **Options**. There is no remote control.
 | **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
 | **Edit** | **Options...** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All** |
 | **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
-| **Profiles** | **Back Up Profile...**, **Restore Profile...** | **Default**, **Profiles Manager...**, **Add/Remove Demo Data...**, **Utilities ▸** |
+| **Profiles** | One row per profile, **Back Up Profile...**, **Restore Profile...** | **Profiles Manager...**, **Add/Remove Demo Data...**, **Utilities ▸** |
 | **View** | **Preview as Text**, **Live as Text** | Every other row |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
@@ -555,7 +555,7 @@ not in it.
 3. Read the result. It gives the `--operator-library` path of the new profile.
 4. Close Sela and start it with that path (see runbook D, step 7).
 
-Sela has no menu to switch profiles yet.
+A restored profile is not in the **Profiles** menu yet.
 
 **Move a service to another computer.** Choose **File › Export Standalone
 Schedule...** and save the `.selapackage` file. Your schedule stays as it was.

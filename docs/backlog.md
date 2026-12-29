@@ -1073,9 +1073,10 @@ Acceptance: S03 passes and live rendering shows no autosave-induced sustained hi
 ### M1-12b — Local profile management (Profiles menu)
 
 Depends on: M1-12, M0-02 (PP-AUTO-10). Tests: U, I, N.
-**Planned**: EW8-OBS-077 was observed on 2026-12-28 (RUN-W08, "Profiles"). `src/profile.rs` provides per-folder
-locking. In `src/operator/menus.rs` only Default and Profiles Manager are
-relevant to this split. Backup and Restore already have handlers.
+**Active**: EW8-OBS-077 was observed on 2026-12-28 (RUN-W08, "Profiles").
+The menu lists the profiles and switches between them (`src/profile/registry.rs`,
+`src/operator/profiles.rs`, `scripts/profiles-x11.py`). Profiles Manager… is
+still inert.
 
 - [x] Observe EW 8.0.49's Profiles menu and Profiles Manager… (create,
   rename, delete, switch, what is per profile: songs, media, schedules,
@@ -1083,11 +1084,12 @@ relevant to this split. Backup and Restore already have handlers.
 - [ ] Profile list and chooser behind Profiles > Default / Profiles Manager…
   (currently rendered inert, docs/operator-shell.md), with the existing
   per-folder lock, `Recovery/` and settings reused per profile.
-- [ ] Follow observed switch behavior for unsaved work and Live output: ask to
+- [x] Follow observed switch behavior for unsaved work and Live output: ask to
   save, empty the Schedule, swap the library, keep Live and Preview as they are.
   Preserve the current profile and schedule if opening the target fails.
-  Verify autosave flush and lock ownership during switching. Show the
-  M1-12 locked-profile notice when the target is busy.
+  Verify autosave flush and lock ownership during switching. A busy target
+  is named in the Schedule pane (`src/tests/profiles.rs`); the M1-12 notice
+  stays the answer to a second start.
 - [ ] Rename/delete never touch a profile another operator holds; failure
   paths (read-only, locked, name collision) tested.
 
@@ -1106,7 +1108,7 @@ strict ZIP subset (manifest v1, v2 with video entries) on the `sela-bundle`
 worker. Linux U/I/fuzz/GPUI and `scripts/bundle-x11.py` passed. Windows
 row 32 passed the local round trip and collision checks. EW behavior remains
 unobserved (PP-BUN-01..06 and PP-BUN-09). Restore creates a new profile
-folder; switching to it from the menu waits for M1-12b.
+folder; listing it in the Profiles menu waits for M1-12b.
 
 - [x] Specify versioned manifest, snapshots, asset hashes, relative references,
   optional embedded assets and permitted font/content redistribution.

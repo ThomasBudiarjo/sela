@@ -52,6 +52,7 @@ mod navigation;
 mod options;
 mod polling;
 mod preview_live;
+mod profiles;
 mod resources;
 mod schedule;
 mod schedule_files;
@@ -83,6 +84,7 @@ use menus::{MenuCloseSub, MenuOpenSub};
 pub(super) use menus::{SONG_MENU, SongItem, TOP_MENUS};
 pub(super) use options::{MonitorSlot, SettingsConfig};
 use options::{RecentChange, SettingsState};
+pub(super) use profiles::{HeldProfiles, ProfileRegistry};
 #[cfg(test)]
 pub(crate) use resources::ScriptureTab;
 #[cfg(test)]
@@ -225,6 +227,9 @@ pub(super) struct Item {
     /// reference and translation, EW "Reference Location: After Each
     /// Slide", EW8-OBS-056); `None` for songs.
     pub(super) footers: Option<Arc<[Arc<str>]>>,
+    /// From a profile opened earlier (M1-12b): `version` names another
+    /// document in this library, or none.
+    pub(super) foreign: bool,
 }
 
 impl Item {
@@ -506,6 +511,10 @@ pub(super) struct Operator {
     pub(super) video: video::VideoState,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
+    /// The profile list and a switch in progress (M1-12b).
+    pub(super) profiles: profiles::ProfilesState,
+    /// Kept to build the operator again for another profile.
+    config: SettingsConfig,
     /// Which background work has lasted long enough to be named.
     pub(super) waits: waiting::Waits,
 }
@@ -517,23 +526,45 @@ impl Operator {
         config: SettingsConfig,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (worker, request, library_error) = match library.clone().map(Worker::open) {
-            Some(Ok(worker)) => (Some(worker), Some(Request::Open), None),
-            Some(Err(error)) => (None, None, Some(storage_message(error))),
-            None => (None, None, None),
+        Self::bind_keys(cx);
+        let (worker, library_error) = match library.clone().map(Worker::open) {
+            Some(Ok(worker)) => (Some(worker), None),
+            Some(Err(error)) => (None, Some(storage_message(error))),
+            None => (None, None),
         };
+        let mut operator = Self::build(library, worker, Vec::new(), launcher, config, cx);
+        // Its `Opened` reply is still to come, unlike after a switch.
+        if operator.worker.is_some() {
+            operator.request = Some(Request::Open);
+            operator.catalog_stale = false;
+        }
+        operator.library_error = library_error;
+        operator.load_profiles(cx);
+        operator
+    }
+
+    /// The operator of one profile. `visited` are the profiles opened earlier
+    /// in this run (`sela::profile::find_in`).
+    fn build(
+        library: Option<PathBuf>,
+        worker: Option<Worker>,
+        visited: Vec<PathBuf>,
+        launcher: Launcher,
+        config: SettingsConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let profile = library
             .as_deref()
             .and_then(Path::parent)
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf);
-        let assets = Assets::start(profile.as_deref());
+        let assets = Assets::start(profile.as_deref(), visited.clone());
         let bundles = bundles::Bundles::start(profile.as_deref());
         let profile_for_video = profile.clone();
         let autosave = autosave::AutosaveState::start(profile.as_deref(), cx);
         let mut media_message = None;
         let image_worker = profile.clone().and_then(|profile| {
-            let worker = images::Worker::start(profile).ok();
+            let worker = images::Worker::start(profile, visited.clone()).ok();
             if worker.is_none() {
                 media_message = Some(t!(Msg::ImageWorkerFailed).into());
             }
@@ -559,64 +590,6 @@ impl Operator {
         } else {
             None
         };
-        // Song row and Songs menu keys, deeper than the `SelaShow` bindings
-        // so Up/Down move the menu highlight instead of the schedule.
-        cx.bind_keys([
-            KeyBinding::new("shift-f10", OpenSongMenu, Some("SelaSongRow")),
-            KeyBinding::new("menu", OpenSongMenu, Some("SelaSongRow")),
-            KeyBinding::new("down", NextSongRow, Some("SelaSongRow")),
-            KeyBinding::new("up", PreviousSongRow, Some("SelaSongRow")),
-            KeyBinding::new("shift-down", ExtendNextSongRow, Some("SelaSongRow")),
-            KeyBinding::new("shift-up", ExtendPreviousSongRow, Some("SelaSongRow")),
-            KeyBinding::new("home", FirstSongRow, Some("SelaSongRow")),
-            KeyBinding::new("ctrl-home", FirstSongRow, Some("SelaSongRow")),
-            KeyBinding::new("end", LastSongRow, Some("SelaSongRow")),
-            KeyBinding::new("ctrl-end", LastSongRow, Some("SelaSongRow")),
-            KeyBinding::new("shift-home", ExtendFirstSongRow, Some("SelaSongRow")),
-            KeyBinding::new("shift-end", ExtendLastSongRow, Some("SelaSongRow")),
-            // Deeper than the global PageDown (Go Live): in the list it pages.
-            KeyBinding::new("pagedown", PageDownSongRow, Some("SelaSongRow")),
-            KeyBinding::new("pageup", PageUpSongRow, Some("SelaSongRow")),
-            KeyBinding::new("ctrl-a", SelectAllSongRows, Some("SelaSongRow")),
-            KeyBinding::new("delete", DeleteSongRow, Some("SelaSongRow")),
-            KeyBinding::new("down", MenuNext, Some("SelaSongMenu")),
-            KeyBinding::new("up", MenuPrevious, Some("SelaSongMenu")),
-            KeyBinding::new("right", MenuOpenSub, Some("SelaSongMenu")),
-            KeyBinding::new("left", MenuCloseSub, Some("SelaSongMenu")),
-            KeyBinding::new("escape", DismissDialog, Some("SelaDialog")),
-            KeyBinding::new("pageup", ScrollDialogUp, Some("SelaDialog")),
-            KeyBinding::new("pagedown", ScrollDialogDown, Some("SelaDialog")),
-            KeyBinding::new("enter", MenuConfirm, Some("SelaSongMenu")),
-            KeyBinding::new("space", MenuConfirm, Some("SelaSongMenu")),
-            KeyBinding::new("escape", MenuDismiss, Some("SelaSongMenu")),
-            // New, Schedule item and image popups (SC2-FOCUS-02).
-            KeyBinding::new("down", MenuNext, Some("SelaPopupMenu")),
-            KeyBinding::new("up", MenuPrevious, Some("SelaPopupMenu")),
-            KeyBinding::new("escape", MenuDismiss, Some("SelaPopupOpen")),
-            KeyBinding::new("escape", ClearSongSearch, Some("SelaSongSearch")),
-        ]);
-        song_import::bind_keys(cx);
-        // Main menu bar (M1-02/M1-03): Alt+mnemonics open the six menus
-        // (EW8-OBS-010; Alt+L and Alt+P observed, the rest are first-letter
-        // best guesses), also from a text field: Alt+L in the Songs search
-        // box opens Live and types nothing (EW8-OBS-083).
-        cx.bind_keys([
-            KeyBinding::new("alt-f", OpenFileMenu, Some("Sela")),
-            KeyBinding::new("alt-e", OpenEditMenu, Some("Sela")),
-            KeyBinding::new("alt-l", OpenLiveMenu, Some("Sela")),
-            KeyBinding::new("alt-p", OpenProfilesMenu, Some("Sela")),
-            KeyBinding::new("alt-v", OpenViewMenu, Some("Sela")),
-            KeyBinding::new("alt-h", OpenHelpMenu, Some("Sela")),
-            KeyBinding::new("down", MenuNext, Some("SelaMenuBar")),
-            KeyBinding::new("up", MenuPrevious, Some("SelaMenuBar")),
-            KeyBinding::new("tab", MenuNext, Some("SelaMenuBar")),
-            KeyBinding::new("shift-tab", MenuPrevious, Some("SelaMenuBar")),
-            KeyBinding::new("right", BarMenuRight, Some("SelaMenuBar")),
-            KeyBinding::new("left", BarMenuLeft, Some("SelaMenuBar")),
-            KeyBinding::new("enter", MenuConfirm, Some("SelaMenuBar")),
-            KeyBinding::new("space", MenuConfirm, Some("SelaMenuBar")),
-            KeyBinding::new("escape", MenuDismiss, Some("SelaMenuBar")),
-        ]);
         // An editor window saved or deleted a song: reload Songs off the UI
         // thread through the storage worker.
         let library_changed =
@@ -654,14 +627,12 @@ impl Operator {
                 }
             }
         });
-        resources::bind_scripture_keys(cx);
-        assistant::bind_keys(cx);
         let assistant = assistant::AssistantState::new(profile.as_deref(), cx);
         let scripture = resources::ScriptureTab::new(cx);
         let schedule_writer = config.schedule_writer.clone();
         let layout = config.initial_layout.unwrap_or_default();
         let media_backend = media_backend::MediaBackend::start(config.media_locator.clone());
-        let settings = SettingsState::start(profile.as_deref(), config, cx);
+        let settings = SettingsState::start(profile.as_deref(), config.clone(), cx);
         Self {
             focus: cx.focus_handle(),
             controls: ControlSet::new(cx),
@@ -670,14 +641,14 @@ impl Operator {
             tab: 0,
             drag: None,
             activation: None,
-            library_error,
+            library_error: None,
             song_load_failed: false,
             assistant,
             new_menu: false,
             library,
+            catalog_stale: worker.is_some(),
             worker,
-            request,
-            catalog_stale: false,
+            request: None,
             catalog: Vec::new(),
             search: SongSearch::default(),
             search_input,
@@ -789,9 +760,75 @@ impl Operator {
             autosave,
             scripture,
             stage: Default::default(),
-            video: video::VideoState::start(profile_for_video),
+            video: video::VideoState::start(profile_for_video, visited.clone()),
+            profiles: profiles::ProfilesState::new(visited),
+            config,
             waits: Default::default(),
         }
+    }
+
+    /// Once per window, not per profile.
+    fn bind_keys(cx: &mut App) {
+        // Song row and Songs menu keys, deeper than the `SelaShow` bindings
+        // so Up/Down move the menu highlight instead of the schedule.
+        cx.bind_keys([
+            KeyBinding::new("shift-f10", OpenSongMenu, Some("SelaSongRow")),
+            KeyBinding::new("menu", OpenSongMenu, Some("SelaSongRow")),
+            KeyBinding::new("down", NextSongRow, Some("SelaSongRow")),
+            KeyBinding::new("up", PreviousSongRow, Some("SelaSongRow")),
+            KeyBinding::new("shift-down", ExtendNextSongRow, Some("SelaSongRow")),
+            KeyBinding::new("shift-up", ExtendPreviousSongRow, Some("SelaSongRow")),
+            KeyBinding::new("home", FirstSongRow, Some("SelaSongRow")),
+            KeyBinding::new("ctrl-home", FirstSongRow, Some("SelaSongRow")),
+            KeyBinding::new("end", LastSongRow, Some("SelaSongRow")),
+            KeyBinding::new("ctrl-end", LastSongRow, Some("SelaSongRow")),
+            KeyBinding::new("shift-home", ExtendFirstSongRow, Some("SelaSongRow")),
+            KeyBinding::new("shift-end", ExtendLastSongRow, Some("SelaSongRow")),
+            // Deeper than the global PageDown (Go Live): in the list it pages.
+            KeyBinding::new("pagedown", PageDownSongRow, Some("SelaSongRow")),
+            KeyBinding::new("pageup", PageUpSongRow, Some("SelaSongRow")),
+            KeyBinding::new("ctrl-a", SelectAllSongRows, Some("SelaSongRow")),
+            KeyBinding::new("delete", DeleteSongRow, Some("SelaSongRow")),
+            KeyBinding::new("down", MenuNext, Some("SelaSongMenu")),
+            KeyBinding::new("up", MenuPrevious, Some("SelaSongMenu")),
+            KeyBinding::new("right", MenuOpenSub, Some("SelaSongMenu")),
+            KeyBinding::new("left", MenuCloseSub, Some("SelaSongMenu")),
+            KeyBinding::new("escape", DismissDialog, Some("SelaDialog")),
+            KeyBinding::new("pageup", ScrollDialogUp, Some("SelaDialog")),
+            KeyBinding::new("pagedown", ScrollDialogDown, Some("SelaDialog")),
+            KeyBinding::new("enter", MenuConfirm, Some("SelaSongMenu")),
+            KeyBinding::new("space", MenuConfirm, Some("SelaSongMenu")),
+            KeyBinding::new("escape", MenuDismiss, Some("SelaSongMenu")),
+            // New, Schedule item and image popups (SC2-FOCUS-02).
+            KeyBinding::new("down", MenuNext, Some("SelaPopupMenu")),
+            KeyBinding::new("up", MenuPrevious, Some("SelaPopupMenu")),
+            KeyBinding::new("escape", MenuDismiss, Some("SelaPopupOpen")),
+            KeyBinding::new("escape", ClearSongSearch, Some("SelaSongSearch")),
+        ]);
+        song_import::bind_keys(cx);
+        // Main menu bar (M1-02/M1-03): Alt+mnemonics open the six menus
+        // (EW8-OBS-010; Alt+L and Alt+P observed, the rest are first-letter
+        // best guesses), also from a text field: Alt+L in the Songs search
+        // box opens Live and types nothing (EW8-OBS-083).
+        cx.bind_keys([
+            KeyBinding::new("alt-f", OpenFileMenu, Some("Sela")),
+            KeyBinding::new("alt-e", OpenEditMenu, Some("Sela")),
+            KeyBinding::new("alt-l", OpenLiveMenu, Some("Sela")),
+            KeyBinding::new("alt-p", OpenProfilesMenu, Some("Sela")),
+            KeyBinding::new("alt-v", OpenViewMenu, Some("Sela")),
+            KeyBinding::new("alt-h", OpenHelpMenu, Some("Sela")),
+            KeyBinding::new("down", MenuNext, Some("SelaMenuBar")),
+            KeyBinding::new("up", MenuPrevious, Some("SelaMenuBar")),
+            KeyBinding::new("tab", MenuNext, Some("SelaMenuBar")),
+            KeyBinding::new("shift-tab", MenuPrevious, Some("SelaMenuBar")),
+            KeyBinding::new("right", BarMenuRight, Some("SelaMenuBar")),
+            KeyBinding::new("left", BarMenuLeft, Some("SelaMenuBar")),
+            KeyBinding::new("enter", MenuConfirm, Some("SelaMenuBar")),
+            KeyBinding::new("space", MenuConfirm, Some("SelaMenuBar")),
+            KeyBinding::new("escape", MenuDismiss, Some("SelaMenuBar")),
+        ]);
+        resources::bind_scripture_keys(cx);
+        assistant::bind_keys(cx);
     }
 }
 

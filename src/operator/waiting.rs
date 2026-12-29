@@ -14,6 +14,8 @@ pub(crate) struct Waits {
     confirmed: Option<ContentVersion>,
     /// Saving or opening a schedule.
     pub(crate) schedule: Wait,
+    /// Opening another profile.
+    pub(crate) profile: Wait,
     /// The last writes before the window closes.
     pub(crate) closing: Wait,
     /// Settings and monitors for the Options dialog.
@@ -39,6 +41,10 @@ impl Operator {
             .waits
             .schedule
             .follow(self.schedule_busy() && self.file_prompt.is_none(), now);
+        changed |= self
+            .waits
+            .profile
+            .follow(self.profiles.switching.is_some(), now);
         changed |= self
             .waits
             .closing
