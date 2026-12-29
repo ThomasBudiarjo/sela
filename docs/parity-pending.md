@@ -1,5 +1,7 @@
 # Parity pending: EasyWorship observations and Windows runs
 
+The short version, by machine: [hardware-checks.md](hardware-checks.md).
+
 Use this checklist for remaining EasyWorship **8.0.49** observations and
 Windows checks. A checked script covers only the assertions in that script.
 Separate observations, accessible interaction, device and release checks stay

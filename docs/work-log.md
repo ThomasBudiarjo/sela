@@ -6,10 +6,16 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M2-06**. Audit baseline
+**2026-12-29 · EasyWorship 8 features on Linux · after M1-12c**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
+
+**Resume here:** M1-09d (Edit Item… for a scripture), M1-03c (one monitor and Ctrl+Space),
+M4-04a (Scripture options and phrase search), then M1-16a, in the order of
+[Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
+Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
+work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)).
 
 0. **M1-02e UI pass** (owner request, 2026-12-28): calmer colors, button
    hierarchy, new toolbar and dialogs, wait messages only when a wait is slow.
@@ -45,6 +51,10 @@ history. Later results supersede their "next" and "not run" notes.
    EW, and a Windows script.
 0. **M1-03b keys and Go Back**: a slide by its number, alerts by key, and the way back to a
    presentation, on Linux (record at the end). Next: PP-KEY-13 with EW, and a Windows script.
+0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
+   default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
+0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
+   Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
