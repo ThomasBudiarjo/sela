@@ -122,6 +122,7 @@ impl Render for Operator {
         self.focus_live_if_pending(window, cx);
         self.resume_guarded(window, cx);
         self.finish_collection(window, cx);
+        self.finish_template(window, cx);
         self.song_import_render(window, cx);
         self.sync_window_title(window);
         if self.activation.is_none() {
@@ -712,6 +713,7 @@ impl Render for Operator {
             .children(self.import_overlay(window, cx))
             .children(self.stage_message_overlay(cx))
             .children(self.alert_message_overlay(cx))
+            .children(self.alert_templates_overlay(cx))
             .children(self.profiles_overlay(cx))
             .children(self.collection_overlay(cx))
             .when(editor_prompt_open(cx), |d| {

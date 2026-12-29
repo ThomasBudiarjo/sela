@@ -865,5 +865,14 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - The panel shows what the renderer reports: which message runs, how many passes
   are left, and which calls have ended. How alerts travel is in
   [delivery.md](delivery.md#alerts-lane-m3-04).
+- Message Alert lists the templates, then the simple message and the editor
+  (EW8-OBS-094). `src/operator/alerts/templates.rs` holds both dialogs: Live Alert
+  Editor (list, +, −, Use, Edit…) and Edit Alert. The library worker reads and
+  writes the templates, and a font is read off the UI thread before its message is
+  sent.
+- The preview in Edit Alert is drawn at the scale of the output, so its lines
+  break where they break on the screen.
+- `controls::drop_down` is the drop-down of these dialogs and of the collection
+  editor.
 - Settings: `alert_*` keys in `settings.txt`, written only when they differ from
   the default, so an older build ignores them.

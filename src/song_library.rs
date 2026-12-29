@@ -23,6 +23,7 @@ use std::{
 };
 
 mod format_pane;
+pub(crate) use format_pane::palette;
 mod theme_mode;
 #[cfg(test)]
 pub(crate) use theme_mode::{

@@ -624,7 +624,7 @@ outstanding command of its own like the others.
 
 | Kind | Lane | Content |
 | --- | --- | --- |
-| 10 ALERTS (version 2) | 3 Alerts only | The whole wanted list: revision, surface size, look, up to 8 nursery calls and 8 messages, Hide, and one jump with its turn. At most 8 KiB |
+| 10 ALERTS (version 2) | 3 Alerts only | The whole wanted list: revision, surface size, look, up to 8 nursery calls and 8 messages, Hide, and one jump with its turn. A message carries its style, display method and count. A font other than the bundled one travels once per list, at most 16 MiB together |
 | 11 ALERT REPORT | renderer to operator | The list's revision, the running message, finished passes per message, ended calls |
 
 - **The renderer owns time.** `alerts::Player` counts passes and call lifetimes
@@ -639,6 +639,11 @@ outstanding command of its own like the others.
 - **Preparation.** The `audience-alerts` thread draws the texts and uploads them;
   unchanged texts are reused. Each frame then writes at most 2 KiB of positions.
   Only a moving message asks for a frame every time.
+- **Display methods.** Scrolling crosses the screen once per count. Static breaks
+  the text into lines, makes it smaller until it takes at most half the height,
+  and shows it for 10 seconds per count. Scroll when needed is static while the
+  line fits the screen. A message without an end takes turns with the others and
+  stays until it is removed.
 - **Refusals.** A stage renderer has no alert worker and refuses every list. A list
   for another surface size is refused and the alerts before it stay.
 - Reports are best effort, in a slot of their own beside the video status, so

@@ -81,6 +81,7 @@ pub(crate) enum Control {
     /// The buttons inside the Alerts panel (M3-04).
     AlertAdd,
     AlertNew,
+    AlertTemplates,
     AlertHide,
     AlertMore,
     AlertFewer,
@@ -97,7 +98,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 65] = [
+    pub(crate) const ALL: [Control; 66] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -158,6 +159,7 @@ impl Control {
         Self::CollectionDelete,
         Self::AlertAdd,
         Self::AlertNew,
+        Self::AlertTemplates,
         Self::AlertHide,
         Self::AlertMore,
         Self::AlertFewer,
@@ -225,6 +227,7 @@ impl Control {
             Self::NewSchedule => 2 * 11 + 1,
             Self::AlertAdd
             | Self::AlertNew
+            | Self::AlertTemplates
             | Self::AlertHide
             | Self::AlertMore
             | Self::AlertFewer
@@ -265,6 +268,8 @@ impl Control {
             | Self::CollectionNew
             | Self::CollectionEdit
             | Self::CollectionDelete
+            | Self::AlertNew
+            | Self::AlertTemplates
             | Self::ImageMenuLogo => Role::MenuItem,
             Self::SongList => Role::List,
             _ => Role::Button,
@@ -474,6 +479,211 @@ pub(crate) fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
         .child(title.into())
 }
 
+/// What the operator did to a `drop_down`.
+#[derive(Clone, Copy)]
+pub(crate) enum DropDownEvent {
+    /// Enter or Space on the button.
+    Toggle,
+    Click(Point<Pixels>),
+    /// A press beside the open list.
+    Outside(Point<Pixels>),
+    /// Down (`true`) or Up on the button.
+    Step(bool),
+}
+
+/// Which list of a group of drop-downs is open.
+pub(crate) struct DropDowns<P> {
+    pub(crate) open: Option<P>,
+    /// The press that closed a list must not open it again.
+    closed_by: Option<(P, Point<Pixels>)>,
+}
+
+impl<P> Default for DropDowns<P> {
+    fn default() -> Self {
+        Self {
+            open: None,
+            closed_by: None,
+        }
+    }
+}
+
+impl<P: Copy + PartialEq> DropDowns<P> {
+    /// Opens or closes `pick`'s list. `Step` is the caller's to handle.
+    pub(crate) fn handle(&mut self, pick: P, event: DropDownEvent) {
+        match event {
+            DropDownEvent::Click(at) if self.closed_by.take() == Some((pick, at)) => {}
+            DropDownEvent::Toggle | DropDownEvent::Click(_) => {
+                self.open = (self.open != Some(pick)).then_some(pick);
+            }
+            DropDownEvent::Outside(at) => {
+                self.open = None;
+                self.closed_by = Some((pick, at));
+            }
+            DropDownEvent::Step(_) => {}
+        }
+    }
+}
+
+pub(crate) struct DropDown<'a> {
+    pub(crate) id: String,
+    pub(crate) name: &'static str,
+    pub(crate) value: SharedString,
+    /// Drawn in place of `value`.
+    pub(crate) face: Option<gpui::AnyElement>,
+    pub(crate) width: f32,
+    pub(crate) enabled: bool,
+    pub(crate) focus: &'a FocusHandle,
+    /// What the open list holds.
+    pub(crate) list: Option<gpui::AnyElement>,
+}
+
+/// A button with a list under it: Up and Down change the choice in place, as
+/// in a Windows form; a click or Enter opens the list.
+pub(crate) fn drop_down(
+    spec: DropDown,
+    on: impl Fn(&mut Operator, DropDownEvent, &mut Window, &mut Context<Operator>) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::AnyElement {
+    let DropDown {
+        id,
+        name,
+        value,
+        face,
+        width,
+        enabled,
+        focus,
+        list,
+    } = spec;
+    let (selector, click_focus) = (id.clone(), focus.clone());
+    let expanded = list.is_some();
+    // zed a846890 crates/gpui/examples/popover.rs: deferred, so a dialog does
+    // not clip it.
+    let list = list.map(|list| {
+        div().absolute().top(gpui::relative(1.)).left_0().child(
+            deferred(
+                anchored()
+                    .offset(point(px(0.), px(4.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        menu_surface()
+                            .occlude()
+                            .min_w(px(width))
+                            .on_mouse_down_out(cx.listener(
+                                move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                    on(this, DropDownEvent::Outside(event.position), window, cx);
+                                    cx.notify();
+                                },
+                            ))
+                            .child(list),
+                    ),
+            )
+            .with_priority(2),
+        )
+    });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || selector)
+                .role(Role::ComboBox)
+                .aria_label(name)
+                .aria_value(value.clone())
+                .aria_expanded(expanded)
+                .accessibility_id(id)
+                .track_focus(focus)
+                .key_context("SelaControl SelaPopupMenu")
+                .w(px(width))
+                .h(px(CONTROL_H + 2.))
+                .px_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(rgb(FIELD_BORDER))
+                .bg(rgb(FIELD))
+                .focus(|d| d.border_color(rgb(ACCENT)))
+                .map(|d| match enabled {
+                    true => d.cursor_pointer().hover(|d| d.bg(rgb(HOVER))),
+                    false => mark_disabled(d).text_color(rgb(DISABLED)),
+                })
+                .on_action(cx.listener(move |this, _: &MenuNext, window, cx| {
+                    if enabled {
+                        on(this, DropDownEvent::Step(true), window, cx);
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &MenuPrevious, window, cx| {
+                    if enabled {
+                        on(this, DropDownEvent::Step(false), window, cx);
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+                    window.prevent_default();
+                    if enabled {
+                        on(this, DropDownEvent::Toggle, window, cx);
+                        cx.notify();
+                    }
+                }))
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if enabled && !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                            click_focus.focus(window, cx);
+                            on(this, DropDownEvent::Click(event.position()), window, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(match face {
+                    Some(face) => face,
+                    None => div().min_w_0().truncate().child(value).into_any_element(),
+                })
+                .child(icons::icon(
+                    icons::CHEVRON_DOWN,
+                    if enabled { MUTED } else { DISABLED },
+                )),
+        )
+        .children(list)
+        .into_any_element()
+}
+
+/// One choice in the list of a `drop_down`; `on` marks the current one.
+pub(crate) fn drop_down_row(
+    id: String,
+    label: impl Into<SharedString>,
+    on: bool,
+    choose: impl Fn(&mut Operator, &mut Window, &mut Context<Operator>) + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::Stateful<gpui::Div> {
+    let (label, selector) = (label.into(), id.clone());
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || selector)
+        .role(Role::MenuItem)
+        .aria_label(label.clone())
+        .accessibility_id(id)
+        .h(px(CONTROL_H))
+        .px_2()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(|d| d.bg(rgb(HOVER)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            choose(this, window, cx);
+            cx.notify();
+        }))
+        .child(div().min_w_0().truncate().child(label))
+        .when(on, |d| d.child("\u{2713}"))
+}
+
 impl Operator {
     pub(crate) fn activate(
         &mut self,
@@ -518,6 +728,7 @@ impl Operator {
             Control::Alerts => self.toggle_alerts(window, cx),
             Control::AlertAdd => self.add_nursery_alert(window, cx),
             Control::AlertNew => self.open_alert_message(window, cx),
+            Control::AlertTemplates => self.open_alert_templates(window, cx),
             Control::AlertHide
             | Control::AlertMore
             | Control::AlertFewer
@@ -635,6 +846,12 @@ impl Operator {
             Control::DialogConfirm if self.dialog == Some(Dialog::AlertMessage) => {
                 self.confirm_alert_message(window, cx);
             }
+            Control::DialogConfirm if self.dialog == Some(Dialog::AlertTemplates) => {
+                self.confirm_template(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::AlertTemplates) => {
+                self.leave_template(window, cx);
+            }
             Control::ProfileAdd
             | Control::ProfileDelete
             | Control::ProfileNew
@@ -715,6 +932,7 @@ impl Operator {
                     | Dialog::FileError
                     | Dialog::StageMessage
                     | Dialog::AlertMessage
+                    | Dialog::AlertTemplates
                     | Dialog::Profiles
                     | Dialog::EditCollection
                     | Dialog::Bundle

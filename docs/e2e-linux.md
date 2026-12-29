@@ -43,7 +43,8 @@ Files:
   (M1-04, no Windows counterpart yet): makes a folder and collections, drags
   songs in, fills one by a rule and deletes while a song is live. `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
-  under Clear and Black, with a stopped operator, and the stage beside them.
+  under Clear and Black, with a stopped operator, and the stage beside them; then
+  a template made, shown, and shown again after a restart.
   `bundle-x11.py` (M1-13, S04, docs/bundle.md;
   Windows counterpart `bundle-windows.py`): two private profiles, the
   package and backup checked with Python's `zipfile`; result lines are read

@@ -1,4 +1,5 @@
 //! Durable song history and ordered schedule snapshots. Use `Worker` on UI threads.
+use crate::alerts::template::Template;
 use crate::arrangement::{
     Arrangement, Occurrence, OccurrenceId, SectionId, SourceSnapshot, Variant, VariantId,
 };
@@ -22,7 +23,9 @@ use std::{
     time::Duration,
 };
 
+mod alerts;
 mod collections;
+use alerts::SCHEMA11;
 use collections::SCHEMA10;
 
 const APP: i64 = 0x53454c41;
@@ -328,8 +331,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-const CURRENT: i64 = 10;
+const SCHEMA_VERSIONS: [i64; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const CURRENT: i64 = 11;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -795,6 +798,7 @@ impl Repository {
             tx.execute_batch(SCHEMA8)?;
             tx.execute_batch(SCHEMA9)?;
             tx.execute_batch(SCHEMA10)?;
+            tx.execute_batch(SCHEMA11)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -939,6 +943,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 11 && upgrade {
+            tx.execute_batch(SCHEMA11)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA11").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -977,6 +988,9 @@ impl Repository {
             tx.prepare("SELECT id,parent,folder,name,matching FROM collections")?;
             tx.prepare("SELECT collection,position,field,test,text FROM collection_rules")?;
             tx.prepare("SELECT collection,song FROM collection_songs")?;
+        }
+        if version >= 11 || upgrade {
+            tx.prepare("SELECT id,name,text,font,color,bold,italic,underline,shadow,outline,display,align,passes FROM alert_templates")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -1995,6 +2009,10 @@ pub enum Command {
     /// Puts songs into a collection (`true`) or takes them out.
     ChangeCollectionSongs(Id, Vec<Id>, bool),
     CollectionSongs(Id),
+    /// Alert templates (M3-04); every change replies with the list as well.
+    AlertTemplates,
+    SaveAlertTemplate(Template),
+    DeleteAlertTemplate(Id),
 }
 #[derive(Debug)]
 pub enum Reply {
@@ -2023,6 +2041,7 @@ pub enum Reply {
     ThemeGone(ThemeSet),
     Collections(Vec<Collection>),
     CollectionSongs(HashSet<Id>),
+    AlertTemplates(Vec<Template>),
 }
 struct Request {
     command: Command,
@@ -2074,6 +2093,11 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             repo.collections().map(Reply::Collections)
         }
         Command::CollectionSongs(id) => repo.collection_songs(id).map(Reply::CollectionSongs),
+        Command::AlertTemplates => repo.alert_templates().map(Reply::AlertTemplates),
+        Command::SaveAlertTemplate(t) => repo.save_alert_template(&t).map(Reply::AlertTemplates),
+        Command::DeleteAlertTemplate(id) => {
+            repo.delete_alert_template(id).map(Reply::AlertTemplates)
+        }
         Command::RepairSearch => repo.repair_search().map(Reply::SearchIndex),
         Command::RebuildSearch => repo.rebuild_search().map(Reply::SearchIndex),
         Command::FindDuplicates(keys) => repo.find_duplicates(&keys).map(Reply::Duplicates),
@@ -2848,7 +2872,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=11").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=12").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3103,7 +3127,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=11", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=12", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5421,7 +5445,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE alert_templates; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -5478,7 +5502,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE alert_templates; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v

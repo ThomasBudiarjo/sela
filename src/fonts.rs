@@ -48,7 +48,30 @@ pub struct Face {
     version: ContentVersion,
 }
 
+/// By identity: the version covers the bytes and the index.
+impl PartialEq for Face {
+    fn eq(&self, other: &Self) -> bool {
+        (self.version, self.index) == (other.version, other.index)
+    }
+}
+impl Eq for Face {}
+
+impl std::fmt::Debug for Face {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Face({:?}, {})", self.version, self.index)
+    }
+}
+
 impl Face {
+    /// A face that came over the renderer's pipe under its sender's version.
+    pub fn received(bytes: Arc<[u8]>, index: u32, version: ContentVersion) -> Option<Self> {
+        ttf_parser::Face::parse(&bytes, index).ok()?;
+        Some(Self {
+            bytes,
+            index,
+            version,
+        })
+    }
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }

@@ -735,7 +735,7 @@ defaults are EW8-OBS-056.
 | --- | --- | --- |
 | EW8-OBS-092 | documented-only | **Panel.** Alerts in the toolbar opens a window with a Nursery Alert box and Add, the calls that are up with an X each, and a Message Alert area. |
 | EW8-OBS-093 | documented-only | **Simple message.** Message Alert › Add simple message alert asks for one line. OK shows it at once. It scrolls three times; plus and minus change the count. Hide stops it at once. Priority shows only the selected message, Next goes to the next one. |
-| EW8-OBS-094 | documented-only | **Alert templates.** The Live Alert Editor keeps named messages with text formatting, tokens, a display method (Static, Scrolling, Scroll when needed), an alignment and a count from 1 to 9, until removed, or until a token expires. |
+| EW8-OBS-094 | documented-only | **Alert templates.** The Live Alert Editor keeps named messages with text formatting, tokens, a display method (Static, Scrolling, Scroll when needed), an alignment and a count from 1 to 9, until removed, or until a token expires. The Message Alert drop-down lists the templates above "Add simple message alert…" and "Create/Edit alert template…". Edit Alert has a name, font, color, bold, italic, underline, shadow, outline, Reset Styles, tokens and the message. |
 | EW8-OBS-095 | documented-only | **Outputs.** Both kinds show on every output where Options enables them. Foldback has message alerts of its own. |
 
 ### Profiles (PP-AUTO-10)

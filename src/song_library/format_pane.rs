@@ -674,7 +674,7 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
 
 /// Swatch rows: a grey ramp from white to black above a hue × lightness grid
 /// (EW8-OBS-028 layout; Sela's own colors).
-pub(super) fn palette() -> Vec<Vec<[u8; 3]>> {
+pub(crate) fn palette() -> Vec<Vec<[u8; 3]>> {
     const COLUMNS: usize = 12;
     let mut rows = vec![
         (0..COLUMNS)

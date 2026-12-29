@@ -18,9 +18,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-04 collections** (owner asked to continue features): folders,
    collections and rules work in the Songs tab on Linux (record at the end).
    Next: a Windows script, then PP-COL-01..03 with EW.
-0. **M3-04 alerts**: nursery calls, scrolling messages and their Options page work
-   on Linux (record at the end). Next: PP-ALERT-01..03 with EW, a Windows
-   script, then templates.
+0. **M3-04 alerts**: nursery calls, messages, alert templates and the Options page
+   work on Linux (records at the end). Next: PP-ALERT-01..04 with EW, a Windows
+   script, then the timers of M3-05 that tokens need.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -346,7 +346,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (16 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. Open: a virtualized Videos list, next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
-| M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls and simple message alerts built (2026-12-29), Linux only. Templates, tokens, fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..03). |
+| M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Tokens, Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..04). |
 | M3-05 | implemented-unqualified | Stage clock only. Test midnight, time changes, suspend and PP-STG-04. Other timers outside this mission. |
 | M4-03 | implemented-unqualified | KJV/WEB and OSIS/USFX/Zefania import. Row 29 passed. Verify provider, canon and rights limits. |
 | M4-04 | implemented-unqualified | Search, selection, pagination, Go Live and schedule snapshots. Windows reference strip inspected (PP-BIB-09). Verify EW behavior, scripture theme and Options. |
@@ -5398,3 +5398,40 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   projector. Not measured: frame pacing of a moving message on a real GPU.
 - Next: PP-ALERT-01..03 with EW and a Windows script when a Windows run is
   wanted; else alert templates, or the countdown timers of M3-05 their tokens need.
+
+### M3-04 — Alert templates (2026-12-29)
+
+- State: M3-04 stays **active**; alert templates are **implemented-unqualified** on
+  the audience output. Built from EasyWorship's manual text and pictures
+  (EW8-OBS-094), not from 8.0.49.
+- Code: `src/alerts/template.rs`, `src/storage/alerts.rs` (library schema 11),
+  `src/operator/alerts/templates.rs` (both dialogs), `text::strip` in
+  `src/audience/text.rs`, and `AlertPainter` in `src/audience.rs`. The drop-down of
+  the collection editor moved to `controls::drop_down`, which both now use.
+- Decisions: templates live in the profile library, so every schedule and a profile
+  backup have them. A message that is up is a copy; editing or deleting its
+  template leaves it alone. Static text breaks into lines, shrinks to at most half
+  the height and shows for 10 seconds per count, because EW's time is unknown. A
+  message without an end takes turns with the others. Shadow and outline are only
+  on or off. The questions for EW are PP-ALERT-04.
+- Found while testing and fixed: the preview in Edit Alert cut its text off, so it
+  is now drawn at the scale of the output; the font list showed DejaVu Sans twice
+  without saying which one is bundled; Indonesian mixed "Alert" and "Peringatan".
+- Not built: tokens and "until a token expires" (M3-05), the font menus of the
+  Options page, alerts on the stage and on an alternate output.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 906, bins 488, all other
+  suites) passed. `alerts`, `live-output`, `schedule`, `collections`,
+  `stage-display`, `profiles`, `scenario-s01`, `scenario-s02` and `songs-browser`
+  `-x11.py` passed. New tests cover schema 11 with its verified backup and an
+  aborted migration, the display methods, the wire with fonts, wrapping and
+  effects of the drawn text, and the editor.
+- `alerts-x11.py` now also makes a red static template: making it changed no
+  audience pixel, it stood still over an unchanged slide, the stage did not show
+  it, and after a restart it was in the menu while the audience stayed clear.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: menu, both
+  dialogs, their lists, the delete question, the panel, and three messages on the
+  audience.
+- Not run: Windows, Narrator, comparison with EW, a projector. Not measured: the
+  time to draw a message in a large font file.
+- Next: M3-05 countdowns and timers, then tokens in templates.

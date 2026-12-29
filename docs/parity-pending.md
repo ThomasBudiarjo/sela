@@ -947,6 +947,14 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   Sela now (best guess): one message at a time in list order; Priority and Next
   start theirs at once and the others follow; a slide change does not touch
   them; they end with Live and never return by themselves.
+- [ ] **PP-ALERT-04 Alert templates** (EW8-OBS-094). Steps: make a template of
+  each display method with a short and a long message; time one display of a
+  static one; run one "until removed" beside a counted one; give it shadow and
+  outline; edit and delete a template whose message is up. Record sizes, line
+  breaks, order and what changes on the screen. Sela now (best guess): static
+  text breaks into lines and shrinks to at most half the height; 10 seconds per
+  count; a message without an end takes turns with the others; shadow and outline
+  are only on or off; a message that is up keeps its old look.
 - [ ] **PP-COL-01 Collections tree and menus** (EW8-OBS-087/088, M1-04).
   Steps, on a disposable profile: make a folder with two collections and one
   collection beside it; record the order of the rows, the menus of +, the gear

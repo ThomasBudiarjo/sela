@@ -20,7 +20,7 @@ use sela::{
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
     masks::Layer,
     playback::{MediaStatus, PlayState},
-    scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities},
+    scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle},
     transport::{Frame, PipeWorkers},
 };
 use std::{
@@ -201,9 +201,17 @@ struct AlertCompletion {
     stamp: Stamp,
     result: Result<(Command, DrawnAlerts), PreparationFailure>,
 }
-/// One line of alert text on the GPU: its size and its tiles, left to right.
+/// One alert text on the GPU.
 struct DrawnText {
+    /// The text's own box; its layers reach `pad` pixels further.
     size: (u32, u32),
+    pad: u32,
+    layers: Vec<DrawnLayer>,
+}
+struct DrawnLayer {
+    /// Color and percent of an effect; `None` takes the color of the text.
+    paint: Option<([u8; 3], u8)>,
+    /// Width and coverage, left to right.
     tiles: Vec<(u32, compositor::Tile)>,
 }
 /// Every text of one alert list, in list order. A text that did not change
@@ -250,17 +258,23 @@ impl Alerts {
                 alerts::Tile::Nursery(at) => &drawn.nursery[at],
                 alerts::Tile::Message(at) => &drawn.messages[at],
             };
-            let [mut x, y, width, height] = placed.rect;
-            for (slice, tile) in &text.tiles {
-                // The solid pixel is stretched over its box.
-                let share = *slice as f32 / text.size.0 as f32;
-                quads.push(compositor::Quad {
-                    tile,
-                    rect: [x, y, width * share, height],
-                    color: placed.color,
-                    opacity: f32::from(placed.opacity) / 100.,
-                });
-                x += width * share;
+            let pad = text.pad as f32;
+            let [left, y, width, height] = placed.rect;
+            for layer in &text.layers {
+                let (color, opacity) = layer.paint.unwrap_or((placed.color, placed.opacity));
+                let mut x = left - pad;
+                for (slice, tile) in &layer.tiles {
+                    // The solid pixel is stretched over its box.
+                    let share = *slice as f32 / (text.size.0 + 2 * text.pad) as f32;
+                    let slice = (width + 2. * pad) * share;
+                    quads.push(compositor::Quad {
+                        tile,
+                        rect: [x, y - pad, slice, height + 2. * pad],
+                        color,
+                        opacity: f32::from(opacity) / 100.,
+                    });
+                    x += slice;
+                }
             }
         }
         quads
@@ -498,52 +512,71 @@ fn prepare_frame(
 struct AlertPainter {
     compositor: Arc<compositor::Compositor>,
     solid: Option<Arc<DrawnText>>,
-    /// Text, size in bits, result; bounded by one list plus its separator.
-    drawn: Vec<(String, u32, Arc<DrawnText>)>,
+    /// Bounded by one list plus its separator.
+    drawn: Vec<(AlertText, Arc<DrawnText>)>,
+}
+/// Everything that decides the pixels of one alert text but its color.
+#[derive(Clone, PartialEq)]
+struct AlertText {
+    text: String,
+    font_size: f32,
+    style: TextStyle,
+    face: Option<sela::fonts::Face>,
+    /// A static message: broken into lines, at most half the screen high.
+    still: bool,
 }
 impl AlertPainter {
     fn paint(&mut self, list: &alerts::AlertList) -> Result<DrawnAlerts, PreparationFailure> {
         const SEPARATOR: &str = ", ";
-        let nursery = alerts::nursery_size(list.extent);
-        let message = alerts::message_size(list.extent);
-        let wanted: Vec<(&str, f32)> = std::iter::once((SEPARATOR, nursery))
-            .chain(list.nursery.iter().map(|n| (n.text.as_str(), nursery)))
-            .chain(list.messages.iter().map(|m| (m.text.as_str(), message)))
+        let call = |text: &str| AlertText {
+            text: text.to_owned(),
+            font_size: alerts::nursery_size(list.extent),
+            style: TextStyle::default(),
+            face: None,
+            still: false,
+        };
+        let wanted: Vec<AlertText> = std::iter::once(call(SEPARATOR))
+            .chain(list.nursery.iter().map(|n| call(&n.text)))
+            .chain(list.messages.iter().map(|m| AlertText {
+                text: m.text.clone(),
+                font_size: alerts::message_size(list.extent),
+                style: TextStyle {
+                    color: TextStyle::default().color,
+                    ..m.style
+                },
+                face: m.face.clone(),
+                still: m.display == alerts::Display::Static,
+            }))
             .collect();
-        let mut next = Vec::with_capacity(wanted.len());
-        for size in [nursery, message] {
-            let missing: Vec<&str> = wanted
-                .iter()
-                .filter(|(text, s)| *s == size && self.find(text, size).is_none())
-                .map(|(text, _)| *text)
-                .collect();
-            if missing.is_empty() {
-                continue;
-            }
-            let strips = text::strips(sela::fonts::BUNDLED_BOLD, &missing, size)
-                .map_err(|_| PreparationFailure::Resource)?;
-            for (text, strip) in missing.into_iter().zip(strips) {
-                let drawn = self.upload(strip.width, strip.height, &strip.coverage)?;
-                next.push((text.to_owned(), size.to_bits(), drawn));
-            }
-        }
         let solid = match &self.solid {
             Some(solid) => solid.clone(),
-            None => self.solid.insert(self.upload(1, 1, &[255])?).clone(),
+            None => {
+                let tiles = self.tiles(1, 1, &[255])?;
+                let pixel = DrawnText {
+                    size: (1, 1),
+                    pad: 0,
+                    layers: vec![DrawnLayer { paint: None, tiles }],
+                };
+                self.solid.insert(Arc::new(pixel)).clone()
+            }
         };
+        let mut texts = Vec::with_capacity(wanted.len());
+        for text in &wanted {
+            let known = self.drawn.iter().find(|(t, _)| t == text);
+            let drawn = match known {
+                Some((_, drawn)) => drawn.clone(),
+                None => {
+                    let drawn = Arc::new(self.draw(text, list.extent)?);
+                    self.drawn.push((text.clone(), drawn.clone()));
+                    drawn
+                }
+            };
+            texts.push(drawn);
+        }
         self.compositor
             .finish_tiles()
             .map_err(|_| PreparationFailure::Upload)?;
-        self.drawn.append(&mut next);
-        let mut texts = Vec::with_capacity(wanted.len());
-        for (text, size) in &wanted {
-            texts.push(self.find(text, *size).ok_or(PreparationFailure::Resource)?);
-        }
-        self.drawn.retain(|(text, size, _)| {
-            wanted
-                .iter()
-                .any(|(wanted, s)| wanted == text && s.to_bits() == *size)
-        });
+        self.drawn.retain(|(text, _)| wanted.contains(text));
         let messages = texts.split_off(1 + list.nursery.len());
         let nursery = texts.split_off(1);
         Ok(DrawnAlerts {
@@ -553,26 +586,60 @@ impl AlertPainter {
             messages,
         })
     }
-    fn find(&self, text: &str, size: f32) -> Option<Arc<DrawnText>> {
-        self.drawn
-            .iter()
-            .find(|(t, s, _)| t == text && *s == size.to_bits())
-            .map(|(_, _, drawn)| drawn.clone())
+    fn draw(&self, text: &AlertText, extent: Extent) -> Result<DrawnText, PreparationFailure> {
+        let mut spec = text::StripSpec {
+            font: text
+                .face
+                .as_ref()
+                .map_or(sela::fonts::BUNDLED_BOLD, |face| face.bytes()),
+            face_index: text.face.as_ref().map_or(0, |face| face.index()),
+            font_size: text.font_size,
+            style: &text.style,
+            scale: extent.height as f32 / sela::slides::REFERENCE_HEIGHT as f32,
+            wrap: text.still.then(|| alerts::still_width(extent)),
+        };
+        let strip = loop {
+            let strip = text::strip(&text.text, &spec).map_err(|_| PreparationFailure::Resource)?;
+            if !text.still || strip.height <= extent.height / 2 || spec.font_size < 10. {
+                break strip;
+            }
+            spec.font_size *= 0.85;
+        };
+        let (width, height) = (strip.width + 2 * strip.pad, strip.height + 2 * strip.pad);
+        let effects = [
+            (
+                text.style.shadow.map(|s| (s.color, s.opacity)),
+                &strip.layers.shadow,
+            ),
+            (
+                text.style.outline.map(|o| (o.color, o.opacity)),
+                &strip.layers.outline,
+            ),
+        ];
+        let mut layers = Vec::new();
+        for (paint, coverage) in effects {
+            if paint.is_some() {
+                let tiles = self.tiles(width, height, coverage)?;
+                layers.push(DrawnLayer { paint, tiles });
+            }
+        }
+        let tiles = self.tiles(width, height, &strip.layers.fill)?;
+        layers.push(DrawnLayer { paint: None, tiles });
+        Ok(DrawnText {
+            size: (strip.width, strip.height),
+            pad: strip.pad,
+            layers,
+        })
     }
-    fn upload(
+    fn tiles(
         &self,
         width: u32,
         height: u32,
         coverage: &[u8],
-    ) -> Result<Arc<DrawnText>, PreparationFailure> {
-        let tiles = self
-            .compositor
+    ) -> Result<Vec<(u32, compositor::Tile)>, PreparationFailure> {
+        self.compositor
             .tiles(width, height, coverage)
-            .map_err(|_| PreparationFailure::Resource)?;
-        Ok(Arc::new(DrawnText {
-            size: (width, height),
-            tiles,
-        }))
+            .map_err(|_| PreparationFailure::Resource)
     }
 }
 /// Draws alert lists apart from slides, so neither waits for the other.
@@ -1388,7 +1455,7 @@ impl Audience {
         let due = if moving {
             Some(self.next)
         } else {
-            player.next_expiry().map(|left| now + left)
+            player.next_change().map(|left| now + left)
         };
         let report = player.report();
         if !self.detached && self.alerts.reported != Some(report) {
@@ -2048,11 +2115,7 @@ mod tests {
             width: 3840,
             height: 2160,
         };
-        let message = |id, text: String| alerts::Message {
-            id,
-            text,
-            passes: 3,
-        };
+        let message = |id, text: String| alerts::Message::simple(id, text, [255; 3]);
         let long = "W".repeat(alerts::MAX_MESSAGE_CHARS);
         let mut list = alerts::AlertList {
             revision: 1,
@@ -2068,8 +2131,8 @@ mod tests {
         let text = &first.messages[0];
         // 200 wide letters of 119 pixels.
         assert!((20_000..30_000).contains(&text.size.0), "{:?}", text.size);
-        let sum: u32 = text.tiles.iter().map(|(width, _)| *width).sum();
-        assert_eq!(sum, text.size.0);
+        let sum: u32 = text.layers[0].tiles.iter().map(|(width, _)| *width).sum();
+        assert_eq!(sum, text.size.0 + 2 * text.pad);
 
         // One more message in front: only the new text is drawn.
         list.messages.insert(0, message(2, "New".into()));
@@ -2078,6 +2141,14 @@ mod tests {
         list.messages.pop();
         painter.paint(&list).ok().expect("drawn");
         assert_eq!(painter.drawn.len(), 2, "the separator and one message");
+
+        // Standing still, the same text is broken and made smaller to fit.
+        list.messages[0].display = alerts::Display::Static;
+        list.messages[0].text = "W".repeat(alerts::MAX_MESSAGE_CHARS);
+        let still = painter.paint(&list).ok().expect("drawn");
+        let (width, height) = still.messages[0].size;
+        assert!(width as f32 <= alerts::still_width(extent), "{width}");
+        assert!(height > 200 && height <= extent.height / 2, "{height}");
     }
 
     #[test]

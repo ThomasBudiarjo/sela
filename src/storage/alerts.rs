@@ -1,0 +1,266 @@
+//! Alert templates in the library (schema 11, M3-04). Every write returns the
+//! whole new list, sorted by name.
+use super::{collections::at, *};
+use crate::{
+    alerts::{
+        Display,
+        template::{MAX_TEMPLATES, Style, Template, sort},
+    },
+    format::Align,
+};
+
+const ALIGNS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
+
+// `font` and `color` are NULL for the bundled family and the automatic color.
+// `display` and `align` are places in `Display::ALL` and `ALIGNS`. `passes`
+// NULL: until the alert is removed.
+pub(super) const SCHEMA11: &str = "CREATE TABLE alert_templates(id BLOB PRIMARY KEY CHECK(length(id)=16), name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=1024), text TEXT NOT NULL CHECK(length(CAST(text AS BLOB))<=1024), font TEXT CHECK(length(CAST(font AS BLOB))<=128), color BLOB CHECK(length(color)=3), bold INTEGER NOT NULL CHECK(bold IN (0,1)), italic INTEGER NOT NULL CHECK(italic IN (0,1)), underline INTEGER NOT NULL CHECK(underline IN (0,1)), shadow INTEGER NOT NULL CHECK(shadow IN (0,1)), outline INTEGER NOT NULL CHECK(outline IN (0,1)), display INTEGER NOT NULL, align INTEGER NOT NULL, passes INTEGER CHECK(passes BETWEEN 1 AND 9));
+PRAGMA user_version=11;";
+
+impl Repository {
+    pub fn alert_templates(&self) -> Result<Vec<Template>> {
+        let mut statement = self.db.prepare_cached("SELECT id,name,text,font,color,bold,italic,underline,shadow,outline,display,align,passes FROM alert_templates LIMIT ?")?;
+        let mut rows = statement.query([MAX_TEMPLATES as i64 + 1])?;
+        let mut list = Vec::new();
+        while let Some(row) = rows.next()? {
+            let color: Option<Vec<u8>> = row.get(4)?;
+            let template = Template {
+                id: read_id(row.get(0)?)?,
+                name: row.get(1)?,
+                text: row.get(2)?,
+                style: Style {
+                    font: row.get(3)?,
+                    color: color
+                        .map(|c| <[u8; 3]>::try_from(c).map_err(|_| Error::Corrupt))
+                        .transpose()?,
+                    bold: row.get(5)?,
+                    italic: row.get(6)?,
+                    underline: row.get(7)?,
+                    shadow: row.get(8)?,
+                    outline: row.get(9)?,
+                },
+                display: at(&Display::ALL, row.get(10)?)?,
+                align: at(&ALIGNS, row.get(11)?)?,
+                passes: row.get(12)?,
+            };
+            if !template.is_valid() {
+                return Err(Error::Corrupt);
+            }
+            list.push(template);
+        }
+        if list.len() > MAX_TEMPLATES {
+            return Err(Error::Corrupt);
+        }
+        sort(&mut list);
+        Ok(list)
+    }
+
+    /// Adds a template, or replaces the one with its id.
+    pub fn save_alert_template(&mut self, template: &Template) -> Result<Vec<Template>> {
+        if !template.is_valid() {
+            return Err(Error::Invalid);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let others: i64 = tx.query_row(
+            "SELECT count(*) FROM alert_templates WHERE id<>?",
+            [&template.id.0[..]],
+            |r| r.get(0),
+        )?;
+        if others >= MAX_TEMPLATES as i64 {
+            return Err(Error::Budget);
+        }
+        let style = &template.style;
+        let align = ALIGNS.iter().position(|a| *a == template.align);
+        tx.execute(
+            "INSERT OR REPLACE INTO alert_templates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            params![
+                &template.id.0[..],
+                template.name,
+                template.text,
+                style.font,
+                style.color.map(|c| c.to_vec()),
+                style.bold,
+                style.italic,
+                style.underline,
+                style.shadow,
+                style.outline,
+                template.display as i64,
+                align.map(|at| at as i64),
+                template.passes,
+            ],
+        )?;
+        tx.commit()?;
+        self.alert_templates()
+    }
+
+    pub fn delete_alert_template(&mut self, id: Id) -> Result<Vec<Template>> {
+        let gone = self
+            .db
+            .execute("DELETE FROM alert_templates WHERE id=?", [&id.0[..]])?;
+        if gone != 1 {
+            return Err(Error::Missing);
+        }
+        self.alert_templates()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn template(id: u8, name: &str) -> Template {
+        Template {
+            name: name.into(),
+            text: format!("Text of {name}"),
+            ..Template::new(Id([id; 16]))
+        }
+    }
+
+    #[test]
+    fn templates_keep_every_field_over_a_restart_and_sort_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        let mut repo = Repository::open(&path).unwrap();
+        let full = Template {
+            style: Style {
+                font: Some("Bauhaus 93".into()),
+                color: Some([1, 2, 3]),
+                bold: false,
+                italic: true,
+                underline: false,
+                shadow: true,
+                outline: false,
+            },
+            display: Display::WhenNeeded,
+            align: Align::Right,
+            passes: None,
+            ..template(1, "women")
+        };
+        repo.save_alert_template(&full).unwrap();
+        repo.save_alert_template(&template(2, "Men")).unwrap();
+        let mut men = template(2, "Men");
+        men.display = Display::Static;
+        men.align = Align::Left;
+        men.passes = Some(9);
+        men.style.underline = true;
+        men.style.outline = true;
+        repo.save_alert_template(&men).unwrap();
+        drop(repo);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(repo.alert_templates().unwrap(), [men, full.clone()]);
+        assert_eq!(repo.delete_alert_template(Id([2; 16])).unwrap(), [full]);
+        assert_eq!(repo.delete_alert_template(Id([2; 16])), Err(Error::Missing));
+    }
+
+    #[test]
+    fn templates_outside_the_bounds_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut repo = Repository::open(&dir.path().join("library")).unwrap();
+        let bad = |edit: fn(&mut Template)| {
+            let mut template = template(1, "Name");
+            edit(&mut template);
+            template
+        };
+        for template in [
+            bad(|t| t.name.clear()),
+            bad(|t| t.text.clear()),
+            bad(|t| t.text = "two\nlines".into()),
+            bad(|t| t.text = "é".repeat(201)),
+            bad(|t| t.passes = Some(0)),
+            bad(|t| t.passes = Some(10)),
+            bad(|t| t.style.font = Some(String::new())),
+        ] {
+            assert_eq!(
+                repo.save_alert_template(&template),
+                Err(Error::Invalid),
+                "{template:?}"
+            );
+        }
+        // 200 characters of four bytes fit the column.
+        repo.save_alert_template(&bad(|t| t.text = "\u{1F697}".repeat(200)))
+            .unwrap();
+        for id in 2..=MAX_TEMPLATES as u8 {
+            repo.save_alert_template(&template(id, "More")).unwrap();
+        }
+        assert_eq!(
+            repo.save_alert_template(&template(255, "One too many")),
+            Err(Error::Budget)
+        );
+        assert!(repo.save_alert_template(&template(1, "Changed")).is_ok());
+    }
+
+    /// A schema 10 library: a current one without the templates table.
+    fn schema10(path: &std::path::Path) -> Version {
+        let mut repo = Repository::open(path).unwrap();
+        let song = Song {
+            title: "Ten".into(),
+            authors: String::new(),
+            copyright: String::new(),
+            license: String::new(),
+            administrator: String::new(),
+            song_number: String::new(),
+            variants: Vec::new(),
+            sections: vec![Section {
+                id: SectionId::allocate(),
+                label: "Verse 1".into(),
+                lyrics: "x".into(),
+                format: SlideFormat::default(),
+                background: None,
+            }],
+            master: None,
+        };
+        let v = repo.save_song(None, song).unwrap();
+        drop(repo);
+        Connection::open(path)
+            .unwrap()
+            .execute_batch("DROP TABLE alert_templates; PRAGMA user_version=10;")
+            .unwrap();
+        v
+    }
+
+    #[test]
+    fn schema10_migration_adds_no_templates_behind_a_verified_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        let v = schema10(&path);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(library_schema(&path), Ok(newest_schema()));
+        assert!(repo.alert_templates().unwrap().is_empty());
+        repo.save_alert_template(&template(1, "After")).unwrap();
+        assert_eq!(repo.song(v).unwrap().title, "Ten");
+        let backup = dir.path().join("library.schema10-backup");
+        assert_eq!(library_schema(&backup), Ok(10));
+        let old = Repository::open_internal(&backup, false).unwrap();
+        assert_eq!(old.song(v).unwrap().title, "Ten");
+    }
+
+    #[test]
+    fn schema10_migration_abort_keeps_schema10_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA11";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 11 abort hook did not run");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        schema10(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::alerts::tests::schema10_migration_abort_keeps_schema10_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(library_schema(&path), Ok(10));
+        assert_eq!(
+            library_schema(&dir.path().join("library.schema10-backup")),
+            Ok(10)
+        );
+    }
+}

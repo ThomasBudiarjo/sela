@@ -7,8 +7,14 @@
 //! operator never leaves a finite alert running. Progress is kept by id, and
 //! ids are never reused in a session, so sending the list again neither
 //! restarts a running alert nor brings a finished one back.
-use crate::scene::Extent;
+use crate::{
+    fonts::Face,
+    format::Align,
+    scene::{Extent, TextStyle},
+};
 use std::{sync::Arc, time::Duration};
+
+pub mod template;
 
 pub const MAX_NURSERY: usize = 8;
 pub const MAX_MESSAGES: usize = 8;
@@ -17,6 +23,11 @@ pub const MAX_MESSAGE_CHARS: usize = 200;
 /// Passes the operator may ask for (EW manual: 1-9) and the default (3).
 pub const MAX_PASSES: u8 = 9;
 pub const DEFAULT_PASSES: u8 = 3;
+/// How long one display of a message that stands still lasts. EW's time is
+/// not recorded; this is Sela's.
+pub const STILL: Duration = Duration::from_secs(10);
+/// Bytes of all different fonts in one list.
+pub const MAX_FACE_BYTES: usize = 16 * 1024 * 1024;
 /// Scroll speed steps; Sela's scale, EW's slider has no numbers.
 pub const MAX_SPEED: u8 = 10;
 /// Longest "Automatically Remove After" (99:59).
@@ -108,12 +119,49 @@ pub struct Nursery {
     pub lifetime: Option<Duration>,
 }
 
+/// EW's Display Method (EW8-OBS-094).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Display {
+    Static,
+    #[default]
+    Scrolling,
+    /// Scrolls only when the line is wider than the screen.
+    WhenNeeded,
+}
+
+impl Display {
+    pub const ALL: [Self; 3] = [Self::Static, Self::Scrolling, Self::WhenNeeded];
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: u32,
     pub text: String,
-    /// Total passes, including the ones already made.
-    pub passes: u8,
+    /// Total passes, including the ones already made. `None`: goes on until
+    /// the operator removes it.
+    pub passes: Option<u8>,
+    pub display: Display,
+    /// Color, effects and, for a line that stands still, its alignment.
+    pub style: TextStyle,
+    /// `None`: the bundled bold face.
+    pub face: Option<Face>,
+}
+
+impl Message {
+    /// Three passes in the bundled bold face; the simple message alert.
+    pub fn simple(id: u32, text: String, color: [u8; 3]) -> Self {
+        Self {
+            id,
+            text,
+            passes: Some(DEFAULT_PASSES),
+            display: Display::Scrolling,
+            style: TextStyle {
+                color,
+                ..TextStyle::default()
+            },
+            face: None,
+        }
+    }
 }
 
 /// Priority or Next: run `id` now. Obeyed once per `turn`.
@@ -161,15 +209,26 @@ impl AlertList {
                 text(&n.text, MAX_NURSERY_CHARS)
                     && n.lifetime.is_none_or(|l| !l.is_zero() && l <= MAX_LIFETIME)
             })
-            && self
-                .messages
-                .iter()
-                .all(|m| text(&m.text, MAX_MESSAGE_CHARS) && m.passes > 0)
+            && self.messages.iter().all(|m| {
+                text(&m.text, MAX_MESSAGE_CHARS) && m.passes != Some(0) && m.style.is_valid()
+            })
+            && self.faces().iter().map(|f| f.bytes().len()).sum::<usize>() <= MAX_FACE_BYTES
             && self.look.nursery.opacity <= 100
             && self.look.message.opacity <= 100
             && (1..=MAX_SPEED).contains(&self.look.speed)
             && self.extent.width > 0
             && self.extent.height > 0
+    }
+
+    /// The different fonts of the messages, in order of first use.
+    pub fn faces(&self) -> Vec<&Face> {
+        let mut faces: Vec<&Face> = Vec::new();
+        for face in self.messages.iter().filter_map(|m| m.face.as_ref()) {
+            if !faces.contains(&face) {
+                faces.push(face);
+            }
+        }
+        faces
     }
 }
 
@@ -186,6 +245,14 @@ pub fn nursery_size(extent: Extent) -> f32 {
 }
 pub fn message_size(extent: Extent) -> f32 {
     (extent.height as f32 * 0.055).clamp(10., 400.)
+}
+/// Room kept free at the sides of the screen.
+fn margin(extent: Extent) -> f32 {
+    (extent.height as f32 * 0.03).round()
+}
+/// Widest line that stands still; a longer static message is wrapped.
+pub fn still_width(extent: Extent) -> f32 {
+    (extent.width as f32 - 2. * margin(extent)).max(1.)
 }
 
 /// Pixel sizes of the drawn texts, in list order.
@@ -302,7 +369,7 @@ impl Player {
         self.list
             .as_ref()
             .and_then(|l| l.messages.get(at))
-            .is_some_and(|m| self.done[at] < m.passes)
+            .is_some_and(|m| m.passes.is_none_or(|passes| self.done[at] < passes))
     }
 
     /// The first unfinished message from `start` on, wrapping around.
@@ -325,8 +392,21 @@ impl Player {
         list.extent.width as f32 * 0.025 * f32::from(list.look.speed)
     }
 
-    /// From entering at the right edge to leaving at the left one.
+    /// The message keeps its place on the screen.
+    fn stands(&self, list: &AlertList, at: usize) -> bool {
+        match list.messages[at].display {
+            Display::Static => true,
+            Display::Scrolling => false,
+            Display::WhenNeeded => self.sizes.messages[at].0 as f32 <= still_width(list.extent),
+        }
+    }
+
+    /// From entering at the right edge to leaving at the left one, or the
+    /// time a message stands still.
     fn pass(&self, list: &AlertList, at: usize) -> Duration {
+        if self.stands(list, at) {
+            return STILL;
+        }
         let width = self.sizes.messages.get(at).map_or(0, |size| size.0);
         let way = (list.extent.width + width) as f32;
         Duration::from_secs_f32(way / Self::pace(list)).max(Duration::from_millis(1))
@@ -353,7 +433,9 @@ impl Player {
             }
             left -= rest;
             self.done[at] = self.done[at].saturating_add(1);
-            self.current = if self.waiting(at) {
+            // One without an end lets the others have their turn.
+            let again = list.messages[at].passes.is_some() && self.waiting(at);
+            self.current = if again {
                 Some(at)
             } else {
                 self.next_from(at + 1)
@@ -365,16 +447,25 @@ impl Player {
 
     /// A message is moving: every frame differs from the one before.
     pub fn moving(&self) -> bool {
-        self.current.is_some() && self.list.as_ref().is_some_and(|l| !l.hidden)
+        let (Some(list), Some((at, _))) = (&self.list, self.current) else {
+            return false;
+        };
+        !list.hidden && !self.stands(list, at)
     }
 
-    /// Time until the next nursery call expires.
-    pub fn next_expiry(&self) -> Option<Duration> {
+    /// Time until a nursery call expires or a message that stands still has
+    /// been up for one display.
+    pub fn next_change(&self) -> Option<Duration> {
         let list = self.list.as_ref()?;
+        let still = self
+            .current
+            .filter(|(at, _)| !list.hidden && self.stands(list, *at))
+            .map(|(_, elapsed)| STILL.saturating_sub(elapsed));
         list.nursery
             .iter()
             .zip(&self.ages)
             .filter_map(|(n, age)| n.lifetime?.checked_sub(*age))
+            .chain(still)
             .filter(|left| !left.is_zero())
             .min()
     }
@@ -415,16 +506,22 @@ impl Player {
                 Edge::Bottom => height - band,
             };
             placed.push(solid([0., top, width, band], look.message));
-            placed.push(text(
-                Tile::Message(at),
-                [
-                    width - Self::pace(list) * elapsed.as_secs_f32(),
-                    top + pad,
-                    text_w as f32,
-                    text_h as f32,
-                ],
-                look.message,
-            ));
+            let (text_w, style) = (text_w as f32, list.messages[at].style);
+            let left = if self.stands(list, at) {
+                match style.align {
+                    Align::Left => margin(list.extent),
+                    Align::Center => ((width - text_w) / 2.).round(),
+                    Align::Right => width - margin(list.extent) - text_w,
+                }
+            } else {
+                width - Self::pace(list) * elapsed.as_secs_f32()
+            };
+            placed.push(Placed {
+                tile: Tile::Message(at),
+                rect: [left, top + pad, text_w, text_h as f32],
+                color: style.color,
+                opacity: 100,
+            });
         }
         self.place_nursery(list, band, &mut placed);
         placed
@@ -442,7 +539,7 @@ impl Player {
         let look = &list.look;
         let (width, height) = (list.extent.width as f32, list.extent.height as f32);
         let line = self.sizes.separator.1 as f32;
-        let (margin, pad) = ((height * 0.03).round(), (line * 0.25).round());
+        let (margin, pad) = (margin(list.extent), (line * 0.25).round());
         let room = width - 2. * (margin + pad);
         let mut rows: Vec<(f32, Vec<usize>)> = Vec::new();
         for at in up {
@@ -535,9 +632,9 @@ mod tests {
             messages: messages
                 .iter()
                 .map(|(id, passes)| Message {
-                    id: *id,
-                    text: format!("Message {id}"),
-                    passes: *passes,
+                    // 0 stands for no end.
+                    passes: (*passes > 0).then_some(*passes),
+                    ..Message::simple(*id, format!("Message {id}"), [255; 3])
                 })
                 .collect(),
             hidden: false,
@@ -648,10 +745,65 @@ mod tests {
     }
 
     #[test]
+    fn a_message_without_an_end_takes_turns_with_the_others() {
+        let mut player = Player::default();
+        send(&mut player, list(1, &[], &[(1, 0), (2, 1)]));
+        player.advance(secs(12));
+        assert_eq!(player.report().current, 2);
+        player.advance(secs(12));
+        assert_eq!(player.report().current, 1);
+        // Alone it goes on, far past what the count can hold.
+        player.advance(secs(12 * 300));
+        assert_eq!((player.report().current, player.report().done[0]), (1, 255));
+        send(&mut player, list(2, &[], &[]));
+        assert!(player.place().is_empty(), "until it is removed");
+    }
+
+    #[test]
+    fn a_static_message_stands_where_it_is_aligned_and_then_goes() {
+        let mut player = Player::default();
+        // 200 px wide with a margin of 15 px on a surface of 1000.
+        for (align, left) in [
+            (Align::Left, 15.),
+            (Align::Center, 400.),
+            (Align::Right, 785.),
+        ] {
+            let mut still = list(1, &[], &[(1, 2)]);
+            still.messages[0].display = Display::Static;
+            still.messages[0].style.align = align;
+            player = Player::default();
+            send(&mut player, still);
+            assert_eq!(player.place()[1].rect[0], left);
+        }
+        assert!(!player.moving());
+        assert_eq!(player.next_change(), Some(STILL));
+        assert!(!player.advance(secs(9)));
+        assert_eq!(player.place()[1].rect[0], 785.);
+        assert_eq!(player.next_change(), Some(secs(1)));
+        assert!(player.advance(secs(1)), "one of two displays is done");
+        assert!(player.advance(secs(10)));
+        assert!(player.place().is_empty());
+        assert_eq!(player.next_change(), None);
+    }
+
+    #[test]
+    fn scroll_when_needed_scrolls_only_a_line_wider_than_the_screen() {
+        let mut wanted = list(1, &[], &[(1, 1)]);
+        wanted.messages[0].display = Display::WhenNeeded;
+        for (width, moves) in [(970, false), (971, true)] {
+            let mut player = Player::default();
+            let mut sizes = sizes(&wanted);
+            sizes.messages[0].0 = width;
+            player.apply(Arc::new(wanted.clone()), sizes);
+            assert_eq!(player.moving(), moves, "{width}");
+        }
+    }
+
+    #[test]
     fn nursery_calls_expire_one_by_one_and_close_the_gap() {
         let mut player = Player::default();
         send(&mut player, list(1, &[(1, 5), (2, 0), (3, 9)], &[]));
-        assert_eq!(player.next_expiry(), Some(secs(5)));
+        assert_eq!(player.next_change(), Some(secs(5)));
         assert!(!player.advance(secs(4)));
         assert!(player.advance(secs(1)));
         let placed = player.place();
@@ -667,9 +819,9 @@ mod tests {
         );
         // Top right: 15 px margin, 10 px padding, 60 + 20 + 60 of text.
         assert_eq!(placed[0].rect, [825., 15., 160., 60.]);
-        assert_eq!(player.next_expiry(), Some(secs(4)));
+        assert_eq!(player.next_change(), Some(secs(4)));
         player.advance(secs(100));
-        assert_eq!(player.next_expiry(), None);
+        assert_eq!(player.next_change(), None);
         assert_eq!(player.place().len(), 2, "2 has no time limit");
     }
 
@@ -715,7 +867,13 @@ mod tests {
         };
         assert!(bad(|l| l.messages[0].id = 1), "an id used twice");
         assert!(bad(|l| l.nursery[0].id = 0));
-        assert!(bad(|l| l.messages[0].passes = 0));
+        assert!(bad(|l| l.messages[0].passes = Some(0)));
+        assert!(bad(|l| l.messages[0].style.outline =
+            Some(crate::scene::OutlineStyle {
+                color: [0; 3],
+                size: 0,
+                opacity: 100,
+            })));
         assert!(bad(|l| l.messages[0].text = "a\nb".into()));
         assert!(bad(|l| l.messages[0].text = "é".repeat(201)));
         assert!(!bad(|l| l.messages[0].text = "é".repeat(200)));

@@ -1627,7 +1627,7 @@ exercised stage and audience placement. Keep public alerts, timed overlays
 and the full recipient isolation matrix separate (PP-STG-07).
 
 The first slice of public alerts is **implemented-unqualified** (2026-12-29):
-nursery calls, simple scrolling messages and Options › Main Output › Alerts, on
+nursery calls, messages, alert templates and Options › Main Output › Alerts, on
 the audience output (`src/alerts.rs`, `src/operator/alerts.rs`,
 [delivery](delivery.md#alerts-lane-m3-04)).
 
@@ -1641,8 +1641,11 @@ the audience output (`src/alerts.rs`, `src/operator/alerts.rs`,
 - [x] Verify private speaker alerts cannot appear on public outputs by default.
   Include a regression test that an active private stage message stays
   out of saved reports.
-- [ ] Alert templates with formatting, display methods and tokens
-  (EW8-OBS-094); tokens need the timers of M3-05.
+- [x] Alert templates with formatting, display methods, count and alignment
+  (EW8-OBS-094, 2026-12-29), kept in the profile library
+  ([storage](storage.md#alert-templates-schema-11-m3-04)).
+- [ ] Tokens in a template (time, countdown) and "until a token expires"; they
+  need the timers of M3-05.
 - [ ] Font menus of the Options page; alerts now use the bundled bold face.
 - [ ] Alerts on the stage (Foldback › Alerts and Clocks) and on the alternate
   output (M3-03).

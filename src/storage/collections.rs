@@ -17,7 +17,7 @@ CREATE TABLE collection_songs(collection BLOB NOT NULL REFERENCES collections(id
 CREATE INDEX collection_songs_song ON collection_songs(song);
 PRAGMA user_version=10;";
 
-fn at<T: Copy>(all: &[T], place: i64) -> Result<T> {
+pub(super) fn at<T: Copy>(all: &[T], place: i64) -> Result<T> {
     usize::try_from(place)
         .ok()
         .and_then(|place| all.get(place))
@@ -444,7 +444,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
+            .execute_batch("DROP TABLE alert_templates; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; PRAGMA user_version=9;")
             .unwrap();
         v
     }

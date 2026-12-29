@@ -167,11 +167,20 @@ fn seeds() -> Vec<Vec<u8>> {
             text: "12".into(),
             lifetime: Some(Duration::from_secs(60)),
         }],
-        messages: vec![crate::alerts::Message {
-            id: 2,
-            text: "Lights on, B 1234".into(),
-            passes: 3,
-        }],
+        messages: vec![
+            crate::alerts::Message::simple(2, "Lights on, B 1234".into(), [255; 3]),
+            crate::alerts::Message {
+                passes: None,
+                display: crate::alerts::Display::Static,
+                style: crate::alerts::template::Style {
+                    shadow: true,
+                    outline: true,
+                    ..Default::default()
+                }
+                .text([255; 3], crate::format::Align::Left),
+                ..crate::alerts::Message::simple(3, "Kids to room 2".into(), [255; 3])
+            },
+        ],
         hidden: false,
         jump: Some(crate::alerts::Jump { turn: 1, id: 2 }),
     };

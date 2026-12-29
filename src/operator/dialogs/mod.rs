@@ -55,6 +55,9 @@ pub(crate) enum Dialog {
     StageMessage,
     /// Alerts › Add simple message alert…; drawn by `alert_message_overlay`.
     AlertMessage,
+    /// Alerts › Create/Edit alert template…; drawn by
+    /// `alert_templates_overlay`.
+    AlertTemplates,
     /// A standalone schedule or profile backup job: progress with Cancel,
     /// then its result (M1-13).
     Bundle,
@@ -133,6 +136,7 @@ impl Operator {
         self.stage.message_input = None;
         self.profiles.manager = None;
         self.collections.editor = None;
+        self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
             Some(handle) => handle.focus(window, cx),
@@ -264,6 +268,7 @@ impl Operator {
             | Dialog::ImportSongs
             | Dialog::StageMessage
             | Dialog::AlertMessage
+            | Dialog::AlertTemplates
             | Dialog::Profiles
             | Dialog::EditCollection => {
                 return None;
@@ -299,6 +304,7 @@ impl Operator {
             | Dialog::Options
             | Dialog::StageMessage
             | Dialog::AlertMessage
+            | Dialog::AlertTemplates
             | Dialog::Profiles
             | Dialog::Preflight
             | Dialog::FileError

@@ -9,7 +9,7 @@ use cosmic_text::{
 use sela::{
     fonts,
     format::{Align as HAlign, VAlign},
-    scene::{PreparedCue, TextStyle},
+    scene::{PreparedCue, ShadowStyle, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 
@@ -148,19 +148,12 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         }
         if let Some(shadow_style) = style.shadow {
             let scale = extent.height as f32 / REFERENCE_HEIGHT as f32;
-            let distance = f32::from(shadow_style.offset) * scale;
-            let theta = f32::from(shadow_style.angle).to_radians();
-            let (dx, dy) = (
-                (distance * theta.cos()).round() as i32,
-                (distance * -theta.sin()).round() as i32,
-            );
-            let blur = (f32::from(shadow_style.blur) * scale).round() as i32;
             shadow_of(
                 &fill,
                 &outline,
                 &mut shadow,
                 (width, height),
-                (dx, dy, blur),
+                shadow_reach(&shadow_style, scale),
             );
         }
     }
@@ -241,65 +234,168 @@ fn one_face(font: &[u8], face_index: u32) -> Result<OneFace, TextError> {
     })
 }
 
-/// One line of text at its natural width: one coverage byte per pixel.
+/// Alert text at its natural size: one coverage byte per pixel and layer.
 #[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
 pub struct Strip {
+    /// The text's own box, without `pad`.
     pub width: u32,
     pub height: u32,
-    pub coverage: Vec<u8>,
+    /// Extra pixels on every side of the masks, for effects and overhang.
+    pub pad: u32,
+    pub layers: Layers,
 }
 
-/// Rasters each text as one line in the same face and size (alerts, M3-04).
-/// A character the face lacks is drawn as a stand-in (`stage::covered`).
+/// How to raster one alert text.
 #[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
-pub fn strips(font: &[u8], texts: &[&str], font_size: f32) -> Result<Vec<Strip>, TextError> {
+pub struct StripSpec<'a> {
+    pub font: &'a [u8],
+    pub face_index: u32,
+    pub font_size: f32,
+    pub style: &'a TextStyle,
+    /// Pixels of one reference pixel, for the effects.
+    pub scale: f32,
+    /// Breaks the line at this width; `None` keeps one line.
+    pub wrap: Option<f32>,
+}
+
+/// Rasters one alert text (M3-04). A character the face lacks is drawn as a
+/// stand-in (`stage::covered`).
+#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
+pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
+    let (size, style) = (spec.font_size, spec.style);
     let OneFace {
         mut fonts,
         id: _,
         family,
         weight,
-    } = one_face(font, 0)?;
-    let height = (font_size * LINE_HEIGHT).ceil() as u32;
-    let mut attrs = Attrs::new();
-    attrs.family = Family::Name(&family);
-    attrs.weight = weight;
-    let mut cache = SwashCache::new();
-    let mut strips = Vec::with_capacity(texts.len());
-    for text in texts {
-        let text = sela::stage::covered(text, font, 0).ok_or(TextError::InvalidFont)?;
-        let mut buffer = Buffer::new_empty(Metrics::new(font_size, height as f32));
-        buffer.set_size(None, Some(height as f32));
-        buffer.set_wrap(Wrap::None);
-        buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+    } = one_face(spec.font, spec.face_index)?;
+    let line_height = (size * LINE_HEIGHT).ceil();
+    let text =
+        sela::stage::covered(text, spec.font, spec.face_index).ok_or(TextError::InvalidFont)?;
+    let attrs = attributes(&family, weight, style);
+    let mut buffer = Buffer::new_empty(Metrics::new(size, line_height));
+    buffer.set_size(spec.wrap, None);
+    buffer.set_wrap(if spec.wrap.is_some() {
+        Wrap::WordOrGlyph
+    } else {
+        Wrap::None
+    });
+    buffer.set_text(&text, &attrs, Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let mut widest = 0f32;
+    let mut lines = 0;
+    for run in buffer.layout_runs() {
+        widest = widest.max(run.line_w);
+        lines += 1;
+    }
+    let width = widest.ceil().max(1.) as u32;
+    let height = line_height as u32 * lines.max(1);
+    if lines > 1 {
+        // The lines line up with each other in a box as wide as the widest.
+        for line in &mut buffer.lines {
+            line.set_align(Some(alignment(style.align)));
+        }
+        buffer.set_size(Some(width as f32 + 1.), None);
         buffer.shape_until_scroll(&mut fonts, false);
-        let width = buffer
-            .layout_runs()
-            .next()
-            .map_or(0., |run| run.line_w)
-            .ceil()
-            .max(1.) as u32;
-        let len = (width as usize)
-            .checked_mul(height as usize)
-            .filter(|len| *len <= MAX_AREA)
-            .ok_or(TextError::Bounds)?;
-        let mut coverage = vec![0u8; len];
-        let white = Color::rgb(255, 255, 255);
-        buffer.draw(&mut fonts, &mut cache, white, |x, y, w, h, color| {
+    }
+    let outline = style.outline.map(|o| f32::from(o.size) * spec.scale);
+    let shadow = style.shadow.map(|s| shadow_reach(&s, spec.scale));
+    let reach = outline.map_or(0, |radius| radius.ceil() as i32 + 1)
+        + shadow.map_or(0, |(dx, dy, blur)| dx.abs().max(dy.abs()) + 2 * blur);
+    // A quarter of the size covers slanted and overhanging letters.
+    let pad = (size / 4.).ceil() as u32 + reach as u32;
+    let (full_w, full_h) = ((width + 2 * pad) as usize, (height + 2 * pad) as usize);
+    let len = full_w
+        .checked_mul(full_h)
+        .filter(|len| *len <= MAX_AREA)
+        .ok_or(TextError::Bounds)?;
+    let mut fill = vec![0u8; len];
+    let white = Color::rgb(255, 255, 255);
+    let (right, bottom) = (full_w as i32, full_h as i32);
+    buffer.draw(
+        &mut fonts,
+        &mut SwashCache::new(),
+        white,
+        |x, y, w, h, color| {
             let a = u32::from(color.a());
-            for row in y.max(0)..(y + h as i32).min(height as i32) {
-                for col in x.max(0)..(x + w as i32).min(width as i32) {
-                    let dst = &mut coverage[row as usize * width as usize + col as usize];
+            let (x, y) = (x + pad as i32, y + pad as i32);
+            for row in y.max(0)..(y + h as i32).min(bottom) {
+                for col in x.max(0)..(x + w as i32).min(right) {
+                    let dst = &mut fill[row as usize * full_w + col as usize];
                     *dst = (a + (u32::from(*dst) * (255 - a) + 127) / 255) as u8;
                 }
             }
-        });
-        strips.push(Strip {
-            width,
-            height,
-            coverage,
-        });
+        },
+    );
+    if style.synth_bold {
+        dilate(&mut fill, full_w, full_h, size / 48.);
     }
-    Ok(strips)
+    let mut layers = Layers {
+        outline: vec![0; len],
+        shadow: vec![0; len],
+        fill,
+    };
+    if let Some(radius) = outline {
+        layers.outline.copy_from_slice(&layers.fill);
+        dilate(&mut layers.outline, full_w, full_h, radius);
+    }
+    if let Some(reach) = shadow {
+        shadow_of(
+            &layers.fill,
+            &layers.outline,
+            &mut layers.shadow,
+            (full_w, full_h),
+            reach,
+        );
+    }
+    Ok(Strip {
+        width,
+        height,
+        pad,
+        layers,
+    })
+}
+
+/// Offset and blur of a shadow in pixels, for `shadow_of`.
+fn shadow_reach(shadow: &ShadowStyle, scale: f32) -> (i32, i32, i32) {
+    let distance = f32::from(shadow.offset) * scale;
+    let theta = f32::from(shadow.angle).to_radians();
+    (
+        (distance * theta.cos()).round() as i32,
+        (distance * -theta.sin()).round() as i32,
+        (f32::from(shadow.blur) * scale).round() as i32,
+    )
+}
+
+fn alignment(align: HAlign) -> Align {
+    match align {
+        HAlign::Left => Align::Left,
+        HAlign::Center => Align::Center,
+        HAlign::Right => Align::Right,
+    }
+}
+
+fn attributes<'a>(
+    family: &'a str,
+    weight: cosmic_text::fontdb::Weight,
+    style: &TextStyle,
+) -> Attrs<'a> {
+    let mut attrs = Attrs::new();
+    attrs.family = Family::Name(family);
+    attrs.weight = weight;
+    attrs.style = if style.italic {
+        Style::Italic
+    } else {
+        Style::Normal
+    };
+    // An italic request on a non-italic face makes cosmic-text synthesize the
+    // slant; underline spans come from the face's own metrics.
+    attrs.text_decoration.underline = if style.underline {
+        UnderlineStyle::Single
+    } else {
+        UnderlineStyle::None
+    };
+    attrs
 }
 
 /// Glyph and underline coverage in an exact box, aligned and vertically placed
@@ -340,32 +436,13 @@ pub fn glyph_coverage(
     let mut buffer = Buffer::new_empty(Metrics::new(font_size, line_height));
     buffer.set_size(Some(width as f32), Some(height as f32));
     buffer.set_wrap(Wrap::None);
-    let mut attrs = Attrs::new();
-    attrs.family = Family::Name(&family);
-    attrs.weight = weight;
-    attrs.style = if style.italic {
-        Style::Italic
-    } else {
-        Style::Normal
-    };
-    // An italic request on a non-italic face makes cosmic-text synthesize the
-    // slant; underline spans come from the face's own metrics.
-    attrs.text_decoration.underline = if style.underline {
-        UnderlineStyle::Single
-    } else {
-        UnderlineStyle::None
-    };
+    let attrs = attributes(&family, weight, style);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     if buffer.lines.len() > MAX_LINES {
         return Err(TextError::Bounds);
     }
-    let align = match style.align {
-        HAlign::Left => Align::Left,
-        HAlign::Center => Align::Center,
-        HAlign::Right => Align::Right,
-    };
     for line in &mut buffer.lines {
-        line.set_align(Some(align));
+        line.set_align(Some(alignment(style.align)));
     }
     buffer.shape_until_scroll(&mut fonts, false);
     // layout_runs is viewport-filtered; validate every logical line first.
@@ -1185,6 +1262,80 @@ mod tests {
         let bar = bottom_row.iter().filter(|a| **a > 0).count();
         assert!(bar >= (underline_box.2 - underline_box.0) * 9 / 10);
         assert!(underline_box.1 == plain_caps.1, "underline is below only");
+    }
+
+    #[test]
+    fn an_alert_text_wraps_aligns_and_keeps_its_effects_inside_the_mask() {
+        let draw = |style: &TextStyle, wrap| {
+            let spec = StripSpec {
+                font: fonts::BUNDLED_BOLD,
+                face_index: 0,
+                font_size: 48.,
+                style,
+                scale: 1.,
+                wrap,
+            };
+            strip("Lunch is ready in the hall", &spec).unwrap()
+        };
+        let aligned = |align| TextStyle {
+            align,
+            ..TextStyle::default()
+        };
+        let line = draw(&TextStyle::default(), None);
+        assert!(line.width > 500, "one line: {}", line.width);
+
+        // Two lines, the second one shorter.
+        let last_line = |strip: &Strip| {
+            let full = (strip.width + 2 * strip.pad) as usize;
+            let top = (strip.pad + strip.height - line.height) as usize * full;
+            let (left, _, right, _) = bbox(&strip.layers.fill[top..], full).unwrap();
+            let pad = strip.pad as usize;
+            (left - pad, right - pad)
+        };
+        let left = draw(&aligned(HAlign::Left), Some(400.));
+        assert!(left.width <= 400 && left.height == 2 * line.height);
+        let (start, end) = last_line(&left);
+        assert!(start < 10 && end + 40 < left.width as usize);
+        let right = draw(&aligned(HAlign::Right), Some(400.));
+        assert_eq!((right.width, right.height), (left.width, left.height));
+        let (start, end) = last_line(&right);
+        assert!(start > 40 && end + 10 > right.width as usize);
+
+        for angle in [45, 135, 225, 315] {
+            let styled = draw(
+                &TextStyle {
+                    italic: true,
+                    outline: Some(OutlineStyle {
+                        color: [0; 3],
+                        size: 12,
+                        opacity: 100,
+                    }),
+                    shadow: Some(ShadowStyle {
+                        color: [0; 3],
+                        angle,
+                        offset: 30,
+                        blur: 8,
+                        opacity: 100,
+                    }),
+                    ..TextStyle::default()
+                },
+                None,
+            );
+            // Effects change neither the text's own box nor its place.
+            assert_eq!(styled.height, line.height);
+            let full = (styled.width + 2 * styled.pad) as usize;
+            let rows = styled.layers.fill.len() / full;
+            for (name, mask) in [
+                ("outline", &styled.layers.outline),
+                ("shadow", &styled.layers.shadow),
+            ] {
+                let (left, top, right, bottom) = bbox(mask, full).unwrap();
+                assert!(
+                    left > 0 && top > 0 && right < full && bottom < rows,
+                    "{name} at {angle} degrees is cut: {left} {top} {right} {bottom}"
+                );
+            }
+        }
     }
 
     #[test]

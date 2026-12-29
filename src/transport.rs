@@ -1,8 +1,11 @@
 //! Bounded local pipe diagnostic. Version 1 colors and version 2 owned resources.
 //! Blocking reads/writes belong to two workers, not the native frame thread.
 use crate::{
-    alerts::{self, AlertList, Backing, Corner, Edge, Jump, Look, Message, Nursery, Report},
+    alerts::{
+        self, AlertList, Backing, Corner, Display, Edge, Jump, Look, Message, Nursery, Report,
+    },
     delivery::{Acknowledgment, Command, DeliveryError, Epoch, Lane, Outcome, Payload, Stamp},
+    fonts::Face,
     masks::Layer,
     playback::{AudioState, MediaAction, MediaStatus, PlayState},
     scene::{
@@ -45,8 +48,9 @@ const ALERTS: u8 = 10;
 /// Version 1 only, renderer to operator: how far the alerts are. Best effort,
 /// latest wins, like STATUS.
 const ALERT_REPORT: u8 = 11;
-/// Every text at its bound fits: 8 x 200 and 8 x 12 characters of 4 bytes.
-const MAX_ALERT_BODY: usize = 8 * 1024;
+/// Every text at its bound fits (8 x 200 and 8 x 12 characters of 4 bytes),
+/// with the styles and fonts of the messages.
+const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
 const MAX_BODY: usize = 65;
 pub const MAX_RESOURCE_BODY: usize = crate::scene::MAX_SCENE_BYTES + 160;
 
@@ -829,11 +833,31 @@ impl<'a> Reader<'a> {
         if count > alerts::MAX_MESSAGES {
             return Err(invalid());
         }
+        let mut faces = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (version, index) = (self.version()?, self.u32()?);
+            let bytes = self.blob(crate::scene::MAX_SOURCE_BYTES)?.into();
+            faces.push(Face::received(bytes, index, version).ok_or_else(invalid)?);
+        }
+        let count = usize::from(self.byte()?);
+        if count > alerts::MAX_MESSAGES {
+            return Err(invalid());
+        }
         let mut messages = Vec::with_capacity(count);
         for _ in 0..count {
             messages.push(Message {
                 id: self.u32()?,
-                passes: self.byte()?,
+                // 0 is no end.
+                passes: Some(self.byte()?).filter(|passes| *passes > 0),
+                display: *Display::ALL
+                    .get(usize::from(self.byte()?))
+                    .ok_or_else(invalid)?,
+                // 0 is the bundled bold face, else a place in `faces`.
+                face: match usize::from(self.byte()?) {
+                    0 => None,
+                    at => Some(faces.get(at - 1).ok_or_else(invalid)?.clone()),
+                },
+                style: self.style()?,
                 text: self.string(alerts::MAX_MESSAGE_CHARS * 4)?,
             });
         }
@@ -863,6 +887,57 @@ impl<'a> Reader<'a> {
             opacity: self.byte()?,
         })
     }
+    /// Color, placement, flags and effects; see `put_style`.
+    fn style(&mut self) -> io::Result<crate::scene::TextStyle> {
+        let color: [u8; 3] = self.take(3)?.try_into().unwrap();
+        let align = match self.byte()? {
+            0 => crate::format::Align::Left,
+            1 => crate::format::Align::Center,
+            2 => crate::format::Align::Right,
+            _ => return Err(invalid()),
+        };
+        let valign = match self.byte()? {
+            0 => crate::format::VAlign::Top,
+            1 => crate::format::VAlign::Middle,
+            2 => crate::format::VAlign::Bottom,
+            _ => return Err(invalid()),
+        };
+        let flags = self.byte()?;
+        if flags > 0b1111 {
+            return Err(invalid());
+        }
+        let outline = match self.byte()? {
+            0 => None,
+            1 => Some(crate::scene::OutlineStyle {
+                color: self.take(3)?.try_into().unwrap(),
+                size: self.byte()?,
+                opacity: self.byte()?,
+            }),
+            _ => return Err(invalid()),
+        };
+        let shadow = match self.byte()? {
+            0 => None,
+            1 => Some(crate::scene::ShadowStyle {
+                color: self.take(3)?.try_into().unwrap(),
+                angle: u16::from_le_bytes(self.take(2)?.try_into().unwrap()),
+                offset: self.byte()?,
+                blur: self.byte()?,
+                opacity: self.byte()?,
+            }),
+            _ => return Err(invalid()),
+        };
+        Ok(crate::scene::TextStyle {
+            color,
+            align,
+            valign,
+            underline: flags & 1 != 0,
+            italic: flags & 2 != 0,
+            synth_bold: flags & 4 != 0,
+            synth_italic: flags & 8 != 0,
+            outline,
+            shadow,
+        })
+    }
     /// One optional styled text; see `put_text`.
     fn text(&mut self) -> io::Result<Option<crate::scene::OwnedText>> {
         match self.byte()? {
@@ -873,43 +948,7 @@ impl<'a> Reader<'a> {
                 let version = self.version()?;
                 let face_index = self.u32()?;
                 let size = u16::from_le_bytes(self.take(2)?.try_into().unwrap());
-                let color: [u8; 3] = self.take(3)?.try_into().unwrap();
-                let align = match self.byte()? {
-                    0 => crate::format::Align::Left,
-                    1 => crate::format::Align::Center,
-                    2 => crate::format::Align::Right,
-                    _ => return Err(invalid()),
-                };
-                let valign = match self.byte()? {
-                    0 => crate::format::VAlign::Top,
-                    1 => crate::format::VAlign::Middle,
-                    2 => crate::format::VAlign::Bottom,
-                    _ => return Err(invalid()),
-                };
-                let flags = self.byte()?;
-                if flags > 0b1111 {
-                    return Err(invalid());
-                }
-                let outline = match self.byte()? {
-                    0 => None,
-                    1 => Some(crate::scene::OutlineStyle {
-                        color: self.take(3)?.try_into().unwrap(),
-                        size: self.byte()?,
-                        opacity: self.byte()?,
-                    }),
-                    _ => return Err(invalid()),
-                };
-                let shadow = match self.byte()? {
-                    0 => None,
-                    1 => Some(crate::scene::ShadowStyle {
-                        color: self.take(3)?.try_into().unwrap(),
-                        angle: u16::from_le_bytes(self.take(2)?.try_into().unwrap()),
-                        offset: self.byte()?,
-                        blur: self.byte()?,
-                        opacity: self.byte()?,
-                    }),
-                    _ => return Err(invalid()),
-                };
+                let style = self.style()?;
                 let content = std::str::from_utf8(self.blob(crate::scene::MAX_TEXT_BYTES)?)
                     .map_err(|_| invalid())?
                     .to_owned();
@@ -920,17 +959,7 @@ impl<'a> Reader<'a> {
                     font,
                     face_index,
                     font_size: size,
-                    style: crate::scene::TextStyle {
-                        color,
-                        align,
-                        valign,
-                        underline: flags & 1 != 0,
-                        italic: flags & 2 != 0,
-                        synth_bold: flags & 4 != 0,
-                        synth_italic: flags & 8 != 0,
-                        outline,
-                        shadow,
-                    },
+                    style,
                 }))
             }
             _ => Err(invalid()),
@@ -955,8 +984,8 @@ fn put_stage(bytes: &mut Vec<u8>, stage: &crate::scene::PreparedStage) {
         put_blob(bytes, field.as_bytes());
     }
 }
-/// Revision, extent, look, hidden, jump, then each nursery call and message
-/// behind its count. `list` is valid, so every count and length fits.
+/// Revision, extent, look, hidden, jump, then each nursery call, font and
+/// message behind its count. `list` is valid, so every count and length fits.
 fn put_alerts(bytes: &mut Vec<u8>, list: &AlertList) {
     let look = &list.look;
     bytes.extend_from_slice(&list.revision.to_le_bytes());
@@ -977,10 +1006,21 @@ fn put_alerts(bytes: &mut Vec<u8>, list: &AlertList) {
         bytes.extend_from_slice(&millis.to_le_bytes());
         put_blob(bytes, call.text.as_bytes());
     }
+    let faces = list.faces();
+    bytes.push(faces.len() as u8);
+    for face in &faces {
+        put_version(bytes, face.version());
+        bytes.extend_from_slice(&face.index().to_le_bytes());
+        put_blob(bytes, face.bytes());
+    }
     bytes.push(list.messages.len() as u8);
     for message in &list.messages {
+        let face = message.face.as_ref();
+        let face = face.and_then(|own| faces.iter().position(|f| *f == own));
         bytes.extend_from_slice(&message.id.to_le_bytes());
-        bytes.push(message.passes);
+        bytes.push(message.passes.unwrap_or(0));
+        bytes.extend_from_slice(&[message.display as u8, face.map_or(0, |at| at as u8 + 1)]);
+        put_style(bytes, &message.style);
         put_blob(bytes, message.text.as_bytes());
     }
 }
@@ -990,11 +1030,15 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
         bytes.push(0);
         return;
     };
-    let style = text.style();
     bytes.push(2);
     put_version(bytes, text.font_version());
     bytes.extend_from_slice(&text.face_index().to_le_bytes());
     bytes.extend_from_slice(&text.font_size().to_le_bytes());
+    put_style(bytes, &text.style());
+    put_blob(bytes, text.content().as_bytes());
+    put_blob(bytes, text.font());
+}
+fn put_style(bytes: &mut Vec<u8>, style: &crate::scene::TextStyle) {
     bytes.extend_from_slice(&style.color);
     bytes.push(style.align as u8);
     bytes.push(style.valign as u8);
@@ -1029,8 +1073,6 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
         }
         None => bytes.push(0),
     }
-    put_blob(bytes, text.content().as_bytes());
-    put_blob(bytes, text.font());
 }
 fn put_stamp(b: &mut [u8], stamp: Stamp) {
     b[..16].copy_from_slice(&stamp.epoch.0.to_le_bytes());
@@ -2479,9 +2521,18 @@ mod tests {
                 .collect(),
             messages: (9..=16)
                 .map(|id| Message {
-                    id,
-                    text: "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS),
-                    passes: id as u8,
+                    passes: (id > 9).then_some(id as u8),
+                    display: Display::ALL[id as usize % 3],
+                    style: alerts::template::Style {
+                        color: Some([id as u8, 0, 1]),
+                        italic: true,
+                        underline: id % 2 == 0,
+                        shadow: true,
+                        outline: true,
+                        ..Default::default()
+                    }
+                    .text([0; 3], crate::format::Align::Right),
+                    ..Message::simple(id, "\u{1F697}".repeat(alerts::MAX_MESSAGE_CHARS), [0; 3])
                 })
                 .collect(),
             hidden: true,
@@ -2531,6 +2582,30 @@ mod tests {
         let mut same = list.clone();
         same.messages[0].id = 1;
         assert!(encode(&same).is_err(), "an id used twice is not even sent");
+
+        // A font travels once, however many messages use it.
+        let mut fonts = list.clone();
+        let format = |bold| crate::format::SlideFormat {
+            bold: Some(bold),
+            ..Default::default()
+        };
+        let face = |bold| {
+            let face = crate::fonts::Resolved::bundled(&format(bold));
+            Some(face.face().clone())
+        };
+        fonts.messages[1].face = face(false);
+        fonts.messages[2].face = face(true);
+        fonts.messages[5].face = face(false);
+        let sent = wire(&encode(&fonts).unwrap());
+        let faces = crate::fonts::BUNDLED.len() + crate::fonts::BUNDLED_BOLD.len();
+        assert_eq!(sent.len(), bytes.len() + faces + 2 * (16 + 8 + 4 + 4));
+        let command = decode(&sent).unwrap();
+        let Payload::Alerts(got) = command.payload() else {
+            panic!("alerts");
+        };
+        assert_eq!(**got, fonts);
+        let face = got.messages[2].face.as_ref().unwrap();
+        assert_eq!(face.bytes(), crate::fonts::BUNDLED_BOLD);
         let small = RendererCapabilities {
             max_texture_dimension: 1024,
         };

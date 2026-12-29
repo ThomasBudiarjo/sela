@@ -442,7 +442,8 @@ keep working while the panel is open. `Esc` or **Alerts** closes it.
 | --- | --- |
 | Call a parent | Type a number or name in **Nursery Alert** and press `Enter` or **Add**. It shows in a corner for one minute |
 | Take a call away | Press the **✕** beside it |
-| Send a message | **Add simple message alert…**, type one line, press **OK**. It crosses the screen three times |
+| Send a message | **Message Alert › Add simple message alert…**, type one line, press **OK**. It crosses the screen three times |
+| Send a prepared message | Pick its name under **Message Alert** |
 | Show it more or fewer times | Select it, then **+** or **−** |
 | Change the order | **Priority** starts the selected message now. **Next** starts the one after it |
 | Stop messages for a moment | **Hide**, then **Show**. Nursery calls stay |
@@ -453,7 +454,19 @@ keep working while the panel is open. `Esc` or **Alerts** closes it.
 - They end when you turn Live output off, or if the output is lost, and do not
   come back.
 - At most 8 calls of 12 characters and 8 messages of 200 characters at a time.
+- **∞** beside a message means it stays until you press its **✕**.
 - The stage display never shows them. For the band, use a stage message.
+
+### Prepare messages before the service
+
+1. Open **Alerts**, then **Message Alert › Create/Edit alert template…**.
+2. Press **+**, give it a name and type the message.
+3. Choose its font, color and style. The black strip shows how it will look.
+4. Choose a **Display Method**: **Static** stands still, **Scrolling** crosses the
+   screen, and **Scroll when needed** moves only when the line is too long.
+5. Choose how often it shows, or **Until removed**, and press **OK**.
+
+Changing or deleting a template does not touch a message that is already up.
 
 Colors, opacity, place, speed and the time a call stays are in **Edit ›
 Options… › Main Output › Alerts**. A change reaches alerts that are already up.

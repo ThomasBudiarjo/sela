@@ -313,6 +313,8 @@ pub(crate) enum Request {
     Themes(resources::ThemeJob),
     /// Reading or changing the song collections (M1-04).
     Collections(resources::CollectionJob),
+    /// Reading or changing the alert templates (M3-04).
+    AlertTemplates(alerts::TemplateJob),
 }
 
 pub(super) struct Operator {
@@ -526,6 +528,8 @@ pub(super) struct Operator {
     pub(super) stage: stage::StageState,
     /// The Alerts panel and what it has on the output (M3-04).
     pub(super) alerts: alerts::AlertsState,
+    /// The library's alert templates and their editor (M3-04).
+    pub(super) alert_templates: alerts::AlertTemplates,
     /// Profile videos, thumbnails, pin checks and the Live transport (M2).
     pub(super) video: video::VideoState,
     /// The assistant panel and its running turn (M6-01).
@@ -781,6 +785,7 @@ impl Operator {
             scripture,
             stage: Default::default(),
             alerts: alerts::AlertsState::new(cx),
+            alert_templates: alerts::AlertTemplates::new(cx),
             video: video::VideoState::start(profile_for_video, visited.clone()),
             profiles: profiles::ProfilesState::new(visited),
             config,

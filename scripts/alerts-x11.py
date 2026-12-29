@@ -18,7 +18,11 @@ messages a yellow band at the fastest speed. With a song live:
    pass and the call its time on the audience all the same. After SIGCONT the
    panel is empty.
 4. Live off and on again brings no alert back.
-5. In a 720 px window with Indonesian labels every toolbar and panel control
+5. A template is made: red, standing still, until removed. Making it changes no
+   audience pixel. Picked from the menu it shows and does not move. After a
+   restart it is still in the menu, and nothing is on the audience until it is
+   picked again.
+6. In a 720 px window with Indonesian labels every toolbar and panel control
    lies inside the window.
 """
 
@@ -45,12 +49,15 @@ alert_remove_after=12
 
 
 def body(session):
-    def start(name, settings):
+    def new_profile(settings):
         scratch = session.temp()
         profile = scratch / "data" / "sela"
         profile.mkdir(parents=True)
         nx.seed_library(profile / "library.sqlite", seed=session.args.seed)
         (profile / "settings.txt").write_text(settings)
+        return scratch
+
+    def start(name, scratch):
         env = {"SELA_STAGE_MONITOR": "window"}
         app = session.app([], name=name, scratch=scratch, portal=False, env=env)
         return app, app.window()
@@ -74,21 +81,26 @@ def body(session):
         third = image.height // 3
         return image.crop(0, third, image.width, third).digest()
 
-    app, window = start("alerts", SETTINGS)
-    nx.resize(window, 1280, 800)
-    nx.wait_until(lambda: "song-0" in app.controls(window), 15, "the song list")
-    click("live-output")
-    _, audience = app.audience(20) or (0, 0)
-    _, stage = app.stage(20) or (0, 0)
-    if not audience or not stage:
-        raise nx.Failure(f"both outputs must open: {app.log()}")
-    click("song-0")
-    time.sleep(1)
-    click("go-live")
-    time.sleep(1.5)
-    live = nx.capture_stable(audience)
-    if live.brightest() < 200:
-        raise nx.Failure("no slide on the audience output")
+    def go_live():
+        """The first song on both outputs: audience, stage, its picture."""
+        nx.resize(window, 1280, 800)
+        nx.wait_until(lambda: "song-0" in app.controls(window), 15, "the song list")
+        click("live-output")
+        _, audience = app.audience(20) or (0, 0)
+        _, stage = app.stage(20) or (0, 0)
+        if not audience or not stage:
+            raise nx.Failure(f"both outputs must open: {app.log()}")
+        click("song-0")
+        time.sleep(1)
+        click("go-live")
+        time.sleep(1.5)
+        live = nx.capture_stable(audience)
+        if live.brightest() < 200:
+            raise nx.Failure("no slide on the audience output")
+        return audience, stage, live
+
+    app, window = start("alerts", new_profile(SETTINGS))
+    audience, stage, live = go_live()
 
     click("alerts")
     nx.type_text(window, "214")
@@ -100,6 +112,7 @@ def body(session):
     called = seen(audience, (True, False), "the call on the audience")
     if slide(called) != slide(live):
         raise nx.Failure("the call changed the slide")
+    click("alerts-message-menu")
     click("alerts-new-message")
     nx.type_text(window, "Please move the blue car")
     if nx.capture(audience).count(YELLOW, tolerance=12):
@@ -171,7 +184,69 @@ def body(session):
         raise nx.Failure("the first run must exit cleanly")
     session.close_app(app)
 
-    app, window = start("indonesian", SETTINGS + "language=id\n")
+    scratch = new_profile(SETTINGS)
+    app, window = start("template", scratch)
+    audience, stage, live = go_live()
+    click("alerts")
+    click("alerts-message-menu")
+    click("alerts-templates")
+    click("template-add")
+    nx.type_text(window, "Lunch")
+    click("template-text")
+    nx.type_text(window, "Lunch is ready in the hall")
+    click("template-color")
+    # The color's name is its value, such as "#E83030".
+    name = app.control("template-color-37", window).name
+    red = tuple(bytes.fromhex(name.removeprefix("#")))
+    click("template-color-37")
+    click("template-method")
+    click("template-method-0")
+    click("template-count")
+    click("template-count-9")
+    session.save(window, "template-edit")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "template-edit" in app.controls(window), 10, "the saved template"
+    )
+    session.save(window, "template-list")
+    click("dialog-cancel")
+    if nx.capture(audience).digest() != live.digest():
+        raise nx.Failure("making a template changed the audience")
+
+    def pick_template():
+        click("alerts-message-menu")
+        click("alerts-template-0")
+        seen(audience, (False, True), "the template on the audience")
+        shown = nx.capture_stable(audience)
+        if shown.count(red, tolerance=12) < 50:
+            raise nx.Failure(f"the template is not drawn in {name}")
+        time.sleep(1)
+        if nx.capture(audience).digest() != shown.digest():
+            raise nx.Failure("a static template moves")
+        if slide(shown) != slide(live):
+            raise nx.Failure("the template changed the slide")
+        if nx.capture(stage).count(YELLOW, tolerance=12) > 50:
+            raise nx.Failure("the stage shows a template")
+        return shown
+
+    session.save(pick_template(), "audience-template")
+    nx.press(window, "ctrl+q")
+    if app.wait_exit() != 0:
+        raise nx.Failure("the template run must exit cleanly")
+    session.close_app(app)
+
+    app, window = start("template-again", scratch)
+    audience, stage, live = go_live()
+    if live.count(YELLOW, tolerance=12):
+        raise nx.Failure("an alert came back after a restart")
+    click("alerts")
+    pick_template()
+    nx.press(window, "ctrl+q")
+    if app.wait_exit() != 0:
+        raise nx.Failure("the second template run must exit cleanly")
+    session.close_app(app)
+
+    app, window = start("indonesian", new_profile(SETTINGS + "language=id\n"))
     nx.resize(window, 1280, 800)
     nx.wait_until(lambda: "song-0" in app.controls(window), 15, "the song list")
     click("live-output")

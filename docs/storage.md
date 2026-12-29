@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 10 uses `application_id=0x53454c41`, `user_version=10`, foreign keys on,
+Current schema 11 uses `application_id=0x53454c41`, `user_version=11`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -70,21 +70,23 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 10. Existing schema 1 to 9 upgrades only after
-the verified backup gate documented below, straight to schema 10 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema9-backup`, N = the
+Fresh schema 0 initializes schema 11. Existing schema 1 to 10 upgrades only after
+the verified backup gate documented below, straight to schema 11 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema10-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
 adds [song collections](#song-collections-schema-10-m1-04) in three new tables
-and changes no existing row. A schema-0 database
+and changes no existing row. Schema 11 adds
+[alert templates](#alert-templates-schema-11-m3-04) in one new table and changes no
+existing row either. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 10 remain
+Backup verification never invokes upgrading open. Versions above 11 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -106,6 +108,20 @@ songs of every collection under it.
 Limits: 512 folders and collections, 80 characters a name, 16 rules each, 400
 bytes a rule text. A profile backup copies the library, so collections are in it.
 A standalone schedule does not carry them.
+
+## Alert templates (schema 11, M3-04)
+
+Type: `src/alerts/template.rs`. Table `alert_templates` and queries:
+`src/storage/alerts.rs`. A row holds the name, the message and its style: font
+family, color, bold, italic, underline, shadow, outline, display method, count
+(none means until removed) and alignment.
+
+A message that is up is a copy, so changing or deleting its template leaves it
+alone. The font is stored by name. On a computer without that font the message
+shows in DejaVu Sans, and the panel says so.
+
+Limits: 200 templates, 100 characters a name, 200 a message. A profile backup
+copies the library, so templates are in it.
 
 ## Bounds and remaining parent work
 

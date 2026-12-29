@@ -314,6 +314,7 @@ impl Operator {
                 (Some(Request::Collections(job)), reply) => {
                     deleted_at = self.collections_replied(job, reply);
                 }
+                (Some(Request::AlertTemplates(job)), reply) => self.templates_replied(job, reply),
                 (Some(Request::SaveSchedule(job)), Ok(Reply::ThemedSongs(songs))) => {
                     to_write = Some((job, songs));
                 }
@@ -387,6 +388,8 @@ impl Operator {
                 Some(job)
             } else if let Some(job) = self.take_collection_job() {
                 Some(job)
+            } else if let Some(job) = self.take_template_job() {
+                Some(job)
             } else if let Some(command) = self.search.take_command(self.collections.scope()) {
                 Some((command, Request::Search))
             } else if let Some(song) = self.presentations.take_save() {
@@ -442,6 +445,12 @@ impl Operator {
                     Err(error) if matches!(request, Request::Collections(_)) => {
                         if let Request::Collections(job) = request {
                             self.collections_replied(job, Err(error));
+                        }
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::AlertTemplates(_)) => {
+                        if let Request::AlertTemplates(job) = request {
+                            self.templates_replied(job, Err(error));
                         }
                         changed = true;
                     }

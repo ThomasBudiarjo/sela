@@ -9,7 +9,14 @@
 use super::controls::{Look, dialog_surface, dialog_title};
 use super::*;
 use crate::text_input;
-use sela::alerts::{self, AlertList, Jump, Message, Nursery};
+use sela::{
+    alerts::{self, AlertList, Display, Jump, Message, Nursery, template::Template},
+    fonts::{Face, Resolved},
+    format::Align,
+};
+
+mod templates;
+pub(crate) use templates::{AlertTemplates, TemplateJob};
 
 const PANEL_W: f32 = 380.;
 const NURSERY_BYTES: usize = 256;
@@ -33,17 +40,44 @@ pub(crate) struct NurseryRow {
 
 pub(crate) struct MessageRow {
     pub(crate) id: u32,
-    pub(crate) text: String,
-    /// All passes asked for, and the ones the renderer has finished.
-    passes: u8,
+    /// The text and how it is shown. `passes` counts all passes asked for,
+    /// `done` the ones the renderer has finished.
+    pub(crate) look: Template,
     done: u8,
+    /// `None`: the bundled bold face.
+    face: Option<Face>,
+    synth_bold: bool,
+    synth_italic: bool,
     select: FocusHandle,
     remove: FocusHandle,
 }
 
 impl MessageRow {
-    pub(crate) fn left(&self) -> u8 {
-        self.passes.saturating_sub(self.done)
+    /// `None`: until it is removed.
+    pub(crate) fn left(&self) -> Option<u8> {
+        Some(self.look.passes?.saturating_sub(self.done))
+    }
+
+    fn message(&self, automatic: [u8; 3]) -> Message {
+        let look = &self.look;
+        // EW offers the alignment for Static only; the others stand centered.
+        let align = if look.display == Display::Static {
+            look.align
+        } else {
+            Align::Center
+        };
+        Message {
+            id: self.id,
+            text: look.text.clone(),
+            passes: look.passes,
+            display: look.display,
+            style: sela::scene::TextStyle {
+                synth_bold: self.synth_bold,
+                synth_italic: self.synth_italic,
+                ..look.style.text(automatic, align)
+            },
+            face: self.face.clone(),
+        }
     }
 }
 
@@ -150,7 +184,7 @@ impl AlertsState {
                 changed = true;
             }
         }
-        self.messages.retain(|row| row.left() > 0);
+        self.messages.retain(|row| row.left() != Some(0));
         if self
             .selected
             .is_some_and(|id| !self.messages.iter().any(|row| row.id == id))
@@ -230,11 +264,7 @@ impl Operator {
                 .messages
                 .iter()
                 .filter(|_| options.message)
-                .map(|row| Message {
-                    id: row.id,
-                    text: row.text.clone(),
-                    passes: row.passes,
-                })
+                .map(|row| row.message(options.look.message.text_color()))
                 .collect(),
             hidden: state.hidden,
             jump: state.jump,
@@ -262,6 +292,7 @@ impl Operator {
     pub(crate) fn toggle_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.alerts.open = !self.alerts.open;
         self.alerts.note = None;
+        self.alert_templates.close_menu();
         if self.alerts.open {
             let input = self.alerts.nursery_input.read(cx).focus_handle(cx);
             input.focus(window, cx);
@@ -299,6 +330,9 @@ impl Operator {
     /// "Add simple message alert…": the text stays private to this dialog
     /// until OK.
     pub(crate) fn open_alert_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.alert_templates.menu_open() {
+            self.close_template_menu(window, cx);
+        }
         if self.dialog.is_some() || !self.alerts_ready() || !self.settings.current.alerts.message {
             return;
         }
@@ -326,14 +360,60 @@ impl Operator {
             .map(|input| alerts::clean(input.read(cx).text(), alerts::MAX_MESSAGE_CHARS))
             .unwrap_or_default();
         self.close_dialog(window, cx);
-        if text.is_empty() || !self.alerts_ready() {
+        if text.is_empty() {
             return;
         }
+        // Only its looks count; it is in no library.
+        let look = Template {
+            text,
+            ..Template::new(storage::Id([0; 16]))
+        };
+        let resolved = Resolved::bundled(&look.style.format());
+        self.add_message(look, resolved, cx);
+    }
+
+    /// Puts a message with its font on the output.
+    fn add_message(&mut self, look: Template, resolved: Resolved, cx: &mut Context<Self>) {
+        if !self.alerts_ready() || !self.settings.current.alerts.message {
+            return;
+        }
+        if self.alerts.messages.len() == alerts::MAX_MESSAGES {
+            self.alerts.note = Some(t!(Msg::AlertsFull, count = alerts::MAX_MESSAGES));
+            return;
+        }
+        let format = look.style.format();
+        // One list carries a bounded amount of font data.
+        let mut faces = vec![resolved.face()];
+        for face in self.alerts.messages.iter().filter_map(|m| m.face.as_ref()) {
+            if !faces.contains(&face) {
+                faces.push(face);
+            }
+        }
+        let bytes: usize = faces.iter().map(|face| face.bytes().len()).sum();
+        let resolved = if bytes > alerts::MAX_FACE_BYTES {
+            Resolved::bundled(&format)
+        } else {
+            resolved
+        };
+        self.alerts.note = resolved.warning().map(|_| {
+            t!(
+                Msg::AlertsFontMissing,
+                name = format.font.as_deref().unwrap_or_default()
+            )
+        });
+        // The renderer has the bundled bold face itself.
+        let bold = sela::format::SlideFormat {
+            bold: Some(true),
+            ..Default::default()
+        };
+        let own = resolved.face() != Resolved::bundled(&bold).face();
         let row = MessageRow {
             id: self.alerts.next_id(),
-            text,
-            passes: alerts::DEFAULT_PASSES,
+            look,
             done: 0,
+            face: own.then(|| resolved.face().clone()),
+            synth_bold: resolved.synth_bold(),
+            synth_italic: resolved.synth_italic(),
             select: panel_focus(cx),
             remove: panel_focus(cx),
         };
@@ -352,13 +432,14 @@ impl Operator {
             Control::AlertHide => state.hidden = !state.hidden,
             Control::AlertMore => {
                 let row = &mut state.messages[at];
-                if row.left() < alerts::MAX_PASSES {
-                    row.passes = row.passes.saturating_add(1);
+                if row.left().is_some_and(|left| left < alerts::MAX_PASSES) {
+                    row.look.passes = row.look.passes.map(|passes| passes.saturating_add(1));
                 }
             }
             Control::AlertFewer => {
-                state.messages[at].passes -= 1;
-                if state.messages[at].left() == 0 {
+                let row = &mut state.messages[at];
+                row.look.passes = row.look.passes.map(|passes| passes - 1);
+                if row.left() == Some(0) {
                     let id = state.messages.remove(at).id;
                     state.selected = state.selected.filter(|selected| *selected != id);
                 }
@@ -551,10 +632,12 @@ impl Operator {
         for (at, row) in self.alerts.messages.iter().enumerate() {
             let (id, running) = (row.id, self.alerts.current == Some(row.id));
             let shown = running && !self.alerts.hidden;
-            let label = if shown {
-                t!(Msg::AlertsCurrentRow, name = row.text, count = row.left())
-            } else {
-                t!(Msg::AlertsWaitingRow, name = row.text, count = row.left())
+            let text = &row.look.text;
+            let label = match (row.left(), shown) {
+                (Some(left), true) => t!(Msg::AlertsCurrentRow, name = text, count = left),
+                (Some(left), false) => t!(Msg::AlertsWaitingRow, name = text, count = left),
+                (None, true) => t!(Msg::AlertsCurrentEndless, name = text),
+                (None, false) => t!(Msg::AlertsWaitingEndless, name = text),
             };
             let selected = target == Some(at);
             let key = row.select.clone();
@@ -614,13 +697,16 @@ impl Operator {
                                 .w(px(52.))
                                 .flex_shrink_0()
                                 .text_color(rgb(MUTED))
-                                .child(row.left().to_string()),
+                                .child(match row.left() {
+                                    Some(left) => left.to_string(),
+                                    None => "\u{221e}".into(),
+                                }),
                         )
-                        .child(div().flex_1().truncate().child(row.text.clone())),
+                        .child(div().flex_1().truncate().child(text.clone())),
                 )
                 .child(self.alert_remove(
                     ("alerts-message-remove", at),
-                    &row.text,
+                    text,
                     &row.remove,
                     move |this| {
                         this.alerts.messages.retain(|row| row.id != id);
@@ -632,8 +718,15 @@ impl Operator {
         }
         let any = !self.alerts.messages.is_empty();
         let steer = |control, id, label: &'static str, cx: &mut Context<Self>| {
-            let more = self.alerts.messages.len() > 1 || control != Control::AlertNext;
-            let on = message_on && any && more;
+            let useful = match control {
+                Control::AlertNext => self.alerts.messages.len() > 1,
+                // There is no count to change on one without an end.
+                Control::AlertMore | Control::AlertFewer => {
+                    target.is_some_and(|at| self.alerts.messages[at].left().is_some())
+                }
+                _ => true,
+            };
+            let on = message_on && any && useful;
             self.look_button(control, id, label, Look::Secondary, None, cx)
                 .px_2()
                 .when(!on, |d| mark_disabled(d).text_color(rgb(DISABLED)))
@@ -645,24 +738,7 @@ impl Operator {
             .gap_2()
             .border_t_1()
             .border_color(rgb(BORDER))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(heading(Msg::AlertsMessages))
-                    .child(
-                        self.look_button(
-                            Control::AlertNew,
-                            "alerts-new-message",
-                            t!(Msg::AlertsNewMessage),
-                            Look::Secondary,
-                            None,
-                            cx,
-                        )
-                        .when(!message_on, |d| mark_disabled(d).text_color(rgb(DISABLED))),
-                    ),
-            )
+            .child(div().flex().child(self.message_menu(message_on, cx)))
             .map(|d| {
                 if !any {
                     return d.child(empty("alerts-no-messages", Msg::AlertsNoMessages));
@@ -744,7 +820,12 @@ impl Operator {
             .accessibility_id("alerts-panel")
             .key_context("SelaAlerts")
             .on_action(cx.listener(|this, _: &CloseAlerts, window, cx| {
-                this.toggle_alerts(window, cx);
+                if this.alert_templates.menu_open() {
+                    this.close_template_menu(window, cx);
+                    cx.notify();
+                } else {
+                    this.toggle_alerts(window, cx);
+                }
             }))
             .occlude()
             .mt_1()
@@ -877,7 +958,7 @@ impl Operator {
 }
 
 /// Focus of a control inside the panel; in the order they are drawn.
-fn panel_focus(cx: &mut Context<Operator>) -> FocusHandle {
+fn panel_focus(cx: &mut App) -> FocusHandle {
     cx.focus_handle()
         .tab_index(Control::PANEL_TAB)
         .tab_stop(true)

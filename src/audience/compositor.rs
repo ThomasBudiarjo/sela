@@ -186,7 +186,7 @@ pub struct Quad<'a> {
 }
 
 /// Most quads one frame draws; the rest are left out.
-const MAX_QUADS: usize = 64;
+const MAX_QUADS: usize = 128;
 /// Clip-space corners, then linear color and opacity.
 const QUAD_BYTES: usize = 32;
 /// Widest overlay texture; longer lines become several.
@@ -719,7 +719,7 @@ impl Compositor {
     }
 
     /// Nonblocking encode/submit boundary. No texture upload, wait, map or
-    /// readback; the only write is the overlay's quads, at most 2 KiB.
+    /// readback; the only write is the overlay's quads, at most 4 KiB.
     #[allow(dead_code)] // Native entry point, unused by offscreen examples.
     pub fn submit_native(
         &self,

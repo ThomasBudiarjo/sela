@@ -1,9 +1,11 @@
 //! Edit Song Collection and Edit Folder (M1-04), laid out as in EasyWorship's
 //! manual: a name, then Match All/Any and one row per rule with − and +.
 use super::*;
-use crate::ui::icons;
 use crate::{
-    operator::controls::{Look, check_box, dialog_surface, dialog_title},
+    operator::controls::{
+        DropDown, DropDownEvent, DropDowns, Look, check_box, dialog_surface, dialog_title,
+        drop_down, drop_down_row,
+    },
     text_input,
 };
 use sela::arrangement::SectionId;
@@ -55,9 +57,7 @@ pub(crate) struct Editor {
     rules: Vec<RuleRow>,
     /// The buttons' focus, by distance from `NAME_TAB`.
     focus: Vec<FocusHandle>,
-    open: Option<Pick>,
-    /// The press that closed a drop-down must not open it again.
-    closed_by: Option<(Pick, Point<Pixels>)>,
+    lists: DropDowns<Pick>,
     scroll: ScrollHandle,
 }
 
@@ -139,8 +139,7 @@ impl Editor {
             focus: (0..DIALOG_TAB_INDEX - NAME_TAB)
                 .map(|at| cx.focus_handle().tab_index(NAME_TAB + at).tab_stop(true))
                 .collect(),
-            open: None,
-            closed_by: None,
+            lists: DropDowns::default(),
             scroll: ScrollHandle::new(),
         };
         editor.number_rules(cx);
@@ -199,6 +198,16 @@ impl Editor {
             Pick::Field(rule) => self.rules[rule].field = Field::ALL[choice],
             Pick::Test(rule) => self.rules[rule].test = Test::ALL[choice],
         }
+    }
+
+    fn step(&mut self, pick: Pick, forward: bool) {
+        let (choices, at) = self.choices(pick);
+        let next = if forward {
+            (at + 1).min(choices.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        self.choose(pick, next);
     }
 
     /// The edited collection. Rules without text are left out.
@@ -336,27 +345,8 @@ impl Operator {
     /// Esc and Cancel: an open drop-down first, then the dialog.
     pub(crate) fn leave_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.collections.editor {
-            Some(editor) if editor.open.is_some() => editor.open = None,
+            Some(editor) if editor.lists.open.is_some() => editor.lists.open = None,
             _ => self.close_dialog(window, cx),
-        }
-    }
-
-    fn toggle_pick(&mut self, pick: Pick) {
-        if let Some(editor) = &mut self.collections.editor {
-            editor.open = (editor.open != Some(pick)).then_some(pick);
-        }
-    }
-
-    fn step_pick(&mut self, pick: Pick, forward: bool, cx: &mut Context<Self>) {
-        if let Some(editor) = &mut self.collections.editor {
-            let (choices, at) = editor.choices(pick);
-            let next = if forward {
-                (at + 1).min(choices.len() - 1)
-            } else {
-                at.saturating_sub(1)
-            };
-            editor.choose(pick, next);
-            cx.notify();
         }
     }
 
@@ -397,8 +387,6 @@ impl Operator {
         cx.notify();
     }
 
-    /// A drop-down: Up and Down change it in place, as in a Windows form;
-    /// a click or Enter opens its list.
     fn pick_button(
         &self,
         editor: &Editor,
@@ -409,126 +397,39 @@ impl Operator {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let (choices, at) = editor.choices(pick);
-        let focus = editor.focus_of(pick).clone();
-        let click_focus = focus.clone();
-        let selector = id.clone();
-        let list = (editor.open == Some(pick)).then(|| {
-            let rows = choices.iter().enumerate().map(|(choice, label)| {
-                let row_id = format!("{id}-{choice}");
-                let row_selector = row_id.clone();
-                div()
-                    .id(SharedString::from(row_id.clone()))
-                    .debug_selector(move || row_selector)
-                    .role(Role::MenuItem)
-                    .aria_label(*label)
-                    .accessibility_id(row_id)
-                    .h(px(CONTROL_H))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .rounded(px(RADIUS))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(HOVER)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(editor) = &mut this.collections.editor {
-                            editor.choose(pick, choice);
-                            editor.open = None;
-                        }
-                        cx.notify();
-                    }))
-                    .child(*label)
-                    .when(choice == at, |d| d.child("\u{2713}"))
+        let value = choices[at].into();
+        let list = (editor.lists.open == Some(pick)).then(|| {
+            let rows = choices.into_iter().enumerate().map(|(choice, label)| {
+                let choose = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                    if let Some(editor) = &mut this.collections.editor {
+                        editor.choose(pick, choice);
+                        editor.lists.open = None;
+                    }
+                };
+                drop_down_row(format!("{id}-{choice}"), label, choice == at, choose, cx)
             });
-            // zed a846890 crates/gpui/examples/popover.rs: deferred, so the
-            // dialog does not clip it.
-            div().absolute().top(gpui::relative(1.)).left_0().child(
-                deferred(
-                    anchored()
-                        .offset(point(px(0.), px(4.)))
-                        .snap_to_window_with_margin(px(8.))
-                        .child(
-                            super::super::controls::menu_surface()
-                                .occlude()
-                                .min_w(px(width))
-                                .on_mouse_down_out(cx.listener(
-                                    move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                        if let Some(editor) = &mut this.collections.editor {
-                                            editor.open = None;
-                                            editor.closed_by = Some((pick, event.position));
-                                        }
-                                        cx.notify();
-                                    },
-                                ))
-                                .children(rows),
-                        ),
-                )
-                .with_priority(2),
-            )
+            div().children(rows).into_any_element()
         });
-        div()
-            .relative()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .id(SharedString::from(id.clone()))
-                    .debug_selector(move || selector)
-                    .role(Role::ComboBox)
-                    .aria_label(t!(name))
-                    .aria_value(choices[at])
-                    .aria_expanded(list.is_some())
-                    .accessibility_id(id)
-                    .track_focus(&focus)
-                    .key_context("SelaControl SelaPopupMenu")
-                    .w(px(width))
-                    .h(px(CONTROL_H + 2.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(rgb(FIELD_BORDER))
-                    .bg(rgb(FIELD))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(HOVER)))
-                    .focus(|d| d.border_color(rgb(ACCENT)))
-                    .on_action(cx.listener(move |this, _: &MenuNext, _, cx| {
-                        this.step_pick(pick, true, cx);
-                    }))
-                    .on_action(cx.listener(move |this, _: &MenuPrevious, _, cx| {
-                        this.step_pick(pick, false, cx);
-                    }))
-                    .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                        window.prevent_default();
-                        this.toggle_pick(pick);
-                        cx.notify();
-                    }))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                                return;
-                            }
-                            click_focus.focus(window, cx);
-                            let same_press = this
-                                .collections
-                                .editor
-                                .as_mut()
-                                .and_then(|editor| editor.closed_by.take())
-                                == Some((pick, event.position()));
-                            if !same_press {
-                                this.toggle_pick(pick);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(div().min_w_0().truncate().child(choices[at]))
-                    .child(icons::icon(icons::CHEVRON_DOWN, MUTED)),
-            )
-            .children(list)
-            .into_any_element()
+        let spec = DropDown {
+            id,
+            name: t!(name),
+            value,
+            face: None,
+            width,
+            enabled: true,
+            focus: editor.focus_of(pick),
+            list,
+        };
+        let on = move |this: &mut Self, event, _: &mut Window, _: &mut Context<Self>| {
+            let Some(editor) = &mut this.collections.editor else {
+                return;
+            };
+            match event {
+                DropDownEvent::Step(forward) => editor.step(pick, forward),
+                event => editor.lists.handle(pick, event),
+            }
+        };
+        drop_down(spec, on, cx)
     }
 
     /// − or + at the end of a rule row.

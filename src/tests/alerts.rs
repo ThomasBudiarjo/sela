@@ -3,7 +3,12 @@
 //! times faster; at rate 1 a pass takes 10 seconds, so nothing ends by itself.
 use super::*;
 use crate::operator::Dialog;
-use sela::settings;
+use sela::{
+    alerts::{Display, template::Template},
+    format::Align,
+    settings,
+    storage::Id,
+};
 
 fn open(
     cx: &mut TestAppContext,
@@ -30,8 +35,13 @@ fn nursery(cx: &mut VisualTestContext, operator: &Entity<Operator>, text: &str) 
     cx.simulate_keystrokes("enter");
 }
 
-fn message(cx: &mut VisualTestContext, text: &str) {
+fn new_message(cx: &mut VisualTestContext) {
+    click(cx, "alerts-message-menu");
     click(cx, "alerts-new-message");
+}
+
+fn message(cx: &mut VisualTestContext, text: &str) {
+    new_message(cx);
     cx.simulate_input(text);
     click(cx, "dialog-confirm");
 }
@@ -40,17 +50,18 @@ fn calls(o: &Operator) -> Vec<&str> {
     o.alerts.nursery.iter().map(|n| n.text.as_str()).collect()
 }
 
-/// Text and passes left of every message.
+/// Text and passes left of every message; 0 for one without an end.
 fn messages(o: &Operator) -> Vec<(&str, u8)> {
     let rows = o.alerts.messages.iter();
-    rows.map(|m| (m.text.as_str(), m.left())).collect()
+    rows.map(|m| (m.look.text.as_str(), m.left().unwrap_or(0)))
+        .collect()
 }
 
 /// The message the renderer says it runs.
 fn running(o: &Operator) -> Option<&str> {
     let id = o.output.as_ref()?.alert_report()?.current;
     let row = o.alerts.messages.iter().find(|m| m.id == id)?;
-    Some(&row.text)
+    Some(&row.look.text)
 }
 
 /// The renderer has the newest list.
@@ -90,7 +101,7 @@ fn typed_text_is_private_until_add_or_ok(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("alerts-on").is_some());
 
     // The panel makes room for the dialog; Cancel throws the text away.
-    click(&mut cx, "alerts-new-message");
+    new_message(&mut cx);
     let shown = operator.read_with(&cx, |o, _| o.dialog.clone());
     assert_eq!(shown, Some(Dialog::AlertMessage));
     assert!(cx.debug_bounds("alerts-panel").is_none());
@@ -101,7 +112,7 @@ fn typed_text_is_private_until_add_or_ok(cx: &mut TestAppContext) {
         assert_eq!(o.dialog, None);
         assert!(o.alerts.messages.is_empty());
     });
-    click(&mut cx, "alerts-new-message");
+    new_message(&mut cx);
     cx.simulate_input("Move the blue car");
     cx.simulate_keystrokes("enter");
     settle(&mut cx, &operator, "the message running", |o| {
@@ -333,4 +344,169 @@ fn the_panel_and_live_stay_inside_a_narrow_window(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+fn dialog(cx: &mut VisualTestContext, operator: &Entity<Operator>) -> Option<Dialog> {
+    operator.read_with(cx, |o, _| o.dialog.clone())
+}
+
+fn names(o: &Operator) -> Vec<&str> {
+    let list = o.alert_templates.list.iter();
+    list.map(|t| t.name.as_str()).collect()
+}
+
+fn saved(cx: &mut VisualTestContext, operator: &Entity<Operator>, what: &str, count: usize) {
+    settle(cx, operator, what, |o| {
+        o.alert_templates.settled() && o.alert_templates.list.len() == count
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_template_is_written_once_and_used_from_the_menu(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir, "alerts:1");
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-templates");
+    assert_eq!(dialog(&mut cx, &operator), Some(Dialog::AlertTemplates));
+    assert!(cx.debug_bounds("templates-empty").is_some());
+
+    // Name, message, not bold, static on the left, until removed.
+    click(&mut cx, "template-add");
+    cx.simulate_input("  Men's   group ");
+    click(&mut cx, "dialog-confirm");
+    let refused = operator.read_with(&cx, |o, _| o.dialog_message.clone());
+    assert_eq!(refused.as_deref(), Some("Type a message"));
+    // The refusal left the cursor in the message.
+    cx.simulate_input("Tonight at 7");
+    click(&mut cx, "template-bold");
+    click(&mut cx, "template-outline");
+    click(&mut cx, "template-align");
+    assert!(
+        cx.debug_bounds("template-align-0").is_none(),
+        "only Static has an alignment"
+    );
+    click(&mut cx, "template-method");
+    click(&mut cx, "template-method-0");
+    click(&mut cx, "template-align");
+    click(&mut cx, "template-align-0");
+    click(&mut cx, "template-count");
+    click(&mut cx, "template-count-9");
+    click(&mut cx, "dialog-confirm");
+    saved(&mut cx, &operator, "the template saved", 1);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(names(o), ["Men's group"]);
+        assert!(!o.alerts.any(), "saving shows nothing");
+    });
+
+    // Use closes the editor and puts it on the output as it was made.
+    click(&mut cx, "template-use");
+    assert_eq!(dialog(&mut cx, &operator), None);
+    settle(&mut cx, &operator, "the message running", |o| {
+        running(o) == Some("Tonight at 7")
+    });
+    operator.read_with(&cx, |o, _| {
+        let list = o.alerts.sent.as_ref().unwrap();
+        let message = &list.messages[0];
+        assert_eq!((message.passes, message.display), (None, Display::Static));
+        assert_eq!(message.style.align, Align::Left);
+        assert!(message.style.outline.is_some() && message.style.shadow.is_none());
+        let face = message.face.as_ref().expect("the bundled face, not bold");
+        assert_eq!(face.bytes(), sela::fonts::BUNDLED);
+    });
+    // It has no count to change; the X takes it away.
+    click(&mut cx, "alerts-fewer");
+    click(&mut cx, "alerts-more");
+    operator.read_with(&cx, |o, _| assert_eq!(messages(o), [("Tonight at 7", 0)]));
+    click(&mut cx, "alerts-message-remove-0");
+    settle(&mut cx, &operator, "removed", |o| {
+        delivered(o) && running(o).is_none()
+    });
+
+    // From the keyboard: Down opens the menu on the first template.
+    click(&mut cx, "alerts-message-menu");
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("alerts-template-0").is_none());
+    assert!(cx.debug_bounds("alerts-panel").is_some(), "only the menu");
+    cx.simulate_keystrokes("down");
+    assert!(cx.debug_bounds("alerts-template-0").is_some());
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx, &operator, "running again", |o| {
+        running(o) == Some("Tonight at 7")
+    });
+}
+
+#[gpui::test]
+fn templates_are_edited_and_deleted_only_when_confirmed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = library_with_song(&dir);
+    let template = |id: u8, name: &str, font: Option<&str>| {
+        let mut template = Template::new(Id([id; 16]));
+        template.name = name.into();
+        template.text = format!("Text of {name}");
+        template.style.font = font.map(Into::into);
+        template
+    };
+    let mut repo = sela::storage::Repository::open(&path).unwrap();
+    for template in [
+        template(1, "Kids", Some("No Such Font")),
+        template(2, "Car", None),
+        template(3, "Choir", None),
+    ] {
+        repo.save_alert_template(&template).unwrap();
+    }
+    drop(repo);
+    let (mut cx, operator, _) = with_library(cx, Some(path), "alerts:1");
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    saved(&mut cx, &operator, "the templates", 3);
+
+    // Without Live they can be edited, not used.
+    click(&mut cx, "alerts");
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-template-0");
+    operator.read_with(&cx, |o, _| assert!(o.alerts.messages.is_empty()));
+    click(&mut cx, "alerts-templates");
+    click(&mut cx, "template-use");
+    assert_eq!(dialog(&mut cx, &operator), Some(Dialog::AlertTemplates));
+
+    // Escape closes an open list, then the page, and changes nothing.
+    click(&mut cx, "template-row-1");
+    click(&mut cx, "template-edit");
+    cx.simulate_input("Changed");
+    click(&mut cx, "template-count");
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("template-count-0").is_none());
+    assert!(cx.debug_bounds("template-preview").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("template-list").is_some());
+    operator.read_with(&cx, |o, _| assert_eq!(names(o), ["Car", "Choir", "Kids"]));
+
+    // A new name moves the row; it stays selected.
+    click(&mut cx, "template-edit");
+    cx.simulate_input("Zion choir");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx, &operator, "renamed", |o| {
+        o.alert_templates.settled() && names(o) == ["Car", "Kids", "Zion choir"]
+    });
+    cx.run_until_parked();
+
+    click(&mut cx, "template-delete");
+    click(&mut cx, "dialog-cancel");
+    operator.read_with(&cx, |o, _| assert_eq!(names(o).len(), 3));
+    click(&mut cx, "template-delete");
+    click(&mut cx, "dialog-confirm");
+    saved(&mut cx, &operator, "deleted", 2);
+    operator.read_with(&cx, |o, _| assert_eq!(names(o), ["Car", "Kids"]));
+
+    // The row before it is selected now: Kids, in a font that is not here.
+    click(&mut cx, "dialog-cancel");
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "alerts-message-menu");
+    click(&mut cx, "alerts-template-1");
+    settle(&mut cx, &operator, "shown all the same", |o| {
+        running(o) == Some("Text of Kids")
+    });
+    let said = note(&mut cx, &operator).unwrap();
+    assert!(said.contains("No Such Font"), "{said}");
 }
