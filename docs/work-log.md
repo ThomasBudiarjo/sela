@@ -11,11 +11,16 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-09d (Edit Item… for a scripture), M1-03c (one monitor and Ctrl+Space),
+**Resume here:** M1-08c, M1-12c and the closing documents are on branch `wip/m1-12c-gate`, not on
+`main`. Run `scripts/gate.sh` there; when it ends in PASS, put the branch on `main`. Then M1-09d (Edit Item… for a scripture), M1-03c (one monitor and Ctrl+Space),
 M4-04a (Scripture options and phrase search), then M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
-work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)).
+work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
+[THO-1027](https://linear.app/thomasb/issue/THO-1027),
+[THO-1028](https://linear.app/thomasb/issue/THO-1028) and
+[THO-1029](https://linear.app/thomasb/issue/THO-1029); tests that are owed are
+[THO-1030](https://linear.app/thomasb/issue/THO-1030).
 
 0. **M1-02e UI pass** (owner request, 2026-12-28): calmer colors, button
    hierarchy, new toolbar and dialogs, wait messages only when a wait is slow.
@@ -6112,7 +6117,10 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   keeps it. The menu and the Themes tab were looked at in English and Indonesian at 1280x800.
 - A schedule with a scripture that Preview has shown is a version 10 file now, which an older
   Sela refuses; both scripture scripts expected version 5 and were changed.
-@TVERIFY@
+- Checked: the full gate of this slice passed everything but `scripture-x11.py`, which expected the
+  old file version. The changed script passed alone. The slice is **not on `main`**: a gate that
+  passes as a whole is owed.
+- Not run: mutations; captures in a small window.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: M1-12c, the tools under Profiles › Utilities.
 
@@ -6136,5 +6144,8 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Known gaps: Restore after a crash gives an item that nobody had shown the default theme, when
   its song had a theme before the reset; a reset longer than 0.6 s says "Opening the schedule…";
   a schedule package that is still being unpacked when a reset begins does not open.
-@UVERIFY@
+- Checked: fmt, clippy, 991 library and 673 program tests, the Windows cross-check, the build and
+  16 of 27 X11 scripts passed on this slice and M1-08c together; none failed. The gate was
+  stopped there, so the slice is **not on `main`**.
+- Not run: the other 11 X11 scripts, from `schedule-x11.py` on; mutations; captures of the menu.
 - Not run: Windows, Narrator, comparison with EW.

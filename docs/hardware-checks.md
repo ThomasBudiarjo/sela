@@ -7,6 +7,8 @@ a few minutes; the steps in full and what Sela does now are in the named rows of
 
 ## Windows
 
+Ticket: [THO-1031](https://linear.app/thomasb/issue/THO-1031). Narrator has its own: [THO-1035](https://linear.app/thomasb/issue/THO-1035).
+
 Prepare the machine as in [Running the scripts](parity-pending.md#running-the-scripts), then run
 the scripts in that order. After them, these have no Windows script yet and need a person:
 
@@ -27,6 +29,8 @@ the scripts in that order. After them, these have no Windows script yet and need
 
 ## Speakers
 
+Ticket: [THO-1032](https://linear.app/thomasb/issue/THO-1032).
+
 | Do this | Row |
 | --- | --- |
 | Hear a clip, its Mute, the volume at half, and Live's volume over it | PP-VP-07, PP-MED-08 |
@@ -35,6 +39,8 @@ the scripts in that order. After them, these have no Windows script yet and need
 | Check which background videos have sound | PP-VP-13 |
 
 ## Projector, second monitor and graphics card
+
+Ticket: [THO-1033](https://linear.app/thomasb/issue/THO-1033).
 
 | Do this | Row |
 | --- | --- |
@@ -46,6 +52,8 @@ the scripts in that order. After them, these have no Windows script yet and need
 | Read the stage display from three to six metres | PP-STG-09 |
 
 ## EasyWorship 8 beside Sela
+
+Ticket: [THO-1034](https://linear.app/thomasb/issue/THO-1034).
 
 Every "best guess" in [parity-pending.md](parity-pending.md) comes from the manual or its
 pictures, not from the running program. Start with what the operator meets every Sunday:
