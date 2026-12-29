@@ -212,7 +212,7 @@ impl Operator {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(SCRIM))
+            .bg(rgba(SCRIM))
             .track_focus(&self.dialog_scope)
             .key_context("SelaDialog")
             .on_action(cx.listener(|this, _: &DismissDialog, window, cx| {

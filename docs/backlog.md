@@ -218,7 +218,7 @@ which replaces the limits of the October plan.
 | M1-09d | Edit Item… for a scripture item in the Schedule: its text and look, for that item only | planned |
 | M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look; Compose | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-MED-10); scripture belongs to M1-08c |
 | M1-09c | Items open into their slides; icon sizes and Summary; Add Item ▸ with Import Schedule File… and browsing for presentations, PowerPoint and media files; Check Schedule for changes… with Compare | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-07); Browse For Presentation File… belongs to M4-06a |
-| M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | planned |
+| M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-VIEW-02) |
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Ctrl+Space on one monitor; Go Back | planned |
 | M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | planned |
 | M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; more free Bibles | planned |

@@ -464,6 +464,7 @@ impl Operator {
         }
         self.preview = Some(item);
         self.preview_slide = 0;
+        self.views.other_item();
         // Faces resolve off the UI thread on the next poll.
         self.scripture.resolve_pending = true;
     }
@@ -1051,6 +1052,7 @@ impl Operator {
         let Some((id, _)) = tab.rows.get(index).cloned() else {
             return;
         };
+        self.media_items.forget_shown();
         if count >= 2 {
             if !tab.selection.contains(&id) {
                 tab.selection = BTreeSet::from([id]);
@@ -1126,6 +1128,7 @@ impl Operator {
         self.live_entry_on_load = None;
         self.preview = Some(item);
         self.preview_slide = 0;
+        self.views.other_item();
         self.resolve_fonts(cx);
     }
 

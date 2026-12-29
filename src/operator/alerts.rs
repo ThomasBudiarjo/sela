@@ -481,7 +481,7 @@ impl Operator {
     }
 
     /// A line about why nothing shows, or what just went wrong.
-    pub(crate) fn alerts_note(&self) -> Option<(String, u32)> {
+    pub(crate) fn alerts_note(&self) -> Option<(String, Color)> {
         let options = &self.settings.current.alerts;
         if let Some(note) = &self.alerts.note {
             Some((note.clone(), ERROR))
@@ -713,7 +713,7 @@ impl Operator {
                                 .flex()
                                 .justify_center()
                                 .text_size(px(TEXT_TILE))
-                                .text_color(rgb(ON_SCREEN))
+                                .text_color(rgb(ON_SCREEN_TEXT))
                                 .child(if shown { "\u{25b6}" } else { "" }),
                         )
                         .child(

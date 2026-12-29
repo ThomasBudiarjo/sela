@@ -52,6 +52,7 @@ mod themes;
 mod transitions;
 mod video_assets;
 mod video_playback;
+mod views;
 
 const FAKE_EXTENT: Extent = Extent {
     width: 640,
@@ -3245,7 +3246,8 @@ mod settings_ui {
     #[gpui::test]
     fn options_before_loaded_never_rewrites_the_saved_monitor(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let saved = "sela-settings 1\noutput_monitor=\\\\.\\DISPLAY6\nlanguage=id\n";
+        let saved =
+            "sela-settings 1\noutput_monitor=\\\\.\\DISPLAY6\nlanguage=id\ninterface=dark\n";
         std::fs::write(settings::path_in(dir.path()), saved).unwrap();
         let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (mut vcx, operator, slot) =
@@ -3274,6 +3276,7 @@ mod settings_ui {
         vcx.run_until_parked();
         assert_eq!(file(&dir).as_deref(), Some(saved));
         assert_eq!(i18n::language(), Language::Indonesian);
+        assert!(crate::ui::theme::is_dark());
         i18n::set_language(Language::English);
     }
 
@@ -3467,6 +3470,8 @@ mod menu_bar {
                     "bar-view-preview-text",
                     "bar-view-live-text",
                     "bar-view-interface-color",
+                    "bar-view-light",
+                    "bar-view-dark",
                 ],
             ),
             (
@@ -3556,7 +3561,7 @@ mod menu_bar {
             ("alt-e", TopMenu::Edit, Some(6)),
             ("alt-l", TopMenu::Live, Some(0)),
             ("alt-p", TopMenu::Profiles, None),
-            ("alt-v", TopMenu::View, Some(4)),
+            ("alt-v", TopMenu::View, Some(0)),
             ("alt-h", TopMenu::Help, Some(3)),
         ];
         for (key, top, highlight) in cases {
@@ -3603,7 +3608,7 @@ mod menu_bar {
         cx.simulate_keystrokes("right");
         assert_eq!(state(&cx, &operator), Some((TopMenu::Profiles, None)));
         cx.simulate_keystrokes("right");
-        assert_eq!(state(&cx, &operator), Some((TopMenu::View, Some(4))));
+        assert_eq!(state(&cx, &operator), Some((TopMenu::View, Some(0))));
         cx.simulate_keystrokes("left");
         assert_eq!(state(&cx, &operator), Some((TopMenu::Profiles, None)));
         cx.simulate_keystrokes("left");

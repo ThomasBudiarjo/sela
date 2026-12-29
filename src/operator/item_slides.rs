@@ -42,7 +42,7 @@ pub(crate) struct ItemSlides {
 /// item once Preview has it. A theme or a background dropped since does not make
 /// it another slide; other words do.
 #[derive(Clone, PartialEq)]
-struct Shown {
+pub(crate) struct Shown {
     /// `None` when it says nothing about which slide this is.
     section: Option<SectionId>,
     page: Option<slides::Page>,
@@ -75,22 +75,30 @@ impl Shown {
 
 /// Which slide of an item somebody wants.
 #[derive(Clone)]
-pub(crate) struct Wanted {
-    shown: Shown,
-    /// Which one of those that show the same: a chorus comes back.
-    nth: usize,
+pub(crate) enum Wanted {
+    /// The one that shows this; which of them, for a chorus comes back.
+    Same {
+        shown: Shown,
+        nth: usize,
+    },
+    First,
+    Last,
 }
 
 impl Wanted {
     pub(crate) fn of(item: &Item, slide: usize) -> Option<Self> {
         let shown = Shown::of(item, slide)?;
         let nth = shown.places(item).position(|at| at == slide)?;
-        Some(Self { shown, nth })
+        Some(Self::Same { shown, nth })
     }
 
     /// Where `item` has it.
-    fn place(&self, item: &Item) -> Option<usize> {
-        self.shown.places(item).nth(self.nth)
+    pub(crate) fn place(&self, item: &Item) -> Option<usize> {
+        match self {
+            Self::Same { shown, nth } => shown.places(item).nth(*nth),
+            Self::First => Some(0),
+            Self::Last => Some(item.slides.len().saturating_sub(1)),
+        }
     }
 }
 
@@ -125,9 +133,20 @@ impl ItemSlides {
         self.choose = None;
     }
 
-    #[cfg(test)]
-    pub(crate) fn probe(&self, id: EntryId) -> Option<&Item> {
+    /// The slides of an item, once they were read.
+    pub(crate) fn item(&self, id: EntryId) -> Option<&Item> {
         self.read.get(&id)
+    }
+
+    pub(crate) fn items_mut(&mut self) -> impl Iterator<Item = &mut Item> {
+        self.read.values_mut()
+    }
+
+    /// Another list than the Schedule shows these slides of `id` as well.
+    pub(crate) fn show(&mut self, id: Option<EntryId>, slides: &[Slide]) {
+        self.shown.extend(id);
+        let behind = slides.iter().filter_map(|slide| slide.background.clone());
+        self.pictures.extend(behind);
     }
 }
 
@@ -175,7 +194,7 @@ impl Operator {
     }
 
     /// Verses are in the Schedule: nothing has to be loaded.
-    fn read_verses(&mut self, id: EntryId) {
+    pub(crate) fn read_verses(&mut self, id: EntryId) {
         let entry = self.schedule.get(id);
         let verses = entry.and_then(|entry| entry.scripture.clone());
         if let Some(snapshot) = verses.filter(|_| !self.item_slides.read.contains_key(&id)) {
@@ -207,12 +226,22 @@ impl Operator {
         }
     }
 
+    /// Whether the item is known to have nothing to show.
+    pub(crate) fn has_no_slides(&self, id: EntryId) -> bool {
+        let failed = self.item_slides.failed.get(&id);
+        let read = self.item_slides.item(id);
+        self.schedule.get(id).is_some_and(|entry| {
+            failed == Some(&entry.version)
+                || read.is_some_and(|i| i.version == entry.version && i.slides.is_empty())
+        })
+    }
+
     /// The next item the list shows, or that is open, whose slides are not read
-    /// or are not what it has any more.
-    pub(crate) fn take_slides_job(&mut self) -> Option<(storage::Command, Request)> {
+    /// or are not what it has any more; with `whole` any item.
+    pub(crate) fn take_slides_job(&mut self, whole: bool) -> Option<(storage::Command, Request)> {
         let wanted = self.schedule.entries().iter().find(|entry| {
             let slides = &self.item_slides;
-            (slides.open.contains(&entry.id) || slides.shown.contains(&entry.id))
+            (whole || slides.open.contains(&entry.id) || slides.shown.contains(&entry.id))
                 && entry.scripture.is_none()
                 && slides.failed.get(&entry.id) != Some(&entry.version)
                 && slides.read.get(&entry.id).is_none_or(|item| {
@@ -271,7 +300,10 @@ impl Operator {
         let shown = self.preview.as_ref().filter(|_| self.shows_choice(id));
         let choice = shown.and_then(|item| self.item_slides.choice(item, self.preview_slide));
         match choice {
-            Some(Some(slide)) => self.preview_slide = slide,
+            Some(Some(slide)) => {
+                self.preview_slide = slide;
+                self.keep_chosen_slide();
+            }
             Some(None) if go_live => return self.refuse_changed_slide(),
             _ => {}
         }
@@ -285,6 +317,7 @@ impl Operator {
     /// another arrangement, where the slide has another number.
     pub(crate) fn choose_in_preview(&mut self, index: usize) {
         self.preview_slide = index;
+        self.media_items.forget_shown();
         let Some(item) = &self.preview else {
             return;
         };
@@ -312,6 +345,8 @@ impl Operator {
                 at: Some(index),
             });
         }
+        // The combined view does not take it back to the slide that is live.
+        self.keep_chosen_slide();
     }
 
     /// Whether Preview has the song and the arrangement of this item.
@@ -335,12 +370,13 @@ impl Operator {
     /// chose one of those.
     pub(crate) fn refuse_changed_slide(&mut self) {
         self.item_slides.forget_choice();
+        self.live_on_load = None;
         self.live_entry_on_load = None;
         self.live_message = Some(t!(Msg::LiveSlidesChanged).into());
     }
 
     /// `part` is the part of its song the slide shows; verses have none.
-    fn file_on_slide(
+    pub(crate) fn file_on_slide(
         &mut self,
         drag: &MediaDrag,
         id: EntryId,
@@ -358,7 +394,12 @@ impl Operator {
         self.want_media(drag.0.clone(), MediaUse::Join(id, becomes));
     }
 
-    fn theme_on_slide(&mut self, drag: &ThemeDrag, id: EntryId, part: Option<SectionId>) {
+    pub(crate) fn theme_on_slide(
+        &mut self,
+        drag: &ThemeDrag,
+        id: EntryId,
+        part: Option<SectionId>,
+    ) {
         match part {
             Some(part) => self.theme_to_item(&drag.0, id, Some(part)),
             None => self.themes.message = Some((t!(Msg::LookOnlyWords).into(), true)),
@@ -404,7 +445,7 @@ impl Operator {
     ) -> Vec<Vec<gpui::AnyElement>> {
         let span = self.begin_slide_rows();
         let entries = self.schedule.entries().iter();
-        let view = self.settings.current.schedule_view;
+        let view = self.items_view();
         let items: Vec<(EntryId, f32)> =
             entries.map(|e| (e.id, schedule::row_h(view, e))).collect();
         if self.item_slides.read.len() > items.len() {
@@ -457,7 +498,7 @@ impl Operator {
 
     /// What is behind the first slide of an item, and what kind it is.
     pub(crate) fn item_picture(&self, entry: &Entry) -> Option<gpui::Div> {
-        let size = picture(self.settings.current.schedule_view)?;
+        let size = picture(self.items_view())?;
         let item = self.item_slides.read.get(&entry.id);
         Some(self.picture_of(item, entry.scripture.is_some(), size))
     }
@@ -490,7 +531,7 @@ impl Operator {
 
     pub(crate) fn slide_picture(&self, slide: Option<&Slide>, (w, h): (f32, f32)) -> gpui::Div {
         let color = match background::plan(slide.and_then(|s| s.background.as_ref())) {
-            Plan::Color([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
+            Plan::Color([r, g, b]) => u32::from_be_bytes([0, r, g, b]).into(),
             _ => BLACK,
         };
         let image = slide.and_then(|slide| self.thumbnail(slide));

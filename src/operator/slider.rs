@@ -46,7 +46,7 @@ pub(crate) struct Slider<'a> {
     pub(crate) value: f32,
     /// The value in words.
     pub(crate) text: String,
-    pub(crate) fill: u32,
+    pub(crate) fill: Color,
     /// Keeps where the track was drawn.
     pub(crate) track: &'a ScrollHandle,
 }

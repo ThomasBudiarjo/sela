@@ -3,7 +3,7 @@
 //! item, Go Live moves the Schedule on (EW8-OBS-082), label shortcuts jump to
 //! a labelled slide. Slide steps stop at the ends of an item (EW8-OBS-051).
 use super::*;
-use sela::labels;
+use sela::{labels, settings::WindowView};
 
 impl Operator {
     /// Home/End: first or last slide of the live item.
@@ -16,6 +16,7 @@ impl Operator {
         let Some(target) = target.filter(|_| count > 0) else {
             return;
         };
+        self.end_waiting_go_live();
         if self.requested_slide() != Some(target) {
             self.send_from_start(target);
         }
@@ -93,30 +94,51 @@ impl Operator {
             self.live_entry_on_load = None;
             self.go_live_requested();
         } else if self.ready_for_cue() {
+            self.end_waiting_go_live();
             self.live_entry_on_load = Some(id);
         }
     }
 
-    /// Go Live pressed again before Preview shows the item the Schedule moved
-    /// on to: that item is meant, not the one still shown. True when handled.
+    /// Go Live before Preview shows the item that was just selected, or that the
+    /// Schedule moved on to: that item is meant, not the one still shown. True
+    /// when handled.
     pub(crate) fn go_live_advanced(&mut self) -> bool {
-        let Some(id) = self
-            .advanced
-            .filter(|id| self.selected_entry == Some(*id) && !self.entry_previewed(*id))
-        else {
+        let shown = self.preview.as_ref().and_then(|item| item.entry);
+        let Some(id) = self.selected_entry.filter(|id| {
+            let new = self.advanced == Some(*id) || shown != Some(*id);
+            new && !self.entry_previewed(*id)
+        }) else {
             return false;
         };
         // A further press while that one still loads means the item after it.
         let next = self
             .schedule
             .neighbor(Some(id), true)
-            .filter(|_| self.live_entry_on_load == Some(id));
+            .filter(|_| self.live_entry_on_load == Some(id))
+            // As when the Schedule moves on by itself (`advance_schedule`).
+            .filter(|_| !self.settings.current.hold_schedule && self.selected_ids().len() < 2);
         if let Some(next) = next {
             self.select_entry(next);
             self.advanced = Some(next);
         }
         self.entry_to_live(next.unwrap_or(id));
         true
+    }
+
+    /// Go Live before Preview shows the library song that was just selected:
+    /// that one is meant, not what is still shown. True when handled.
+    pub(crate) fn go_live_selected(&mut self) -> bool {
+        let song = self.selected_song.filter(|song| {
+            // An item of the Schedule can be the same song.
+            let shown = self.preview.as_ref();
+            let shown = shown.filter(|item| item.entry.is_none() && !item.foreign);
+            self.selected_entry.is_none() && shown.is_none_or(|item| item.version != *song)
+        });
+        if song.is_some() && self.ready_for_cue() {
+            self.end_waiting_go_live();
+            self.live_on_load = song;
+        }
+        song.is_some()
     }
 
     /// Go Live while Preview still shows the selected item with the song it had
@@ -126,6 +148,7 @@ impl Operator {
     pub(crate) fn go_live_replaced(&mut self) -> bool {
         if let Some((version, false)) = self.song_previewed() {
             if self.ready_for_cue() {
+                self.end_waiting_go_live();
                 self.live_on_load = Some(version);
             }
             return true;
@@ -147,7 +170,8 @@ impl Operator {
     /// Advanced turns this off for every way of going live (best guess: only
     /// the option's label and its on state were observed).
     pub(crate) fn advance_schedule(&mut self, from: EntryId) {
-        if self.settings.current.hold_schedule {
+        // One pane shows both, and it must not leave the item that is live.
+        if self.settings.current.hold_schedule || self.view() == WindowView::Combined {
             return;
         }
         // Its editor is about to open (`poll_item_edit`).
@@ -172,8 +196,18 @@ impl Operator {
             return;
         };
         if let Some(index) = labels::find(&item.slides, kind, number) {
+            self.end_waiting_go_live();
             self.send(index);
         }
+    }
+
+    /// The newest command wins (EW8-OBS-066b): a Go Live still loading its song,
+    /// or reading or checking its file, must not come after it.
+    pub(crate) fn end_waiting_go_live(&mut self) {
+        self.live_on_load = None;
+        self.live_entry_on_load = None;
+        self.media_items.stay_off_live();
+        self.assets.drop_held();
     }
 
     /// Up/Down with a Preview slide focused move the selection only

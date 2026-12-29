@@ -74,6 +74,19 @@ impl MediaItems {
         (!self.read.is_empty()).then(|| self.read.remove(0))
     }
 
+    /// Something newer goes live: the file comes to Preview only.
+    pub(crate) fn stay_off_live(&mut self) {
+        let mut wants = self.wants.iter_mut();
+        if let Some(want) = wants.find(|want| want.to == MediaUse::Live) {
+            want.to = MediaUse::Preview;
+        }
+    }
+
+    /// Something newer was chosen for Preview, be it what it shows already.
+    pub(crate) fn forget_shown(&mut self) {
+        self.wants.retain(|want| !want.to.shows());
+    }
+
     pub(crate) fn going_live(&self) -> bool {
         self.wants.iter().any(|want| want.to == MediaUse::Live)
     }
@@ -137,8 +150,7 @@ impl Operator {
     pub(crate) fn want_media(&mut self, file: MediaFile, to: MediaUse) {
         if to.shows() {
             self.unmask.cancel();
-            let wants = &mut self.media_items.wants;
-            wants.retain(|want| !want.to.shows());
+            self.media_items.forget_shown();
         }
         // It takes its place among what changes items now, though its file is
         // still to be read: the last one dropped wins.
@@ -202,13 +214,9 @@ impl Operator {
     pub(crate) fn go_live_with_media(&mut self) -> bool {
         let now = (self.selected_song, self.selected_entry);
         let mut wants = self.media_items.wants.iter_mut();
-        match wants.find(|want| want.to != MediaUse::Live && want.over == now) {
-            Some(want) if want.to == MediaUse::Preview => {
-                want.to = MediaUse::Live;
-                true
-            }
-            _ => false,
-        }
+        let shown = |want: &&mut Want| matches!(want.to, MediaUse::Preview | MediaUse::Live);
+        let want = wants.find(|want| shown(want) && want.over == now);
+        want.map(|want| want.to = MediaUse::Live).is_some()
     }
 
     pub(crate) fn poll_media_items(&mut self) -> bool {

@@ -625,6 +625,47 @@ Songs menu stays: it only brings newer revisions into the Schedule.
 Tests: `storage::check::tests`, `tests::open_items`, `tests::schedule_check`,
 `tests::presentations`. Native: `scripts/open-items-x11.py`.
 
+## The views of the window (M1-02f, 2026-12-29)
+
+Implemented-unqualified, on Linux only (EW8-OBS-111). Code: `src/operator/views.rs`,
+`layout.rs`, `src/ui/theme.rs`. The View menu has three views and Interface Color ▸.
+
+| | Preview and Live | Combined | Resource Preview |
+| --- | --- | --- | --- |
+| Above, from the left | Schedule, Preview, Live | Schedule with the output above it, one pane | Schedule, Live, the output |
+| A click on a slide of Preview | chooses it | sends it | ‹ and › choose it |
+| A double-click | sends it, and lifts a mask | the same | |
+| A click on a theme | selects it | selects it | tries it on a library song |
+| A double-click on a theme | tries it in Preview | the same | goes live with it |
+
+- **Combined.** The pane says "Preview · title" until its item is live, then "Live · title".
+  EasyWorship always calls it Live. The red border stays what the renderer confirmed. The
+  Schedule does not move on when an item goes live; Go Live on what is live already, or on
+  its way, sends the next one, unless the advance is turned off.
+- **Contiguous**, in the button of the Schedule while the view is Combined, lists all items
+  under each other. Next and Previous go on to the item beside the live one, past items
+  without slides. All items are read, one after another and after everything somebody waits
+  for; what is in view stays in place meanwhile, and only slides in view are drawn. A song
+  that is not in the Schedule is shown alone.
+- A click sends the slide the list showed. When the item changed in between, nothing is sent
+  and the pane says so. Both clicks of a double-click are for the slide of the first one: the
+  arrangements of an item that comes into Preview move the list.
+- A file or a theme goes to the slide it is let go on, or to the item whose line or gap it is
+  let go on.
+- **Resource Preview** keeps the column beside the resources in every tab. Its plus adds what
+  Preview shows, a song with the theme it wears there. A double-click on a theme that does
+  not apply sends nothing.
+- **The output picture** shows what the renderer confirmed: slide, Black, Clear or Logo. A slide
+  it refused never appears there, and nothing does without an output. A video is a still
+  picture. In a low window the picture goes first, its buttons stay.
+- **Dark.** Every color of `ui/theme.rs` is a pair of light and dark. A click changes all
+  windows at once. The slides, the output and the stage are not part of it.
+- Below 220 px the Schedule uses small pictures, and a dot in place of "Live" and "Unsaved".
+- All of it is kept in the profile: `view=combined|resource`, `contiguous=1`,
+  `interface=dark`, written only when they differ from the default.
+
+Tests: `tests::views`, `tests::profiles`, `settings`. Native: `scripts/views-x11.py`.
+
 ## M1-05i — Operator song menu
 
 Implemented-unqualified; merged into local `main` in parallel wave 1. Ticket M1-05i of

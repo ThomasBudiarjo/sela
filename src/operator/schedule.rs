@@ -23,6 +23,8 @@ pub(crate) fn row_h(view: ItemsView, entry: &Entry) -> f32 {
     };
     item_slides::picture(view).map_or(words, |(_, h)| words.max(h + 12.))
 }
+/// A narrower list has room for a small picture and a title, not for more.
+const NARROW: f32 = 220.;
 /// Pointer distance from the list edge where a drag starts autoscrolling.
 const EDGE_ZONE: f32 = 24.;
 const SCROLL_STEP: f32 = 10.;
@@ -63,6 +65,7 @@ pub(crate) struct ScheduleView {
     list_bounds: Option<gpui::Bounds<Pixels>>,
     pointer: Option<Point<Pixels>>,
     scroller: Option<Task<()>>,
+    narrow: bool,
     /// Update items was chosen while the catalog was refreshing.
     pub(crate) scan_wanted: bool,
     pub(crate) review: Option<UpdateReview>,
@@ -375,7 +378,7 @@ impl Operator {
         let rel = f32::from(pointer.y - bounds.top() - self.view.scroll.offset().y);
         let entries = self.schedule.entries();
         let (mut row, mut top) = (0, 0.);
-        let view = self.settings.current.schedule_view;
+        let view = self.items_view();
         let height = |entry: &Entry| row_h(view, entry) + self.slides_h(entry.id);
         while let Some(height) = entries.get(row).map(height).filter(|h| rel >= top + h) {
             row += 1;
@@ -462,6 +465,7 @@ impl Operator {
             self.selected_entry = Some(id);
             self.selected_song = Some(entry.version);
             self.item_slides.forget_choice();
+            self.media_items.forget_shown();
             self.live_on_load = None;
             self.live_entry_on_load = None;
             self.schedule_message = None;
@@ -607,7 +611,7 @@ impl Operator {
         let bounds = self.view.scroll.bounds();
         let rows = self.schedule.entries().iter().take(index + 1);
         let above: f32 = rows.clone().take(index).map(|e| self.slides_h(e.id)).sum();
-        let view = self.settings.current.schedule_view;
+        let view = self.items_view();
         let bottom: f32 = above + rows.map(|entry| row_h(view, entry)).sum::<f32>();
         let under = bounds.top() + self.view.scroll.offset().y + px(bottom);
         let at = point(bounds.left() + px(16.), under.min(bounds.bottom()));
@@ -615,7 +619,17 @@ impl Operator {
         self.open_item_menu(ItemMenu::new(Some(id), at), origin, window, cx);
     }
 
+    /// The chosen size of the pictures, as far as the list has room for it.
+    pub(crate) fn items_view(&self) -> ItemsView {
+        match self.settings.current.schedule_view {
+            ItemsView::Medium | ItemsView::Large if self.view.narrow => ItemsView::Small,
+            view => view,
+        }
+    }
+
     pub(crate) fn schedule_pane(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        self.view.narrow = width < NARROW;
+        let narrow = self.view.narrow;
         let count = self.schedule.entries().len();
         while self.schedule_rows.len() < count {
             let index = self.schedule_rows.len() as isize;
@@ -647,7 +661,7 @@ impl Operator {
         let (drop_at, drop_onto) = (self.view.drop_before, self.view.drop_onto);
         let chosen = self.view.selected.len();
         let slides = self.open_rows(on_screen, confirmed, cx);
-        let view = self.settings.current.schedule_view;
+        let view = self.items_view();
         let rows = self
             .schedule
             .entries()
@@ -813,8 +827,12 @@ impl Operator {
                                 .debug_selector(|| "schedule-live-marker".into())
                                 .flex_shrink_0()
                                 .text_size(px(TEXT_CAPTION))
-                                .text_color(rgb(ON_SCREEN))
-                                .child(t!(Msg::ScheduleLiveMarker)),
+                                .text_color(rgb(ON_SCREEN_TEXT))
+                                .child(if narrow {
+                                    "●"
+                                } else {
+                                    t!(Msg::ScheduleLiveMarker)
+                                }),
                         )
                     })
             })
@@ -866,7 +884,11 @@ impl Operator {
                                 .flex_shrink_0()
                                 .text_size(px(TEXT_CAPTION))
                                 .text_color(rgb(MUTED))
-                                .child(t!(Msg::ScheduleUnsaved)),
+                                .child(if narrow {
+                                    "•"
+                                } else {
+                                    t!(Msg::ScheduleUnsaved)
+                                }),
                         )
                     })
                     .child(div().flex_1())

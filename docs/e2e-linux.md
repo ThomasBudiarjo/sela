@@ -57,7 +57,9 @@ Files:
   Preview, tries a theme on a library song, and reads what is behind the words.
   `open-items-x11.py` (M1-09c, no Windows counterpart yet): goes live from the slides under
   an item, drops pictures on them, adds a schedule file, and brings an item into the library
-  through Compare, read from the audience's pixels.
+  through Compare, read from the audience's pixels. `views-x11.py` (M1-02f, no Windows
+  counterpart yet): sends slides from the combined pane and through Contiguous, tries a theme
+  beside the resources, turns the window dark, restarts, and compares with the audience.
   `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then

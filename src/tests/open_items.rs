@@ -102,7 +102,7 @@ fn files_and_themes_land_on_the_slide_and_rows_between_items(cx: &mut TestAppCon
     // The list under the item shows it too, without being opened again.
     operator.read_with(&cx, |o, _| {
         let id = o.schedule.entries()[0].id;
-        let shown = o.item_slides.probe(id).unwrap();
+        let shown = o.item_slides.item(id).unwrap();
         let navy = navy().background;
         assert_eq!(shown.slides[2].background, navy);
         assert_eq!(shown.version, o.schedule.entries()[0].version);
@@ -171,7 +171,7 @@ fn rows_have_a_picture_in_the_size_chosen_and_summary_only_titles(cx: &mut TestA
     drag(&mut cx, "image-0", "schedule-item-0");
     // Nobody opened or selected it.
     let picture = |o: &Operator, id| {
-        let item = o.item_slides.probe(id)?;
+        let item = o.item_slides.item(id)?;
         Some((item.version, item.slides[0].background.is_some()))
     };
     settle(&mut cx, &operator, "read", |o| {
@@ -217,6 +217,14 @@ fn rows_have_a_picture_in_the_size_chosen_and_summary_only_titles(cx: &mut TestA
         "a small row grows for its note"
     );
     assert_eq!(heights[3][0], heights[3][1]);
+
+    // A narrow list has room for a small one and its title.
+    click(&mut cx, "schedule-view");
+    click(&mut cx, "schedule-view-large");
+    cx.simulate_resize(size(px(720.), px(600.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("schedule-item-1").unwrap();
+    assert_eq!(row.size.height, heights[0][1]);
 }
 
 #[gpui::test]

@@ -256,6 +256,8 @@ pub enum Msg {
     BarHelp,
     BarHelpContents,
     BarInterfaceColor,
+    BarLight,
+    BarDark,
     BarLive,
     BarLiveCombined,
     BarLiveResourcePreview,
@@ -332,6 +334,10 @@ pub enum Msg {
     ViewMediumIcons,
     ViewLargeIcons,
     ViewSummary,
+    ViewContiguous,
+    PaneLiveOutput,
+    PreviousSlide,
+    NextSlide,
     ScheduleViewButton,
     ScheduleMoreButton,
     ItemRemarksHeading,
@@ -1635,6 +1641,8 @@ impl Msg {
         Msg::BarHelp,
         Msg::BarHelpContents,
         Msg::BarInterfaceColor,
+        Msg::BarLight,
+        Msg::BarDark,
         Msg::BarLive,
         Msg::BarLiveCombined,
         Msg::BarLiveResourcePreview,
@@ -1710,6 +1718,10 @@ impl Msg {
         Msg::ViewMediumIcons,
         Msg::ViewLargeIcons,
         Msg::ViewSummary,
+        Msg::ViewContiguous,
+        Msg::PaneLiveOutput,
+        Msg::PreviousSlide,
+        Msg::NextSlide,
         Msg::ScheduleViewButton,
         Msg::ScheduleMoreButton,
         Msg::ItemRemarksHeading,
@@ -3012,6 +3024,8 @@ impl Msg {
             Self::BarHelp => "Help",
             Self::BarHelpContents => "Sela Help",
             Self::BarInterfaceColor => "Interface Color ▸",
+            Self::BarLight => "Light",
+            Self::BarDark => "Dark",
             Self::BarLive => "Live",
             Self::BarLiveCombined => "Preview and Live Combined",
             Self::BarLiveResourcePreview => "Live with Resource Preview",
@@ -3095,6 +3109,10 @@ impl Msg {
             Self::ViewMediumIcons => "Medium Icons",
             Self::ViewLargeIcons => "Large Icons",
             Self::ViewSummary => "Summary",
+            Self::ViewContiguous => "Contiguous",
+            Self::PaneLiveOutput => "Live Output",
+            Self::PreviousSlide => "Previous slide",
+            Self::NextSlide => "Next slide",
             Self::ScheduleViewButton => "How the Schedule shows its items",
             Self::ScheduleMoreButton => "Schedule options",
             Self::ItemRemarksHeading => "Title and Note",
@@ -4683,6 +4701,8 @@ impl Msg {
             Self::BarHelp => "Bantuan",
             Self::BarHelpContents => "Bantuan Sela",
             Self::BarInterfaceColor => "Warna Antarmuka ▸",
+            Self::BarLight => "Terang",
+            Self::BarDark => "Gelap",
             Self::BarLive => "Langsung",
             Self::BarLiveCombined => "Pratinjau dan Langsung Digabung",
             Self::BarLiveResourcePreview => "Langsung dengan Pratinjau Sumber",
@@ -4766,6 +4786,10 @@ impl Msg {
             Self::ViewMediumIcons => "Ikon Sedang",
             Self::ViewLargeIcons => "Ikon Besar",
             Self::ViewSummary => "Ringkasan",
+            Self::ViewContiguous => "Sambung-menyambung",
+            Self::PaneLiveOutput => "Keluaran Langsung",
+            Self::PreviousSlide => "Slide sebelumnya",
+            Self::NextSlide => "Slide berikutnya",
             Self::ScheduleViewButton => "Cara jadwal menampilkan item",
             Self::ScheduleMoreButton => "Opsi jadwal",
             Self::ItemRemarksHeading => "Judul dan Catatan",
@@ -6288,7 +6312,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1357);
+        assert_eq!(Msg::ALL.len(), 1363);
     }
 
     #[test]

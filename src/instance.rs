@@ -7,7 +7,7 @@
 use crate::ui::theme::*;
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, FontWeight, KeyBinding, Role, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, rgb, size,
+    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use sela::{
     i18n::{self, Msg},
@@ -94,8 +94,9 @@ pub(crate) fn open(profile: &Path, cx: &mut App) {
 fn open_with(profile: &Path, dismiss: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     // Bounded like every settings read (SEC-06): an oversized file gives the
     // default language instead of being read whole.
-    if let Some(language) = settings::peek(&settings::path_in(profile)).map(|s| s.language) {
-        i18n::set_language(language);
+    if let Some(settings) = settings::peek(&settings::path_in(profile)) {
+        i18n::set_language(settings.language);
+        set_dark(settings.dark);
     }
     cx.bind_keys([
         KeyBinding::new("enter", Dismiss, Some("SelaAlreadyRunning")),

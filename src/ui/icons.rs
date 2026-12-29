@@ -3,8 +3,8 @@
 //! and caches the mask by their hash (zed a846890
 //! `crates/gpui/src/elements/svg.rs`), so no asset source is needed.
 
-use super::theme::ICON;
-use gpui::{Styled, Svg, px, rgb, svg};
+use super::theme::{Color, ICON, rgb};
+use gpui::{Styled, Svg, px, svg};
 
 macro_rules! icons {
     ($($name:ident $file:literal)*) => {
@@ -28,6 +28,7 @@ icons! {
     CHEVRON_DOWN "chevron-down"
     CHEVRON_UP "chevron-up"
     CHEVRON_RIGHT "chevron-right"
+    CHEVRON_LEFT "chevron-left"
     SONGS "songs"
     COLLECTION "collection"
     PLAY "play"
@@ -38,10 +39,11 @@ icons! {
     SPEAKER_OFF "speaker-off"
     VIEW "view"
     MORE "more"
+    PLUS "plus"
     SCRIPTURE "scripture"
 }
 
-pub(crate) fn icon(data: &'static [u8], color: u32) -> Svg {
+pub(crate) fn icon(data: &'static [u8], color: impl Into<Color>) -> Svg {
     svg()
         .data(data)
         .size(px(ICON))

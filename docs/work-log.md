@@ -40,6 +40,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-09c the rest of the Schedule's menu**: items open into their slides, picture sizes,
    Add Item, and Check Schedule for changes… with Compare, on Linux (record at the end).
    Next: PP-SCH-07 with EW, and a Windows script.
+0. **M1-02f views and dark interface**: Preview and Live Combined with Contiguous, Live with
+   Resource Preview, and Interface Color, on Linux (record at the end). Next: PP-VIEW-02 with
+   EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5977,3 +5980,56 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   Live all fail a test.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: M1-02f, the views of the window and the dark interface.
+
+### M1-02f — Views of the window and the dark interface (2026-12-29)
+
+- State: M1-02f becomes **implemented-unqualified** (EW8-OBS-111,
+  [operator shell](operator-shell.md#the-views-of-the-window-m1-02f-2026-12-29)).
+- Code: `src/operator/views.rs`, `src/operator/layout.rs`, the color pairs in
+  `src/ui/theme.rs`, `view`, `contiguous` and `interface` in `src/settings.rs`.
+- Decisions: the combined pane is called Preview until its item is live, because one click on
+  a slide there reaches the audience; EasyWorship always says Live. The output picture is a
+  still one and shows only what the renderer confirmed. A click on a theme beside the
+  resources tries it on a library song and leaves a scheduled item alone.
+- Best guesses: PP-VIEW-02.
+- Review by a fresh agent: two blockers and eight major findings, all fixed with tests. The main
+  ones: the second click of a double-click hit another slide, because the list had moved, and
+  lifted Black; the output picture showed a slide the renderer had refused; keys were dead
+  after a button of Preview vanished with its view; the list moved while items were read.
+- Second review, by the same agent: one blocker, four major and six minor findings. Fixed with
+  tests: Go Live right after a change of the live item sent the next item; Next on the last
+  slide ended a waiting Go Live without showing anything, in every view; the list still moved
+  near its end; a slide of the live item chosen in the Schedule was given up at once; the
+  output picture followed today's options, a file that was gone and the look of a refused cue.
+  Go Live pressed before Preview has the item just selected now sends that item, in every view;
+  it sent the one still shown.
+- Third review, by the same agent: four major findings and minor ones. Fixed with tests: a slide
+  chosen of the live item was given up once another item had been shown; Home, End and the
+  label keys did not end a waiting Go Live; Go Live on a library song sent the scheduled item
+  with the same version; Go Live after a library song was corrected went to its first slide; the
+  first Go Live of a session was lost while Preview loaded; a click could choose a slide of an
+  arrangement that had just changed; Go Live twice with several items selected went past them.
+- Fourth review, by another fresh agent, of those fixes: six major findings and a minor one, all
+  fixed with tests. A library song with other slides by now went live at its first; one saved
+  while the list was read again never went live; Home, End, the label keys, Next and a click in
+  Live did not end a Go Live whose file was still being read; in the combined pane Go Live sent
+  the next item instead of the file just chosen, went past several selected items, and a slide
+  chosen in Preview was given up when the view changed.
+  Its check of the fixes found three more, fixed with tests: an item chosen again did not take
+  the place of a file still being read; a file kept off Live never came to Preview; the live
+  item could come back at its first slide instead of the live one. The last check found one: a
+  slide clicked while a file was being read gave way to that file. Fixed with a test.
+- Known gaps: slides in the combined pane take no focus, so a slide of an item that is not live
+  is chosen with the mouse only; after the window shrinks, the Live list can leave the live
+  slide out of view (older behavior); a double-click on an item that is still loading sends
+  the slide but leaves Black on; Right passes an item that cannot be read without a word; until
+  Media has drawn the logo, the output picture says Logo instead of showing it; in the
+  contiguous view, Right pressed again at once after stepping into the next item is not counted; a file
+  clicked once in Media while a Go Live still loads its item takes the place of that item.
+- Verification: `scripts/gate.sh` on the candidate passed as a whole: 983 library and 651 program
+  tests, the Windows cross-check and all X11 scripts, `views-x11.py` among them. Four
+  of the ticket's 33 mutations were run: three failed a test, and one did not. No test covers
+  that the list may scroll only as far as the part of the pane that is seen; the rest are open.
+- Captures inspected in light and dark, English and Indonesian, at 1280×800 and 720×440.
+- Not run: Windows, Narrator, comparison with EW.
+- Next: M1-03b, keys for slides and alerts, and Go Back.

@@ -365,7 +365,7 @@ impl Operator {
 
     /// The stage's own status lines in the Live pane; nothing while the
     /// stage is neither enabled nor running.
-    pub(crate) fn stage_lines(&self) -> Vec<(String, u32)> {
+    pub(crate) fn stage_lines(&self) -> Vec<(String, Color)> {
         let mut lines = Vec::new();
         match self.stage.output.as_ref() {
             None if self.stage_enabled() => {

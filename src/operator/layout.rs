@@ -2,6 +2,7 @@ use super::controls::{Look, menu_surface};
 use super::*;
 use crate::song_library::{EditorPromptOpen, editor_prompt_open};
 use crate::ui::icons;
+use sela::settings::WindowView;
 
 /// The operator needs this width for the toolbar icons beside their labels.
 const TOOLBAR_ICONS_W: f32 = 1180.;
@@ -212,7 +213,7 @@ impl Render for Operator {
                 // The arrows and label keys then drive Live, and Page Down
                 // again sends the next schedule item (EW8-OBS-082), which is
                 // how a presenter remote advances.
-                this.go_live_requested();
+                this.go_live_pressed();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &LiveNextSlide, _, cx| {
@@ -316,73 +317,19 @@ impl Render for Operator {
                     .h(px(upper))
                     .flex_shrink_0()
                     .flex()
-                    .child(self.schedule_pane(left, cx))
-                    .child(self.splitter(0, cx))
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_shrink_0()
-                            .when(self.preview_takes_media().0, |d| {
-                                d.drag_over::<MediaDrag>(|s, _, _, _| s.opacity(0.9))
-                            })
-                            .on_drop(cx.listener(|this, drag: &MediaDrag, window, cx| {
-                                let ctrl = window.modifiers().control;
-                                this.media_to_preview(drag, None, ctrl);
-                                cx.notify();
-                            }))
-                            .drag_over::<ThemeDrag>(|s, _, _, _| s.opacity(0.9))
-                            .on_drop(cx.listener(|this, drag: &ThemeDrag, _, cx| {
-                                this.theme_to_preview(&drag.0, None);
-                                cx.notify();
-                            }))
-                            .child(self.preview_pane(middle, upper, cx)),
-                    )
-                    .child(self.splitter(1, cx))
-                    .child(
-                        div()
-                            .w(px(right))
-                            .h_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(self.live_pane(right, upper, cx)),
-                            )
-                            .children(self.video_transport(cx))
-                            .child(
-                                div()
-                                    .h(px(PANE_HEADER_H))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_2()
-                                    .border_t_1()
-                                    .border_color(rgb(BORDER))
-                                    .child(self.volume(right, cx))
-                                    .child(self.button(
-                                        Control::Previous,
-                                        "live-previous",
-                                        t!(Msg::ButtonPrevious),
-                                        cx,
-                                    ))
-                                    .child(self.button(
-                                        Control::Next,
-                                        "live-next",
-                                        t!(Msg::ButtonNext),
-                                        cx,
-                                    )),
-                            ),
-                    ),
+                    .children(self.top_panes([left, middle, right, upper], cx)),
             )
             .when(!self.collapsed, |d| d.child(self.splitter(2, cx)))
             .child(self.resources_bar(cx))
             .when(!self.collapsed, |d| {
-                let detail_w = self.shell_width(window) - left;
+                let lower = f32::from(viewport.height) - upper - MENU_BAR_H - TOP_BAR_H;
+                let preview = (self.view() == WindowView::ResourcePreview).then(|| {
+                    let height = lower - 6. - 2. * STATUS_BAR_H;
+                    let pane = self.resource_preview(right, height, cx).into_any_element();
+                    self.takes_drops(pane, cx)
+                });
+                let beside = preview.as_ref().map_or(0., |_| right);
+                let detail_w = self.shell_width(window) - left - beside;
                 let detail = self.resource_detail(detail_w, window, cx);
                 let sidebar = match self.tab {
                     0 if self.library.is_some() => Some(self.collection_sidebar(cx)),
@@ -439,7 +386,8 @@ impl Render for Operator {
                                         .children(self.library_error.clone().map(|error| {
                                             div().px_3().py_1().text_color(rgb(ERROR)).child(error)
                                         })),
-                                ),
+                                )
+                                .children(preview),
                         ),
                 )
                 .children(scripture_footer)
@@ -603,6 +551,118 @@ fn toolbar_inert(msg: Msg, icon: Option<gpui::Svg>) -> gpui::Div {
 }
 
 impl Operator {
+    /// What is dropped beside a slide of Preview is for the whole item.
+    fn takes_drops(&self, pane: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .h_full()
+            .flex_shrink_0()
+            .when(self.preview_takes_media().0, |d| {
+                d.drag_over::<MediaDrag>(|s, _, _, _| s.opacity(0.9))
+            })
+            .on_drop(cx.listener(|this, drag: &MediaDrag, window, cx| {
+                let ctrl = window.modifiers().control;
+                this.media_to_preview(drag, None, ctrl);
+                cx.notify();
+            }))
+            .drag_over::<ThemeDrag>(|s, _, _, _| s.opacity(0.9))
+            .on_drop(cx.listener(|this, drag: &ThemeDrag, _, cx| {
+                this.theme_to_preview(&drag.0, None);
+                cx.notify();
+            }))
+            .child(pane)
+            .into_any_element()
+    }
+
+    /// The panes above the resources, in the view that is chosen.
+    fn top_panes(
+        &mut self,
+        [left, middle, right, upper]: [f32; 4],
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        match self.view() {
+            WindowView::PreviewLive => {
+                let schedule = self.schedule_pane(left, cx).into_any_element();
+                let preview = self.preview_pane(middle, upper, cx).into_any_element();
+                vec![
+                    schedule,
+                    self.splitter(0, cx).into_any_element(),
+                    self.takes_drops(preview, cx),
+                    self.splitter(1, cx).into_any_element(),
+                    self.live_column(right, upper, cx).into_any_element(),
+                ]
+            }
+            WindowView::Combined => {
+                let output = self.output_height(left, upper);
+                let schedule = self.schedule_pane(left, cx).into_any_element();
+                let column = div()
+                    .h_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.output_pane(left, output, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .border_t_1()
+                            .border_color(rgb(BORDER))
+                            .child(schedule),
+                    );
+                let wide = middle + right + 6.;
+                let pane = self.combined_pane(wide, upper, cx).into_any_element();
+                vec![
+                    column.into_any_element(),
+                    self.splitter(0, cx).into_any_element(),
+                    self.takes_drops(pane, cx),
+                ]
+            }
+            WindowView::ResourcePreview => vec![
+                self.schedule_pane(left, cx).into_any_element(),
+                self.splitter(0, cx).into_any_element(),
+                self.live_pane(middle, upper, cx).into_any_element(),
+                self.splitter(1, cx).into_any_element(),
+                self.output_pane(right, upper, cx).into_any_element(),
+            ],
+        }
+    }
+
+    /// Live with its controls.
+    fn live_column(&mut self, right: f32, upper: f32, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .w(px(right))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.live_pane(right, upper, cx)),
+            )
+            .children(self.video_transport(cx))
+            .child(
+                div()
+                    .h(px(PANE_HEADER_H))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .child(self.volume(right, cx))
+                    .child(self.button(
+                        Control::Previous,
+                        "live-previous",
+                        t!(Msg::ButtonPrevious),
+                        cx,
+                    ))
+                    .child(self.button(Control::Next, "live-next", t!(Msg::ButtonNext), cx)),
+            )
+    }
+
     /// Files at the left, the show at the right (D-UI-01 order). Go Live is
     /// filled once it can do something, Live once the output is on.
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

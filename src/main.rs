@@ -3,7 +3,7 @@
 
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, KeyBinding, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, point, prelude::*, px, rgb, size,
+    WindowBounds, WindowOptions, actions, div, point, prelude::*, px, size,
 };
 
 actions!(
@@ -478,10 +478,13 @@ fn main() {
         if let Some(registry) = song_library::default_path().as_deref().and_then(registry) {
             cx.set_global(operator::ProfileRegistry(registry));
         }
-        let layout = library
+        let saved = library
             .as_deref()
             .and_then(std::path::Path::parent)
-            .and_then(|profile| sela::settings::peek_layout(&sela::settings::path_in(profile)));
+            .and_then(|profile| sela::settings::peek(&sela::settings::path_in(profile)));
+        // Known before the window opens, or a dark one would first flash white.
+        ui::theme::set_dark(saved.as_ref().is_some_and(|saved| saved.dark));
+        let layout = saved.and_then(|saved| saved.layout);
         let work_areas: Vec<_> = cx
             .displays()
             .iter()

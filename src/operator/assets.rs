@@ -238,7 +238,11 @@ impl Operator {
     /// the keys then drive Live and the Schedule moves on (EW8-OBS-081, -082).
     /// A double-click in Preview does neither (`go_live`).
     pub(crate) fn go_live_requested(&mut self) {
-        if self.go_live_with_media() || self.go_live_advanced() || self.go_live_replaced() {
+        if self.go_live_with_media()
+            || self.go_live_advanced()
+            || self.go_live_selected()
+            || self.go_live_replaced()
+        {
             return;
         }
         self.start_go_live(true);
@@ -555,7 +559,7 @@ impl Operator {
                     .tab_stop(true),
             );
         }
-        let caption = |text: String, color: u32| {
+        let caption = |text: String, color: Color| {
             div()
                 .text_size(px(TEXT_CAPTION))
                 .text_color(rgb(color))

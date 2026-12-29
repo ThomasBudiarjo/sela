@@ -288,6 +288,7 @@ impl Operator {
                     self.settings.load_note = loaded.note;
                     if !self.settings.applied {
                         i18n::set_language(loaded.settings.language);
+                        crate::ui::theme::set_dark(loaded.settings.dark);
                         let before = self.settings.current.transitions;
                         self.settings.current = loaded.settings;
                         self.settings.sync_slot();

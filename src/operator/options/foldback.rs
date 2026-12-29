@@ -243,7 +243,7 @@ impl Operator {
         let flip =
             |edit: fn(&mut StageSettings)| move |this: &mut Self| this.edit_stage_draft(edit);
         let no_service = draft.service && self.drafted_services(cx).is_some_and(|s| s.is_empty());
-        let note = |text: String, color: u32, id: &'static str| {
+        let note = |text: String, color: Color, id: &'static str| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())

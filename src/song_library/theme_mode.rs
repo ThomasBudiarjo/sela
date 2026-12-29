@@ -9,6 +9,7 @@
 //! undo step.
 use super::*;
 use sela::format::{MAX_MARGIN, Margins};
+use sela::i18n::Language;
 use sela::theme::{AspectIssue, Theme, ThemeId};
 use std::path::Path;
 
@@ -408,9 +409,10 @@ impl Library {
             return;
         }
         let profile = self.backdrops.profile.clone();
+        let language = sela::i18n::language();
         let check = cx
             .background_executor()
-            .spawn(async move { theme_preview(&theme, profile.as_deref(), NOMINAL).1 });
+            .spawn(async move { theme_preview(&theme, profile.as_deref(), NOMINAL, language).1 });
         edit.warn_task = Some(cx.spawn(async move |this, cx| {
             let warnings = check.await;
             let _ = this.update(cx, |this, cx| {
@@ -615,7 +617,10 @@ pub(crate) fn theme_preview(
     theme: &Theme,
     profile: Option<&Path>,
     output: Extent,
+    language: Language,
 ) -> (Option<Arc<RenderImage>>, Vec<String>) {
+    // Each thread has its own.
+    sela::i18n::set_language(language);
     let mut warnings = Vec::new();
     let resolved = sela::fonts::shared().resolve(&theme.format);
     if resolved.warning().is_some()

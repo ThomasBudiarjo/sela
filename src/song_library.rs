@@ -1,6 +1,9 @@
 //! Provisional native authoring window. All durable I/O belongs to storage::Worker.
 //! Layout and Words behavior follow EW8-OBS-021..026; see docs/song-library.md.
-use crate::ui::{theme, wait::Wait};
+use crate::ui::{
+    theme::{self, rgb, rgba},
+    wait::Wait,
+};
 use crate::{
     ActivateControl, FocusNext, FocusPrevious, Quit,
     text_input::{self, Redo, TextInput, Undo},
@@ -385,45 +388,45 @@ impl History {
     }
 }
 
-/// Label-kind palette: EW8-OBS-024 hues as the ink, with light tints for
-/// Sela's light finish. Unknown labels use the Verse hue, as observed.
+/// Label-kind palette: EW8-OBS-024 hues as the ink over light tints, and the
+/// other way around in the dark interface. Unknown labels use the Verse hue, as observed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Kind {
-    pub(crate) ink: u32,
-    pub(crate) bar: u32,
-    pub(crate) border: u32,
+    pub(crate) ink: theme::Color,
+    pub(crate) bar: theme::Color,
+    pub(crate) border: theme::Color,
 }
 const VERSE: Kind = Kind {
-    ink: 0x314686,
-    bar: 0xe3e8f5,
-    border: 0xb7c2e3,
+    ink: theme::color(0x314686, 0xc3cffa),
+    bar: theme::color(0xe3e8f5, 0x2a3350),
+    border: theme::color(0xb7c2e3, 0x3b4770),
 };
 pub(crate) fn kind(label: &str) -> Kind {
     let label = label.trim().to_lowercase();
     let starts = |words: &[&str]| words.iter().any(|w| label.starts_with(w));
     if starts(&["chorus", "pre-chorus", "pre chorus", "prechorus"]) {
         Kind {
-            ink: 0x5b3146,
-            bar: 0xf3e5eb,
-            border: 0xdbbccb,
+            ink: theme::color(0x5b3146, 0xf2c8da),
+            bar: theme::color(0xf3e5eb, 0x42293a),
+            border: theme::color(0xdbbccb, 0x633a4f),
         }
     } else if starts(&["bridge", "tag"]) {
         Kind {
-            ink: 0x511c51,
-            bar: 0xf0e2f0,
-            border: 0xd5b6d5,
+            ink: theme::color(0x511c51, 0xeec6ee),
+            bar: theme::color(0xf0e2f0, 0x3d263f),
+            border: theme::color(0xd5b6d5, 0x5a3a5d),
         }
     } else if starts(&["ending", "end"]) {
         Kind {
-            ink: 0x511c1c,
-            bar: 0xf4e2e2,
-            border: 0xdbb8b8,
+            ink: theme::color(0x511c1c, 0xf4c8c5),
+            bar: theme::color(0xf4e2e2, 0x45292a),
+            border: theme::color(0xdbb8b8, 0x653b3b),
         }
     } else if starts(&["intro"]) {
         Kind {
-            ink: 0x315b46,
-            bar: 0xe1f1e8,
-            border: 0xb5d8c5,
+            ink: theme::color(0x315b46, 0xbfe7d1),
+            bar: theme::color(0xe1f1e8, 0x23392f),
+            border: theme::color(0xb5d8c5, 0x345645),
         }
     } else {
         VERSE
@@ -3815,8 +3818,8 @@ mod tests {
         assert_ne!(kind("Chorus"), VERSE);
         assert_ne!(kind("Bridge"), kind("Chorus"));
         assert_ne!(kind("Ending"), kind("Intro"));
-        assert_eq!(kind("Ending").ink, 0x511c1c);
-        assert_eq!(kind("Intro").ink, 0x315b46);
+        assert_eq!(kind("Ending").ink, theme::color(0x511c1c, 0xf4c8c5));
+        assert_eq!(kind("Intro").ink, theme::color(0x315b46, 0xbfe7d1));
         assert_eq!(groups(["", "", "Chorus", "", "Tag"]), [0..2, 2..4, 4..5]);
         assert_eq!(groups(["Verse", "Chorus"]), [0..1, 1..2]);
         assert!(groups([]).is_empty());

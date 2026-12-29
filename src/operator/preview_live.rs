@@ -32,7 +32,7 @@ impl From<Version> for Projected {
 }
 
 impl Item {
-    pub(super) fn projected(&self) -> Projected {
+    pub(crate) fn projected(&self) -> Projected {
         Projected {
             version: self.version,
             chosen: self.chosen,
@@ -152,17 +152,41 @@ impl Rows {
         }
     }
 
+    /// Where the last row ends.
+    pub(crate) fn last(&self) -> f32 {
+        (self.tops.last().copied().unwrap_or(0.) - self.gap).max(0.)
+    }
+
+    /// Top and bottom of the row that holds slide `index`.
+    pub(crate) fn place(&self, index: usize) -> (f32, f32) {
+        let row = (index / self.columns).min(self.tops.len().saturating_sub(2));
+        (self.tops[row], self.tops[row + 1] - self.gap)
+    }
+
     /// How far a list `height` tall can scroll: the clamp GPUI applies.
     fn end(&self, height: f32) -> f32 {
-        let last = self.tops.last().copied().unwrap_or(0.);
-        (last - self.gap + 2. * SPACE_S - height).max(0.)
+        (self.last() + 2. * SPACE_S - height).max(0.)
+    }
+
+    /// The slides as rows, each at its own place: not a wrap, `Rows` relies on
+    /// every row holding `columns` of them.
+    pub(crate) fn lay(&self, slides: Vec<gpui::Stateful<gpui::Div>>) -> gpui::Div {
+        let mut slides = slides.into_iter().peekable();
+        let columns = self.columns;
+        let rows = std::iter::from_fn(move || {
+            slides.peek()?;
+            let row = slides.by_ref().take(columns).collect::<Vec<_>>();
+            Some(div().flex().flex_shrink_0().gap(px(ROW_GAP)).children(row))
+        });
+        let list = div().flex().flex_col().flex_shrink_0();
+        list.gap(px(self.gap)).children(rows)
     }
 
     /// The slides of `count` that can show in a list at most `height` tall,
     /// scrolled down by `scrolled`, plus one row on each side. `height` may
     /// exceed the real viewport (it is known before layout); that only draws
     /// a few more, while too small a value would leave gaps.
-    fn drawn(&self, count: usize, height: f32, scrolled: f32) -> Range<usize> {
+    pub(crate) fn drawn(&self, count: usize, height: f32, scrolled: f32) -> Range<usize> {
         let top = scrolled.clamp(0., self.end(height)) - SPACE_S;
         let first = self.tops.partition_point(|row| *row <= top);
         let last = self.tops.partition_point(|row| *row < top + height) + 1;
@@ -188,6 +212,20 @@ fn follow_slide(
     current: Option<Followed>,
     rows: &Rows,
 ) {
+    follow(handle, followed, current, rows.last(), |index| {
+        rows.place(index)
+    });
+}
+
+/// The same for any list: `end` is where its content ends, `place` the top and
+/// the bottom of a slide.
+pub(crate) fn follow(
+    handle: &gpui::ScrollHandle,
+    followed: &mut Option<Followed>,
+    current: Option<Followed>,
+    end: f32,
+    place: impl FnOnce(usize) -> (f32, f32),
+) {
     let height = f32::from(handle.bounds().size.height);
     if *followed == current || (current.is_some() && height <= 0.) {
         return;
@@ -196,10 +234,9 @@ fn follow_slide(
     let Some((_, _, index)) = current else {
         return;
     };
-    let row = (index / rows.columns).min(rows.tops.len().saturating_sub(2));
-    let (top, next) = (rows.tops[row], rows.tops[row + 1]);
-    let bottom = next - rows.gap + 2. * SPACE_S;
-    let end = rows.end(height);
+    let (top, bottom) = place(index);
+    let bottom = bottom + 2. * SPACE_S;
+    let end = (end + 2. * SPACE_S - height).max(0.);
     let shown = scrolled(handle).clamp(0., end);
     // The top wins when the pane is lower than one row.
     let wanted = shown.max(bottom - height).min(top).clamp(0., end);
@@ -238,7 +275,7 @@ pub(crate) fn cue_footer(
 /// A tile out of view: its place only. The caller still adds the id, focus
 /// handle and accessibility, so Tab, a focused slide and a screen reader work
 /// as if it were drawn.
-fn tile_place(output: Extent) -> gpui::Div {
+pub(crate) fn tile_place(output: Extent) -> gpui::Div {
     div()
         .w(px(TILE_W))
         .h(px(tile_height(output)))
@@ -253,13 +290,13 @@ pub(crate) fn tile(
     slide: &Slide,
     index: usize,
     page: Option<slides::Page>,
-    border: u32,
+    border: Color,
     thumb: Option<Arc<gpui::RenderImage>>,
     picture: Option<Arc<gpui::RenderImage>>,
     output: Extent,
 ) -> gpui::Div {
     let fill = match background::plan(slide.background.as_ref()) {
-        Plan::Color([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
+        Plan::Color([r, g, b]) => u32::from_be_bytes([0, r, g, b]).into(),
         Plan::Image(..) | Plan::Video(..) => BLACK,
     };
     let (width, height) = tile_picture(output);
@@ -332,7 +369,7 @@ pub(crate) fn tile(
 }
 
 /// A text row out of view: its place only, like `tile_place`.
-fn text_place(slide: &Slide) -> gpui::Div {
+pub(crate) fn text_place(slide: &Slide) -> gpui::Div {
     div().w_full().h(px(text_row_height(slide))).flex_shrink_0()
 }
 
@@ -342,7 +379,7 @@ pub(crate) fn text_row(
     slide: &Slide,
     index: usize,
     page: Option<slides::Page>,
-    border: u32,
+    border: Color,
 ) -> gpui::Div {
     let (bar, ink) = if slide.label.trim().is_empty() {
         (HOVER, MUTED)
@@ -398,13 +435,13 @@ pub(crate) fn text_row(
 }
 
 /// How far down a slide list is scrolled.
-fn scrolled(handle: &gpui::ScrollHandle) -> f32 {
+pub(crate) fn scrolled(handle: &gpui::ScrollHandle) -> f32 {
     -f32::from(handle.offset().y)
 }
 
 /// A line of a pane's status and its color; without one it is only read out by
 /// screen readers, because the slides already show it.
-pub(crate) type StatusLine = (String, Option<u32>);
+pub(crate) type StatusLine = (String, Option<Color>);
 
 // Each argument is a distinct pane region; a struct would only rename them.
 #[allow(clippy::too_many_arguments)]
@@ -416,14 +453,12 @@ pub(crate) fn slide_pane(
     footer: String,
     status: Option<Vec<StatusLine>>,
     toolbar: Option<gpui::AnyElement>,
-    tiles: Option<Vec<gpui::Stateful<gpui::Div>>>,
-    rows: Rows,
+    // What it lists; `None` when there is nothing.
+    list: Option<gpui::Div>,
     scroll: &gpui::ScrollHandle,
     focus: Option<FocusHandle>,
 ) -> impl IntoElement {
-    let empty = tiles.as_ref().is_none_or(Vec::is_empty);
     let list_name = title.clone();
-    let (columns, gap) = (rows.columns, rows.gap);
     let status_id = SharedString::from(format!("{id}-status"));
     div()
         .debug_selector(|| id.into())
@@ -499,7 +534,7 @@ pub(crate) fn slide_pane(
                 .when_some(focus, |d, handle| {
                     d.track_focus(&handle).key_context("SelaLivePane")
                 })
-                .when(empty, |d| {
+                .when(list.is_none(), |d| {
                     d.flex()
                         .items_center()
                         .justify_center()
@@ -509,24 +544,7 @@ pub(crate) fn slide_pane(
                             t!(Msg::NothingSelected)
                         })
                 })
-                .when_some(tiles.filter(|t| !t.is_empty()), |d, tiles| {
-                    // Explicit rows, not a wrap: `Rows` relies on every row
-                    // holding `columns` slides at its own place.
-                    let mut tiles = tiles.into_iter().peekable();
-                    d.flex()
-                        .flex_col()
-                        .gap(px(gap))
-                        .children(std::iter::from_fn(move || {
-                            tiles.peek()?;
-                            Some(
-                                div()
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .gap(px(ROW_GAP))
-                                    .children(tiles.by_ref().take(columns).collect::<Vec<_>>()),
-                            )
-                        }))
-                }),
+                .children(list),
         )
         .child(
             div()
@@ -545,7 +563,7 @@ pub(crate) fn slide_pane(
         )
 }
 
-fn slide_rows(item: Option<&Item>, text: bool, width: f32, output: Extent) -> Rows {
+pub(crate) fn slide_rows(item: Option<&Item>, text: bool, width: f32, output: Extent) -> Rows {
     let slides = item.map_or(&[][..], |item| &item.slides[..]);
     if text {
         Rows::text(slides)
@@ -575,9 +593,19 @@ impl Operator {
         self.save_settings_now();
     }
 
+    /// View › Interface Color: every window of Sela changes at once. The
+    /// audience and the stage never do.
+    pub(crate) fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.settings.current.dark, dark) != dark {
+            crate::ui::theme::set_dark(dark);
+            self.save_settings_now();
+            cx.refresh_windows();
+        }
+    }
+
     /// Slides or Text, in a pane's header. The View menu has both for the
     /// keyboard, so these are not Tab stops.
-    fn view_buttons(&self, live: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(crate) fn view_buttons(&self, live: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let settings = &self.settings.current;
         let shown = if live {
             settings.live_text
@@ -701,7 +729,11 @@ impl Operator {
         let tile = thumbnail_extent(self.slide_extent());
         let mut wanted = Vec::new();
         let edited = self.edited_media();
-        let items = self.preview.iter().chain(self.live.iter());
+        let items = self
+            .preview
+            .iter()
+            .chain(&self.live)
+            .chain(self.views.confirmed_item());
         let slides = edited
             .iter()
             .chain(items.flat_map(|item| item.slides.iter()));
@@ -816,11 +848,7 @@ impl Operator {
     /// double-click also turns a single mask off; clearing combined masks is
     /// provisional (EW8-OBS-020), as is keeping a mask on a single click.
     pub(crate) fn click_live(&mut self, index: usize, double: bool) {
-        // The newest command wins (EW8-OBS-066b): a Go Live still loading its
-        // song or checking its file must not replace this slide later.
-        self.live_on_load = None;
-        self.live_entry_on_load = None;
-        self.assets.drop_held();
+        self.end_waiting_go_live();
         // The first click of a double-click already sent this slide.
         let latest = self
             .deferred_send
@@ -900,6 +928,7 @@ impl Operator {
             .as_ref()
             .and_then(wants)
             .or(self.preview.as_ref().and_then(wants))
+            .or_else(|| self.contiguous_items().find_map(wants))
     }
 
     /// Resolve the unresolved item's formats off the UI thread. The landing
@@ -915,6 +944,7 @@ impl Operator {
             .preview
             .iter()
             .chain(self.live.iter())
+            .chain(self.contiguous_items())
             .find(|item| item.projected() == projected)
             .map(|item| {
                 item.slides
@@ -969,6 +999,11 @@ impl Operator {
                 item.resolved = Some(resolved.clone());
             }
         }
+        for item in self.item_slides.items_mut() {
+            if item.projected() == projected && item.slides.len() == resolved.len() {
+                item.resolved = Some(resolved.clone());
+            }
+        }
         if replaced {
             // Improved resolution (the catalog landed after a bundled
             // fallback): sizes re-fit, so drop the cap and refresh the cue.
@@ -999,7 +1034,8 @@ impl Operator {
                     .is_some_and(|name| !name.trim().is_empty())
             })
         };
-        for item in [&mut self.live, &mut self.preview].into_iter().flatten() {
+        let shown = [&mut self.live, &mut self.preview].into_iter().flatten();
+        for item in shown.chain(self.item_slides.items_mut()) {
             if named(item) {
                 item.resolved = None;
             }
@@ -1016,9 +1052,7 @@ impl Operator {
         {
             self.choose_in_preview(index);
             if go_live {
-                // The newest command wins (EW8-OBS-066b).
-                self.live_on_load = None;
-                self.live_entry_on_load = None;
+                self.end_waiting_go_live();
                 self.go_live();
             }
             cx.notify();
@@ -1149,10 +1183,13 @@ impl Operator {
             return;
         };
         let target = item.neighbour(index, if forward { 1 } else { -1 });
-        // Boundary behavior across schedule items is unobserved; stop here.
+        // Contiguous goes on through the Schedule; else it stops here.
         if let Some(target) = target {
+            self.end_waiting_go_live();
             self.unmask.cancel();
             self.send_from_start(target);
+        } else {
+            self.step_into_next(forward);
         }
     }
 
@@ -1273,6 +1310,18 @@ impl Operator {
             footer_shown,
         };
         let sizing = job.sizing;
+        let mut given = views::Given {
+            item: item.clone(),
+            slide: index,
+            options: options.clone(),
+            sizing,
+        };
+        if warning.is_some() {
+            // The audience gets black instead.
+            let mut slides = item.slides.to_vec();
+            slides[index].background = None;
+            given.item.slides = slides.into();
+        }
         if self.cue_preparer.is_none() {
             self.cue_preparer = CuePreparer::new().ok();
         }
@@ -1290,6 +1339,7 @@ impl Operator {
                 extent,
                 label,
                 warning,
+                given,
             }),
             Err(PrepareError::Busy) => {
                 // Kept in order: `poll_cues` resubmits it once the lane drains.
@@ -1350,6 +1400,7 @@ impl Operator {
                                 .clone()
                                 .filter(|live| live.version == pending.item);
                             self.on_air_slide = Some(pending.index);
+                            self.views.sent(pending.generation, pending.given);
                             let clean = pending.warning.is_none();
                             self.presented = Some((pending.generation, pending.index, clean));
                             if !clean {
@@ -1468,6 +1519,23 @@ impl Operator {
         }
     }
 
+    /// What there is to say about the slide in Preview.
+    pub(crate) fn preview_notes(&self) -> Vec<StatusLine> {
+        let mut notes = Vec::new();
+        if let Some(page) = self
+            .preview
+            .as_ref()
+            .and_then(|item| item.pages.get(self.preview_slide).copied().flatten())
+        {
+            let note = t!(Msg::SlideSplitNote, number = page.number, count = page.of);
+            notes.push((note, Some(MUTED)));
+        }
+        notes.extend(self.preview_warning().map(|w| (w, Some(ERROR))));
+        notes.extend(self.theme_label().map(|w| (w, Some(MUTED))));
+        notes.extend(self.theme_notes().into_iter().map(|w| (w, Some(ERROR))));
+        notes
+    }
+
     /// `height` is the whole pane's, an upper bound for its slide list.
     pub(crate) fn preview_pane(
         &mut self,
@@ -1530,15 +1598,18 @@ impl Operator {
                             slide,
                             index,
                             page,
-                            if selected { ACCENT } else { CANVAS },
+                            if selected { CHOSEN_BORDER } else { CANVAS },
                             self.thumbnail(slide),
                             self.slide_images.get(look.as_ref(), index),
                             output,
                         ),
                         (false, false) => tile_place(output),
-                        (true, true) => {
-                            text_row(slide, index, page, if selected { ACCENT } else { CANVAS })
-                        }
+                        (true, true) => text_row(
+                            slide,
+                            index,
+                            page,
+                            if selected { CHOSEN_BORDER } else { CANVAS },
+                        ),
                         (false, true) => text_place(slide),
                     }
                     .id(("preview-slide", index))
@@ -1583,26 +1654,7 @@ impl Operator {
                 })
                 .collect::<Vec<_>>()
         });
-        let mut notes = Vec::new();
-        if let Some(page) = self
-            .preview
-            .as_ref()
-            .and_then(|item| item.pages.get(self.preview_slide).copied().flatten())
-        {
-            notes.push((
-                t!(Msg::SlideSplitNote, number = page.number, count = page.of),
-                MUTED,
-            ));
-        }
-        notes.extend(self.preview_warning().map(|w| (w, ERROR)));
-        notes.extend(self.theme_label().map(|w| (w, MUTED)));
-        notes.extend(self.theme_notes().into_iter().map(|w| (w, ERROR)));
-        let warning = (!notes.is_empty()).then(|| {
-            notes
-                .into_iter()
-                .map(|(note, color)| (note, Some(color)))
-                .collect()
-        });
+        let notes = Some(self.preview_notes()).filter(|notes| !notes.is_empty());
         let toolbar = self.arrangement_button(cx);
         slide_pane(
             "Preview",
@@ -1610,10 +1662,9 @@ impl Operator {
             self.view_buttons(false, cx),
             width,
             footer,
-            warning,
+            notes,
             toolbar,
-            tiles,
-            rows,
+            tiles.filter(|tiles| !tiles.is_empty()).map(|t| rows.lay(t)),
             &self.preview_scroll,
             None,
         )
@@ -1772,7 +1823,7 @@ impl Operator {
                 .map(|(index, slide)| {
                     // It moves once the audience sees the new slide.
                     let border = if Some(index) == confirmed {
-                        ON_SCREEN
+                        ON_SCREEN_BORDER
                     } else {
                         CANVAS
                     };
@@ -1821,8 +1872,7 @@ impl Operator {
             footer,
             Some(lines),
             None,
-            tiles,
-            rows,
+            tiles.filter(|tiles| !tiles.is_empty()).map(|t| rows.lay(t)),
             &self.live_scroll,
             Some(self.live_focus.clone()),
         )

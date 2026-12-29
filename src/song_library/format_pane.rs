@@ -2664,7 +2664,7 @@ impl Library {
         let count = rows.len() - 1;
         let import_enabled = rows[count].1;
         let import_label = rows[count].0.clone();
-        let status = |text: String, color: u32| {
+        let status = |text: String, color: theme::Color| {
             div()
                 .p_2()
                 .text_size(px(12.))

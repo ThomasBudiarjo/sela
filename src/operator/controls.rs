@@ -39,6 +39,11 @@ pub(crate) enum Control {
     OpenSchedule,
     SaveSchedule,
     AddToSchedule,
+    /// Preview in the resource area (EW8-OBS-111).
+    PreviewAdd,
+    PreviewPlay,
+    PreviewBack,
+    PreviewForward,
     MoveUp,
     MoveDown,
     RemoveItem,
@@ -62,6 +67,7 @@ pub(crate) enum Control {
     ViewMedium,
     ViewLarge,
     ViewSummary,
+    ViewContiguous,
     /// The two buttons at the right of the Schedule's header.
     ScheduleView,
     ScheduleMore,
@@ -139,7 +145,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 100] = [
+    pub(crate) const ALL: [Control; 105] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -168,6 +174,10 @@ impl Control {
         Self::OpenSchedule,
         Self::SaveSchedule,
         Self::AddToSchedule,
+        Self::PreviewAdd,
+        Self::PreviewPlay,
+        Self::PreviewBack,
+        Self::PreviewForward,
         Self::MoveUp,
         Self::MoveDown,
         Self::RemoveItem,
@@ -191,6 +201,7 @@ impl Control {
         Self::ViewMedium,
         Self::ViewLarge,
         Self::ViewSummary,
+        Self::ViewContiguous,
         Self::ScheduleView,
         Self::ScheduleMore,
         Self::CancelImport,
@@ -294,6 +305,10 @@ impl Control {
                 | Self::MediaMenuRefresh
                 | Self::Normalize
                 | Self::AddToSchedule
+                | Self::PreviewAdd
+                | Self::PreviewPlay
+                | Self::PreviewBack
+                | Self::PreviewForward
                 | Self::SongList
                 | Self::CollectionAdd
         )
@@ -348,7 +363,8 @@ impl Control {
             | Self::ViewSmall
             | Self::ViewMedium
             | Self::ViewLarge
-            | Self::ViewSummary => Role::MenuItemCheckBox,
+            | Self::ViewSummary
+            | Self::ViewContiguous => Role::MenuItemCheckBox,
             Self::NewSongItem
             | Self::NewSchedule
             | Self::ItemMenuRemove
@@ -454,11 +470,11 @@ pub(crate) enum Look {
 }
 
 impl Look {
-    fn icon_color(self) -> u32 {
+    fn icon_color(self) -> Color {
         match self {
             Look::Plain | Look::Secondary => MUTED,
             Look::Primary | Look::OnAir => ON_FILL,
-            Look::Lit => ON_SCREEN,
+            Look::Lit => ON_SCREEN_TEXT,
         }
     }
 }
@@ -491,7 +507,7 @@ fn styled_button(
         .gap(px(6.))
         .rounded(px(RADIUS))
         .cursor_pointer();
-    let filled = |fill: u32, hover: u32, pressed: u32| {
+    let filled = |fill: Color, hover: Color, pressed: Color| {
         move |d: gpui::Stateful<gpui::Div>| {
             d.bg(rgb(fill))
                 .border_2()
@@ -523,7 +539,7 @@ fn styled_button(
         // No hover fill: the pointer rests here right after the click.
         Look::Lit => button
             .bg(rgb(MASK_ON))
-            .text_color(rgb(ON_SCREEN))
+            .text_color(rgb(ON_SCREEN_TEXT))
             .font_weight(FontWeight::MEDIUM)
             .focus_visible(focused),
     }
@@ -939,7 +955,12 @@ impl Operator {
             }
             Control::LiveOutput => self.toggle_output(),
             Control::Assistant => self.toggle_assistant(window, cx),
-            Control::GoLive => self.go_live_requested(),
+            Control::GoLive => self.go_live_pressed(),
+            Control::PreviewAdd => self.add_previewed(window, cx),
+            Control::PreviewPlay => self.go_live_requested(),
+            Control::PreviewBack | Control::PreviewForward => {
+                self.step_preview(control == Control::PreviewForward);
+            }
             Control::Alerts => self.toggle_alerts(window, cx),
             Control::AlertAdd => self.add_nursery_alert(window, cx),
             Control::AlertNew => self.open_alert_message(window, cx),
@@ -1057,7 +1078,8 @@ impl Operator {
             | Control::ViewSmall
             | Control::ViewMedium
             | Control::ViewLarge
-            | Control::ViewSummary => self.choose_item(control, window, cx),
+            | Control::ViewSummary
+            | Control::ViewContiguous => self.choose_item(control, window, cx),
             Control::ScheduleView | Control::ScheduleMore => {
                 self.open_schedule_menu(control, window, cx);
             }

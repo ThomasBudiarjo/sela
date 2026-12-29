@@ -233,16 +233,32 @@ impl Operator {
     }
 
     /// The same for a picture of another size, in points.
-    pub(crate) fn look_sized(&self, item: &Item, (width, height): (f32, f32)) -> Option<Look> {
+    pub(crate) fn look_sized(&self, item: &Item, size: (f32, f32)) -> Option<Look> {
+        let options = &self.settings.current.copyright;
+        self.look_with(item, options, self.sizing, size)
+    }
+
+    /// The look a slide went out with.
+    pub(crate) fn look_given(&self, given: &views::Given, size: (f32, f32)) -> Option<Look> {
+        self.look_with(&given.item, &given.options, given.sizing, size)
+    }
+
+    fn look_with(
+        &self,
+        item: &Item,
+        options: &slides::CopyrightOptions,
+        sizing: Sizing,
+        (width, height): (f32, f32),
+    ) -> Option<Look> {
         let pixels = |points: f32| (points * self.slide_images.scale).round().max(1.) as u32;
         Some(Look {
             item: item.version,
             slides: item.slides.clone(),
             resolved: item.resolved.clone()?,
             footers: item.footers.clone(),
-            strip: copyright_footer(item, &self.settings.current.copyright),
-            options: self.settings.current.copyright.clone(),
-            sizing: self.sizing,
+            strip: copyright_footer(item, options),
+            options: options.clone(),
+            sizing,
             output: self.slide_extent(),
             size: Extent {
                 width: pixels(width),

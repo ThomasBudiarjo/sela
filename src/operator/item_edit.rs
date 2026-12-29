@@ -7,7 +7,7 @@ use super::*;
 use crate::ui::icons;
 use sela::{
     schedule::{Entry, MAX_REMARK_BYTES, Remarks},
-    settings::ItemsView,
+    settings::{ItemsView, WindowView},
 };
 
 type Choice = (Control, &'static str, Msg);
@@ -101,7 +101,8 @@ const ADDS: [Choice; 4] = [
 ];
 
 /// Under View, in the order of `ItemsView::ALL`.
-const VIEWS: [Choice; 4] = [
+/// Contiguous is a switch of its own.
+const VIEWS: [Choice; 5] = [
     (
         Control::ViewSmall,
         "schedule-view-small",
@@ -121,6 +122,11 @@ const VIEWS: [Choice; 4] = [
         Control::ViewSummary,
         "schedule-view-summary",
         Msg::ViewSummary,
+    ),
+    (
+        Control::ViewContiguous,
+        "schedule-view-contiguous",
+        Msg::ViewContiguous,
     ),
 ];
 
@@ -150,7 +156,7 @@ fn for_all(choice: Control) -> bool {
 
 fn view_of(choice: Control) -> Option<ItemsView> {
     let at = VIEWS.iter().position(|(control, ..)| *control == choice)?;
-    Some(ItemsView::ALL[at])
+    ItemsView::ALL.get(at).copied()
 }
 
 /// Every choice of the menus of the Schedule.
@@ -223,6 +229,10 @@ impl Operator {
         let Some(menu) = self.item_menu else {
             return true;
         };
+        // The other views have no pane that could show it.
+        if item == Control::ViewContiguous {
+            return self.view() == WindowView::Combined;
+        }
         let Some(id) = menu.item else {
             return for_all(item);
         };
@@ -282,6 +292,11 @@ impl Operator {
                 self.save_settings_now();
             }
             Control::ItemMenuRefresh => self.refresh_schedule_pictures(),
+            Control::ViewContiguous => {
+                self.settings.current.contiguous ^= true;
+                self.views.follow_again();
+                self.save_settings_now();
+            }
             Control::AddSchedule => self.prompt_schedule(true, cx),
             Control::AddBlank => self.add_blank(),
             Control::AddPowerPoint => self.prompt_presentation(true, cx),
@@ -450,6 +465,7 @@ impl Operator {
             let settings = &self.settings.current;
             let on = match control {
                 Control::ItemMenuAutoExpand => Some(settings.expand_on_drag),
+                Control::ViewContiguous => Some(settings.contiguous),
                 _ => view.map(|view| view == settings.schedule_view),
             };
             let arrow = (!nested(control).is_empty()).then(|| match open.sub == Some(control) {

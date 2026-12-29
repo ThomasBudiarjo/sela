@@ -53,6 +53,24 @@ impl ItemsView {
     }
 }
 
+/// What the top of the window is made of (EW8-OBS-111).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WindowView {
+    #[default]
+    PreviewLive,
+    /// One pane for both, with a picture of the output above the Schedule.
+    Combined,
+    /// Live with a large picture of the output; Preview is in the resources.
+    ResourcePreview,
+}
+
+impl WindowView {
+    const NAMES: [(Self, &str); 2] = [
+        (Self::Combined, "combined"),
+        (Self::ResourcePreview, "resource"),
+    ];
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// Device name of the audience output monitor (for example `\\.\DISPLAY6`);
@@ -83,6 +101,14 @@ pub struct Settings {
     /// (`preview_text`, `live_text`; written only when on).
     pub preview_text: bool,
     pub live_text: bool,
+    /// The first rows of the View menu (`view`, written only when not Preview
+    /// and Live).
+    pub view: WindowView,
+    /// Contiguous in the Schedule's view menu (`contiguous=1`, written only when
+    /// on): Preview and Live Combined shows the whole Schedule.
+    pub contiguous: bool,
+    /// View › Interface Color › Dark (`interface=dark`, written only then).
+    pub dark: bool,
     /// Options › Advanced › "Advance Schedule after Go Live is pressed" is
     /// off (`advance_schedule=0`, written only then; EW default: on).
     pub hold_schedule: bool,
@@ -436,6 +462,13 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.preview_text = value == "1";
         } else if key == "live_text" {
             settings.live_text = value == "1";
+        } else if key == "view" {
+            let named = WindowView::NAMES.into_iter().find(|(_, n)| *n == value);
+            settings.view = named.map_or_else(Default::default, |(view, _)| view);
+        } else if key == "contiguous" {
+            settings.contiguous = value == "1";
+        } else if key == "interface" {
+            settings.dark = value == "dark";
         } else if key == "advance_schedule" {
             settings.hold_schedule = value == "0";
         } else if key == "expand_on_drag" {
@@ -510,6 +543,18 @@ pub fn render(settings: &Settings) -> String {
     }
     if settings.live_text {
         text.push_str("live_text=1\n");
+    }
+    let named = WindowView::NAMES
+        .into_iter()
+        .find(|(view, _)| *view == settings.view);
+    if let Some((_, name)) = named {
+        text.push_str(&format!("view={name}\n"));
+    }
+    if settings.contiguous {
+        text.push_str("contiguous=1\n");
+    }
+    if settings.dark {
+        text.push_str("interface=dark\n");
     }
     if settings.hold_schedule {
         text.push_str("advance_schedule=0\n");
@@ -1355,11 +1400,16 @@ mod tests {
         let mut settings = Settings::default();
         assert!(!render(&settings).contains("_text"));
         settings.live_text = true;
+        settings.dark = true;
+        settings.view = WindowView::ResourcePreview;
+        settings.contiguous = true;
         settings.expand_on_drag = true;
         settings.schedule_view = ItemsView::Summary;
         settings.no_schedule_check = true;
         let text = render(&settings);
         assert!(text.contains("live_text=1\n") && !text.contains("preview_text"));
+        assert!(text.contains("interface=dark\n"));
+        assert!(text.contains("view=resource\ncontiguous=1\n"));
         assert_eq!(parse(&text), Ok(settings));
     }
 

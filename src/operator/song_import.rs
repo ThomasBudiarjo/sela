@@ -984,7 +984,7 @@ impl Operator {
     }
 
     fn import_row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let caption = |text: String, color: u32| {
+        let caption = |text: String, color: Color| {
             div()
                 .text_size(px(TEXT_CAPTION))
                 .text_color(rgb(color))

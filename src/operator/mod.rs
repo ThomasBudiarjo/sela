@@ -1,6 +1,8 @@
 use super::*;
 use crate::text_input::TextInput;
 use crate::ui::theme::*;
+// By name: the window toolkit has two of its own.
+use crate::ui::theme::{rgb, rgba};
 use gpui::{
     CursorStyle, DragMoveEvent, Empty, Entity, ExternalPaths, Focusable, FontWeight, KeyDownEvent,
     MouseButton, PathPromptOptions, Pixels, Point, Role, ScrollHandle, ScrollStrategy,
@@ -69,6 +71,7 @@ pub(super) mod song_import;
 mod stage;
 mod update_items;
 pub(crate) mod video;
+mod views;
 mod waiting;
 
 use assets::{Assets, PREFLIGHT_DIALOG_W};
@@ -304,6 +307,7 @@ pub(super) struct PendingCue {
     pub(super) extent: Extent,
     pub(super) label: String,
     pub(super) warning: Option<String>,
+    pub(super) given: views::Given,
 }
 
 /// A cue held back until fonts or a background land. It is submitted only
@@ -385,10 +389,10 @@ pub(super) struct Operator {
     /// ends it. Any other error waits for the song list.
     song_load_failed: bool,
     pub(super) new_menu: bool,
-    library: Option<PathBuf>,
+    pub(super) library: Option<PathBuf>,
     pub(super) worker: Option<Worker>,
     pub(super) request: Option<Request>,
-    catalog_stale: bool,
+    pub(super) catalog_stale: bool,
     pub(super) catalog: Vec<(Version, String)>,
     pub(super) search: SongSearch,
     pub(super) search_input: Entity<TextInput>,
@@ -418,6 +422,8 @@ pub(super) struct Operator {
     /// The slide each list last scrolled to (`follow_slide`).
     preview_followed: Option<preview_live::Followed>,
     live_followed: Option<preview_live::Followed>,
+    /// The panes of the other two views of the window.
+    views: views::Views,
     pub(super) selected_song: Option<Version>,
     pub(super) preview: Option<Item>,
     pub(super) preview_slide: usize,
@@ -760,6 +766,7 @@ impl Operator {
             live_scroll: gpui::ScrollHandle::new(),
             preview_followed: None,
             live_followed: None,
+            views: Default::default(),
             selected_song: None,
             preview: None,
             preview_slide: 0,

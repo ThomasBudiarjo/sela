@@ -342,6 +342,18 @@ Common Windows prerequisites are listed once in
   "library" for "resource"; no Browse For Presentation File…. Re-run: `open-items-x11.py`,
   `cargo test --bin sela tests::schedule_check`.
 
+- [ ] **PP-VIEW-02 The views and the dark interface** (EW8-OBS-111, M1-02f). Steps: choose
+  Preview and Live Combined; select an item while another is live and record the title of the
+  pane. Click a slide, click it again, and do both with Black on. Press Go Live twice and
+  record which item is live and which is selected. Turn Contiguous on and press Right through
+  three items, then Left. Choose Live with Resource Preview: click and double-click a theme with
+  a library song, then with a scheduled item; press the plus on each tab. Play a video and look
+  at Live Output. Choose Dark and open Options, the Song Editor and a dialog. Restart. Sela now
+  (best guess): the pane says Preview until its item is live; one click sends a slide and leaves
+  Black on, a double-click lifts it; Go Live on what is live already sends the next item; the
+  output picture is a still one; a click on a theme leaves a scheduled item alone; every window
+  is dark. Re-run: `views-x11.py`, `cargo test --bin sela tests::views`.
+
 ## Options and settings
 
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main

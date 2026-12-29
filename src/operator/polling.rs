@@ -190,6 +190,7 @@ impl Operator {
 
     pub(crate) fn sync_show(&mut self, now: Instant) -> bool {
         let changed = self.sync_logo(now);
+        self.views.settle(self.output.as_ref());
         // The double-clicked request lifts its mask only on the successful
         // Applied receipt carrying its own submission id. A rejection keeps
         // the mask over the retained scene and the intent dies; an older
@@ -247,6 +248,10 @@ impl Operator {
                             .find(|(v, _)| v.id == selected.id && *v != selected)
                     {
                         self.selected_song = Some(*head);
+                        // A Go Live waiting for it means the new one too.
+                        if self.live_on_load == Some(selected) {
+                            self.live_on_load = Some(*head);
+                        }
                     }
                     self.catalog = catalog;
                     self.collections.catalog_changed(&self.catalog);
@@ -303,7 +308,7 @@ impl Operator {
                         .preview
                         .as_ref()
                         .filter(|shown| {
-                            let same = shown.version == item.version && !shown.foreign;
+                            let same = shown.version.id == item.version.id && !shown.foreign;
                             shown.entry == item.entry && (shown.entry.is_some() || same)
                         })
                         .map(|shown| shown.slides.len());
@@ -317,8 +322,14 @@ impl Operator {
                         }
                         self.preview_slide = 0;
                     }
+                    if before.is_none() {
+                        self.views.other_item();
+                    }
                     match chosen {
-                        Some(Some(slide)) => self.preview_slide = slide,
+                        Some(Some(slide)) => {
+                            self.preview_slide = slide;
+                            self.keep_chosen_slide();
+                        }
                         Some(None) if self.waits_to_go_live() => self.refuse_changed_slide(),
                         _ => {}
                     }
@@ -450,7 +461,7 @@ impl Operator {
                 Some(job)
             } else if let Some(job) = self.take_check_job() {
                 Some(job)
-            } else if let Some(job) = self.take_slides_job() {
+            } else if let Some(job) = self.take_slides_job(false) {
                 Some(job)
             } else if let Some(job) = self.take_collection_job() {
                 Some(job)
@@ -489,6 +500,9 @@ impl Operator {
                 self.presentations.mark_stale();
                 self.search.refresh();
                 Some((storage::Command::Library(self.song_order), Request::Catalog))
+            } else if self.is_contiguous() {
+                // The rest of the Schedule, after everything somebody waits for.
+                self.take_slides_job(true)
             } else {
                 None
             };

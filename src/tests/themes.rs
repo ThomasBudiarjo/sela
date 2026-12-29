@@ -5,6 +5,8 @@ use super::*;
 use sela::{
     background::Background,
     format::{Align, Margins, SlideFormat},
+    i18n::{Language, Msg},
+    t,
     theme::{Theme, ThemeId},
 };
 
@@ -147,6 +149,30 @@ fn themes_tab_lists_themes_with_thumbnails_badges_and_warnings(cx: &mut TestAppC
             ["Font “Sela Missing Face” is not installed · showing DejaVu Sans"]
         );
     });
+    // Another language: the warnings follow, also those made on another thread.
+    sela::i18n::set_language(Language::Indonesian);
+    operator.update(&mut cx, |_, cx| cx.notify());
+    let missing = missing_face();
+    settle(&mut cx, &operator, "warnings in Indonesian", |o| {
+        let mut thumbs = o.themes.thumbs.iter();
+        let thumb = thumbs.find(|((stamp, ..), _)| *stamp == missing.stamp());
+        let expected = t!(Msg::ThemeWarnFont, name = "Sela Missing Face");
+        thumb.is_some_and(|(_, thumb)| thumb.warnings == [expected])
+    });
+    sela::i18n::set_language(Language::English);
+    let elsewhere = std::thread::spawn(move || {
+        let extent = Extent {
+            width: 1920,
+            height: 1080,
+        };
+        crate::song_library::theme_preview(&missing, None, extent, Language::Indonesian).1
+    });
+    assert_eq!(
+        elsewhere.join().unwrap(),
+        [Msg::ThemeWarnFont
+            .indonesian()
+            .replace("{name}", "Sela Missing Face")]
+    );
     // The built-in theme is the default until another is chosen.
     assert_eq!(operator.read_with(&cx, |o, _| o.themes.set.default), None);
     select_theme(&mut cx, &operator, "Evening Navy");

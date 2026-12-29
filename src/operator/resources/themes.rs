@@ -96,6 +96,7 @@ pub(crate) enum ThemeJob {
 pub(crate) struct ThemeThumb {
     pub(crate) image: Option<Arc<gpui::RenderImage>>,
     pub(crate) warnings: Vec<String>,
+    language: Language,
 }
 
 pub(crate) struct ThemeState {
@@ -665,18 +666,24 @@ impl Operator {
         };
         let profile = self.profile.clone();
         let key = (theme.stamp(), extent.width, extent.height);
+        let language = sela::i18n::language();
         let render = cx.background_executor().spawn(async move {
-            crate::song_library::theme_preview(&theme, profile.as_deref(), extent)
+            crate::song_library::theme_preview(&theme, profile.as_deref(), extent, language)
         });
         self.themes.thumb_task = Some(cx.spawn(async move |this, cx| {
             let (image, warnings) = render.await;
+            let thumb = ThemeThumb {
+                image,
+                warnings,
+                language,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.themes.thumb_task = None;
                 // Outside any window update: `None` reaches every window.
                 if let Some(old) = this
                     .themes
                     .thumbs
-                    .insert(key, ThemeThumb { image, warnings })
+                    .insert(key, thumb)
                     .and_then(|old| old.image)
                 {
                     cx.drop_image(old, None);
@@ -686,7 +693,8 @@ impl Operator {
         }));
     }
 
-    /// Keeps only the listed themes' thumbnails at the current output size,
+    /// Keeps only the listed themes' thumbnails at the current output size and
+    /// in the current language,
     /// so the cache holds at most one per row, and releases each dropped
     /// image's atlas sprite in every window, the operator window included.
     fn prune_theme_thumbs(&mut self, extent: Extent, window: &mut Window, cx: &mut Context<Self>) {
@@ -694,11 +702,13 @@ impl Operator {
         let stale: Vec<_> = self
             .themes
             .thumbs
-            .keys()
-            .filter(|(stamp, w, h)| {
-                !stamps.contains(stamp) || (*w, *h) != (extent.width, extent.height)
+            .iter()
+            .filter(|((stamp, w, h), thumb)| {
+                !stamps.contains(stamp)
+                    || (*w, *h) != (extent.width, extent.height)
+                    || thumb.language != sela::i18n::language()
             })
-            .copied()
+            .map(|(key, _)| *key)
             .collect();
         for key in stale {
             if let Some(image) = self.themes.thumbs.remove(&key).and_then(|t| t.image) {
@@ -808,10 +818,7 @@ impl Operator {
                             }
                             this.themes.rows[index].focus(window, cx);
                             select(this);
-                            // Compose (EW8-OBS-109).
-                            if event.click_count() >= 2 {
-                                this.theme_to_preview(&dragged, None);
-                            }
+                            this.compose(&dragged, event.click_count() >= 2);
                             cx.notify();
                         }),
                     )

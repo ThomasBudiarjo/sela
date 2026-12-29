@@ -485,6 +485,7 @@ impl Operator {
             preview_slide,
             preview_scroll,
             preview_followed,
+            views,
             font_job,
             font_task,
             // Pictures, by content and not by profile.
@@ -535,6 +536,9 @@ impl Operator {
         self.media_backend = media_backend;
         self.cue_preparer = cue_preparer;
         self.pending_cues = pending_cues;
+        for cue in &mut self.pending_cues {
+            cue.given = cue.given.clone().of_another_profile();
+        }
         self.deferred_send = deferred_send;
         self.cue_failed = cue_failed;
         self.sizing = sizing;
@@ -543,6 +547,7 @@ impl Operator {
         self.preview_slide = preview_slide;
         self.preview_scroll = preview_scroll;
         self.preview_followed = preview_followed;
+        self.views = views.of_another_profile();
         self.font_job = font_job;
         self.font_task = font_task;
         self.backgrounds = backgrounds;
@@ -636,7 +641,7 @@ impl Operator {
 impl Item {
     /// Still shown after its profile was left: its schedule entry is gone, and
     /// a song with the same id in the new library is another document.
-    fn of_another_profile(mut self) -> Self {
+    pub(crate) fn of_another_profile(mut self) -> Self {
         self.entry = None;
         self.foreign = true;
         self

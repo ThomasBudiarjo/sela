@@ -315,13 +315,30 @@ impl Operator {
         self.want_media(drag.0.clone(), resources::MediaUse::Join(into, becomes));
     }
 
+    /// A file let go on an item, not on one of its slides.
+    pub(crate) fn media_to_item(&mut self, drag: &MediaDrag, into: EntryId, ctrl: bool) {
+        let takes = self
+            .schedule
+            .get(into)
+            .is_some_and(|e| e.scripture.is_none());
+        if !takes {
+            self.media_message = Some(t!(Msg::MediaOnItemsOnly).into());
+            return;
+        }
+        let becomes = match ctrl {
+            true => Becomes::Slide,
+            false => Becomes::Background(None),
+        };
+        self.want_media(drag.0.clone(), resources::MediaUse::Join(into, becomes));
+    }
+
     /// A theme for what Preview shows, or for one slide of it (EW8-OBS-109). A
     /// song that is not in the Schedule wears it only here, on Live and when it
-    /// is added.
-    pub(crate) fn theme_to_preview(&mut self, theme: &Theme, slide: Option<usize>) {
+    /// is added. False when what it shows takes none.
+    pub(crate) fn theme_to_preview(&mut self, theme: &Theme, slide: Option<usize>) -> bool {
         if let Some((into, slide)) = self.dropped_on(slide) {
             self.theme_to_item(theme, into, slide);
-            return;
+            return true;
         }
         let why = match &self.preview {
             None => Msg::ThemeSelectSong,
@@ -335,10 +352,11 @@ impl Operator {
                 self.themes.composed = Some((item.version, theme.clone()));
                 let name = resources::theme_name(theme);
                 self.themes.message = Some((t!(Msg::ThemeInPreviewOnly, name = name), false));
-                return;
+                return true;
             }
         };
         self.themes.message = Some((t!(why).into(), true));
+        false
     }
 
     pub(crate) fn theme_to_item(&mut self, theme: &Theme, into: EntryId, slide: Option<SectionId>) {

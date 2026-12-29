@@ -138,6 +138,7 @@ impl Operator {
     pub(super) fn focus_song(&mut self, version: Version) {
         self.selected_song = Some(version);
         self.clear_entry_selection();
+        self.media_items.forget_shown();
         self.live_on_load = None;
         // A Live-pane Page Down waiting for its entry's preview is cancelled
         // by picking a song, like by picking another entry (SC2-LIVE-03).

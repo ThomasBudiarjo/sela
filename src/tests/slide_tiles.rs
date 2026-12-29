@@ -2,7 +2,7 @@
 //! frame, and that tiles scrolled out of view keep their place, focus and
 //! accessibility while they are not drawn in full.
 use super::*;
-use crate::ui::theme::{PANE_FOOTER_H, PANE_HEADER_H};
+use crate::ui::theme::{self, PANE_FOOTER_H, PANE_HEADER_H};
 use gpui::Pixels;
 
 fn long_song(sections: usize, lines: usize) -> Song {
@@ -397,5 +397,25 @@ fn the_view_menu_switches_to_text(cx: &mut TestAppContext) {
             assert_eq!(o.settings.current.preview_text, text)
         });
         assert_eq!(bounds(&mut cx, "text-row", 0).is_some(), text);
+    }
+}
+
+/// View › Interface Color, for every window of the program.
+#[gpui::test]
+fn the_view_menu_switches_the_interface_color(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = long_song_previewed(cx, &dir, 2);
+    let light = theme::rgb(theme::CHROME);
+    for dark in [true, false] {
+        let row = if dark {
+            "bar-view-dark"
+        } else {
+            "bar-view-light"
+        };
+        click(&mut cx, "bar-view");
+        click(&mut cx, row);
+        cx.run_until_parked();
+        operator.read_with(&cx, |o, _| assert_eq!(o.settings.current.dark, dark));
+        assert_eq!(theme::rgb(theme::CHROME) == light, !dark);
     }
 }

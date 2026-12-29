@@ -1,6 +1,7 @@
 use super::controls::menu_surface;
 use super::item_edit::{ItemMenu, item_menu_controls};
 use super::*;
+use sela::settings::WindowView;
 
 actions!(
     operator,
@@ -824,6 +825,8 @@ pub(crate) enum BarItem {
     PreviewText,
     LiveText,
     InterfaceColor,
+    Light,
+    Dark,
     HelpContents,
     GettingStarted,
     TroubleshootingLogs,
@@ -876,6 +879,8 @@ impl BarItem {
             BarItem::PreviewText => Msg::BarPreviewText,
             BarItem::LiveText => Msg::BarLiveText,
             BarItem::InterfaceColor => Msg::BarInterfaceColor,
+            BarItem::Light => Msg::BarLight,
+            BarItem::Dark => Msg::BarDark,
             BarItem::HelpContents => Msg::BarHelpContents,
             BarItem::GettingStarted => Msg::BarGettingStarted,
             BarItem::TroubleshootingLogs => Msg::BarTroubleshootingLogs,
@@ -943,6 +948,8 @@ impl BarItem {
             BarItem::PreviewText => "bar-view-preview-text",
             BarItem::LiveText => "bar-view-live-text",
             BarItem::InterfaceColor => "bar-view-interface-color",
+            BarItem::Light => "bar-view-light",
+            BarItem::Dark => "bar-view-dark",
             BarItem::HelpContents => "bar-help-contents",
             BarItem::GettingStarted => "bar-help-getting-started",
             BarItem::TroubleshootingLogs => "bar-help-logs",
@@ -968,8 +975,12 @@ impl BarItem {
             | BarItem::BlackOnLive
             | BarItem::ClearOnLive
             | BarItem::ShowLiveOutput
-            | BarItem::PreviewText
+            | BarItem::ViewPreviewLive
+            | BarItem::ViewCombined
+            | BarItem::ViewResourcePreview
             | BarItem::LiveText
+            | BarItem::Light
+            | BarItem::Dark
             | BarItem::TroubleshootingLogs
             | BarItem::About => true,
             // Mirrors the toolbar Logo button: usable only when a logo is
@@ -992,6 +1003,8 @@ impl BarItem {
                     || operator.stage.output.is_some()
             }
             BarItem::StageMessage => operator.stage_enabled() || operator.stage.output.is_some(),
+            // Only a list of slides can be text.
+            BarItem::PreviewText => operator.view() == WindowView::PreviewLive,
             BarItem::OpenRecent => !operator.recent_schedules().is_empty(),
             BarItem::Recent(index) => (index as usize) < operator.recent_schedules().len(),
             BarItem::Profile(index) => operator.profile_at(usize::from(index)).is_some(),
@@ -1019,8 +1032,12 @@ impl BarItem {
             BarItem::ShowStageOutput => operator.stage.output.is_some(),
             BarItem::PreviewText => operator.settings.current.preview_text,
             BarItem::LiveText => operator.settings.current.live_text,
+            BarItem::Light => !operator.settings.current.dark,
+            BarItem::Dark => operator.settings.current.dark,
             BarItem::Profile(index) => operator.is_current_profile(usize::from(index)),
-            BarItem::ViewPreviewLive => true,
+            BarItem::ViewPreviewLive => operator.view() == WindowView::PreviewLive,
+            BarItem::ViewCombined => operator.view() == WindowView::Combined,
+            BarItem::ViewResourcePreview => operator.view() == WindowView::ResourcePreview,
             _ => false,
         }
     }
@@ -1038,6 +1055,8 @@ impl BarItem {
                 | BarItem::ViewResourcePreview
                 | BarItem::PreviewText
                 | BarItem::LiveText
+                | BarItem::Light
+                | BarItem::Dark
         )
     }
 
@@ -1045,7 +1064,10 @@ impl BarItem {
     fn is_header(self) -> bool {
         matches!(
             self,
-            BarItem::NewHeader | BarItem::OpenRecent | BarItem::ImportHeader
+            BarItem::NewHeader
+                | BarItem::OpenRecent
+                | BarItem::ImportHeader
+                | BarItem::InterfaceColor
         )
     }
 
@@ -1142,6 +1164,8 @@ const VIEW_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::LiveText),
     BarEntry::Separator,
     BarEntry::Item(BarItem::InterfaceColor),
+    BarEntry::Item(BarItem::Light),
+    BarEntry::Item(BarItem::Dark),
 ];
 const HELP_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::HelpContents),
@@ -1356,7 +1380,7 @@ impl Operator {
             BarItem::Options => self.open_options(window, cx),
             BarItem::TroubleshootingLogs => self.open_diagnostics(window, cx),
             BarItem::About => self.open_dialog(Dialog::About, window, cx),
-            BarItem::GoLive => self.go_live_requested(),
+            BarItem::GoLive => self.go_live_pressed(),
             BarItem::LogoOnLive => self.toggle_mask(Mask::Logo),
             BarItem::BlackOnLive => self.toggle_mask(Mask::Black),
             BarItem::ClearOnLive => self.toggle_mask(Mask::Clear),
@@ -1372,6 +1396,13 @@ impl Operator {
             BarItem::ShowStageOutput => self.toggle_stage_output(),
             BarItem::PreviewText => self.set_text_view(false, !self.settings.current.preview_text),
             BarItem::LiveText => self.set_text_view(true, !self.settings.current.live_text),
+            BarItem::ViewPreviewLive => self.set_view(WindowView::PreviewLive, window, cx),
+            BarItem::ViewCombined => self.set_view(WindowView::Combined, window, cx),
+            BarItem::ViewResourcePreview => {
+                self.set_view(WindowView::ResourcePreview, window, cx);
+            }
+            BarItem::Light => self.set_dark(false, cx),
+            BarItem::Dark => self.set_dark(true, cx),
             BarItem::StageMessage => self.open_stage_message(window, cx),
             _ => unreachable!("enabled() gates unbuilt items"),
         }

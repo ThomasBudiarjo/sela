@@ -1,6 +1,6 @@
 // Original Sela field; GPUI input/element scaffolding adapted from Zed's Apache
 // example at a846890. See docs/text-input.md and LICENSE-GPUI-APACHE.
-use crate::ui::theme;
+use crate::ui::theme::{self, rgb, rgba};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;

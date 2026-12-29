@@ -66,16 +66,33 @@ header of the pane to read the words instead: each slide has its Verse or Chorus
 label in a colored bar above its text. Press **Slides** to go back. Each pane keeps its own choice. Clicks and keys work the same in
 both. A line too long for the pane ends in "…"; the slide itself is complete.
 
+**Three views.** Choose one in the **View** menu. Sela starts in it again:
+
+| View | Good for |
+| --- | --- |
+| **Preview and Live** | Checking slides in one pane while the other is live |
+| **Preview and Live Combined** | One large pane. Select an item to see it, then **click a slide to send it** |
+| **Live with Resource Preview** | Trying songs and themes at the lower right while Live stays large. **+** adds, **▶** goes live |
+
+> In **Preview and Live Combined** one click on a slide reaches the audience. The title of the
+> pane says **Preview** while its item is not live yet.
+
+To run the whole schedule from one list, choose **Preview and Live Combined**, press the view
+button above the Schedule and choose **Contiguous**. `Right` then goes on to the next item.
+
+**Dark.** **View › Interface Color › Dark** makes all windows of Sela dark. The audience and
+the stage do not change.
+
 Some controls are shown but not built yet. They are grey and do nothing:
 **Web** and **Remote** in the toolbar (hidden in a narrow window) and the grey sections and tabs in **Options**. There is no remote control.
 
 | Menu | Rows that work | Grey rows |
 | --- | --- | --- |
 | **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
-| **Edit** | **Options...** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All** |
+| **Edit** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All**, **Options...** | |
 | **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
 | **Profiles** | One row per profile, **Profiles Manager...**, **Back Up Profile...**, **Restore Profile...** | **Add/Remove Demo Data...**, **Utilities ▸** |
-| **View** | **Preview as Text**, **Live as Text** | Every other row |
+| **View** | **Preview and Live**, **Preview and Live Combined**, **Live with Resource Preview**, **Interface Color ▸**, **Preview as Text**, **Live as Text** | |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
 Some rows depend on the moment. **Show Logo on Live Output** needs a logo.

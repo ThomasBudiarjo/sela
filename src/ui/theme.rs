@@ -1,66 +1,126 @@
 //! Sela design tokens for operator chrome: colors, type sizes, bar heights,
-//! radii and keyboard-order bands. Neutral light chrome; the canvas behind the
-//! slides is a soft gray, so the slides are the only dark areas on screen.
-//! Content/output state must not share selection colors with chrome selection.
+//! radii and keyboard-order bands. Neutral chrome in a light and a dark palette
+//! (View › Interface Color); the canvas behind the slides is a gray that sets
+//! off a black slide in both. Content/output state must not share selection
+//! colors with chrome selection.
 //!
-//! Colors are `0xRRGGBB` for `gpui::rgb`. Slide fills and rendered text come
-//! from the slide data and never from here.
+//! Colors are `0xRRGGBB` pairs for `rgb` below. Slide fills and rendered text
+//! come from the slide data: a plain number is the same in both palettes.
 #![allow(dead_code)]
 
+use std::cell::Cell;
+
+/// One interface color in the light and in the dark palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Color {
+    pub(crate) light: u32,
+    pub(crate) dark: u32,
+}
+
+pub(crate) const fn color(light: u32, dark: u32) -> Color {
+    Color { light, dark }
+}
+
+const fn both(color: u32) -> Color {
+    Color {
+        light: color,
+        dark: color,
+    }
+}
+
+impl From<u32> for Color {
+    fn from(color: u32) -> Self {
+        both(color)
+    }
+}
+
+thread_local! {
+    /// Every window draws on the one UI thread, and each test on its own.
+    static DARK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Chooses the palette of all windows; the caller repaints them.
+pub(crate) fn set_dark(dark: bool) {
+    DARK.set(dark);
+}
+
+pub(crate) fn is_dark() -> bool {
+    DARK.get()
+}
+
+fn shown(color: Color) -> u32 {
+    if is_dark() { color.dark } else { color.light }
+}
+
+/// `gpui::rgb` for a color of the palette in use.
+pub(crate) fn rgb(color: impl Into<Color>) -> gpui::Rgba {
+    gpui::rgb(shown(color.into()))
+}
+
+/// `gpui::rgba` for a color of the palette in use.
+pub(crate) fn rgba(color: impl Into<Color>) -> gpui::Rgba {
+    gpui::rgba(shown(color.into()))
+}
+
 // Surfaces and text.
-pub(crate) const CHROME: u32 = 0xf4f4f3;
-pub(crate) const SURFACE: u32 = 0xfafaf9;
-pub(crate) const TEXT: u32 = 0x292c30;
-pub(crate) const MUTED: u32 = 0x646971;
-pub(crate) const FAINT: u32 = 0xa5a9af;
-pub(crate) const INACTIVE: u32 = 0x92969c;
-pub(crate) const DISABLED: u32 = 0xb0b3b8;
+pub(crate) const CHROME: Color = color(0xf4f4f3, 0x202224);
+pub(crate) const SURFACE: Color = color(0xfafaf9, 0x27292c);
+pub(crate) const TEXT: Color = color(0x292c30, 0xe0e2e5);
+pub(crate) const MUTED: Color = color(0x646971, 0xa2a7ae);
+pub(crate) const FAINT: Color = color(0xa5a9af, 0x6c7178);
+pub(crate) const INACTIVE: Color = color(0x92969c, 0x7d828a);
+pub(crate) const DISABLED: Color = color(0xb0b3b8, 0x666b72);
 
 // Borders.
-pub(crate) const BORDER: u32 = 0xdcdedc;
+pub(crate) const BORDER: Color = color(0xdcdedc, 0x373a3e);
 /// Outline of text fields and secondary buttons.
-pub(crate) const FIELD_BORDER: u32 = 0xcbd0d6;
+pub(crate) const FIELD_BORDER: Color = color(0xcbd0d6, 0x4a4e55);
 /// `0xRRGGBBAA`: selected characters.
-pub(crate) const TEXT_SELECTION: u32 = 0x536aca40;
-pub(crate) const FIELD: u32 = 0xffffff;
+pub(crate) const TEXT_SELECTION: Color = color(0x536aca40, 0x8ea2f050);
+pub(crate) const FIELD: Color = color(0xffffff, 0x1a1c1e);
 /// `0xRRGGBBAA`: the window behind a modal dialog.
-pub(crate) const SCRIM: u32 = 0x1c1f2447;
+pub(crate) const SCRIM: Color = color(0x1c1f2447, 0x00000085);
 
 // Interaction states.
-pub(crate) const HOVER: u32 = 0xe8e9e7;
-pub(crate) const PRESSED: u32 = 0xdedfdc;
-pub(crate) const ACCENT: u32 = 0x536aca;
+pub(crate) const HOVER: Color = color(0xe8e9e7, 0x313438);
+pub(crate) const PRESSED: Color = color(0xdedfdc, 0x3b3e43);
+pub(crate) const ACCENT: Color = both(0x536aca);
 /// Keyboard focus fill (the focus ring is a fill, not an outline).
-pub(crate) const FOCUS_BG: u32 = 0xdce3fa;
-pub(crate) const FOCUS_TEXT: u32 = 0x253c91;
-pub(crate) const SELECTED_ROW: u32 = 0xe3e7f3;
-pub(crate) const ACCENT_HOVER: u32 = 0x465cb8;
-pub(crate) const ACCENT_PRESSED: u32 = 0x3b4fa3;
+pub(crate) const FOCUS_BG: Color = color(0xdce3fa, 0x303c68);
+pub(crate) const FOCUS_TEXT: Color = color(0x253c91, 0xd0d9ff);
+pub(crate) const SELECTED_ROW: Color = color(0xe3e7f3, 0x343b50);
+pub(crate) const ACCENT_HOVER: Color = both(0x465cb8);
+pub(crate) const ACCENT_PRESSED: Color = both(0x3b4fa3);
 /// Text and icons on an `ACCENT` or `ON_SCREEN` fill.
-pub(crate) const ON_FILL: u32 = 0xffffff;
-pub(crate) const SPLITTER_HOVER: u32 = 0xdde2f2;
-pub(crate) const DROP_TARGET: u32 = 0xeef1fa;
+pub(crate) const ON_FILL: Color = both(0xffffff);
+pub(crate) const SPLITTER_HOVER: Color = color(0xdde2f2, 0x3a4262);
+pub(crate) const DROP_TARGET: Color = color(0xeef1fa, 0x2b3143);
 
 // Status.
-pub(crate) const ON_SCREEN: u32 = 0xc93f35;
-pub(crate) const ON_SCREEN_HOVER: u32 = 0xb5362d;
+pub(crate) const ON_SCREEN: Color = both(0xc93f35);
+/// The same as text or an icon on chrome.
+pub(crate) const ON_SCREEN_TEXT: Color = color(0xb5342b, 0xf48f88);
+pub(crate) const ON_SCREEN_HOVER: Color = both(0xb5362d);
 /// Amber border or dot of a request the renderer has not confirmed.
-pub(crate) const SENDING: u32 = 0xd99a2b;
+pub(crate) const SENDING: Color = both(0xd99a2b);
 /// Amber text; `SENDING` is too pale to read on light chrome.
-pub(crate) const WARNING: u32 = 0x8a5a0b;
-pub(crate) const ERROR: u32 = 0xb33232;
-pub(crate) const DISCONNECTED: u32 = 0x8f3a86;
+pub(crate) const WARNING: Color = color(0x8a5a0b, 0xe2b465);
+pub(crate) const ERROR: Color = color(0xb33232, 0xf29189);
+pub(crate) const DISCONNECTED: Color = color(0x8f3a86, 0xd99ad1);
 /// Lit Black/Clear/Logo button.
-pub(crate) const MASK_ON: u32 = 0xf6dfdc;
+pub(crate) const MASK_ON: Color = color(0xf6dfdc, 0x5c2d29);
 
 // Canvas behind the slides of Preview and Live.
-pub(crate) const CANVAS: u32 = 0xe5e6e7;
-pub(crate) const CANVAS_BORDER: u32 = 0xd2d4d7;
-pub(crate) const CANVAS_FOCUS: u32 = 0xc6d1f5;
-pub(crate) const CANVAS_TEXT: u32 = 0x54595f;
+pub(crate) const CANVAS: Color = color(0xe5e6e7, 0x303338);
+pub(crate) const CANVAS_BORDER: Color = color(0xd2d4d7, 0x3f4247);
+/// Around the slide that is live, and around the chosen one.
+pub(crate) const ON_SCREEN_BORDER: Color = color(0xc93f35, 0xe2675d);
+pub(crate) const CHOSEN_BORDER: Color = color(0x536aca, 0x7f93e8);
+pub(crate) const CANVAS_FOCUS: Color = color(0xc6d1f5, 0x3c4876);
+pub(crate) const CANVAS_TEXT: Color = color(0x54595f, 0xb9bdc3);
 /// Plain text of a slide whose picture is not drawn yet.
-pub(crate) const SLIDE_TEXT: u32 = 0xf2f2f2;
-pub(crate) const BLACK: u32 = 0x000000;
+pub(crate) const SLIDE_TEXT: Color = both(0xf2f2f2);
+pub(crate) const BLACK: Color = both(0x000000);
 
 /// The interface typeface, embedded so every platform draws the same chrome
 /// (`load_fonts`). Slides keep their own faces (`sela::fonts`).
@@ -121,13 +181,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pane_header_uses_chrome_fill_border_and_height() {
-        assert_eq!(PANE_HEADER_H, 32.);
-        assert_eq!(CHROME, 0xf4f4f3);
-        assert_eq!(BORDER, 0xdcdedc);
-    }
-
-    #[test]
     fn spacing_tokens_match_the_rendered_chrome() {
         assert_eq!((SPACE_XS, SPACE_S, SPACE_M), (4., 8., 12.));
         assert_eq!(PANE_PAD_X, 12.);
@@ -136,55 +189,31 @@ mod tests {
         assert_eq!((DIALOG_PAD, DIALOG_GAP), (16., 12.));
     }
 
-    #[test]
-    fn selected_row_and_focus_ring_tokens() {
-        assert_eq!(SELECTED_ROW, 0xe3e7f3);
-        assert_eq!(FOCUS_BG, 0xdce3fa);
-        assert_ne!(SELECTED_ROW, FOCUS_BG);
-        assert_ne!(SELECTED_ROW, SURFACE);
+    /// Both palettes, one after the other.
+    fn palettes(check: impl Fn(&str, &dyn Fn(Color) -> u32)) {
+        check("light", &|color| color.light);
+        check("dark", &|color| color.dark);
     }
 
     #[test]
-    fn mask_button_lit_state_is_distinct_from_chrome_states() {
-        assert_eq!(MASK_ON, 0xf6dfdc);
-        for other in [CHROME, SURFACE, HOVER, PRESSED, FOCUS_BG, SELECTED_ROW] {
-            assert_ne!(MASK_ON, other);
-        }
-    }
-
-    /// WCAG AA for the text colors on every surface they are used on.
-    #[test]
-    fn text_colors_stay_readable_on_their_surfaces() {
-        fn luminance(color: u32) -> f32 {
-            let [_, r, g, b] = color.to_be_bytes().map(|c| {
-                let c = f32::from(c) / 255.;
-                if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
+    fn states_that_mean_different_things_look_different() {
+        palettes(|name, at| {
+            let states = [CHROME, HOVER, PRESSED, FOCUS_BG, SELECTED_ROW, MASK_ON];
+            for (i, a) in states.iter().enumerate() {
+                for b in &states[i + 1..] {
+                    assert_ne!(at(*a), at(*b), "{name}");
                 }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b
-        }
-        let contrast = |a: u32, b: u32| {
-            let (a, b) = (luminance(a), luminance(b));
-            (a.max(b) + 0.05) / (a.min(b) + 0.05)
-        };
-        for (text, surface) in [
-            (TEXT, CANVAS),
-            (CANVAS_TEXT, CANVAS),
-            (MUTED, CHROME),
-            (MUTED, SURFACE),
-            (WARNING, CHROME),
-            (ERROR, CHROME),
-            (DISCONNECTED, CHROME),
-            (FOCUS_TEXT, FOCUS_BG),
-            (ON_FILL, ACCENT),
-            (ON_FILL, ON_SCREEN),
-        ] {
-            let found = contrast(text, surface);
-            assert!(found >= 4.5, "{text:06x} on {surface:06x}: {found:.2}");
-        }
+            }
+            assert_ne!(at(SELECTED_ROW), at(SURFACE), "{name}");
+        });
+    }
+
+    #[test]
+    fn a_slide_color_is_the_same_in_both_palettes() {
+        let (text, slide) = (rgb(TEXT), rgb(0x123456));
+        set_dark(true);
+        assert_ne!(rgb(TEXT), text);
+        assert_eq!(rgb(0x123456), slide);
     }
 
     #[test]

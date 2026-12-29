@@ -196,6 +196,28 @@ fn a_switch_keeps_the_audience_and_swaps_library_and_schedule(cx: &mut TestAppCo
     assert!(held(profiles.default.path()) && !held(&profiles.youth));
 }
 
+#[gpui::test]
+fn the_window_takes_the_interface_color_of_the_new_profile(cx: &mut TestAppContext) {
+    use sela::settings::{self, Settings};
+    let profiles = two();
+    save_song(&library_in(&profiles.youth), None, "Youth Song", "Words");
+    let dark = Settings {
+        dark: true,
+        ..Settings::default()
+    };
+    settings::save(&settings::path_in(&profiles.youth), &dark).unwrap();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    for (row, dark) in [("bar-profiles-1", true), ("bar-profiles-0", false)] {
+        choose(&mut cx, row);
+        finish_switch(&mut cx, &operator);
+        settle(&mut cx, &operator, "settings", |o| {
+            o.settings.current.dark == dark && o.autosave_ready()
+        });
+        assert_eq!(crate::ui::theme::is_dark(), dark);
+    }
+}
+
 /// The renderer goes on running, so it has to learn the new profile's
 /// transitions; an equal page sends nothing (the test above).
 #[gpui::test]
