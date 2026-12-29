@@ -506,6 +506,11 @@ impl Operator {
         let list = list.then(|| div().flex().flex_col().children(blocks));
         let mut lines = self.live_lines();
         lines.extend(self.preview_notes());
+        let tools = [self.go_back_button(cx), self.arrangement_button(cx)];
+        let tools = tools.iter().any(Option::is_some).then(|| {
+            let tools = tools.into_iter().flatten();
+            div().flex_shrink_0().children(tools).into_any_element()
+        });
         slide_pane(
             "Combined",
             title,
@@ -513,7 +518,7 @@ impl Operator {
             width,
             self.combined_footer(),
             Some(lines),
-            self.arrangement_button(cx),
+            tools,
             list,
             &self.views.scroll,
             Some(self.live_focus.clone()),

@@ -9,6 +9,7 @@ use crate::operator::{
 };
 use sela::background::{Fill, Plan};
 use sela::playback::MediaAction;
+use sela::settings::WindowView;
 use sela::storage::MediaFile;
 use sela::timing::{Advance, Timing};
 
@@ -349,6 +350,226 @@ fn whatever_the_operator_shows_instead_is_left_alone(cx: &mut TestAppContext) {
         assert_eq!(submitted(o), sent);
         assert_eq!(o.on_screen(), Some("Still Hymn · Verse 1"));
     });
+}
+
+/// Whatever takes the place of a presentation, Go Back returns to its slide.
+#[gpui::test]
+fn go_back_returns_to_the_slide_a_presentation_was_left_at(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = three_items(cx);
+    combine(&mut cx, &operator);
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "one item", |o| {
+        o.dialog.is_none() && o.schedule.entries().len() == 1 && files(o).len() == 3
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output", connected);
+    let shown = |cx: &mut VisualTestContext| cx.debug_bounds("live-go-back").is_some();
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    cx.simulate_keystrokes("3 enter");
+    settle(&mut cx, &operator, "the third", on_slide(2));
+    cx.run_until_parked();
+    assert!(!shown(&mut cx), "nothing to go back to");
+
+    for way in ["button", "menu"] {
+        let song = song_row(&mut cx, &operator, super::video_playback::STILL);
+        double_click(&mut cx, song);
+        settle(&mut cx, &operator, "the song", |o| {
+            o.on_screen() == Some("Still Hymn · Verse 1")
+        });
+        cx.run_until_parked();
+        assert!(shown(&mut cx));
+        if way == "button" {
+            click(&mut cx, "live-go-back");
+        } else {
+            click(&mut cx, "bar-live");
+            click(&mut cx, "bar-live-go-back");
+        }
+        settle(&mut cx, &operator, way, on_slide(2));
+        cx.run_until_parked();
+        assert!(!shown(&mut cx), "it is live again");
+        // The keys go on from there.
+        cx.simulate_keystrokes("left");
+        settle(&mut cx, &operator, "the second", on_slide(1));
+        cx.simulate_keystrokes("right");
+        settle(&mut cx, &operator, "the third again", on_slide(2));
+    }
+}
+
+/// The three items are one, live on its last slide.
+fn live_deck(cx: &mut TestAppContext) -> Open {
+    let (mut cx, operator, dir) = three_items(cx);
+    combine(&mut cx, &operator);
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "one item", |o| {
+        o.dialog.is_none() && o.schedule.entries().len() == 1 && files(o).len() == 3
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output", connected);
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    cx.simulate_keystrokes("3 enter");
+    settle(&mut cx, &operator, "the third", on_slide(2));
+    cx.run_until_parked();
+    (cx, operator, dir)
+}
+
+fn interrupt(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    let song = song_row(cx, operator, super::video_playback::STILL);
+    double_click(cx, song);
+    settle(cx, operator, "the song", |o| {
+        o.on_screen() == Some("Still Hymn · Verse 1")
+    });
+    cx.run_until_parked();
+}
+
+fn can_go_back(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("live-go-back").is_some()
+}
+
+/// A picture that is still being read does not come after a newer command.
+#[gpui::test]
+fn a_file_on_its_way_to_live_gives_way_to_a_newer_command(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = live_deck(cx);
+    interrupt(&mut cx, &operator);
+    for go_back in [true, false] {
+        operator.update(&mut cx, |o, _| {
+            o.select_media(MediaFile::Image("Sun.png".into()), MediaUse::Live);
+            assert!(o.media_items.going_live());
+            match go_back {
+                true => {
+                    o.go_back_requested();
+                    assert!(o.assets.is_held(), "its file is checked first");
+                }
+                false => o.jump_slide(1),
+            }
+            assert!(!o.media_items.going_live());
+        });
+        let place = if go_back { 2 } else { 0 };
+        settle(&mut cx, &operator, "the deck", on_slide(place));
+        for _ in 0..20 {
+            operator.update(&mut cx, |o, cx| o.poll(cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let live = operator.read_with(&cx, |o, _| o.live.as_ref().unwrap().slides.len());
+        assert_eq!(live, 3, "the picture did not take over");
+    }
+}
+
+/// The item it was left for is the same one, with only that slide now.
+#[gpui::test]
+fn go_back_is_over_when_its_item_is_live(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = live_deck(cx);
+    interrupt(&mut cx, &operator);
+    operator.update(&mut cx, |o, _| {
+        let (mut item, slide) = o.go_back.clone().unwrap();
+        assert_eq!(slide, 2);
+        item.slides = item.slides[slide..].into();
+        o.go_live_item(item.clone(), 0, false);
+        assert!(o.go_back.is_none());
+        // Made that short while it was live.
+        let mut whole = item.clone();
+        whole.slides = [&item.slides[..], &item.slides[..]].concat().into();
+        whole.chosen = None;
+        (o.live, o.live_slide) = (Some(whole), Some(1));
+        item.version.revision += 1;
+        o.go_live_item(item, 0, false);
+        assert!(o.go_back.is_none());
+    });
+}
+
+/// What interrupted the presentation is edited and sent again: its place stays.
+#[gpui::test]
+fn an_edited_item_sent_again_keeps_go_back(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = live_deck(cx);
+    interrupt(&mut cx, &operator);
+    operator.update(&mut cx, |o, _| {
+        let mut song = o.live.clone().unwrap();
+        song.entry = Some(
+            o.schedule
+                .push(song.version, song.title.to_string())
+                .unwrap(),
+        );
+        o.go_live_item(song.clone(), 0, false);
+        song.version.revision += 1;
+        o.go_live_item(song, 0, false);
+        assert_eq!(o.go_back.as_ref().map(|(_, slide)| *slide), Some(2));
+    });
+}
+
+/// One picture is no presentation, neither as what comes nor as what goes.
+#[gpui::test]
+fn a_single_picture_leaves_go_back_as_it_is(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = live_deck(cx);
+    for _ in 0..2 {
+        operator.update(&mut cx, |o, _| {
+            o.select_media(MediaFile::Image("Sun.png".into()), MediaUse::Live);
+        });
+        settle(&mut cx, &operator, "the picture", |o| {
+            let alone = o.live.as_ref().is_some_and(|item| item.slides.len() == 1);
+            alone && on_slide(0)(o)
+        });
+        cx.run_until_parked();
+        assert!(can_go_back(&mut cx));
+        interrupt(&mut cx, &operator);
+        assert!(can_go_back(&mut cx));
+    }
+    click(&mut cx, "live-go-back");
+    settle(&mut cx, &operator, "back", on_slide(2));
+    // From a single picture there is nothing to go back to.
+    operator.update(&mut cx, |o, _| o.go_back = None);
+    operator.update(&mut cx, |o, _| {
+        let mut picture = o.live.clone().unwrap();
+        picture.slides = picture.slides[..1].into();
+        o.live = Some(picture);
+        o.live_slide = Some(0);
+    });
+    interrupt(&mut cx, &operator);
+    assert!(!can_go_back(&mut cx));
+}
+
+/// Go Back shows what the Schedule has now, in every view, and the combined
+/// pane shows what goes live. Black stays, and what waits for Live does not.
+#[gpui::test]
+fn go_back_follows_the_schedule_and_keeps_black(cx: &mut TestAppContext) {
+    for view in [WindowView::PreviewLive, WindowView::Combined] {
+        for removed in [false, true] {
+            let (mut cx, operator, _dir) = live_deck(&mut cx.clone());
+            cx.update(|window, cx| {
+                operator.update(cx, |o, cx| o.set_view(view, window, cx));
+            });
+            cx.run_until_parked();
+            interrupt(&mut cx, &operator);
+            let into = operator.read_with(&cx, |o, _| o.schedule.entries()[0].id);
+            operator.update(&mut cx, |o, _| match removed {
+                true => o.remove_entry(into),
+                false => {
+                    let moon = MediaFile::Image("Moon.png".into());
+                    o.want_media(moon, MediaUse::Join(into, SLIDE));
+                }
+            });
+            settle(&mut cx, &operator, "changed", |o| {
+                !o.playlists_waiting() && o.request.is_none()
+            });
+            cx.simulate_keystrokes("ctrl-b");
+            settle(&mut cx, &operator, "black", |o| {
+                o.indicator(Mask::Black) == Indicator::On
+            });
+            cx.run_until_parked();
+            click(&mut cx, "live-go-back");
+            settle(&mut cx, &operator, "back", on_slide(2));
+            operator.read_with(&cx, |o, _| {
+                let live = o.live.as_ref().unwrap();
+                assert_eq!(live.slides.len(), if removed { 3 } else { 4 }, "{view:?}");
+                assert_eq!(o.indicator(Mask::Black), Indicator::On, "{view:?}");
+                if view == WindowView::Combined {
+                    let shown = o.preview.as_ref().unwrap();
+                    assert_eq!(shown.version, live.version, "removed: {removed}");
+                }
+            });
+        }
+    }
 }
 
 #[gpui::test]

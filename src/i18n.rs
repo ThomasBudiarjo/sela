@@ -491,6 +491,7 @@ pub enum Msg {
     LiveSelectSongFirst,
     LivePreviewNoSlides,
     LiveNothingLive,
+    GoBackTo,
     TurnOnLiveFirst,
     LiveStillStarting,
     OutputStateUnknown,
@@ -1100,6 +1101,7 @@ pub enum Msg {
     StageEnd,
     BarShowStageOutput,
     BarStageMessage,
+    StageMessageOff,
     StageMessageHeading,
     StageMessageHint,
     StageMessageLabel,
@@ -1142,6 +1144,7 @@ pub enum Msg {
     AlertsUnderBlack,
     AlertsOff,
     AlertsFull,
+    AlertsMessagesOff,
     AlertsLost,
     AlertsRefused,
     AlertsNewHeading,
@@ -1870,6 +1873,7 @@ impl Msg {
         Msg::LiveSelectSongFirst,
         Msg::LivePreviewNoSlides,
         Msg::LiveNothingLive,
+        Msg::GoBackTo,
         Msg::TurnOnLiveFirst,
         Msg::LiveStillStarting,
         Msg::OutputStateUnknown,
@@ -2469,6 +2473,7 @@ impl Msg {
         Msg::StageEnd,
         Msg::BarShowStageOutput,
         Msg::BarStageMessage,
+        Msg::StageMessageOff,
         Msg::StageMessageHeading,
         Msg::StageMessageHint,
         Msg::StageMessageLabel,
@@ -2510,6 +2515,7 @@ impl Msg {
         Msg::AlertsUnderBlack,
         Msg::AlertsOff,
         Msg::AlertsFull,
+        Msg::AlertsMessagesOff,
         Msg::AlertsLost,
         Msg::AlertsRefused,
         Msg::AlertsNewHeading,
@@ -3275,6 +3281,7 @@ impl Msg {
             Self::LiveSelectSongFirst => "Select a song to preview first",
             Self::LivePreviewNoSlides => "The previewed song has no slides",
             Self::LiveNothingLive => "Nothing is live",
+            Self::GoBackTo => "Go Back · Slide {index} of {count} · {title}",
             Self::TurnOnLiveFirst => "Turn on Live output first",
             Self::LiveStillStarting => "Live output is still starting",
             Self::OutputStateUnknown => "Output state unknown · turn Live off and on",
@@ -4027,6 +4034,7 @@ impl Msg {
             Self::StageEnd => "End of schedule",
             Self::BarShowStageOutput => "Show Stage Output",
             Self::BarStageMessage => "Stage Message…",
+            Self::StageMessageOff => "Turn on Foldback in Options first",
             Self::StageMessageHeading => "Stage message",
             Self::StageMessageHint => {
                 "Shown only on the stage output, never on the audience. One line, up to 160 characters."
@@ -4070,6 +4078,7 @@ impl Msg {
             Self::AlertsUnderBlack => "Black covers the alerts. They go on when it is off.",
             Self::AlertsOff => "Turned off in Options › Main Output › Alerts.",
             Self::AlertsFull => "{count} is the most at one time.",
+            Self::AlertsMessagesOff => "Turn on Message alerts in Options first",
             Self::AlertsLost => "The output stopped, so its alerts were removed.",
             Self::AlertsRefused => "The output could not show the last change.",
             Self::AlertsNewHeading => "New simple message alert",
@@ -4696,7 +4705,7 @@ impl Msg {
             Self::AssistantCompacted => "Pesan sebelumnya diringkas supaya muat.",
             Self::AssistantQueued => "Berikutnya: {text}",
             Self::AssistantNoHistory => "Belum ada obrolan sebelumnya",
-            Self::BarGoBack => "Mundur",
+            Self::BarGoBack => "Kembali",
             Self::BarGoLive => "Tayangkan",
             Self::BarHelp => "Bantuan",
             Self::BarHelpContents => "Bantuan Sela",
@@ -4952,6 +4961,7 @@ impl Msg {
             Self::LiveSelectSongFirst => "Pilih lagu untuk dipratinjau dulu",
             Self::LivePreviewNoSlides => "Lagu yang dipratinjau tidak punya slide",
             Self::LiveNothingLive => "Tidak ada yang tayang",
+            Self::GoBackTo => "Kembali · Slide {index} dari {count} · {title}",
             Self::TurnOnLiveFirst => "Nyalakan output Langsung dulu",
             Self::LiveStillStarting => "Output Live masih dimulai",
             Self::OutputStateUnknown => {
@@ -5744,6 +5754,7 @@ impl Msg {
             Self::StageEnd => "Akhir jadwal",
             Self::BarShowStageOutput => "Tampilkan Output Panggung",
             Self::BarStageMessage => "Pesan Panggung…",
+            Self::StageMessageOff => "Aktifkan Foldback di Opsi dulu",
             Self::StageMessageHeading => "Pesan panggung",
             Self::StageMessageHint => {
                 "Hanya tampil di output panggung, tidak pernah di layar jemaat. Satu baris, paling banyak 160 karakter."
@@ -5789,6 +5800,7 @@ impl Msg {
             }
             Self::AlertsOff => "Dimatikan di Opsi › Output Utama › Peringatan.",
             Self::AlertsFull => "Paling banyak {count} sekaligus.",
+            Self::AlertsMessagesOff => "Aktifkan peringatan Pesan di Opsi dulu",
             Self::AlertsLost => "Output berhenti, jadi peringatannya dihapus.",
             Self::AlertsRefused => "Output tidak bisa menampilkan perubahan terakhir.",
             Self::AlertsNewHeading => "Pesan sederhana baru",
@@ -6312,7 +6324,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1363);
+        assert_eq!(Msg::ALL.len(), 1366);
     }
 
     #[test]

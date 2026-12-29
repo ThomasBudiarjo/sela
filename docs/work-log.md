@@ -43,6 +43,8 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-02f views and dark interface**: Preview and Live Combined with Contiguous, Live with
    Resource Preview, and Interface Color, on Linux (record at the end). Next: PP-VIEW-02 with
    EW, and a Windows script.
+0. **M1-03b keys and Go Back**: a slide by its number, alerts by key, and the way back to a
+   presentation, on Linux (record at the end). Next: PP-KEY-13 with EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -6033,3 +6035,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Captures inspected in light and dark, English and Indonesian, at 1280×800 and 720×440.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: M1-03b, keys for slides and alerts, and Go Back.
+
+### M1-03b — Slide numbers, alert keys and Go Back (2026-12-29)
+
+- State: M1-03b becomes **implemented-unqualified** (EW8-OBS-112,
+  [operator shell](operator-shell.md#slide-numbers-alert-keys-and-go-back-m1-03b-2026-12-29)).
+- Code: `SlideNumber` and the alert keys in `src/main.rs`; `jump_slide`, `keep_place` and
+  `go_back_requested` in `src/operator/navigation.rs`.
+- Decisions: Go Back is offered after anything that is no presentation, not only after a
+  scripture, since a song interrupts one in the same way. Ctrl+F opens Stage Message….
+  Ctrl+Space became M1-03c: it needs an output on the operator's own monitor first.
+- Best guesses: PP-KEY-13.
+- Review by a fresh agent: one blocker, three major and six minor findings. Fixed with tests: a
+  digit typed long ago was sent by a later Enter, because GPUI only forgets keys whose first one
+  is a binding too; a picture still being read went live after a newer number or Go Back; one
+  picture ended Go Back; Go Back showed an edited presentation as it was before; the end of an
+  unknown number counted as a number; Home and End did not end a waiting Go Live; the combined
+  pane kept the song after Go Back to an item that had left the Schedule.
+- Second review, by another fresh agent: one major and six minor findings. Fixed: after Ctrl+M
+  the cursor stayed in Nursery, so a slide number typed next went to the audience as a nursery
+  call, and with messages turned off the message itself did; the focus moving to Live could cut a
+  number in two; a number did not start a video again; Go Back could wait for its fonts, and
+  was offered for the item that is live. Its check of the fixes found three small ones, also
+  fixed with tests: a forgotten digit kept the focus from Live; Esc did not close Alerts after
+  Ctrl+M; Go Back was offered for an item made one slide long while it was live. The last look
+  found one more: Go Back was lost when the item that interrupted was edited and sent again.
+- Known gaps: Enter held down after a number can press the button that has the focus; Backspace
+  does not correct a digit; the end of a number that is longer than any slide or label number
+  still counts (1 0 0 3 Enter sends slide 3); Go Back stays after New or Open, as for an item
+  that left the Schedule; a row of the Schedule clicked while a number is unfinished and Go Live
+  is on its way loses the focus to Live.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 983 library and 664
+  program tests, the Windows cross-check, the build and 26 X11 scripts, `keys-x11.py` among them.
+- Not run: the mutation list of this slice, and new Indonesian captures after the last move onto
+  the views.
+- Not run: Windows, Narrator, comparison with EW, a real PowerPoint file.
+- Next: M1-08c, themes of scriptures and presentations.

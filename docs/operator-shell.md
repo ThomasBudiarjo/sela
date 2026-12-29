@@ -666,6 +666,28 @@ Implemented-unqualified, on Linux only (EW8-OBS-111). Code: `src/operator/views.
 
 Tests: `tests::views`, `tests::profiles`, `settings`. Native: `scripts/views-x11.py`.
 
+## Slide numbers, alert keys and Go Back (M1-03b, 2026-12-29)
+
+Implemented-unqualified, on Linux only (EW8-OBS-112). Code: `src/main.rs` (keys),
+`src/operator/navigation.rs`.
+
+- **A number and Enter** send that slide of the live item, as the label keys do and in the
+  same places. A number it does not have changes nothing, and what was typed is forgotten after
+  a second.
+- **Ctrl+N** opens Alerts with the cursor in Nursery; when it is open, it stays open.
+  **Ctrl+M** also opens the window for a message. **Ctrl+F** opens Stage Message…, or says that
+  Foldback is off. All three also work in a text field, since the cursor is in one after a
+  nursery call.
+- **Go Back.** When something that is no presentation takes the place of one with more than
+  one slide, Live gets a button that names it and its slide, and the row in the Live menu
+  works. It goes live there again, after the check of its files, as the Schedule has it by then.
+  Black, Clear and Logo stay. Another presentation, or another profile, ends it; a single
+  picture or video does not.
+- Ctrl+Space, for a computer with one monitor, is a ticket of its own (M1-03c): Sela has no
+  output on the monitor of the operator yet.
+
+Tests: `tests::navigation`, `tests::alerts`, `tests::playlist`. Native: `scripts/keys-x11.py`.
+
 ## M1-05i — Operator song menu
 
 Implemented-unqualified; merged into local `main` in parallel wave 1. Ticket M1-05i of

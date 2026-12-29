@@ -34,7 +34,11 @@ actions!(
         PreviewPreviousSlide,
         PreviewNextSlide,
         PreviewFirstSlide,
-        PreviewLastSlide
+        PreviewLastSlide,
+        OpenAlerts,
+        NewAlertMessage,
+        NewStageMessage,
+        BeginSlideKeys
     ]
 );
 
@@ -47,14 +51,20 @@ pub struct LabelJump {
     pub number: Option<u32>,
 }
 
-/// Highest label number reachable from the keyboard ("v 1 2 enter").
-const LABEL_NUMBERS: u32 = 30;
+/// Highest label number reachable from the keyboard ("v 1 2 enter"). Every number
+/// of two digits, and of three for slides, is known: the end of one that is not
+/// would count as a number of its own.
+const LABEL_NUMBERS: u32 = 99;
+const SLIDE_NUMBERS: usize = 999;
 
 /// Show controls (EW8-OBS-018). `!SelaTextInput` is evaluated against the
 /// whole context stack, so a focused text field anywhere below keeps Ctrl+C
 /// and friends for editing; `!SelaMenuBar` and `!SelaSongMenu` keep an open
 /// menu modal-ish, so show shortcuts stay inert until it closes (SC2-FOCUS-01).
 const SHOW: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMenu";
+/// Keys that mean nothing in a text field: after a nursery call the cursor is
+/// still in its box.
+const ALERTS: &str = "SelaShow && !SelaMenuBar && !SelaSongMenu";
 /// Shift+Up/Down extend the Schedule selection, not a Songs row focus.
 const EXTEND: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMenu && !SelaSongRow";
 /// Live navigation keys (EW8-OBS-014/050): Songs rows and Schedule rows keep
@@ -69,12 +79,31 @@ const STEP: &str = "SelaShow && !SelaTextInput && !SelaMenuBar && !SelaSongMenu 
 /// Plain-key steps need the Live pane itself (EW8-OBS-080).
 const LIVE_PANE: &str = "SelaLivePane && !SelaTextInput";
 
-/// Label shortcuts as GPUI multi-keystroke bindings ("v 1 enter"): a pending
-/// prefix times out by itself, an unknown sequence replays as ordinary keys
-/// and nothing changes. Bridge needs Shift+B because bare B is Black, the
-/// key presenter remotes send.
+/// A slide number and Enter: that slide of the live item (EW8-OBS-112).
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = sela, no_json)]
+pub struct SlideNumber(pub usize);
+
+/// Label shortcuts as GPUI multi-keystroke bindings ("v 1 enter"): an unknown
+/// sequence replays as ordinary keys and nothing changes. GPUI forgets what was
+/// typed after a second, but only when its first key is a binding too: hence
+/// `BeginSlideKeys`, which does nothing. It comes first, or it would win over
+/// the longer ones. Bridge needs Shift+B because bare B is Black, the key
+/// presenter remotes send. A number alone means the slide.
 fn label_bindings() -> Vec<KeyBinding> {
-    let mut bindings = Vec::new();
+    let digits = |number: usize| {
+        let digits: Vec<String> = number.to_string().chars().map(String::from).collect();
+        digits.join(" ")
+    };
+    let slide = |number| {
+        let keys = format!("{} enter", digits(number));
+        KeyBinding::new(&keys, SlideNumber(number), Some(NAVIGATE))
+    };
+    let begin = |key: &str| KeyBinding::new(key, BeginSlideKeys, Some(NAVIGATE));
+    let mut bindings: Vec<KeyBinding> = (1..=9).map(|digit| begin(&digits(digit))).collect();
+    let letters = ["c", "e", "i", "m", "r", "t", "v", "shift-b"];
+    bindings.extend(letters.map(begin));
+    bindings.extend((1..=SLIDE_NUMBERS).map(slide));
     for letter in ['c', 'e', 'i', 'm', 'r', 't', 'v', 'b'] {
         let prefix = if letter == 'b' {
             "shift-b".to_owned()
@@ -91,9 +120,8 @@ fn label_bindings() -> Vec<KeyBinding> {
             Some(NAVIGATE),
         ));
         for number in 1..=LABEL_NUMBERS {
-            let digits: Vec<String> = number.to_string().chars().map(String::from).collect();
             bindings.push(KeyBinding::new(
-                &format!("{prefix} {} enter", digits.join(" ")),
+                &format!("{prefix} {} enter", digits(number as usize)),
                 jump(Some(number)),
                 Some(NAVIGATE),
             ));
@@ -134,6 +162,9 @@ fn bind_operator_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", ToggleLogo, Some(SHOW)),
         KeyBinding::new("ctrl-c", ToggleClear, Some(SHOW)),
         KeyBinding::new("pagedown", GoLive, Some(SHOW)),
+        KeyBinding::new("ctrl-n", OpenAlerts, Some(ALERTS)),
+        KeyBinding::new("ctrl-m", NewAlertMessage, Some(ALERTS)),
+        KeyBinding::new("ctrl-f", NewStageMessage, Some(ALERTS)),
         KeyBinding::new("ctrl-s", SaveSchedule, Some(SHOW)),
         KeyBinding::new("ctrl-o", OpenSchedule, Some(SHOW)),
         KeyBinding::new("down", NextScheduleItem, Some(SHOW)),

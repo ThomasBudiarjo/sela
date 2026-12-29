@@ -189,8 +189,15 @@ impl Render for Operator {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && this.cancel_entry_drag(window, cx) {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.cancel_entry_drag(window, cx) {
                     cx.stop_propagation();
+                } else if this.dialog.is_none() && this.alerts.open {
+                    // After Ctrl+M the keys are not in its panel.
+                    this.alerts.open = false;
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveScheduleItem, _, cx| {
@@ -238,6 +245,25 @@ impl Render for Operator {
             }))
             .on_action(cx.listener(|this, jump: &LabelJump, _, cx| {
                 this.jump_label(jump.key, jump.number);
+                cx.notify();
+            }))
+            // Typed keys are forgotten: what waited for them goes on
+            // (`focus_live_if_pending`).
+            .on_action(cx.listener(|_, _: &BeginSlideKeys, _, cx| cx.notify()))
+            .on_action(cx.listener(|this, slide: &SlideNumber, _, cx| {
+                this.jump_slide(slide.0);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenAlerts, window, cx| {
+                this.show_alerts(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NewAlertMessage, window, cx| {
+                this.alert_message_key(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NewStageMessage, window, cx| {
+                this.stage_message_key(window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ScheduleFirstItem, _, cx| {

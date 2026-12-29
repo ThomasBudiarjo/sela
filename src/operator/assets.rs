@@ -254,7 +254,9 @@ impl Operator {
     /// Called from `render`: waits while a Go Live is still being checked or
     /// a dialog is open, and never takes focus from a text field.
     pub(crate) fn focus_live_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.assets.focus_live_pending || self.dialog.is_some() {
+        // Moving the focus would forget the first digits of a slide number.
+        let typing_keys = window.has_pending_keystrokes();
+        if !self.assets.focus_live_pending || self.dialog.is_some() || typing_keys {
             return;
         }
         if self.live.is_none() {

@@ -1161,8 +1161,12 @@ impl Operator {
                     == (item.version, item.entry, item.chosen, item.foreign)
             };
             if !self.live.as_ref().is_some_and(same) {
+                self.keep_place(&item);
                 self.cancel_cues();
                 self.live_slide = None;
+            }
+            if item.resolved.is_none() {
+                self.scripture.resolve_soon();
             }
             let entry = item.entry.filter(|_| advance);
             self.live = Some(item);
@@ -1871,7 +1875,7 @@ impl Operator {
             width,
             footer,
             Some(lines),
-            None,
+            self.go_back_button(cx),
             tiles.filter(|tiles| !tiles.is_empty()).map(|t| rows.lay(t)),
             &self.live_scroll,
             Some(self.live_focus.clone()),

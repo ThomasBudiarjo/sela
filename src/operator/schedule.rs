@@ -90,6 +90,19 @@ pub(crate) fn entry_arrangement(schedule: &Schedule, entry: Option<EntryId>) -> 
         .and_then(|entry| entry.arrangement)
 }
 
+/// The line under the title of a pane with a button about what it shows.
+pub(crate) fn pane_tool(button: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .px(px(PANE_PAD_X))
+        .py_1()
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(SURFACE))
+        .child(button)
+}
+
 impl Operator {
     pub(crate) fn is_entry_selected(&self, id: EntryId) -> bool {
         self.view.selected.contains(&id)
@@ -538,17 +551,8 @@ impl Operator {
             number = index + 1,
             count = item.arrangements.len()
         );
-        Some(
-            div()
-                .flex_shrink_0()
-                .px(px(PANE_PAD_X))
-                .py_1()
-                .border_b_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(SURFACE))
-                .child(self.button(Control::Arrangement, "preview-arrangement", label, cx))
-                .into_any_element(),
-        )
+        let button = self.button(Control::Arrangement, "preview-arrangement", label, cx);
+        Some(pane_tool(button).into_any_element())
     }
 
     pub(crate) fn queue(&mut self, command: storage::Command, request: Request) -> bool {

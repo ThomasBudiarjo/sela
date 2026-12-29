@@ -175,6 +175,11 @@ impl ScriptureTab {
 }
 
 impl ScriptureTab {
+    /// Faces nobody asked for yet resolve off the UI thread on the next poll.
+    pub(crate) fn resolve_soon(&mut self) {
+        self.resolve_pending = true;
+    }
+
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
         let input = cx.new(|cx| {
             TextInput::new(

@@ -648,6 +648,12 @@ fn the_stage_message_is_private_until_ok_and_never_reaches_the_audience(cx: &mut
         p[0] == "Signal Hymn · Verse 1"
     });
 
+    rig.cx.simulate_keystrokes("ctrl-f");
+    let asked = |o: &Operator| o.dialog.clone();
+    let dialog = operator.read_with(&rig.cx, |o, _| asked(o));
+    assert_eq!(dialog, Some(Dialog::StageMessage));
+    rig.cx.simulate_keystrokes("escape");
+    assert_eq!(operator.read_with(&rig.cx, |o, _| asked(o)), None);
     click(&mut rig.cx, "bar-live");
     click(&mut rig.cx, "bar-live-stage-message");
     assert_eq!(

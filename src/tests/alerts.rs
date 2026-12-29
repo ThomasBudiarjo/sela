@@ -198,6 +198,65 @@ fn several_alerts_run_together_and_the_buttons_steer_them(cx: &mut TestAppContex
     );
 }
 
+/// Ctrl+N, Ctrl+M and Ctrl+F (EW8-OBS-112). Foldback is off here.
+#[gpui::test]
+fn alerts_have_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir, "apply");
+    cx.simulate_keystrokes("escape");
+    assert!(!operator.read_with(&cx, |o, _| o.alerts.open));
+    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_keystrokes("4 7 enter");
+    assert_eq!(
+        operator.read_with(&cx, |o, _| calls(o).len()),
+        1,
+        "typed into Nursery"
+    );
+    // A second press does not close it, in the middle of a call; the cursor
+    // is still in the box.
+    cx.simulate_keystrokes("ctrl-n");
+    assert!(operator.read_with(&cx, |o, _| o.alerts.open));
+    cx.simulate_keystrokes("ctrl-m");
+    assert_eq!(dialog(&mut cx, &operator), Some(Dialog::AlertMessage));
+    cx.simulate_keystrokes("H i enter");
+    assert_eq!(operator.read_with(&cx, |o, _| messages(o).len()), 1);
+    cx.simulate_keystrokes("escape ctrl-f");
+    assert_eq!(dialog(&mut cx, &operator), None);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(
+            o.live_message.as_deref(),
+            Some("Turn on Foldback in Options first")
+        );
+    });
+}
+
+/// The keys mean Live again after a message, also when there can be none.
+#[gpui::test]
+fn a_slide_number_after_a_message_is_no_nursery_call(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir, "apply");
+    cx.simulate_keystrokes("escape");
+    double_click(&mut cx, "song-0");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    cx.run_until_parked();
+    for allowed in [true, false] {
+        operator.update(&mut cx, |o, _| o.settings.current.alerts.message = allowed);
+        cx.simulate_keystrokes("ctrl-m");
+        assert_eq!(dialog(&mut cx, &operator).is_some(), allowed);
+        if allowed {
+            cx.simulate_keystrokes("H i enter");
+        }
+        cx.run_until_parked();
+        cx.simulate_keystrokes("1 enter");
+        operator.read_with(&cx, |o, _| {
+            assert!(calls(o).is_empty(), "{allowed}");
+            assert_eq!(o.alerts.note.is_some(), !allowed);
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(!operator.read_with(&cx, |o, _| o.alerts.open));
+    }
+}
+
 /// The renderer owns time: finite alerts end while nobody polls.
 #[gpui::test]
 fn alerts_end_on_time_while_the_operator_stalls(cx: &mut TestAppContext) {

@@ -99,7 +99,7 @@ pub(crate) struct AlertsState {
     /// The list the output was given last.
     pub(crate) sent: Option<Arc<AlertList>>,
     session: u64,
-    note: Option<String>,
+    pub(crate) note: Option<String>,
     pub(crate) nursery_input: Entity<TextInput>,
     pub(crate) message_input: Option<Entity<TextInput>>,
 }
@@ -300,6 +300,32 @@ impl Operator {
         true
     }
 
+    /// Ctrl+N: an open panel stays open.
+    pub(crate) fn show_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if !self.alerts.open {
+            return self.toggle_alerts(window, cx);
+        }
+        let input = self.alerts.nursery_input.read(cx).focus_handle(cx);
+        input.focus(window, cx);
+    }
+
+    /// Ctrl+M: the window for a message. The cursor is not put into Nursery, or
+    /// a slide number typed after it would go out as a call.
+    pub(crate) fn alert_message_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if !self.alerts.open {
+            self.alerts.open = true;
+            self.alerts.note = None;
+            self.alert_templates.close_menu();
+        }
+        self.open_alert_message(window, cx);
+    }
+
     pub(crate) fn toggle_alerts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.alerts.open = !self.alerts.open;
         self.alerts.note = None;
@@ -344,7 +370,11 @@ impl Operator {
         if self.alert_templates.menu_open() {
             self.close_template_menu(window, cx);
         }
-        if self.dialog.is_some() || !self.alerts_ready() || !self.settings.current.alerts.message {
+        if self.dialog.is_some() || !self.alerts_ready() {
+            return;
+        }
+        if !self.settings.current.alerts.message {
+            self.alerts.note = Some(t!(Msg::AlertsMessagesOff).into());
             return;
         }
         if self.alerts.messages.len() == alerts::MAX_MESSAGES {

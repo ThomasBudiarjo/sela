@@ -429,6 +429,8 @@ pub(super) struct Operator {
     pub(super) preview_slide: usize,
     pub(super) live: Option<Item>,
     pub(super) live_slide: Option<usize>,
+    /// A presentation that something else took the place of, and its slide.
+    pub(super) go_back: Option<(Item, usize)>,
     /// The item last handed to the audience supervisor: replaced only when
     /// one of its cues is handed over. `live` already names a newly
     /// requested item while its cue is still preparing (or failed), so the
@@ -772,6 +774,7 @@ impl Operator {
             preview_slide: 0,
             live: None,
             live_slide: None,
+            go_back: None,
             on_air: None,
             on_air_slide: None,
             launcher,

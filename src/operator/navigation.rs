@@ -3,6 +3,8 @@
 //! item, Go Live moves the Schedule on (EW8-OBS-082), label shortcuts jump to
 //! a labelled slide. Slide steps stop at the ends of an item (EW8-OBS-051).
 use super::*;
+use super::{controls::Look, item_slides::Wanted};
+use crate::ui::icons;
 use sela::{labels, settings::WindowView};
 
 impl Operator {
@@ -208,6 +210,99 @@ impl Operator {
         self.live_entry_on_load = None;
         self.media_items.stay_off_live();
         self.assets.drop_held();
+    }
+
+    /// A number and Enter: that slide of the live item, counted from one. A
+    /// number it does not have changes nothing, like an unknown label.
+    pub(crate) fn jump_slide(&mut self, number: usize) {
+        let Some(item) = &self.live else {
+            self.live_message = Some(t!(Msg::LiveNothingLive).into());
+            return;
+        };
+        if let Some(index) = number.checked_sub(1).filter(|at| *at < item.slides.len()) {
+            self.end_waiting_go_live();
+            if self.requested_slide() == Some(index) {
+                self.send(index);
+            } else {
+                self.send_from_start(index);
+            }
+        }
+    }
+
+    /// Before another item goes live: a presentation keeps its place, so Go
+    /// Back returns to it (EW8-OBS-112). Another presentation ends that; one
+    /// picture or video is none.
+    pub(crate) fn keep_place(&mut self, next: &Item) {
+        let has_place = |item: &Item| item.is_deck() && item.slides.len() > 1;
+        // The same item, which has one slide by now, is no place to go back to.
+        let same = |item: &Item| item.entry.is_some() && item.entry == next.entry;
+        let back = self.go_back.as_ref().map(|(item, _)| item);
+        if has_place(next) || back.is_some_and(same) {
+            self.go_back = None;
+            return;
+        }
+        let left = self.live.as_ref().zip(self.requested_slide());
+        if let Some((item, slide)) = left.filter(|(item, _)| has_place(item) && !same(item)) {
+            self.go_back = Some((item.clone(), slide));
+        }
+    }
+
+    /// The presentation that was live before, at the slide it was left at. Its
+    /// files are checked again, as for Go Live.
+    pub(crate) fn go_back_requested(&mut self) {
+        let Some((item, slide)) = self.go_back.clone() else {
+            return;
+        };
+        self.unmask.cancel();
+        self.end_waiting_go_live();
+        let combined = self.view() == WindowView::Combined;
+        let listed = item.entry.and_then(|id| self.schedule.get(id));
+        // The combined pane shows what is live, and slides that were edited in the
+        // Schedule meanwhile are not shown as they were.
+        if let Some(entry) = listed.filter(|entry| {
+            combined || (entry.version, entry.arrangement) != (item.version, item.chosen)
+        }) {
+            let id = entry.id;
+            if let Some(slide) = Wanted::of(&item, slide) {
+                self.choose_slide(id, slide, true);
+            }
+            return;
+        }
+        if !self.ready_for_cue() {
+            return;
+        }
+        if combined {
+            self.selected_song = None;
+            self.clear_entry_selection();
+            self.preview = Some(item.clone());
+            self.preview_slide = slide;
+        }
+        if !self.hold_go_live_for_check(&item, slide, false) {
+            self.go_live_item(item, slide, false);
+        }
+    }
+
+    /// The button for it at the top of Live.
+    pub(crate) fn go_back_button(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (item, slide) = self.go_back.as_ref()?;
+        let label = t!(
+            Msg::GoBackTo,
+            title = item.title,
+            index = slide + 1,
+            count = item.slides.len()
+        );
+        let icon = Some(icons::CHEVRON_LEFT);
+        let button = self.look_button(
+            Control::GoBack,
+            "live-go-back",
+            label,
+            Look::Secondary,
+            icon,
+            cx,
+        );
+        // A long title is cut off, not the slide.
+        let button = button.min_w_0().justify_start().overflow_hidden();
+        Some(super::schedule::pane_tool(button).into_any_element())
     }
 
     /// Up/Down with a Preview slide focused move the selection only

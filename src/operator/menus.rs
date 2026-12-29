@@ -1002,7 +1002,8 @@ impl BarItem {
                 operator.stage_enabled() && operator.stage_available() && operator.output.is_some()
                     || operator.stage.output.is_some()
             }
-            BarItem::StageMessage => operator.stage_enabled() || operator.stage.output.is_some(),
+            BarItem::StageMessage => operator.takes_stage_message(),
+            BarItem::GoBack => operator.go_back.is_some(),
             // Only a list of slides can be text.
             BarItem::PreviewText => operator.view() == WindowView::PreviewLive,
             BarItem::OpenRecent => !operator.recent_schedules().is_empty(),
@@ -1381,6 +1382,7 @@ impl Operator {
             BarItem::TroubleshootingLogs => self.open_diagnostics(window, cx),
             BarItem::About => self.open_dialog(Dialog::About, window, cx),
             BarItem::GoLive => self.go_live_pressed(),
+            BarItem::GoBack => self.go_back_requested(),
             BarItem::LogoOnLive => self.toggle_mask(Mask::Logo),
             BarItem::BlackOnLive => self.toggle_mask(Mask::Black),
             BarItem::ClearOnLive => self.toggle_mask(Mask::Clear),

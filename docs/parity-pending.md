@@ -354,6 +354,19 @@ Common Windows prerequisites are listed once in
   output picture is a still one; a click on a theme leaves a scheduled item alone; every window
   is dark. Re-run: `views-x11.py`, `cargo test --bin sela tests::views`.
 
+- [ ] **PP-KEY-13 Numbers, alert keys and Go Back** (EW8-OBS-112, M1-03b). Steps: with a song of
+  twelve slides live, type 1, wait a second, type 2 and Enter; type 12 and Enter without a wait;
+  type 40 and Enter. Press Ctrl+N twice, Ctrl+M and Ctrl+F, also with the cursor in a search box.
+  With a PowerPoint file live on its third slide send a scripture, then a song: record when the
+  Go Back button is there, what it says, and what it does with Black on. Send another
+  presentation and look again. Sela now (best guess): what is typed is forgotten after one
+  second; an unknown number does nothing; Backspace does not correct a digit, it is the key it
+  always is; the alert keys work in a text field; the button is there after anything
+  that is no presentation of several slides, names it and its slide, and another presentation
+  takes it away; one edited in the Schedule meanwhile comes back as edited.
+  Known difference: Ctrl+F opens Stage Message…, since Foldback has no tab in Alerts.
+  Re-run: `keys-x11.py`.
+
 ## Options and settings
 
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main

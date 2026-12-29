@@ -60,6 +60,8 @@ Files:
   through Compare, read from the audience's pixels. `views-x11.py` (M1-02f, no Windows
   counterpart yet): sends slides from the combined pane and through Contiguous, tries a theme
   beside the resources, turns the window dark, restarts, and compares with the audience.
+  `keys-x11.py` (M1-03b, no Windows counterpart yet): sends slides by number, leaves a
+  presentation and goes back to its slide, and brings alerts up with their keys.
   `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then

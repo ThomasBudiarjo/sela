@@ -424,6 +424,21 @@ impl Operator {
         lines
     }
 
+    /// Foldback is on, or still shows.
+    pub(crate) fn takes_stage_message(&self) -> bool {
+        self.stage_enabled() || self.stage.output.is_some()
+    }
+
+    /// Ctrl+F: the message for the people on stage, which EasyWorship has in
+    /// its Alerts window (EW8-OBS-112).
+    pub(crate) fn stage_message_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.takes_stage_message() {
+            self.open_stage_message(window, cx);
+        } else {
+            self.live_message = Some(t!(Msg::StageMessageOff).into());
+        }
+    }
+
     /// Live › Stage Message…: the text stays private to this dialog until
     /// Show on Stage.
     pub(crate) fn open_stage_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {

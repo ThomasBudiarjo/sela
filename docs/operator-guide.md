@@ -90,14 +90,15 @@ Some controls are shown but not built yet. They are grey and do nothing:
 | --- | --- | --- |
 | **File** | **Song...**, **Schedule**, **Open Schedule**, **Open Recent** list, **Save Schedule**, **Save Schedule As...**, **Export Standalone Schedule...**, **Close Schedule**, **Songs…**, **Song Folder…**, **EasyWorship Library…**, **Exit** | **Reports and Printing ▸** |
 | **Edit** | **Cut**, **Copy**, **Paste**, **Delete**, **Select All**, **Options...** | |
-| **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…** | **Go Back** |
+| **Live** | **Go Live**, **Show Logo on Live Output**, **Black on Live Output**, **Clear Text on Live Output**, **Show Live Output**, **Show Stage Output**, **Stage Message…**, **Go Back** | |
 | **Profiles** | One row per profile, **Profiles Manager...**, **Back Up Profile...**, **Restore Profile...** | **Add/Remove Demo Data...**, **Utilities ▸** |
 | **View** | **Preview and Live**, **Preview and Live Combined**, **Live with Resource Preview**, **Interface Color ▸**, **Preview as Text**, **Live as Text** | |
 | **Help** | **Troubleshooting Logs ▸**, **About Sela...** | **Sela Help**, **Show Getting Started...**, **Check for Updates...**, **Background Helper** |
 
 Some rows depend on the moment. **Show Logo on Live Output** needs a logo.
 **Export Standalone Schedule...** needs schedule items. **Open Recent** needs a
-schedule saved or opened before. The stage rows need Foldback.
+schedule saved or opened before. The stage rows need Foldback. **Go Back** needs a
+presentation that something else took the place of.
 
 ## Display setup
 
@@ -505,6 +506,10 @@ then sends the same item again until you pick another one.
 > **Watch your focus.** `Left`, `Right`, `Home` and `End` do not move Live while
 > focus is on a Songs or Schedule row or a Preview slide. Press **Next ›** or click a Live slide.
 
+**Leave a presentation and come back.** When you send a scripture or a song while a
+presentation is live, a **Go Back** button appears at the top of Live. It returns to the slide
+you left. **Live › Go Back** does the same.
+
 **Trust the Live pane.** It shows what the output has confirmed:
 
 - A red border on a slide and `● Live` on the schedule row mean the output
@@ -653,6 +658,10 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+C` | Clear on or off | Show keys |
 | `Ctrl+L` | Logo on or off | Show keys |
 | `Page Down` | Go Live | Show keys, not in the Songs list |
+| `3` `Enter` | Send slide 3 of the live item. Any number works | Not on a Songs or Schedule row |
+| `Ctrl+N` | Open **Alerts**, ready to type a nursery call | Main window, also in a text field |
+| `Ctrl+M` | Write a message for the audience | Main window, also in a text field |
+| `Ctrl+F` | Write a message for the stage | Main window, with Foldback on |
 | `Ctrl+S`, `Ctrl+O` | Save, open schedule | Show keys |
 | `Down`, `Up` | Next or previous schedule item | Show keys, not in the Songs or verse list or on a Preview slide |
 | `Shift+Down`, `Shift+Up` | Extend the Schedule selection | Show keys, not in the Songs or verse list |

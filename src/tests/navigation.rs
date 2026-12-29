@@ -414,6 +414,148 @@ fn label_keys_jump_live_and_ignore_unknown_labels_and_text_fields(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_number_and_enter_send_that_slide_of_the_live_item(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    cx.simulate_keystrokes("2 enter");
+    cx.run_until_parked();
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), 0, "not live");
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "verse", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+    });
+    for (keys, label) in [
+        ("3 enter", "Signal Hymn · Bridge"),
+        ("1 enter", "Signal Hymn · Verse 1"),
+        ("2 enter", "Signal Hymn · Chorus"),
+    ] {
+        cx.simulate_keystrokes(keys);
+        settle(&mut cx, &operator, keys, |o| on_screen(o, label));
+    }
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    cx.simulate_keystrokes("4 enter");
+    cx.simulate_keystrokes("1 2 enter");
+    cx.run_until_parked();
+    assert_eq!(
+        operator.read_with(&cx, |o, _| submitted(o)),
+        sent,
+        "no such slide"
+    );
+    // The number is the newest command: what still loads does not come after.
+    let parked = operator.update(&mut cx, |o, _| o.worker.take());
+    double_click(&mut cx, "schedule-item-0");
+    assert!(operator.read_with(&cx, |o, _| o.live_entry_on_load.is_some()));
+    operator.update(&mut cx, |o, _| {
+        o.jump_slide(3);
+        assert_eq!(o.live_entry_on_load, None);
+        o.worker = parked;
+    });
+    settle(&mut cx, &operator, "the bridge", |o| {
+        on_screen(o, "Signal Hymn · Bridge")
+    });
+}
+
+/// A key typed long ago is no part of what is typed now.
+#[gpui::test]
+fn slide_keys_are_forgotten_after_a_second(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "verse", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+    });
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    for typed in ["3", "c", "shift-b"] {
+        cx.simulate_keystrokes(typed);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            operator.read_with(&cx, |o, _| submitted(o)),
+            sent,
+            "{typed}"
+        );
+    }
+    // The second digit has its own second.
+    cx.simulate_keystrokes("1");
+    cx.executor().advance_clock(Duration::from_millis(700));
+    cx.simulate_keystrokes("2");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_keystrokes("enter");
+    // The end of a number the item does not have is no number.
+    cx.simulate_keystrokes("3 0 2 enter");
+    cx.simulate_keystrokes("v 3 1 enter");
+    cx.run_until_parked();
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), sent);
+    cx.simulate_keystrokes("c");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_keystrokes("3 enter");
+    settle(&mut cx, &operator, "slide 3, not Chorus 3", |o| {
+        on_screen(o, "Signal Hymn · Bridge")
+    });
+}
+
+/// A digit nobody finished: the focus still comes to Live.
+#[gpui::test]
+fn a_forgotten_digit_does_not_keep_the_focus_from_live(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = super::item_look::open(cx);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output", connected);
+    click(&mut cx, "schedule-item-0");
+    click(&mut cx, "go-live");
+    cx.simulate_keystrokes("3");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    let in_live = |cx: &mut VisualTestContext| {
+        let focus = operator.read_with(cx, |o, _| o.live_focus.clone());
+        cx.update(|window, _| focus.is_focused(window))
+    };
+    assert!(!in_live(&mut cx), "the number can still be finished");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(in_live(&mut cx));
+}
+
+/// Digits in a text field are text.
+#[gpui::test]
+fn numbers_in_a_text_field_move_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "verse", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+    });
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    let field = operator.read_with(&cx, |o, cx| o.search_input.read(cx).focus_handle(cx));
+    cx.update(|window, cx| field.focus(window, cx));
+    cx.simulate_keystrokes("2 enter");
+    cx.run_until_parked();
+    assert_eq!(operator.read_with(&cx, |o, _| submitted(o)), sent);
+}
+
+/// What still loads for Live gives way to a newer key.
+#[gpui::test]
+fn label_and_edge_keys_end_a_waiting_go_live(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = live_hymn(cx, &dir);
+    cx.simulate_keystrokes("pagedown");
+    settle(&mut cx, &operator, "verse", |o| {
+        on_screen(o, "Signal Hymn · Verse 1")
+    });
+    let keys: [fn(&mut Operator); 2] = [|o| o.jump_label('c', None), |o| o.live_edge(true)];
+    for key in keys {
+        let parked = operator.update(&mut cx, |o, _| o.worker.take());
+        double_click(&mut cx, "schedule-item-0");
+        operator.update(&mut cx, |o, _| {
+            assert!(o.live_entry_on_load.is_some());
+            key(o);
+            assert_eq!(o.live_entry_on_load, None);
+            o.worker = parked;
+        });
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
 fn presenter_remote_keys_black_and_period_toggle_the_mask(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (mut cx, operator) = live_hymn(cx, &dir);

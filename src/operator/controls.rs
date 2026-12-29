@@ -75,6 +75,8 @@ pub(crate) enum Control {
     ReviewFiles,
     ItemMenuDuplicate,
     Arrangement,
+    /// At the top of Live, while there is a presentation to return to.
+    GoBack,
     /// Media tab categories (Videos, Images) and the video import.
     MediaVideos,
     MediaImages,
@@ -145,7 +147,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 105] = [
+    pub(crate) const ALL: [Control; 106] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -208,6 +210,7 @@ impl Control {
         Self::ReviewFiles,
         Self::ItemMenuDuplicate,
         Self::Arrangement,
+        Self::GoBack,
         Self::MediaVideos,
         Self::MediaImages,
         Self::ImportVideo,
@@ -1021,6 +1024,10 @@ impl Operator {
                 }
             }
             Control::Arrangement => self.cycle_arrangement(),
+            Control::GoBack => {
+                self.go_back_requested();
+                self.live_focus.focus(window, cx);
+            }
             Control::OpenSchedule => self.open_schedule(window, cx),
             Control::SaveSchedule => self.save_schedule(cx),
             Control::AddToSchedule if !self.collapsed && self.tab == 2 => self.add_media(),
