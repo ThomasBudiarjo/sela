@@ -367,10 +367,22 @@ Common Windows prerequisites are listed once in
   record what changes, and what Update items in Schedule does. Set a title to nothing.
   Record the values Auto stands for. Sela now (best guess): only the title changes, both
   names are found, Live and the Schedule keep what they have, an empty title is the file
-  name, Auto is Maintain and Off. Known differences: no Media Usage, start and end
-  position, volume, alpha channel, thumbnail choice or Info tab yet; the settings are not
+  name, Auto is Maintain and Off. Known differences: no Media Usage,
+  alpha channel, thumbnail choice or Info tab yet; the settings are not
   in the right-click menu itself; no Update items in Schedule for a file. Re-run:
   `media-files-x11.py`, `cargo test --bin sela tests::media_items`.
+- [ ] **PP-MED-08 Part and volume of a video** (EW8-OBS-104, M2-06). Steps, with a clip
+  that has a clock in it and a tone: record what an arrow adds in each place of the time,
+  what a start behind the end does, and the shortest part. Use Mark In and Mark Out. Go
+  live: record the first and the last picture, the times on the player, and where the
+  slider, Stop and Restart go. Turn Repeating On and film the loop point; listen for a gap.
+  Set Volume to 50 and compare with the Live volume at 50; mute one of the two. Use the
+  same file behind a song. Sela now (best guess): an arrow is one second, a part is at
+  least one second, the times on Live count from the start of the part, both volumes
+  multiply, a file behind words plays whole and at full volume. Known difference: the
+  picture in the dialog stands still, so there is no Mark In or Mark Out; it shows the
+  changed place instead. Re-run: `video-x11.py` step 8, `cargo test --bin sela
+  a_part_of_a_video`.
 - [ ] **PP-MED-01 Media tab and image items** (M1-11; EW8-OBS-019). Steps:
   observe Media › Images/Videos lists, thumbnails, import and relink of a
   missing file, and an image item live with Clear. Sela now: Media › Images

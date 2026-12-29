@@ -183,7 +183,9 @@ fn a_video_slide_goes_live_after_its_pin_check_and_the_transport_follows_the_ren
     });
     assert_eq!(line, "Playing · 0:00 / 0:10 · No sound output");
     assert_eq!(
-        operator.read_with(&cx, |o, _| o.live_video().map(|(v, _, repeat)| (v, repeat))),
+        operator.read_with(&cx, |o, _| o
+            .live_video()
+            .map(|(v, _, repeat, _)| (v, repeat))),
         Some((video.clone(), true))
     );
     // Pause: the button sends Pause, the report says Paused.
@@ -221,7 +223,7 @@ fn place(o: &Operator) -> Option<Duration> {
 }
 
 /// Presses at `from` of the slider's width, moves to `to` and holds.
-fn hold(
+pub(super) fn hold(
     cx: &mut VisualTestContext,
     slider: &'static str,
     from: f32,
@@ -262,7 +264,7 @@ fn a_video_of_its_own_can_be_sent_to_any_place(cx: &mut TestAppContext) {
     cx.run_until_parked();
     double_click(&mut cx, "video-0");
     settle(&mut cx, &operator, "on its own", |o| {
-        o.live_video().is_some_and(|(.., repeat)| !repeat) && place(o).is_some()
+        o.live_video().is_some_and(|(_, _, repeat, _)| !repeat) && place(o).is_some()
     });
     cx.run_until_parked();
     // Of ten seconds. Nothing is sent before the release.
@@ -537,7 +539,7 @@ fn a_video_replaced_or_deleted_after_it_played_is_caught_on_the_next_go_live(
     go_live(&mut cx, STILL);
     // A poster of the pinned clip, as the thumbnailer would have made it.
     let poster =
-        sela::videos::ThumbKey::Pinned(video.clone(), Default::default(), sela::images::TILE);
+        sela::videos::ThumbKey::Pinned(video.clone(), Default::default(), sela::images::TILE, 0);
     let has_poster = |o: &Operator| {
         o.video.thumb_cache.iter().any(|(key, image)| {
             matches!(key, sela::videos::ThumbKey::Pinned(v, ..) if *v == video) && image.is_some()

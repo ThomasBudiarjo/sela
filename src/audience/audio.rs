@@ -50,6 +50,8 @@ pub struct Shared {
     /// Where the audio decoded after the flush starts, in frames.
     origin: AtomicU64,
     gain: Gain,
+    /// The video's own share of it.
+    own: f32,
     /// The gain at the end of the last buffer (the callback only).
     reached: AtomicU32,
     failed: AtomicBool,
@@ -58,7 +60,8 @@ pub struct Shared {
 }
 
 impl Shared {
-    fn new(format: AudioFormat, gain: Gain) -> Arc<Self> {
+    fn new(format: AudioFormat, gain: Gain, own: f32) -> Arc<Self> {
+        let level = f32::from_bits(gain.load(Ordering::Relaxed)) * own;
         Arc::new(Self {
             ring: Arc::new(SampleRing::new(format.samples(RING) as usize)),
             playing: AtomicBool::new(false),
@@ -66,8 +69,9 @@ impl Shared {
             played: AtomicU64::new(0),
             flush: AtomicBool::new(false),
             origin: AtomicU64::new(0),
-            reached: AtomicU32::new(gain.load(Ordering::Relaxed)),
+            reached: AtomicU32::new(level.to_bits()),
             gain,
+            own,
             failed: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             format,
@@ -120,9 +124,8 @@ pub fn render(shared: &Shared, out: &mut [f32]) {
         .fetch_add(read as u64 / channels, Ordering::AcqRel);
     out[read..].fill(0.);
     // A new gain is reached over the buffer: a jump would be heard as a click.
-    let goal = shared.gain.load(Ordering::Relaxed);
-    let from = f32::from_bits(shared.reached.swap(goal, Ordering::Relaxed));
-    let goal = f32::from_bits(goal);
+    let goal = f32::from_bits(shared.gain.load(Ordering::Relaxed)) * shared.own;
+    let from = f32::from_bits(shared.reached.swap(goal.to_bits(), Ordering::Relaxed));
     if from != 1. || goal != 1. {
         let frames = (read / channels as usize).max(1) as f32;
         for (index, frame) in out[..read].chunks_mut(channels as usize).enumerate() {
@@ -140,18 +143,19 @@ pub struct Output {
 
 impl Output {
     /// The default device on Windows, else (or when it does not open) the
-    /// null output. Opens on a thread of its own; blocks until it runs.
-    pub fn open(gain: Gain) -> Output {
+    /// null output. Opens on a thread of its own; blocks until it runs. `own`
+    /// is how loud the video is set, before `gain`.
+    pub fn open(gain: Gain, own: f32) -> Output {
         #[cfg(windows)]
-        if let Some(output) = device::open(gain.clone()) {
+        if let Some(output) = device::open(gain.clone(), own) {
             return output;
         }
-        Self::null(AudioFormat::DEFAULT, gain)
+        Self::null(AudioFormat::DEFAULT, gain, own)
     }
 
     /// Consumes in real time without a device.
-    pub fn null(format: AudioFormat, gain: Gain) -> Output {
-        let shared = Shared::new(format, gain);
+    pub fn null(format: AudioFormat, gain: Gain, own: f32) -> Output {
+        let shared = Shared::new(format, gain, own);
         let consumer = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("audience-audio-null".into())
@@ -238,7 +242,7 @@ mod device {
 
     /// Builds the stream on its own thread (a `cpal::Stream` stays on the
     /// thread that made it) and keeps it until the output is dropped.
-    pub(super) fn open(gain: Gain) -> Option<Output> {
+    pub(super) fn open(gain: Gain, own: f32) -> Option<Output> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("audience-audio".into())
@@ -256,7 +260,7 @@ mod device {
                     rate: config.sample_rate(),
                     channels: config.channels(),
                 };
-                let shared = Shared::new(format, gain);
+                let shared = Shared::new(format, gain, own);
                 let (callback, errors) = (shared.clone(), shared.clone());
                 // f32 in the stream; WASAPI's shared-mode mix format is float.
                 let stream = device.build_output_stream::<f32, _, _>(
@@ -296,7 +300,7 @@ mod tests {
     use super::*;
 
     fn shared(format: AudioFormat) -> Arc<Shared> {
-        Shared::new(format, gain(1.))
+        Shared::new(format, gain(1.), 1.)
     }
 
     #[test]
@@ -371,6 +375,15 @@ mod tests {
         shared.gain.store(0f32.to_bits(), Ordering::Release);
         render(&shared, &mut out);
         assert_eq!(out, [0.25, 0.25, 0., 0.], "muted");
+        // A video set to half stays at half of what the output has.
+        let quiet = Shared::new(format, gain(0.5), 0.5);
+        quiet.ring.push(&[1.; 8]);
+        quiet.playing.store(true, Ordering::Release);
+        render(&quiet, &mut out);
+        assert_eq!(out, [0.25; 4], "from the first sample");
+        quiet.gain.store(1f32.to_bits(), Ordering::Release);
+        render(&quiet, &mut out);
+        assert_eq!(out, [0.375, 0.375, 0.5, 0.5]);
     }
 
     #[test]
@@ -379,7 +392,7 @@ mod tests {
             rate: 8000,
             channels: 2,
         };
-        let output = Output::null(format, gain(1.));
+        let output = Output::null(format, gain(1.), 1.);
         assert_eq!(output.state(), AudioState::NoDevice);
         let shared = output.shared().clone();
         // Keep the ring fed for a second of playback.

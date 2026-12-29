@@ -357,6 +357,7 @@ fn key(name: &str) -> ThumbKey {
         },
         Aspect::Zoom,
         THUMB,
+        0,
     )
 }
 
@@ -654,8 +655,8 @@ fn a_real_thumbnail_is_the_first_frame_at_the_thumbnail_size() {
     };
     let listed = list_entries(profile.path()).unwrap().remove(0);
     thumbs.want([
-        ThumbKey::Pinned(pinned.clone(), Aspect::Zoom, tile),
-        ThumbKey::Pinned(missing, Aspect::Zoom, THUMB),
+        ThumbKey::Pinned(pinned.clone(), Aspect::Zoom, tile, 0),
+        ThumbKey::Pinned(missing, Aspect::Zoom, THUMB, 0),
         ThumbKey::File(listed),
     ]);
     let got = replies(&thumbs, 3);

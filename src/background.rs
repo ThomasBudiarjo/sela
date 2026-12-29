@@ -4,7 +4,7 @@
 //! song's master, and a song without a master renders black. EasyWorship's
 //! master is its theme's Master layout; until themes exist (M1-08) the song
 //! master stands in for it.
-use crate::{images, scene::Extent, videos};
+use crate::{images, playback::Clip, scene::Extent, videos};
 use image::{GenericImage, GenericImageView, ImageBuffer, Rgba, RgbaImage, imageops};
 
 /// Encoded size bound, checked by storage before decoding.
@@ -56,10 +56,12 @@ pub enum Fill {
     /// EW8-OBS-039). `repeat` is the slide pane's Repeating: on, the video
     /// loops until something else goes live (SRC-10); off, it plays once and
     /// holds its last frame. New video fills repeat (UNOBSERVED best guess
-    /// for EW's "Auto" on a background).
+    /// for EW's "Auto" on a background). `clip` is only ever set for a video
+    /// shown on its own.
     Video {
         video: VideoRef,
         repeat: bool,
+        clip: Clip,
     },
 }
 
@@ -88,7 +90,7 @@ impl Background {
     pub fn is_valid(&self) -> bool {
         match &self.fill {
             Fill::Media(Some(image)) => images::valid_name(&image.name),
-            Fill::Video { video, .. } => videos::valid_name(&video.name),
+            Fill::Video { video, clip, .. } => videos::valid_name(&video.name) && clip.is_valid(),
             _ => true,
         }
     }
@@ -98,6 +100,7 @@ impl Background {
             fill: Fill::Video {
                 video,
                 repeat: true,
+                clip: Clip::default(),
             },
             aspect: Aspect::default(),
         }
@@ -135,13 +138,20 @@ impl Background {
                 out.extend_from_slice(image.name.as_bytes());
                 out.extend_from_slice(&image.sha256);
             }
-            Fill::Video { video, repeat } => {
-                out.push(4);
+            // Tag 5 adds the clip; without one the bytes stay what they were.
+            Fill::Video {
+                video,
+                repeat,
+                clip,
+            } => {
+                let clip = Some(clip).filter(|clip| **clip != Clip::default());
+                out.push(if clip.is_some() { 5 } else { 4 });
                 out.push(video.name.len() as u8);
                 out.extend_from_slice(video.name.as_bytes());
                 out.extend_from_slice(&video.bytes.to_le_bytes());
                 out.extend_from_slice(&video.fingerprint);
                 out.push(u8::from(*repeat));
+                out.extend(clip.into_iter().flat_map(|clip| clip.to_bytes()));
             }
         }
         out.push(self.aspect as u8);
@@ -168,7 +178,7 @@ impl Background {
                 let sha256 = r.take(32)?.try_into().ok()?;
                 Fill::Media(Some(ImageRef { name, sha256 }))
             }
-            4 => {
+            tag @ (4 | 5) => {
                 let len = usize::from(r.u8()?);
                 let name = std::str::from_utf8(r.take(len)?).ok()?.to_owned();
                 let bytes = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
@@ -178,6 +188,11 @@ impl Background {
                     1 => true,
                     _ => return None,
                 };
+                let clip = match tag {
+                    4 => Clip::default(),
+                    _ => Clip::from_bytes(r.take(Clip::BYTES)?)
+                        .filter(|clip| *clip != Clip::default())?,
+                };
                 Fill::Video {
                     video: VideoRef {
                         name,
@@ -185,6 +200,7 @@ impl Background {
                         fingerprint,
                     },
                     repeat,
+                    clip,
                 }
             }
             _ => return None,
@@ -217,7 +233,7 @@ pub enum Plan<'a> {
     /// A profile image, decoded and fitted off the UI thread.
     Image(&'a ImageRef, Aspect),
     /// A profile video, decoded and played by the renderer (M2-02).
-    Video(&'a VideoRef, Aspect, bool),
+    Video(&'a VideoRef, Aspect, bool, Clip),
 }
 
 /// No background, no fill and an empty Media Fill are all black.
@@ -232,9 +248,14 @@ pub fn plan(background: Option<&Background>) -> Plan<'_> {
             aspect,
         }) => Plan::Image(image, *aspect),
         Some(Background {
-            fill: Fill::Video { video, repeat },
+            fill:
+                Fill::Video {
+                    video,
+                    repeat,
+                    clip,
+                },
             aspect,
-        }) => Plan::Video(video, *aspect, *repeat),
+        }) => Plan::Video(video, *aspect, *repeat, *clip),
         _ => Plan::Color(BLACK),
     }
 }
@@ -319,6 +340,7 @@ pub(crate) mod tests {
                     fingerprint: [9; 32],
                 },
                 repeat,
+                clip: Clip::default(),
             },
             aspect: Aspect::Stretch,
         }
@@ -352,7 +374,14 @@ pub(crate) mod tests {
         let longest = format!("{}.png", "a".repeat(251));
         all.push(image(&longest));
         all.push(video("Waves.mp4", true));
-        all.push(video(&format!("{}.webm", "v".repeat(250)), false));
+        let longest = video(&format!("{}.webm", "v".repeat(250)), false);
+        all.push(longest.clone());
+        let mut part = longest;
+        if let Fill::Video { clip, .. } = &mut part.fill {
+            clip.start = 1_500;
+            clip.level.percent = 30;
+        }
+        all.push(part);
         for background in all {
             let bytes = background.encode();
             assert!(bytes.len() <= MAX_ENCODED);
@@ -484,13 +513,19 @@ pub(crate) mod tests {
         let clip = video("a.mp4", false);
         assert_eq!(
             plan(Some(&clip)),
-            Plan::Video(clip.video_ref().unwrap(), Aspect::Stretch, false)
+            Plan::Video(
+                clip.video_ref().unwrap(),
+                Aspect::Stretch,
+                false,
+                Clip::default()
+            )
         );
         assert!(
             Background::video(clip.video_ref().unwrap().clone()).fill
                 == Fill::Video {
                     video: clip.video_ref().unwrap().clone(),
-                    repeat: true
+                    repeat: true,
+                    clip: Clip::default(),
                 }
         );
     }
@@ -506,6 +541,13 @@ pub(crate) mod tests {
         let at = repeat.len() - 2;
         repeat[at] = 2;
         assert_eq!(Background::decode(&repeat), None);
+        // A clip that says nothing has no bytes of its own.
+        let mut idle = bytes.clone();
+        idle[1] = 5;
+        idle.splice(at + 1..at + 1, Clip::default().to_bytes());
+        assert_eq!(Background::decode(&idle), None);
+        idle[at + 1..at + 5].copy_from_slice(&1_500u32.to_le_bytes());
+        assert!(Background::decode(&idle).is_some());
         for name in ["../a.mp4", "a.png", ".a.mp4", "a\\b.mp4", "a.exe", ""] {
             let bad = video(name, true);
             assert!(!bad.is_valid(), "{name}");

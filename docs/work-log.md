@@ -25,8 +25,8 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M2-06 media items and M2-03/M2-04 player**: images and videos are items of their
    own, with Stop, a position slider, volume and Mute; several files come in at once and
    can be deleted; the Media tab shows tiles with a search, collections, and titles and
-   settings per file, on Linux (records at the end). Next: volume, start and end per file,
-   then PP-MED-03..07 and PP-VP-07 with EW, and a listen on Windows.
+   settings per file, for a video also its part and volume, on Linux (records at the end).
+   Next: playlists, then PP-MED-03..08 and PP-VP-07 with EW, and a listen on Windows.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -350,7 +350,7 @@ of the acceptance criteria. Row numbers refer to the
 | M2-03 | active | Play, Pause, Restart and independent safety lane exercised (row 33). Verify EW mask and keyboard semantics, stop, seek and start position. |
 | M2-04 | active | Background audio follows video via FFmpeg and Windows cpal. Test real speakers, A/V drift and device loss. Volume, mute, fades, routing and audio-only items remain. |
 | M2-05 | active | video-playback basic slice (2026-10-23, implemented-unqualified): latest-wins poster and pin-check workers with in-flight deduplication, poster LRU (32 MiB / 256), identity keys and rescan invalidation with atlas release; review round 1: list posters follow the scrolled-in rows, slide posters follow their pin checks; review round 2: taking a reply ends its key's in-flight mark, so a key asked for again at once is queued. 2026-12-29: pictures of images on a thread of their own, and a virtual Media grid. Open: next-cue preload, shared preparation scheduler, GPU/disk budgets, storm tests and profiling. |
-| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. A file has a title, Repeating and Aspect Ratio of its own. Volume, start and end per file and Clear over an item remain; compare with EW (PP-MED-03..07). |
+| M2-06 | active | An image or a video previews, goes live and joins the Schedule from the Media tab (2026-12-29, Linux only). Several files are imported at once, also by a drop, and a file can be deleted. Files are tiles with pictures, search and arrow keys, grouped in collections. A file has a title, Repeating and Aspect Ratio of its own, a video also a start, an end, a volume and Mute. Playlists and Clear over an item remain; compare with EW (PP-MED-03..08). |
 | M3-01 | active | Audience and stage have separate renderers. Row 30 passed. Verify topology changes, mixed refresh, routing and other output types. |
 | M3-02 | implemented-unqualified | Current/next, message and clock on stage. Verify EW Foldback, viewing distance, readability settings, chords and notes. |
 | M3-04 | active | Private stage message exercised on Windows (row 30). Nursery calls, message alerts and alert templates built (2026-12-29), Linux only. Options fonts, stage and alternate output remain; compare with EW (PP-ALERT-01..05). |
@@ -5746,3 +5746,38 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   dialogs, their drop-downs, a title that is too long, and the renamed tile.
 - Not run: Windows, Narrator, comparison with EW.
 - Next: volume, start and end position per file.
+
+### M2-06 — Part and volume of a video (2026-12-29)
+
+- State: M2-06 stays **active**. **Implemented-unqualified**: Start Position, End Position,
+  Reset, Volume and Mute in Edit Video Properties… (EW8-OBS-104). They hold for the video
+  shown on its own, as the other settings do.
+- Code: `playback::Clip`, schema 15 and background codec tag 5; `video::Source` and the
+  rounds in `src/audience/video.rs`; `media::audio::Span`; the fields in
+  `resources/media_properties.rs`; `controls::check_button`, shared with Edit Collection.
+- Decisions: the renderer counts from the start of the part, so nothing in the Live pane had
+  to change. A part that repeats is opened again 2 s ahead by a second decoder, because
+  FFmpeg cannot loop a part with right timestamps. Files, schedules and libraries without a
+  clip keep their bytes; a schedule with one is version 7, which an older Sela calls newer.
+- Best guesses: an arrow is one second; a part is at least one second; both volumes
+  multiply.
+- Not built, known difference: Mark In and Mark Out, because the picture in the dialog
+  stands still. It shows the frame at the changed end instead.
+- Found by its test: FFmpeg takes `-t 0` as no limit, so a Seek to the very end of a part
+  played on behind it. The place behind the part is no longer opened.
+- Measured (Linux orb, software Vulkan, debug build, 160x90 at 20 fps): 48 to 50 ms between
+  the last picture of a round and the first of the next, at three loop points; a frame is
+  50 ms. No measurement at 1080p or on Windows.
+- Verification (Linux orb, software Vulkan, debug build): `cargo fmt --check`; `cargo clippy
+  --locked --all-targets -- -D warnings`; `cargo test --locked --all-targets` (lib 941,
+  bins 508, all other suites) passed. X11 scripts, all exit 0: alerts, live-output,
+  schedule, collections, stage-display, profiles, scenario-s01, scenario-s02,
+  songs-browser, video, media-files.
+- Native run (`video-x11.py` step 8): with the clip live, new properties changed nothing on
+  the audience. After Go Live the box stayed between 3 s and 5 s of the clip for 7 s and
+  three loop points, and the row counted to 0:02.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: the dialog as it
+  opens, both positions, a part that is too short, a time that is none, the volume, Mute,
+  the saved dialog and Reset.
+- Not run: Windows, Narrator, speakers, comparison with EW.
+- Next: playlists (M2-06).

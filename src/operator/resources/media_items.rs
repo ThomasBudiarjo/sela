@@ -96,6 +96,7 @@ fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song,
         MediaFile::Video(name) => Fill::Video {
             video: videos::video_ref(profile, name).map_err(|e| e.message())?,
             repeat: own.repeating.unwrap_or(false),
+            clip: own.clip,
         },
     };
     Ok(Song {

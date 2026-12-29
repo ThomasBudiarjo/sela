@@ -11,6 +11,10 @@
 //! and waking the event loop, so the redraw only encodes a pass over
 //! existing bindings (no decode, upload or file work on the frame path).
 //!
+//! A video may be set to play a part of itself (`playback::Clip`). Everything
+//! here then counts from the start of the part; only what goes to FFmpeg
+//! counts from the start of the file ([`Source`], [`Sound::decode`]).
+//!
 //! Masks never touch the playback: under Black or Logo the video runs on
 //! (UNOBSERVED best guess for EW8-OBS-006), under Clear it shows without
 //! text. Dropping the last handle stops the thread and kills FFmpeg without
@@ -18,7 +22,7 @@
 use super::{audio, compositor::Compositor};
 use sela::{
     media::{
-        audio::{AudioDecoder, DecodeState},
+        audio::{AudioDecoder, DecodeState, Span},
         decode::{DecodeEvent, DecodeOptions, Decoder, Fit, Tools, VideoFrame},
     },
     playback::{AudioState, MediaAction, MediaStatus, PlayState, Timeline, Wanted},
@@ -36,6 +40,9 @@ const REOPEN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Margin kept before the cue's deadline, so the rejection receipt itself
 /// still arrives in time.
 const DEADLINE_MARGIN: Duration = Duration::from_millis(150);
+/// How long before the end of a part that repeats its next round is opened, so
+/// that its first frame is there in time.
+const AHEAD: Duration = Duration::from_secs(2);
 /// Longest wait between clock checks while playing.
 const TICK: Duration = Duration::from_millis(10);
 /// Idle wait while paused, primed or ended (commands wake it at once).
@@ -248,48 +255,117 @@ impl Registry {
 /// Opens the sound of a video that has any.
 #[derive(Clone)]
 pub struct Speaker {
-    pub open: fn(audio::Gain) -> audio::Output,
+    pub open: fn(audio::Gain, f32) -> audio::Output,
     pub gain: audio::Gain,
 }
 
-fn options(key: &Key, start: Duration) -> DecodeOptions {
-    let frame_bytes = key.extent.width as usize * key.extent.height as usize * 4;
-    DecodeOptions {
-        fit: Fit::for_aspect(key.source.aspect, key.extent),
-        queue_frames: QUEUE_FRAMES,
-        frame_budget: frame_bytes * QUEUE_FRAMES,
-        looping: key.source.repeat,
-        start,
-        ..Default::default()
+impl Key {
+    /// FFmpeg repeats a whole file by itself, a part is opened again.
+    fn repeats_part(&self) -> bool {
+        self.source.repeat && !self.source.clip.is_whole()
+    }
+
+    /// Where FFmpeg has to stop, `length` being how long the part is. A video
+    /// that plays to the end of its file is left to end by itself.
+    fn cut(&self, length: Option<Duration>) -> Option<Duration> {
+        let set = self.source.clip.length(None);
+        if self.repeats_part() {
+            length.or(set)
+        } else {
+            set
+        }
     }
 }
 
-/// A started decoder with its first frame, the clip's length and whether it
-/// has an audio stream.
-struct Opened {
+/// A decoder of the part that plays.
+struct Source {
     decoder: Decoder,
+    /// Where the part starts in the file.
+    start: Duration,
+    /// What the rounds before this one took.
+    round: Duration,
+}
+
+impl Source {
+    fn start(
+        tools: &Tools,
+        key: &Key,
+        place: Duration,
+        round: Duration,
+        length: Option<Duration>,
+    ) -> Self {
+        let frame_bytes = key.extent.width as usize * key.extent.height as usize * 4;
+        let start = key.source.clip.start();
+        let options = DecodeOptions {
+            fit: Fit::for_aspect(key.source.aspect, key.extent),
+            queue_frames: QUEUE_FRAMES,
+            frame_budget: frame_bytes * QUEUE_FRAMES,
+            looping: key.source.repeat && !key.repeats_part(),
+            start: start + place,
+            length: key.cut(length).map(|cut| cut.saturating_sub(place)),
+            ..Default::default()
+        };
+        Self {
+            decoder: Decoder::start(tools, &key.source.path, options),
+            start,
+            round,
+        }
+    }
+
+    fn timed(&self, event: Option<DecodeEvent>) -> Option<DecodeEvent> {
+        event.map(|event| match event {
+            DecodeEvent::Frame(mut frame) => {
+                frame.pts = frame.pts.saturating_sub(self.start) + self.round;
+                DecodeEvent::Frame(frame)
+            }
+            event => event,
+        })
+    }
+
+    fn try_next(&self) -> Option<DecodeEvent> {
+        self.timed(self.decoder.try_next())
+    }
+
+    fn next_timeout(&self, timeout: Duration) -> Option<DecodeEvent> {
+        self.timed(self.decoder.next_timeout(timeout))
+    }
+}
+
+/// A started decoder with its first frame, how long the part is and whether
+/// the file has an audio stream.
+struct Opened {
+    source: Source,
     first: VideoFrame,
     duration: Option<Duration>,
     has_audio: bool,
 }
 
-/// Starts a decoder at `start` and waits for its first frame until `deadline`.
-fn open(tools: &Tools, key: &Key, start: Duration, deadline: Instant) -> Result<Opened, Failure> {
-    let decoder = Decoder::start(tools, &key.source.path, options(key, start));
+/// Starts a decoder at `place` and waits for its first frame until `deadline`.
+fn open(
+    tools: &Tools,
+    key: &Key,
+    place: Duration,
+    length: Option<Duration>,
+    deadline: Instant,
+) -> Result<Opened, Failure> {
+    if key.cut(length).is_some_and(|cut| cut <= place) {
+        return Err(Failure::Decode(sela::media::MediaError::NoFrames));
+    }
+    let source = Source::start(tools, key, place, Duration::ZERO, length);
     let (mut duration, mut has_audio) = (None, false);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(Failure::TimedOut);
         }
-        match decoder.next_timeout(left) {
+        match source.next_timeout(left) {
             Some(DecodeEvent::Opened(opened)) => {
-                duration = opened.info.duration;
+                duration = key.source.clip.length(opened.info.duration);
                 has_audio = opened.info.audio.is_some();
             }
             Some(DecodeEvent::Frame(first)) => {
                 return Ok(Opened {
-                    decoder,
+                    source,
                     first,
                     duration,
                     has_audio,
@@ -324,11 +400,11 @@ pub fn prime(
         .unwrap_or_else(Instant::now);
     let tools = tools.wait(deadline).ok_or(Failure::Unavailable)?;
     let Opened {
-        decoder,
+        source,
         first,
         duration,
         has_audio,
-    } = open(&tools, &key, Duration::ZERO, deadline)?;
+    } = open(&tools, &key, Duration::ZERO, None, deadline)?;
     let texture = compositor.video_texture(key.extent);
     compositor
         .upload_frame(&texture, &first.rgba)
@@ -350,18 +426,21 @@ pub fn prime(
         texture: texture.clone(),
         shared: shared.clone(),
     });
+    // One that is set to silence is not decoded either.
+    let audible = has_audio && key.source.clip.level.gain() > 0.;
     let player = Player {
         tools,
         key,
+        length: duration,
         texture,
         compositor: compositor.clone(),
         shared,
         wake,
-        speaker: has_audio.then(|| speaker.clone()),
+        speaker: audible.then(|| speaker.clone()),
     };
     std::thread::Builder::new()
         .name("audience-video".into())
-        .spawn(move || player.run(decoder))
+        .spawn(move || player.run(source))
         .map_err(|_| Failure::Upload)?;
     registry.add(&playback);
     Ok(playback)
@@ -370,11 +449,13 @@ pub fn prime(
 struct Player {
     tools: Tools,
     key: Key,
+    /// Of the part that plays.
+    length: Option<Duration>,
     texture: wgpu::Texture,
     compositor: Arc<Compositor>,
     shared: Arc<Shared>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// Only for a video with an audio stream.
+    /// Only for a video that is heard.
     speaker: Option<Speaker>,
 }
 
@@ -385,15 +466,17 @@ struct Sound {
 }
 
 impl Sound {
-    fn decode(tools: &Tools, key: &Key, start: Duration, output: &audio::Output) -> AudioDecoder {
-        AudioDecoder::start(
-            tools,
-            &key.source.path,
-            output.format(),
-            key.source.repeat,
-            start,
-            output.shared().ring.clone(),
-        )
+    fn decode(player: &Player, place: Duration, output: &audio::Output) -> AudioDecoder {
+        let key = &player.key;
+        let length = key.cut(player.length);
+        let span = Span {
+            start: key.source.clip.start() + place,
+            length: length.map(|length| length.saturating_sub(place)),
+            // A part of unknown length is played again as by Restart.
+            repeat: key.source.repeat && (length.is_some() || !key.repeats_part()),
+        };
+        let ring = output.shared().ring.clone();
+        AudioDecoder::start(&player.tools, &key.source.path, output.format(), span, ring)
     }
 
     fn state(&self) -> AudioState {
@@ -418,13 +501,21 @@ impl Player {
         true
     }
 
-    fn run(self, decoder: Decoder) {
-        let mut decoder = Some(decoder);
+    /// The next round, from the first frame of the part.
+    fn round(&self, round: Duration) -> Source {
+        Source::start(&self.tools, &self.key, Duration::ZERO, round, self.length)
+    }
+
+    fn run(self, source: Source) {
+        let mut source = Some(source);
+        // The round after it.
+        let mut ahead: Option<Source> = None;
         // The output opens here, off the preparation worker: a slow device
         // never delays the first-frame gate.
         let mut sound = self.speaker.as_ref().map(|speaker| {
-            let output = (speaker.open)(speaker.gain.clone());
-            let decoder = Sound::decode(&self.tools, &self.key, Duration::ZERO, &output);
+            let own = self.key.source.clip.level.gain();
+            let output = (speaker.open)(speaker.gain.clone(), own);
+            let decoder = Sound::decode(&self, Duration::ZERO, &output);
             Sound {
                 output,
                 decoder: Some(decoder),
@@ -458,7 +549,8 @@ impl Player {
                     let play = wanted.play.unwrap_or(state == PlayState::Playing);
                     drop(inner);
                     // Reopening waits for FFmpeg: never under the lock.
-                    decoder = None;
+                    source = None;
+                    ahead = None;
                     next = None;
                     held = None;
                     if let Some(sound) = &mut sound {
@@ -468,17 +560,17 @@ impl Player {
                             old.stop(Duration::from_millis(500));
                         }
                         sound.output.flush(place);
-                        let fresh = Sound::decode(&self.tools, &self.key, place, &sound.output);
+                        let fresh = Sound::decode(&self, place, &sound.output);
                         sound.decoder = Some(fresh);
                     }
                     let deadline = Instant::now() + REOPEN_TIMEOUT;
-                    match open(&self.tools, &self.key, place, deadline) {
+                    match open(&self.tools, &self.key, place, self.length, deadline) {
                         Ok(Opened {
-                            decoder: fresh,
+                            source: fresh,
                             first,
                             ..
                         }) => {
-                            decoder = Some(fresh);
+                            source = Some(fresh);
                             let shown = self.present(&first);
                             let mut inner = self.shared.lock();
                             inner.timeline.jump(first.pts, play, Instant::now());
@@ -511,16 +603,35 @@ impl Player {
                 let _ = self.shared.wake.wait_timeout(inner, IDLE);
                 continue;
             }
+            let position = inner.timeline.position(now);
             drop(inner);
+            if let (Some(length), Some(source), None) = (self.length, &source, &ahead)
+                && self.key.repeats_part()
+                && position + AHEAD >= source.round + length
+            {
+                ahead = Some(self.round(source.round + length));
+            }
             if next.is_none() {
                 let event = held
                     .take()
-                    .or_else(|| decoder.as_ref().and_then(Decoder::try_next));
+                    .or_else(|| source.as_ref().and_then(Source::try_next));
                 match event {
                     Some(DecodeEvent::Frame(frame)) => next = Some(frame),
                     Some(DecodeEvent::Opened(_)) => continue,
+                    Some(DecodeEvent::End { .. }) if self.key.repeats_part() => {
+                        let ended = source.take().map(|source| source.round);
+                        source = match (ahead.take(), ended, self.length) {
+                            (Some(ahead), ..) => Some(ahead),
+                            (None, Some(round), Some(length)) => Some(self.round(round + length)),
+                            _ => {
+                                self.shared.lock().wanted.add(MediaAction::Restart);
+                                None
+                            }
+                        };
+                        continue;
+                    }
                     Some(DecodeEvent::End { .. }) => {
-                        decoder = None;
+                        source = None;
                         let mut inner = self.shared.lock();
                         let last = inner.presented;
                         inner.timeline.end(last);
@@ -529,12 +640,12 @@ impl Player {
                         continue;
                     }
                     Some(DecodeEvent::Failed(_)) => {
-                        decoder = None;
+                        source = None;
                         self.shared.lock().timeline.fail(Instant::now());
                         (self.wake)();
                         continue;
                     }
-                    None if decoder.is_none() => {
+                    None if source.is_none() => {
                         // Ended or failed already; wait for a command.
                         let inner = self.shared.lock();
                         let _ = self.shared.wake.wait_timeout(inner, IDLE);
@@ -552,7 +663,7 @@ impl Player {
                     // Late: skip to the newest frame that is already due.
                     // Anything else (the end, a failure) waits in `held`.
                     while held.is_none() {
-                        match decoder.as_ref().and_then(Decoder::try_next) {
+                        match source.as_ref().and_then(Source::try_next) {
                             Some(DecodeEvent::Frame(later)) => {
                                 let mut inner = self.shared.lock();
                                 if inner.timeline.due(later.pts, Instant::now()) {
@@ -595,6 +706,7 @@ impl Player {
 mod tests {
     use super::*;
     use sela::background::Aspect;
+    use sela::playback::{Clip, Level};
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -649,6 +761,7 @@ mod tests {
                 path: path.to_owned(),
                 aspect: Aspect::Stretch,
                 repeat,
+                clip: Clip::default(),
             },
             extent: EXTENT,
             version: ContentVersion { id: 1, revision: 1 },
@@ -677,11 +790,11 @@ mod tests {
         Arc::new(|| {})
     }
 
-    fn null_audio(gain: audio::Gain) -> audio::Output {
-        audio::Output::null(sela::media::audio::AudioFormat::DEFAULT, gain)
+    fn null_audio(gain: audio::Gain, own: f32) -> audio::Output {
+        audio::Output::null(sela::media::audio::AudioFormat::DEFAULT, gain, own)
     }
 
-    fn speaker(open: fn(audio::Gain) -> audio::Output) -> Speaker {
+    fn speaker(open: fn(audio::Gain, f32) -> audio::Output) -> Speaker {
         let gain = audio::gain(1.);
         Speaker { open, gain }
     }
@@ -899,6 +1012,110 @@ mod tests {
     }
 
     #[test]
+    fn a_part_of_a_video_is_all_there_is_of_it() {
+        let Some((compositor, tools)) = setup("a_part_of_a_video") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = clip_with_audio(&tools, dir.path(), "3", "3");
+        let start = |repeat, clip, open| {
+            let mut key = key(&path, repeat);
+            key.source.clip = clip;
+            let playback = prime(
+                &ToolsCell::ready(Some(tools.clone())),
+                &Registry::default(),
+                &compositor,
+                key,
+                Instant::now() + Duration::from_secs(5),
+                noop(),
+                &speaker(open),
+            )
+            .unwrap();
+            assert_eq!(box_x(&compositor, &playback), Some(30), "its first frame");
+            playback.start();
+            playback
+        };
+        let scene = ContentVersion { id: 7, revision: 1 };
+        let ms = Duration::from_millis;
+        // From 0.3 s to 1.3 s, 100 px a second.
+        let part = Clip {
+            start: 300,
+            end: Some(1300),
+            level: Level::default(),
+        };
+        let playback = start(false, part, null_audio);
+        wait("the end", || playback.state() == PlayState::Ended);
+        // Drawn at even places only.
+        assert_eq!(box_x(&compositor, &playback), Some(124), "its last frame");
+        let status = playback.status(scene);
+        assert_eq!(
+            (status.position, status.duration),
+            (ms(950), Some(ms(1000)))
+        );
+        // Places count from its start, and it stops there.
+        let at = |place: u64| {
+            let status = playback.status(scene);
+            status.state == PlayState::Paused && status.position == ms(place)
+        };
+        playback.command(MediaAction::Seek(ms(500)));
+        wait("the place", || at(500));
+        assert_eq!(box_x(&compositor, &playback), Some(80));
+        playback.command(MediaAction::Stop);
+        wait("the start", || at(0));
+        assert_eq!(box_x(&compositor, &playback), Some(30));
+        playback.command(MediaAction::Seek(ms(1000)));
+        wait("behind it", || playback.state() == PlayState::Ended);
+        playback.command(MediaAction::Play);
+        wait("again from its start", || {
+            box_x(&compositor, &playback) == Some(30)
+        });
+        // Repeating it never leaves it, and the sound counts on in step.
+        static HEARD: Mutex<Option<Arc<audio::Shared>>> = Mutex::new(None);
+        let playback = start(true, part, |gain, own| {
+            let output = null_audio(gain, own);
+            *HEARD.lock().unwrap() = Some(output.shared().clone());
+            output
+        });
+        let started = Instant::now();
+        let mut rounds = 0;
+        let mut before = 0;
+        while started.elapsed() < ms(3500) {
+            let x = box_x(&compositor, &playback).unwrap();
+            assert!((30..=124).contains(&x), "{x}");
+            rounds += u32::from(x < before);
+            before = x;
+            assert!(playback.status(scene).position < ms(1000));
+            std::thread::sleep(ms(5));
+        }
+        assert_eq!(playback.state(), PlayState::Playing);
+        assert_eq!(rounds, 3);
+        let shared = HEARD.lock().unwrap().clone().unwrap();
+        let clock = playback.shared.lock().timeline.position(Instant::now());
+        let video = (clock.as_secs_f64() * 48_000.) as u64;
+        assert!(
+            shared.played().abs_diff(video) < 48_000 / 5,
+            "audio {} frames, video {video}",
+            shared.played()
+        );
+        // To the end of the file, and nothing to hear.
+        let silent = Clip {
+            end: None,
+            level: Level {
+                percent: 100,
+                muted: true,
+            },
+            ..part
+        };
+        let playback = start(false, silent, null_audio);
+        std::thread::sleep(ms(200));
+        let status = playback.status(scene);
+        assert_eq!(
+            (status.duration, status.audio),
+            (Some(ms(2700)), AudioState::None)
+        );
+    }
+
+    #[test]
     fn failures_before_the_first_frame_never_give_a_playback() {
         let Some((compositor, tools)) = setup("failures_before_the_first_frame") else {
             return;
@@ -966,8 +1183,8 @@ mod tests {
     /// The audio output the last audio test opened, to watch it consume.
     static OPENED: Mutex<Option<Arc<audio::Shared>>> = Mutex::new(None);
 
-    fn watched_audio(gain: audio::Gain) -> audio::Output {
-        let output = null_audio(gain);
+    fn watched_audio(gain: audio::Gain, own: f32) -> audio::Output {
+        let output = null_audio(gain, own);
         *OPENED.lock().unwrap() = Some(output.shared().clone());
         output
     }

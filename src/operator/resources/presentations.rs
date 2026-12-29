@@ -30,7 +30,7 @@ enum Stage {
 
 enum Done {
     Prepared(Result<Prepared, Error>),
-    Stored(Result<Song, Error>),
+    Stored(Result<Box<Song>, Error>),
 }
 
 struct Import {
@@ -234,7 +234,7 @@ impl Operator {
             .name("sela-presentation".into())
             .spawn(move || {
                 let stored = powerpoint::store(prepared, &profile, fit, &cancel);
-                let _ = sender.send(Done::Stored(stored));
+                let _ = sender.send(Done::Stored(stored.map(Box::new)));
             });
         if let Err(error) = started {
             self.fail_presentation(&Error::Failed(error.kind().to_string()));
@@ -285,7 +285,7 @@ impl Operator {
             Done::Prepared(Ok(prepared)) => import.stage = Stage::Review(prepared),
             Done::Stored(Ok(song)) => {
                 self.presentations.pending = Some((song.title.clone(), song.sections.len()));
-                self.presentations.save = Some(song);
+                self.presentations.save = Some(*song);
             }
             Done::Prepared(Err(error)) | Done::Stored(Err(error)) => {
                 self.fail_presentation(&error);

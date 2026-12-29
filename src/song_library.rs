@@ -486,6 +486,7 @@ impl Backdrops {
                         video,
                         aspect,
                         PREVIEW,
+                        Duration::ZERO,
                     )
                 })
                 .inspect(|rgba| {
@@ -520,7 +521,7 @@ impl Backdrops {
         let (image, aspect) = match plan(slide.background.as_ref()) {
             Plan::Color(rgb) => return (sela::slides::color_background(rgb), None),
             Plan::Image(image, aspect) => (image, aspect),
-            Plan::Video(video, aspect, _) => return self.poster(video, aspect),
+            Plan::Video(video, aspect, ..) => return self.poster(video, aspect),
         };
         let key = (image.clone(), aspect);
         let cached = {

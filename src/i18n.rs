@@ -112,6 +112,13 @@ pub enum Msg {
     PropertyAuto,
     PropertiesNote,
     PropertiesFailed,
+    StartPosition,
+    EndPosition,
+    PlaceLater,
+    PlaceEarlier,
+    PlaceReset,
+    PlaceBad,
+    PartTooShort,
     RuleField,
     RuleTest,
     RuleText,
@@ -1368,6 +1375,13 @@ impl Msg {
         Msg::PropertyAuto,
         Msg::PropertiesNote,
         Msg::PropertiesFailed,
+        Msg::StartPosition,
+        Msg::EndPosition,
+        Msg::PlaceLater,
+        Msg::PlaceEarlier,
+        Msg::PlaceReset,
+        Msg::PlaceBad,
+        Msg::PartTooShort,
         Msg::RuleField,
         Msg::RuleTest,
         Msg::RuleText,
@@ -2605,6 +2619,13 @@ impl Msg {
             Self::PropertyAuto => "Auto ({value})",
             Self::PropertiesNote => "What is live or in the schedule stays as it is.",
             Self::PropertiesFailed => "The properties could not be saved: {error}",
+            Self::StartPosition => "Start Position",
+            Self::EndPosition => "End Position",
+            Self::PlaceLater => "One second later",
+            Self::PlaceEarlier => "One second earlier",
+            Self::PlaceReset => "Reset",
+            Self::PlaceBad => "Type a time, such as 01:05 or 00:01:05.50",
+            Self::PartTooShort => "At least one second of the video must play",
             Self::RuleField => "Field",
             Self::RuleTest => "Condition",
             Self::RuleText => "Text to look for",
@@ -4130,6 +4151,13 @@ impl Msg {
             Self::PropertyAuto => "Otomatis ({value})",
             Self::PropertiesNote => "Yang sedang tayang atau ada di jadwal tidak berubah.",
             Self::PropertiesFailed => "Properti tidak bisa disimpan: {error}",
+            Self::StartPosition => "Posisi Awal",
+            Self::EndPosition => "Posisi Akhir",
+            Self::PlaceLater => "Satu detik lebih lambat",
+            Self::PlaceEarlier => "Satu detik lebih awal",
+            Self::PlaceReset => "Reset",
+            Self::PlaceBad => "Ketik waktunya, misalnya 01:05 atau 00:01:05.50",
+            Self::PartTooShort => "Minimal satu detik video harus diputar",
             Self::RuleField => "Bagian",
             Self::RuleTest => "Syarat",
             Self::RuleText => "Teks yang dicari",
@@ -5746,7 +5774,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1229);
+        assert_eq!(Msg::ALL.len(), 1236);
     }
 
     #[test]

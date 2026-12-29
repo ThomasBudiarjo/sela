@@ -714,8 +714,10 @@ impl Operator {
     pub(crate) fn thumbnail(&self, slide: &Slide) -> Option<Arc<gpui::RenderImage>> {
         let (image, aspect) = match background::plan(slide.background.as_ref()) {
             Plan::Image(image, aspect) => (image, aspect),
-            // A video tile shows its first frame (UNOBSERVED best guess).
-            Plan::Video(video, aspect, _) => return self.video_tile(video, aspect),
+            // A video tile shows the first frame it plays (UNOBSERVED best guess).
+            Plan::Video(video, aspect, _, clip) => {
+                return self.video_tile(video, aspect, clip.start);
+            }
             Plan::Color(_) => return None,
         };
         let key = (image.clone(), aspect, thumbnail_extent(self.slide_extent()));
@@ -1228,8 +1230,8 @@ impl Operator {
             // The renderer plays it; the pin is checked off the UI thread
             // first, and a missing or changed file shows black with the
             // warning like an image (M1-05h rule).
-            Plan::Video(video, aspect, repeat) => {
-                match self.video_background(video, aspect, repeat) {
+            Plan::Video(video, aspect, repeat, clip) => {
+                match self.video_background(video, aspect, repeat, clip) {
                     Some(prepared) => prepared,
                     None => {
                         self.defer(index, generation, item.version, false);

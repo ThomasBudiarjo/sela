@@ -426,7 +426,8 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   (documented limit). `videos::verify` reads at most 2 MiB.
 - Schema: no SQLite schema change (backgrounds are codec blobs);
   `.selaschedule` version 6 is written only when an item holds a video
-  background (`schedule_file::VIDEO_VERSION`), so an older Sela says
+  background (`schedule_file::VIDEO_VERSION`), and version 7 only when one has a clip
+  (`CLIP_VERSION`), so an older Sela says
   "newer" instead of "damaged". A library opened by a Sela before video
   reports a song with a video background as damaged (no shipped release
   predates this; no schema marker was added).
@@ -464,7 +465,7 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
    between that check and the renderer's open is still refused by the
    first-frame gate (RenderFailed; the live scene stays).
 2. Wire: background tag 2 in the version-2 command body: content version,
-   aspect, flags (bit 0 repeat), the absolute UTF-8 path (at most 4,096
+   aspect, repeat, the clip (10 bytes), the absolute UTF-8 path (at most 4,096
    bytes). `scene::VideoSource::is_valid` applies `ffmpeg::input_args` rules
    on both ends; this is the first path that crosses the pipe (decision: the
    renderer decodes the video itself, in its own process, rather than
@@ -485,9 +486,33 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
    (`audience-media-locate`, same rules and environment as the operator;
    the stage renderer does not).
 4. A later slide of the same song over the same video shares the running
-   playback (`video::Registry`, keyed by path, aspect, repeat, extent and
+   playback (`video::Registry`, keyed by path, aspect, repeat, clip, extent and
    version), so Next keeps the video running; a slide with another
    background drops it, which kills its FFmpeg child without waiting.
+
+### A part of a video, and its own volume
+
+Set per file (EW8-OBS-104, `playback::Clip`, 2026-12-29) and carried by the item made
+from it.
+
+- The renderer counts from the start of the part. Its position, its length and a Seek are
+  all of the part, so the operator's row, slider and time left need no rule of their own.
+  Only what goes to FFmpeg counts from the start of the file (`video::Source`,
+  `Sound::decode`): `-ss` and `-t` before the input. `-t 0` means no limit to FFmpeg, so
+  the place behind the part is never opened.
+- `-stream_loop` cannot repeat a part (see `-ss` below). The next round is a second decoder,
+  started 2 s before this one ends (`AHEAD`), which waits with four frames. The media clock
+  runs on over the rounds and the frames of a round are moved by what the rounds before it
+  took. Measured on Linux with a 20 fps clip: the picture changed 48 to 50 ms after the last
+  one at three loop points, which is one frame.
+- The sound of such a video is one FFmpeg run after another into the same ring, whose 500 ms
+  cover the start of the next. `apad` with `-t` after the input makes every round exactly
+  as long as the part, so picture and sound do not drift apart.
+- Without a known length and without an End Position the part cannot be timed. It is then
+  played again as by Restart, with a short stop at the end.
+- The volume of a file multiplies the output's own, in the callback. A file that is muted or
+  at 0 opens no output, and its sound is not decoded.
+- Shortest part: 1 s. The dialog and both ends of the wire refuse less.
 
 ### Transport, masks and reports
 
@@ -536,7 +561,7 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   shortcuts are unobserved (PP-VP-07), so no GPUI actions or keys are
   defined for them until a shortcut is observed (the unbound actions of the
   first slice were removed as dead code in review round 1).
-  Preview never plays a video: its tiles show the first frame.
+  Preview never plays a video: its tiles show the first frame that plays.
 
 ### Thumbnails and caches (M2-05 basic)
 
@@ -619,6 +644,10 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
   item of its own: a background keeps the settings of its slide. They are read when a file
   goes to Preview, Live or the Schedule, so what is already there stays as it is.
   Shift+F10 or the Menu key opens the menu of the focused tile.
+- A video also has Start Position, End Position, Volume and Mute there (EW8-OBS-104). End
+  Position shows the length of the file, which ffprobe reads when the dialog opens. A time
+  is typed as `5`, `1:05` or `00:01:05.50`; the arrows and Up and Down add or take a second.
+  The picture shows the frame at the end that was changed last. Reset is the whole video.
 - Import takes several files at once (M2-06, 2026-12-29), from the file dialog or
   dropped from a file manager anywhere on the list. `media_files::MediaFiles` hands
   them one by one to the image or video worker, by extension, and keeps at most 4,096

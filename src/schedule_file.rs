@@ -20,8 +20,9 @@
 //!
 //! All I/O here is blocking. Use `Worker`, which owns a thread, from the UI.
 use crate::arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId};
-use crate::background::Background;
+use crate::background::{Background, Fill};
 use crate::format::SlideFormat;
+use crate::playback::Clip;
 use crate::schedule::ItemTheme;
 use crate::scripture::{Snapshot, VerseId};
 use crate::storage::{Id, MAX_ITEMS, Section, Song, Version};
@@ -40,7 +41,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -49,6 +50,9 @@ pub const SCRIPTURE_VERSION: u32 = 5;
 /// background codec's tag 4); written only when one does, so a Sela
 /// before video says "newer" instead of "damaged".
 pub const VIDEO_VERSION: u32 = 6;
+/// First version whose video backgrounds may have a clip (tag 5), written
+/// only when one does.
+pub const CLIP_VERSION: u32 = 7;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -383,7 +387,7 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
             },
         )
         .collect();
-    let video = file.items.iter().any(|item| {
+    let videos = file.items.iter().flat_map(|item| {
         let theme = item
             .theme
             .as_ref()
@@ -398,10 +402,13 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
                     .filter_map(|s| s.background.as_ref()),
             )
             .chain(theme)
-            .any(|b| b.video_ref().is_some())
+            .filter_map(|b| match &b.fill {
+                Fill::Video { clip, .. } => Some(*clip != Clip::default()),
+                _ => None,
+            })
     });
-    let version = if video {
-        VIDEO_VERSION
+    let version = if let Some(clip) = videos.max() {
+        if clip { CLIP_VERSION } else { VIDEO_VERSION }
     } else if file.scripture.is_empty() {
         SONGS_ONLY_VERSION
     } else {

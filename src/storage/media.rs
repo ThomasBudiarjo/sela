@@ -3,6 +3,7 @@
 //! deleted.
 use super::*;
 use crate::background::{Aspect, Background, Fill};
+use crate::playback::Clip;
 
 /// Longest title of a file, in characters.
 pub const MAX_MEDIA_TITLE_CHARS: usize = 200;
@@ -11,6 +12,10 @@ pub const MAX_MEDIA_TITLE_CHARS: usize = 200;
 // no row until something about them is changed.
 pub(super) const SCHEMA14: &str = "CREATE TABLE media_files(video INTEGER NOT NULL CHECK(video IN (0,1)), name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=1024), title TEXT NOT NULL CHECK(length(CAST(title AS BLOB))<=1024), repeating INTEGER CHECK(repeating IN (0,1)), aspect INTEGER, PRIMARY KEY(video,name)) WITHOUT ROWID;
 PRAGMA user_version=14;";
+
+// `Clip::to_bytes`; NULL is the whole video as loud as it is.
+pub(super) const SCHEMA15: &str = "ALTER TABLE media_files ADD COLUMN clip BLOB;
+PRAGMA user_version=15;";
 
 const ASPECTS: [Aspect; 3] = [Aspect::Maintain, Aspect::Stretch, Aspect::Zoom];
 
@@ -64,6 +69,8 @@ pub struct MediaProperties {
     pub repeating: Option<bool>,
     /// `None` is Auto.
     pub aspect: Option<Aspect>,
+    /// Of a video: what plays of it, and how loud.
+    pub clip: Clip,
 }
 
 impl MediaProperties {
@@ -81,7 +88,8 @@ impl MediaProperties {
         !self.title.contains(char::is_control)
             && self.title.trim() == self.title
             && self.title.chars().count() <= MAX_MEDIA_TITLE_CHARS
-            && (file.is_video() || self.repeating.is_none())
+            && self.clip.is_valid()
+            && (file.is_video() || (self.repeating.is_none() && self.clip == Clip::default()))
     }
 }
 
@@ -116,7 +124,7 @@ impl Repository {
     pub fn media_book(&self) -> Result<MediaBook> {
         let mut statement = self
             .db
-            .prepare_cached("SELECT video,name,title,repeating,aspect FROM media_files")?;
+            .prepare_cached("SELECT video,name,title,repeating,aspect,clip FROM media_files")?;
         let mut rows = statement.query([])?;
         let mut book = MediaBook::default();
         while let Some(row) = rows.next()? {
@@ -128,6 +136,10 @@ impl Repository {
                 aspect: aspect
                     .map(|place| collections::at(&ASPECTS, place))
                     .transpose()?,
+                clip: match row.get::<_, Option<Vec<u8>>>(5)? {
+                    None => Clip::default(),
+                    Some(bytes) => Clip::from_bytes(&bytes).ok_or(Error::Corrupt)?,
+                },
             };
             if !properties.is_valid(&file) {
                 return Err(Error::Corrupt);
@@ -150,13 +162,14 @@ impl Repository {
         } else {
             let aspect = to.aspect.and_then(|a| ASPECTS.iter().position(|&b| a == b));
             self.db.execute(
-                "INSERT OR REPLACE INTO media_files VALUES(?,?,?,?,?)",
+                "INSERT OR REPLACE INTO media_files VALUES(?,?,?,?,?,?)",
                 params![
                     file.is_video(),
                     file.name(),
                     to.title,
                     to.repeating,
-                    aspect.map(|place| place as i64)
+                    aspect.map(|place| place as i64),
+                    (to.clip != Clip::default()).then(|| to.clip.to_bytes())
                 ],
             )?;
         }
@@ -227,6 +240,7 @@ mod tests {
     use crate::{
         background::{VideoRef, tests::image},
         collections::{Collection, Kind, MediaTypes, Shelf},
+        playback::Level,
     };
 
     fn song(title: &str, master: Option<Background>, slide: Option<Background>) -> Song {
@@ -270,6 +284,7 @@ mod tests {
                     fingerprint: [1; 32],
                 },
                 repeat: true,
+                clip: Clip::default(),
             },
             aspect: Aspect::Stretch,
         };
@@ -318,6 +333,14 @@ mod tests {
         let looped = MediaProperties {
             repeating: Some(false),
             aspect: Some(Aspect::Zoom),
+            clip: Clip {
+                start: 1_500,
+                end: Some(9_250),
+                level: Level {
+                    percent: 40,
+                    muted: true,
+                },
+            },
             ..titled("Sunrise")
         };
         repo.save_media(&image, &titled("Morning")).unwrap();
@@ -349,6 +372,7 @@ mod tests {
         let book = repo.media_book().unwrap();
         assert_eq!(book.get(&image), titled("Morning"));
         assert_eq!(book.title(&video), "Sunrise");
+        assert_eq!(book.get(&video).clip, looped.clip);
         let left = repo.forget_media(&video).unwrap();
         assert_eq!(left.title(&image), "Morning");
         assert_eq!(left.get(&video), MediaProperties::default());
@@ -365,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_is_one_short_line_and_an_image_never_repeats() {
+    fn a_title_is_one_short_line_and_an_image_has_no_settings_of_a_video() {
         let image = MediaFile::Image("sun.png".into());
         let longest = "é".repeat(MAX_MEDIA_TITLE_CHARS);
         assert!(titled(&longest).is_valid(&image));
@@ -376,8 +400,65 @@ mod tests {
             repeating: Some(true),
             ..titled("")
         };
-        assert!(repeats.is_valid(&MediaFile::Video("sun.mp4".into())));
-        assert!(!repeats.is_valid(&image));
+        let mut quiet = titled("");
+        quiet.clip.level.percent = 50;
+        for own in [repeats, quiet] {
+            assert!(own.is_valid(&MediaFile::Video("sun.mp4".into())));
+            assert!(!own.is_valid(&image));
+        }
+    }
+
+    /// A schema 14 library with a titled video: a current one without clips.
+    fn schema14(path: &std::path::Path) -> MediaFile {
+        let mut repo = Repository::open(path).unwrap();
+        let file = MediaFile::Video("sun.mp4".into());
+        repo.save_media(&file, &titled("Before")).unwrap();
+        drop(repo);
+        Connection::open(path)
+            .unwrap()
+            .execute_batch("ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
+            .unwrap();
+        file
+    }
+
+    #[test]
+    fn schema14_migration_plays_videos_whole_behind_a_verified_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        let file = schema14(&path);
+        let repo = Repository::open(&path).unwrap();
+        assert_eq!(library_schema(&path), Ok(newest_schema()));
+        assert_eq!(repo.media_book().unwrap().get(&file), titled("Before"));
+        let backup = dir.path().join("library.schema14-backup");
+        assert_eq!(library_schema(&backup), Ok(14));
+    }
+
+    #[test]
+    fn schema14_migration_abort_keeps_schema14_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA15";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 15 abort hook did not run");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library");
+        schema14(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::media::tests::schema14_migration_abort_keeps_schema14_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(library_schema(&path), Ok(14));
+        assert_eq!(
+            library_schema(&dir.path().join("library.schema14-backup")),
+            Ok(14)
+        );
     }
 
     /// A schema 13 library: a current one without the table of files.

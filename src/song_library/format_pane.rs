@@ -1036,6 +1036,7 @@ impl Library {
                             &video,
                             Aspect::Zoom,
                             MEDIA_THUMB,
+                            Duration::ZERO,
                         )
                         .ok()?
                         .to_vec()
@@ -2470,7 +2471,7 @@ impl Library {
         };
         let image = own.as_ref().and_then(|b| b.image_ref().cloned());
         let video = own.as_ref().and_then(|b| match &b.fill {
-            Fill::Video { video, repeat } => Some((video.clone(), *repeat)),
+            Fill::Video { video, repeat, .. } => Some((video.clone(), *repeat)),
             _ => None,
         });
         let media_name = image

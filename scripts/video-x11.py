@@ -44,6 +44,9 @@ in order:
    of that place, still paused, only after the release; Stop shows the first
    frame (M2-03). The volume and Mute are changed while it plays (M2-04);
    nobody can hear it here.
+   Then its properties make it play from 3 s to 5 s, repeating, at half the
+   volume (M2-06): Live keeps the whole clip until Go Live, and after it the
+   box never leaves that part while the part goes round.
 9. Live output off: the audience process and every FFmpeg child it started
    end (no `ffmpeg` left among the run's processes).
 
@@ -466,6 +469,37 @@ def body(session: nx.Session) -> str:
     added = control("schedule-item-1")
     if "sela-motion" not in added.name:
         raise nx.Failure(f"the Schedule names the clip {added.name!r}")
+    nx.click(operator, *control("video-0").center)
+    time.sleep(0.6)
+    nx.press(operator, "shift+F10")
+    press_control("media-menu-properties")
+    # The length comes from the file.
+    time.sleep(1.5)
+    nx.press(operator, "tab", "ctrl+a")
+    nx.type_text(operator, "3")
+    nx.press(operator, "tab", "down", "down", "down")
+    press_control("media-repeating")
+    press_control("media-repeating-1")
+    nx.click(operator, *control("media-volume").center)
+    time.sleep(1)
+    session.save(operator, "08d-operator-properties")
+    press_control("dialog-confirm")
+    time.sleep(1)
+    if box_x(nx.capture(screen)) not in (0, 2):
+        raise nx.Failure("new properties changed what is live")
+    press_control("go-live")
+    wait_position("/ 0:02", "the length of the part")
+    places, rounds, until = [], 0, time.monotonic() + 7
+    while time.monotonic() < until:
+        x = box_x(nx.capture(screen))
+        if x is not None:
+            rounds += bool(places) and x < places[-1] - 40
+            places.append(x)
+    summary["part"] = [min(places), max(places), rounds]
+    # 60 px a second in 640, drawn in 624.
+    if min(places) < 165 or max(places) > 300 or rounds not in (3, 4):
+        raise nx.Failure(f"the part from 3 s to 5 s went {summary['part']}")
+    session.save(operator, "08e-operator-part")
 
     # 9. Live output off ends the audience and its FFmpeg children.
     press_control("live-output")

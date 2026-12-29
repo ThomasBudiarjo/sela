@@ -97,6 +97,8 @@ pub(crate) enum Control {
     AlertFewer,
     AlertPriority,
     AlertNext,
+    /// How loud a video is set, in its properties (M2-06).
+    MediaVolume,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -108,7 +110,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 74] = [
+    pub(crate) const ALL: [Control; 75] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -183,6 +185,7 @@ impl Control {
         Self::AlertFewer,
         Self::AlertPriority,
         Self::AlertNext,
+        Self::MediaVolume,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -257,7 +260,7 @@ impl Control {
             | Self::AlertFewer
             | Self::AlertPriority
             | Self::AlertNext => Self::PANEL_TAB,
-            Self::ProfileAdd => DIALOG_TAB_INDEX - 2,
+            Self::ProfileAdd | Self::MediaVolume => DIALOG_TAB_INDEX - 2,
             Self::ProfileDelete => DIALOG_TAB_INDEX - 1,
             Self::ProfileNew => DIALOG_TAB_INDEX,
             Self::ProfileSwitch => DIALOG_TAB_INDEX + 1,
@@ -301,7 +304,7 @@ impl Control {
             | Self::MediaMenuLocation
             | Self::MediaMenuRefresh => Role::MenuItem,
             Self::SongList => Role::List,
-            Self::VideoSeek | Self::Volume => Role::Slider,
+            Self::VideoSeek | Self::Volume | Self::MediaVolume => Role::Slider,
             _ => Role::Button,
         }
     }
@@ -466,6 +469,53 @@ pub(crate) fn check_box(on: bool, enabled: bool) -> gpui::Div {
         .text_size(px(TEXT_CAPTION))
         .text_color(rgb(ON_FILL))
         .child(if on { "\u{2713}" } else { "" })
+}
+
+/// A check box with its text; `flip` turns it on or off.
+pub(crate) fn check_button(
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    focus: &FocusHandle,
+    flip: impl Fn(&mut Operator) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::Stateful<gpui::Div> {
+    let click_focus = focus.clone();
+    div()
+        .id(id)
+        .debug_selector(|| id.into())
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .accessibility_id(id)
+        .track_focus(focus)
+        .key_context("SelaControl")
+        .h(px(CONTROL_H))
+        .px_2()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(|d| d.bg(rgb(HOVER)))
+        .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
+        .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+            window.prevent_default();
+            flip(this);
+            cx.notify();
+        }))
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                    click_focus.focus(window, cx);
+                    flip(this);
+                    cx.notify();
+                }
+            }),
+        )
+        .child(check_box(on, true))
+        .child(label)
 }
 
 /// The surface of a popup menu.

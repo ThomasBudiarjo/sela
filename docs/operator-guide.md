@@ -322,6 +322,8 @@ window sets how it is shown when you send it live from here:
 | --- | --- |
 | **Aspect Ratio** | **Maintain** shows the whole picture, **Zoom** fills the screen and cuts the edges, **Stretch** fills it and distorts |
 | **Repeating** | **On** plays a video again and again. **Off** plays it once |
+| **Start Position**, **End Position** | Only this part of a video plays. Type a time, such as `1:05`, or use the arrows. The picture shows that place. **Reset** is the whole video |
+| **Volume**, **Mute** | How loud this video is. The volume under Live still changes everything |
 
 What is live or in the schedule stays as it was. Add the file again to use the new settings.
 

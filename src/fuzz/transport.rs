@@ -135,6 +135,11 @@ fn seeds() -> Vec<Vec<u8>> {
                 },
                 aspect: crate::background::Aspect::Zoom,
                 repeat: true,
+                clip: crate::playback::Clip {
+                    start: 1_500,
+                    end: Some(9_000),
+                    ..Default::default()
+                },
             }),
         },
         None,

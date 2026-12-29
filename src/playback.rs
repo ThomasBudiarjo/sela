@@ -60,6 +60,111 @@ impl Level {
     }
 }
 
+/// What a video file is set to (EW8-OBS-104): the part of it that plays, and
+/// how loud that part is before the output's own [`Level`]. In milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Clip {
+    pub start: u32,
+    /// `None` is the end of the file.
+    pub end: Option<u32>,
+    pub level: Level,
+}
+
+impl Clip {
+    /// The shortest part, in milliseconds.
+    pub const SHORTEST: u32 = 1000;
+    pub const BYTES: usize = 10;
+
+    pub fn is_valid(&self) -> bool {
+        self.level.percent <= 100
+            && self
+                .end
+                .is_none_or(|end| end >= self.start.saturating_add(Self::SHORTEST))
+    }
+
+    pub fn start(&self) -> Duration {
+        Duration::from_millis(self.start.into())
+    }
+
+    /// Whether the whole file plays.
+    pub fn is_whole(&self) -> bool {
+        self.start == 0 && self.end.is_none()
+    }
+
+    /// How long the part is, `file` being the length of the whole video.
+    pub fn length(&self, file: Option<Duration>) -> Option<Duration> {
+        let end = self.end.map(|end| Duration::from_millis(end.into()));
+        let end = match (end, file) {
+            (Some(end), Some(file)) => end.min(file),
+            (end, file) => end.or(file)?,
+        };
+        Some(end.saturating_sub(self.start()))
+    }
+
+    /// Start, end (0 is the end of the file), percent, muted.
+    pub fn to_bytes(self) -> [u8; Self::BYTES] {
+        let mut bytes = [0; Self::BYTES];
+        bytes[..4].copy_from_slice(&self.start.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.end.unwrap_or(0).to_le_bytes());
+        bytes[8] = self.level.percent;
+        bytes[9] = u8::from(self.level.muted);
+        bytes
+    }
+
+    /// Strict inverse of [`Self::to_bytes`] for a valid clip.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; Self::BYTES] = bytes.try_into().ok()?;
+        let number = |at: usize| u32::from_le_bytes([0, 1, 2, 3].map(|i| bytes[at + i]));
+        let clip = Self {
+            start: number(0),
+            end: Some(number(4)).filter(|end| *end > 0),
+            level: Level {
+                percent: bytes[8],
+                muted: match bytes[9] {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                },
+            },
+        };
+        clip.is_valid().then_some(clip)
+    }
+}
+
+/// `hh:mm:ss.cc` of a place in a video, as EW writes Start and End Position.
+pub fn place_text(ms: u32) -> String {
+    let seconds = ms / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("{hours:02}:{minutes:02}:{seconds:02}.{:02}", ms % 1000 / 10)
+}
+
+/// The milliseconds of a typed place: `s`, `m:s` or `h:m:s`, the seconds with
+/// up to two decimals after a dot or a comma. Only the first number may be
+/// larger than a clock shows.
+pub fn read_place(text: &str) -> Option<u32> {
+    let digits = |part: &str, most: usize| {
+        (!part.is_empty() && part.len() <= most && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let (whole, decimals) = match text.trim().split_once(['.', ',']) {
+        Some((whole, decimals)) => (
+            whole,
+            digits(decimals, 2)? * 10u32.pow(3 - decimals.len() as u32),
+        ),
+        None => (text.trim(), 0),
+    };
+    let mut seconds = 0u32;
+    for (at, part) in whole.split(':').enumerate() {
+        let part = digits(part.trim(), if at == 0 { 5 } else { 2 })?;
+        if at > 2 || (at > 0 && part >= 60) {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(part)?;
+    }
+    seconds.checked_mul(1000)?.checked_add(decimals)
+}
+
 /// What the player still has to do. Commands that arrive while it opens the
 /// video at another place are merged, so a Pause right after a Seek keeps the
 /// place and a dragged slider ends at the last one.
@@ -113,7 +218,8 @@ pub enum AudioState {
 }
 
 /// The renderer's report about the video of its applied scene. Position is
-/// the presented frame's time, not the requested one.
+/// the presented frame's time, not the requested one. Both count from the
+/// start of the part that plays ([`Clip`]), and so does a `Seek`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaStatus {
     /// The applied scene the video belongs to.
@@ -353,6 +459,65 @@ mod tests {
         assert_eq!(timeline.state(), PlayState::Paused);
         timeline.set_playing(true, t0 + ms(200));
         assert_eq!(timeline.position(t0 + ms(300)), ms(100));
+    }
+
+    #[test]
+    fn a_typed_place_reads_as_a_clock_or_as_seconds() {
+        for (text, ms) in [
+            ("00:01:05.50", Some(65_500)),
+            ("1:05", Some(65_000)),
+            (" 7 ", Some(7_000)),
+            ("90", Some(90_000)),
+            ("90:00", Some(5_400_000)),
+            ("7,25", Some(7_250)),
+            ("0.05", Some(50)),
+            ("1:02:03.4", Some(3_723_400)),
+            ("1:60", None),
+            ("1:5:99", None),
+            ("1:2:3:4", None),
+            ("", None),
+            ("1:", None),
+            ("1.", None),
+            (".5", None),
+            ("1.234", None),
+            ("-1", None),
+            ("99999:00:00", None),
+        ] {
+            assert_eq!(read_place(text), ms, "{text:?}");
+        }
+        assert_eq!(place_text(3_723_456), "01:02:03.45");
+        assert_eq!(read_place(&place_text(359_999_990)), Some(359_999_990));
+    }
+
+    #[test]
+    fn a_clip_is_long_enough_and_its_bytes_read_back() {
+        let clip = Clip {
+            start: 1_500,
+            end: Some(2_500),
+            level: Level {
+                percent: 40,
+                muted: true,
+            },
+        };
+        for clip in [Clip::default(), clip] {
+            assert_eq!(Clip::from_bytes(&clip.to_bytes()), Some(clip));
+        }
+        assert_eq!(clip.length(Some(ms(9_000))), Some(ms(1_000)));
+        assert_eq!(
+            clip.length(Some(ms(2_000))),
+            Some(ms(500)),
+            "a shorter file"
+        );
+        assert_eq!(clip.length(None), Some(ms(1_000)));
+        let open = Clip { end: None, ..clip };
+        assert_eq!(open.length(Some(ms(9_000))), Some(ms(7_500)));
+        assert_eq!(open.length(None), None);
+        for (at, value) in [(4, 0xc3), (8, 101), (9, 2)] {
+            let mut bytes = clip.to_bytes();
+            bytes[at] = value; // 2,499 ms: a moment too short
+            assert_eq!(Clip::from_bytes(&bytes), None, "{at}");
+        }
+        assert_eq!(Clip::from_bytes(&clip.to_bytes()[..9]), None);
     }
 
     #[test]

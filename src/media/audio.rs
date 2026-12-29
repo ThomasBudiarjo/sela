@@ -144,33 +144,45 @@ pub fn sync_step(played: u64, target: u64, tolerance: u64) -> SyncStep {
     }
 }
 
+/// What of a file's sound to decode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub start: Duration,
+    /// `None` is up to the end of the file.
+    pub length: Option<Duration>,
+    /// Again and again. A length keeps every round exactly that long, with
+    /// silence where the sound is shorter, so it stays with the picture;
+    /// without one it is the whole file, and `start` must be zero.
+    pub repeat: bool,
+}
+
 /// The `ffmpeg` arguments that decode `input`'s first audio stream to raw
-/// interleaved `f32le` at `format`; `looping` repeats it and `start` skips
-/// ahead like the video.
+/// interleaved `f32le` at `format`: one round of `span`, or all of them when
+/// the whole file repeats.
 pub fn audio_args(
     input: &Path,
     format: AudioFormat,
-    looping: bool,
-    start: Duration,
+    span: Span,
 ) -> Result<Vec<OsString>, MediaError> {
     let mut args: Vec<OsString> = ["-loglevel", "error", "-nostats"]
         .into_iter()
         .map(OsString::from)
         .collect();
-    if looping {
+    let round = span.length.filter(|_| span.repeat);
+    if span.repeat && round.is_none() {
         args.extend(["-stream_loop", "-1"].map(OsString::from));
     }
-    args.extend(ffmpeg::start_args(start));
+    args.extend(ffmpeg::part_args(span.start, span.length));
     args.extend(ffmpeg::input_args(input).map_err(MediaError::Input)?);
     let rate = format.rate.to_string();
     let channels = format.channels.to_string();
+    args.extend(["-map", "0:a:0", "-vn", "-sn", "-dn"].map(OsString::from));
+    if round.is_some() {
+        args.extend(["-af", "apad"].map(OsString::from));
+        args.extend(ffmpeg::part_args(Duration::ZERO, round));
+    }
     args.extend(
         [
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-sn",
-            "-dn",
             "-ac",
             channels.as_str(),
             "-ar",
@@ -216,8 +228,7 @@ impl AudioDecoder {
         tools: &Tools,
         input: &Path,
         format: AudioFormat,
-        looping: bool,
-        start: Duration,
+        span: Span,
         ring: Arc<SampleRing>,
     ) -> AudioDecoder {
         let shared = Arc::new(Shared {
@@ -230,9 +241,20 @@ impl AudioDecoder {
         let spawned = std::thread::Builder::new()
             .name("sela-audio-decoder".into())
             .spawn(move || {
-                let args = audio_args(&input, format, looping, start);
-                let state =
-                    args.map_or(DecodeState::Failed, |args| run(&ffmpeg, args, &ring, &job));
+                let state = audio_args(&input, format, span).map_or(DecodeState::Failed, |args| {
+                    loop {
+                        let before = ring.written.load(Ordering::Relaxed);
+                        let state = run(&ffmpeg, &args, &ring, &job);
+                        // FFmpeg starts again well within what the ring
+                        // holds. A round without a sample is the last.
+                        let more = span.repeat
+                            && state == DecodeState::Ended
+                            && ring.written.load(Ordering::Relaxed) > before;
+                        if !more || job.cancelled.load(Ordering::Acquire) {
+                            break state;
+                        }
+                    }
+                });
                 job.state.store(state as u8, Ordering::Release);
                 if let Some(mut child) = job.child.lock().ok().and_then(|mut c| c.take()) {
                     child.kill_and_wait();
@@ -281,7 +303,7 @@ impl Drop for AudioDecoder {
     }
 }
 
-fn run(ffmpeg: &Path, args: Vec<OsString>, ring: &SampleRing, shared: &Shared) -> DecodeState {
+fn run(ffmpeg: &Path, args: &[OsString], ring: &SampleRing, shared: &Shared) -> DecodeState {
     let mut command = Command::new(ffmpeg);
     command
         .args(args)
@@ -442,8 +464,10 @@ mod tests {
         let args = audio_args(
             Path::new("/media/a.mkv"),
             AudioFormat::DEFAULT,
-            true,
-            Duration::ZERO,
+            Span {
+                repeat: true,
+                ..Span::default()
+            },
         )
         .unwrap();
         let args: Vec<String> = args
@@ -466,8 +490,7 @@ mod tests {
             audio_args(
                 Path::new("http://x/a.mkv"),
                 AudioFormat::DEFAULT,
-                false,
-                Duration::ZERO
+                Span::default()
             ),
             Err(MediaError::Input(ffmpeg::InputRefused::Url))
         );
@@ -507,8 +530,7 @@ mod tests {
         let ring = Arc::new(SampleRing::new(
             format.samples(Duration::from_secs(1)) as usize
         ));
-        let decoder =
-            AudioDecoder::start(&tools, &clip, format, false, Duration::ZERO, ring.clone());
+        let decoder = AudioDecoder::start(&tools, &clip, format, Span::default(), ring.clone());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while decoder.state() == DecodeState::Running {
             assert!(std::time::Instant::now() < deadline, "decode finished");
@@ -527,14 +549,43 @@ mod tests {
             (215..=225).contains(&rising),
             "{rising} rising zero crossings"
         );
+        // A repeating part goes on past the sound with silence, so that every
+        // round is exactly as long: 0.2 s of tone, 0.3 s of nothing.
+        let ring = Arc::new(SampleRing::new(
+            format.samples(Duration::from_millis(1250)) as usize
+        ));
+        let part = Span {
+            start: Duration::from_millis(300),
+            length: Some(Duration::from_millis(500)),
+            repeat: true,
+        };
+        let decoder = AudioDecoder::start(&tools, &clip, format, part, ring.clone());
+        while ring.len() < ring.capacity() {
+            assert!(std::time::Instant::now() < deadline, "round after round");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        decoder.stop(Duration::from_secs(5));
+        let mut samples = vec![0f32; ring.len()];
+        ring.pop(&mut samples);
+        let loud = |from: u64| {
+            let at = |ms| format.samples(Duration::from_millis(ms)) as usize;
+            let part = &samples[at(from)..at(from + 40)];
+            part.iter().any(|sample| sample.abs() > 0.05)
+        };
+        let heard = [10, 150, 210, 450, 510, 650, 710, 950, 1010, 1150, 1205].map(loud);
+        assert_eq!(
+            heard,
+            [
+                true, true, false, false, true, true, false, false, true, true, false
+            ]
+        );
         // Missing input: the decoder fails, nothing is pushed.
         let empty = Arc::new(SampleRing::new(16));
         let missing = AudioDecoder::start(
             &tools,
             &dir.path().join("gone.mkv"),
             format,
-            false,
-            Duration::ZERO,
+            Span::default(),
             empty.clone(),
         );
         while missing.state() == DecodeState::Running {

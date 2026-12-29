@@ -22,7 +22,7 @@ use sela::{
     background::{Aspect, VideoRef},
     collections::Shelf,
     media::backend::Availability,
-    playback::{AudioState, MediaAction, MediaStatus, PlayState, clock_text},
+    playback::{AudioState, Clip, MediaAction, MediaStatus, PlayState, clock_text},
     videos::{self, Checked, Listed, Lru, Substitute, ThumbKey},
 };
 
@@ -221,11 +221,26 @@ fn position_text(position: Duration, duration: Option<Duration>) -> String {
     }
 }
 
+/// The level after a volume slider was moved. Moving it asks to hear something.
+pub(crate) fn moved(level: Level, event: SliderEvent) -> Option<Level> {
+    let percent = match event {
+        SliderEvent::Hold(share) => (share * 100.).round() as u8,
+        SliderEvent::Release => return None,
+        SliderEvent::Step(true) => (level.percent + VOLUME_STEP).min(100),
+        SliderEvent::Step(false) => level.percent.saturating_sub(VOLUME_STEP),
+        SliderEvent::Edge(end) => u8::from(end) * 100,
+    };
+    Some(Level {
+        percent,
+        muted: false,
+    })
+}
+
 impl Operator {
     /// The video of the slide the renderer acknowledged. A video that could
     /// not be played went out as black (a warning substituted it), so it has
     /// no transport.
-    pub(crate) fn live_video(&self) -> Option<(VideoRef, Aspect, bool)> {
+    pub(crate) fn live_video(&self) -> Option<(VideoRef, Aspect, bool, Clip)> {
         let item = self.on_air.as_ref()?;
         let index = self.on_air_slide?;
         // Acknowledged, not requested: a refused video cue left the
@@ -244,7 +259,7 @@ impl Operator {
         }
         let slide = item.slides.get(index)?;
         match background::plan(slide.background.as_ref()) {
-            Plan::Video(video, aspect, repeat) => Some((video.clone(), aspect, repeat)),
+            Plan::Video(video, aspect, repeat, clip) => Some((video.clone(), aspect, repeat, clip)),
             _ => None,
         }
     }
@@ -256,8 +271,8 @@ impl Operator {
         slide.text.is_empty()
             && matches!(
                 (background::plan(slide.background.as_ref()), self.live_video()),
-                (Plan::Video(video, aspect, false), Some((on_air, shape, false)))
-                    if *video == on_air && aspect == shape
+                (Plan::Video(video, aspect, false, clip), Some((on_air, shape, false, played)))
+                    if *video == on_air && aspect == shape && clip == played
             )
     }
 
@@ -303,8 +318,9 @@ impl Operator {
             .iter()
             .chain(items.flat_map(|item| item.slides.iter()))
         {
-            if let Plan::Video(video, aspect, _) = background::plan(slide.background.as_ref()) {
-                let key = ThumbKey::Pinned(video.clone(), aspect, tile);
+            if let Plan::Video(video, aspect, _, clip) = background::plan(slide.background.as_ref())
+            {
+                let key = ThumbKey::Pinned(video.clone(), aspect, tile, clip.start);
                 if !wanted.contains(&key) {
                     wanted.push(key);
                 }
@@ -319,18 +335,27 @@ impl Operator {
         &self,
         video: &VideoRef,
         aspect: Aspect,
+        start: u32,
     ) -> Option<Arc<gpui::RenderImage>> {
-        let key = ThumbKey::Pinned(
-            video.clone(),
-            aspect,
-            super::preview_live::thumbnail_extent(self.slide_extent()),
-        );
+        let tile = super::preview_live::thumbnail_extent(self.slide_extent());
+        let key = ThumbKey::Pinned(video.clone(), aspect, tile, start);
         let gone =
             |(checked, found): (&VideoRef, &Checked)| checked == video && found.result.is_err();
         if self.video.thumb_cache.contains(&key) || self.video.checked.iter().any(gone) {
             return self.video.picture(&key);
         }
-        // The Media tab's picture until then, not a moment of black.
+        // Until then another moment of it, else the Media tab's picture, not a
+        // moment of black.
+        let another = self.video.thumb_cache.iter().filter_map(|(key, image)| {
+            let ThumbKey::Pinned(pinned, shape, extent, _) = key else {
+                return None;
+            };
+            let same = pinned == video && *shape == aspect && *extent == tile;
+            image.clone().filter(|_| same)
+        });
+        if let Some(image) = another.last() {
+            return Some(image);
+        }
         let listed = self.video.listed.iter().find(|l| l.name == video.name)?;
         self.video.picture(&ThumbKey::File(listed.clone()))
     }
@@ -347,6 +372,7 @@ impl Operator {
         video: &VideoRef,
         aspect: Aspect,
         repeat: bool,
+        clip: Clip,
     ) -> Option<(PreparedBackground, Option<String>)> {
         let black = |why: Substitute| {
             Some((
@@ -367,11 +393,12 @@ impl Operator {
             Some(checked) if checked.fresh_for(cue_request) => match checked.result {
                 Ok(path) => Some((
                     PreparedBackground::Video {
-                        version: videos::background_version(video, aspect, repeat),
+                        version: videos::background_version(video, aspect, repeat, clip),
                         source: Arc::new(sela::scene::VideoSource {
                             path,
                             aspect,
                             repeat,
+                            clip,
                         }),
                     },
                     None,
@@ -609,7 +636,7 @@ impl Operator {
     /// The place and the length of the live video, when it can go elsewhere: a
     /// background that repeats has no place that matters (EW8-OBS-099).
     fn seekable(&self) -> Option<(Duration, Duration)> {
-        let (.., repeat) = self.live_video()?;
+        let (_, _, repeat, _) = self.live_video()?;
         let status = self.output.as_ref()?.media_status()?;
         let length = status.duration?;
         if repeat || matches!(status.state, PlayState::Primed | PlayState::Failed) {
@@ -695,18 +722,9 @@ impl Operator {
     }
 
     fn change_volume(&mut self, event: SliderEvent) {
-        let percent = match event {
-            SliderEvent::Hold(share) => (share * 100.).round() as u8,
-            SliderEvent::Release => return,
-            SliderEvent::Step(true) => (self.level.percent + VOLUME_STEP).min(100),
-            SliderEvent::Step(false) => self.level.percent.saturating_sub(VOLUME_STEP),
-            SliderEvent::Edge(end) => u8::from(end) * 100,
-        };
-        // Moving it asks to hear something.
-        self.set_level(Level {
-            percent,
-            muted: false,
-        });
+        if let Some(level) = moved(self.level, event) {
+            self.set_level(level);
+        }
     }
 
     /// The speaker and the volume beside Previous and Next, for any slide

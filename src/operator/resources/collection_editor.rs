@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     operator::controls::{
-        DropDown, DropDownEvent, DropDowns, Look, check_box, dialog_surface, dialog_title,
+        DropDown, DropDownEvent, DropDowns, Look, check_button, dialog_surface, dialog_title,
         drop_down, drop_down_row,
     },
     text_input,
@@ -531,43 +531,8 @@ impl Operator {
             }
             this.dialog_message = None;
         };
-        let click_focus = focus.clone();
-        let check = div()
-            .id("collection-match")
-            .debug_selector(|| "collection-match".into())
-            .role(Role::CheckBox)
-            .aria_label(t!(Msg::RulesMatch))
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .accessibility_id("collection-match")
-            .track_focus(focus)
-            .key_context("SelaControl")
-            .h(px(CONTROL_H))
-            .px_2()
-            .ml(px(-SPACE_S))
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .rounded(px(RADIUS))
-            .cursor_pointer()
-            .hover(|d| d.bg(rgb(HOVER)))
-            .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
-            .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                window.prevent_default();
-                toggle(this);
-                cx.notify();
-            }))
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                        click_focus.focus(window, cx);
-                        toggle(this);
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(check_box(on, true))
-            .child(t!(Msg::RulesMatch));
+        let label = t!(Msg::RulesMatch);
+        let check = check_button("collection-match", label, on, focus, toggle, cx).ml(px(-SPACE_S));
         let first = div()
             .flex()
             .flex_shrink_0()

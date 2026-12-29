@@ -201,6 +201,7 @@ pub struct VideoSource {
     pub aspect: crate::background::Aspect,
     /// Loop (Repeating on) or play once and hold the last frame.
     pub repeat: bool,
+    pub clip: crate::playback::Clip,
 }
 
 impl VideoSource {
@@ -210,6 +211,7 @@ impl VideoSource {
             .to_str()
             .is_some_and(|path| !path.is_empty() && path.len() <= MAX_VIDEO_PATH)
             && crate::media::ffmpeg::input_args(&self.path).is_ok()
+            && self.clip.is_valid()
     }
 }
 

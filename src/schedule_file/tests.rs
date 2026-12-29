@@ -342,6 +342,8 @@ fn video_backgrounds_round_trip_as_version_6_and_only_they_raise_it() {
     }
     // A theme snapshot with a video background raises it too.
     let mut theme = crate::theme::Theme::new("Motion");
+    let mut plain_video = item(2, "Whole");
+    plain_video.song.master = Some(video.clone());
     theme.background = Some(video);
     let mut themed = file(vec![item(1, "Plain")]);
     themed.items[0].theme = Some(crate::schedule::ItemTheme {
@@ -349,6 +351,18 @@ fn video_backgrounds_round_trip_as_version_6_and_only_they_raise_it() {
         explicit: true,
     });
     assert_eq!(value(&themed)["version"], 6);
+    assert_eq!(decode(&encode(&themed).unwrap()).unwrap(), themed);
+    // A clip, on one of them, raises it once more.
+    let part = themed.items[0].theme.as_mut().unwrap();
+    if let Some(Background {
+        fill: Fill::Video { clip, .. },
+        ..
+    }) = &mut part.theme.background
+    {
+        clip.start = 1_500;
+    }
+    themed.items.push(plain_video);
+    assert_eq!(value(&themed)["version"], 7);
     assert_eq!(decode(&encode(&themed).unwrap()).unwrap(), themed);
     // Without video the older versions stay.
     assert_eq!(value(&file(vec![item(1, "Plain")]))["version"], 4);

@@ -1,12 +1,12 @@
 //! Images and videos as items of their own (M2-06): Preview, Live and the
 //! Schedule straight from the Media tab, without a song in the library.
 use super::video_playback::{
-    MOTION, library_with_video_song, located, media_state, open_with, preview, ready,
+    MOTION, hold, library_with_video_song, located, media_state, open_with, preview, ready,
 };
 use super::*;
 use crate::operator::{Category, Dialog, MediaUse};
 use sela::background::{Aspect, Plan};
-use sela::playback::PlayState;
+use sela::playback::{Clip, Level, PlayState};
 
 /// The Media tab on Videos, with one listed.
 fn videos(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
@@ -47,7 +47,7 @@ fn a_video_goes_from_its_row_to_preview_live_and_the_schedule(cx: &mut TestAppCo
         // The whole picture, once: not the settings of a background.
         assert_eq!(
             sela::background::plan(item.slides[0].background.as_ref()),
-            Plan::Video(&video, Aspect::Maintain, false)
+            Plan::Video(&video, Aspect::Maintain, false, Default::default())
         );
     });
 
@@ -537,7 +537,7 @@ fn a_file_goes_by_its_title_and_plays_as_it_is_set(cx: &mut TestAppContext) {
     let plan = |o: &Operator| {
         let item = o.preview.as_ref().unwrap();
         match sela::background::plan(item.slides[0].background.as_ref()) {
-            Plan::Video(shown, aspect, repeat) => (shown.clone(), aspect, repeat),
+            Plan::Video(shown, aspect, repeat, _) => (shown.clone(), aspect, repeat),
             other => panic!("{other:?}"),
         }
     };
@@ -560,7 +560,8 @@ fn a_file_goes_by_its_title_and_plays_as_it_is_set(cx: &mut TestAppContext) {
     assert_eq!(dialog(&cx), Some(Dialog::MediaProperties));
     click(&mut cx, "media-aspect");
     click(&mut cx, "media-aspect-3");
-    cx.simulate_keystrokes("shift-tab shift-tab");
+    click(&mut cx, "media-aspect");
+    cx.simulate_keystrokes("escape shift-tab shift-tab shift-tab shift-tab shift-tab");
     cx.simulate_input(&"x".repeat(201));
     cx.simulate_keystrokes("enter");
     assert!(cx.debug_bounds("media-properties-message").is_some());
@@ -628,4 +629,96 @@ fn a_file_goes_by_its_title_and_plays_as_it_is_set(cx: &mut TestAppContext) {
         (kept.repeating, kept.aspect),
         (Some(true), Some(Aspect::Zoom))
     );
+}
+
+#[gpui::test]
+fn a_video_plays_the_part_and_as_loud_as_it_is_set(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (library, _) = library_with_video_song(&dir);
+    let (mut cx, operator) = open_with(&mut *cx, library.clone(), Arc::new(|| Ok(located())));
+    videos(&mut cx, &operator);
+    let clip = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            let item = o.preview.as_ref().unwrap();
+            match sela::background::plan(item.slides[0].background.as_ref()) {
+                Plan::Video(.., clip) => clip,
+                other => panic!("{other:?}"),
+            }
+        })
+    };
+    let open = |cx: &mut VisualTestContext| {
+        click(cx, "video-0");
+        settle(cx, &operator, "preview", |o| previewed(o, "motion"));
+        cx.simulate_keystrokes("shift-f10");
+        click(cx, "media-menu-properties");
+    };
+    let saved = |cx: &mut VisualTestContext, want: Clip| {
+        settle(cx, &operator, "saved", |o| {
+            o.dialog.is_none() && previewed(o, "motion")
+        });
+        for _ in 0..200 {
+            if clip(cx) == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            operator.update(cx, |o, cx| o.poll(cx));
+            cx.run_until_parked();
+        }
+        assert_eq!(clip(cx), want);
+    };
+    let says = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.dialog_message.clone());
+
+    // From the title on: Start, End. The length of this file is unknown.
+    open(&mut cx);
+    cx.simulate_keystrokes("tab ctrl-a");
+    cx.simulate_input("1:0x");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        says(&cx).as_deref(),
+        Some("Type a time, such as 01:05 or 00:01:05.50")
+    );
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("1:05,5");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("1:06.4");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        says(&cx).as_deref(),
+        Some("At least one second of the video must play")
+    );
+    // The arrows keep them apart: Down stays, Up in the field and a click add.
+    cx.simulate_keystrokes("down up");
+    click(&mut cx, "media-end-later");
+    click(&mut cx, "media-start-earlier");
+    // Reset, Repeating, Aspect Ratio, Volume, Mute.
+    click(&mut cx, "media-end-later");
+    cx.simulate_keystrokes("tab tab tab tab left left tab space");
+    click(&mut cx, "dialog-confirm");
+    let part = Clip {
+        start: 64_500,
+        end: Some(69_500),
+        level: Level {
+            percent: 90,
+            muted: true,
+        },
+    };
+    saved(&mut cx, part);
+
+    // They are there again. Moving the volume asks to hear it.
+    open(&mut cx);
+    let at = hold(&mut cx, "media-volume", 1., 0.4);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+    click(&mut cx, "media-reset");
+    click(&mut cx, "dialog-confirm");
+    let loud = Clip {
+        level: Level {
+            percent: 40,
+            muted: false,
+        },
+        ..Clip::default()
+    };
+    saved(&mut cx, loud);
+    let book = Repository::open(&library).unwrap().media_book().unwrap();
+    let file = sela::storage::MediaFile::Video("motion.mp4".into());
+    assert_eq!(book.get(&file).clip, loud);
 }

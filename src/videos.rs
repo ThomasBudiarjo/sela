@@ -16,6 +16,7 @@ use crate::{
         decode::{self, Tools},
         probe,
     },
+    playback::Clip,
     profile::find_in,
     scene::Extent,
 };
@@ -391,8 +392,8 @@ pub fn verify(profile: &Path, video: &VideoRef) -> Result<PathBuf, Substitute> {
     }
 }
 
-/// The pinned video's first frame fitted to `extent` with `aspect`, the
-/// still that stands for it in previews and thumbnails. Blocks for up to
+/// The pinned video's first frame from `start` on, fitted to `extent` with
+/// `aspect`, the still that stands for it in previews and thumbnails. Blocks for up to
 /// [`THUMB_TIMEOUT`]: workers only.
 pub fn poster(
     profile: &Path,
@@ -400,6 +401,7 @@ pub fn poster(
     video: &VideoRef,
     aspect: Aspect,
     extent: Extent,
+    start: Duration,
 ) -> Thumb {
     let path = verify(profile, video)?;
     let tools = tools.ok_or(Substitute::Unavailable)?;
@@ -407,21 +409,26 @@ pub fn poster(
         tools,
         &path,
         decode::Fit::for_aspect(aspect, extent),
+        start,
         THUMB_TIMEOUT,
     )
     .map(|(_, frame)| frame.rgba)
     .map_err(|_| Substitute::Invalid)
 }
 
-/// Identity of a video cue background: the video's fingerprint, the fit
-/// and whether it repeats.
+/// Identity of a video cue background: the video's fingerprint, the fit,
+/// whether it repeats and its clip.
 pub fn background_version(
     video: &VideoRef,
     aspect: Aspect,
     repeat: bool,
+    clip: Clip,
 ) -> crate::scene::ContentVersion {
+    let mut own = [0; 16];
+    own[..Clip::BYTES].copy_from_slice(&clip.to_bytes());
+    let id = u128::from_le_bytes(video.fingerprint[16..].try_into().unwrap());
     crate::scene::ContentVersion {
-        id: u128::from_le_bytes(video.fingerprint[16..].try_into().unwrap()),
+        id: id ^ u128::from_le_bytes(own),
         revision: aspect as u64 | u64::from(repeat) << 8,
     }
 }
@@ -887,7 +894,8 @@ pub enum ThumbKey {
     File(Listed),
     /// A listed image (`images::thumbnails`).
     Image(Listed),
-    Pinned(VideoRef, Aspect, Extent),
+    /// With the place in the video, in milliseconds.
+    Pinned(VideoRef, Aspect, Extent, u32),
 }
 
 impl ThumbKey {
@@ -895,7 +903,7 @@ impl ThumbKey {
     pub fn extent(&self) -> Extent {
         match self {
             Self::File(_) | Self::Image(_) => THUMB,
-            Self::Pinned(_, _, extent) => *extent,
+            Self::Pinned(_, _, extent, _) => *extent,
         }
     }
 }
@@ -983,12 +991,22 @@ impl Lookups<ThumbKey, Thumb> {
         Self::start_with("sela-video-thumbs", move |key: &ThumbKey| match key {
             ThumbKey::File(listed) => {
                 let video = video_ref(&profile, &listed.name).map_err(|_| Substitute::Invalid)?;
-                poster(&profile, Some(&tools), &video, Aspect::Zoom, THUMB)
+                poster(
+                    &profile,
+                    Some(&tools),
+                    &video,
+                    Aspect::Zoom,
+                    THUMB,
+                    Duration::ZERO,
+                )
             }
             ThumbKey::Image(_) => Err(Substitute::Invalid),
-            ThumbKey::Pinned(video, aspect, extent) => find_in(&profile, &others, |folder| {
-                poster(folder, Some(&tools), video, *aspect, *extent)
-            }),
+            ThumbKey::Pinned(video, aspect, extent, start) => {
+                let start = Duration::from_millis((*start).into());
+                find_in(&profile, &others, |folder| {
+                    poster(folder, Some(&tools), video, *aspect, *extent, start)
+                })
+            }
         })
     }
 }

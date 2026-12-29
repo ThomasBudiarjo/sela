@@ -8,6 +8,7 @@ use crate::format::{
     Align, MAX_FIXED_SIZE, MAX_MARGIN, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR,
     MAX_SHADOW_OFFSET, Margins, Outline, Shadow, Size, SlideFormat, VAlign,
 };
+use crate::playback::{Clip, Level};
 use crate::storage::{MAX_SONG_BYTES, Song};
 use crate::theme::{self, Theme, ThemeId};
 use proptest::prelude::*;
@@ -138,6 +139,17 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
         )
 }
 
+fn clips() -> impl Strategy<Value = Clip> {
+    let end = proptest::option::of(Clip::SHORTEST..1_000_000);
+    (0u32..1_000_000, end, 0u8..=100, any::<bool>()).prop_map(|(start, part, percent, muted)| {
+        Clip {
+            start,
+            end: part.map(|part| start + part),
+            level: Level { percent, muted },
+        }
+    })
+}
+
 pub(crate) fn backgrounds() -> impl Strategy<Value = Background> {
     let fill = prop_oneof![
         Just(Fill::None),
@@ -158,16 +170,20 @@ pub(crate) fn backgrounds() -> impl Strategy<Value = Background> {
             any::<u64>(),
             any::<[u8; 32]>(),
             0usize..4,
-            any::<bool>()
+            any::<bool>(),
+            clips()
         )
-            .prop_map(|(stem, bytes, fingerprint, ext, repeat)| Fill::Video {
-                video: VideoRef {
-                    name: format!("{}.{}", stem.trim(), ["mp4", "webm", "MOV", "mkv"][ext]),
-                    bytes,
-                    fingerprint,
-                },
-                repeat,
-            }),
+            .prop_map(
+                |(stem, bytes, fingerprint, ext, repeat, clip)| Fill::Video {
+                    video: VideoRef {
+                        name: format!("{}.{}", stem.trim(), ["mp4", "webm", "MOV", "mkv"][ext]),
+                        bytes,
+                        fingerprint,
+                    },
+                    repeat,
+                    clip,
+                }
+            ),
     ];
     let aspect = prop_oneof![
         Just(Aspect::Maintain),

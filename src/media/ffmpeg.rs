@@ -385,13 +385,21 @@ pub fn input_args(input: &Path) -> Result<Vec<OsString>, InputRefused> {
     Ok(args)
 }
 
-/// The input option, before `-i`, that starts at `start` in the clip.
-/// Decoded frames then count their time from there.
-pub fn start_args(start: Duration) -> Vec<OsString> {
-    if start.is_zero() {
-        return Vec::new();
-    }
-    vec!["-ss".into(), format!("{:.3}", start.as_secs_f64()).into()]
+/// The input options, before `-i`, that start at `start` in the clip and end
+/// `length` after it. Decoded frames then count their time from there.
+pub fn part_args(start: Duration, length: Option<Duration>) -> Vec<OsString> {
+    let start = Some(start).filter(|start| !start.is_zero());
+    // `-t 0` is no limit at all.
+    let length = length.map(|length| length.max(Duration::from_millis(1)));
+    let option = |(name, time): (&str, Option<Duration>)| {
+        let time = format!("{:.3}", time?.as_secs_f64());
+        Some([name.into(), time.into()])
+    };
+    [("-ss", start), ("-t", length)]
+        .into_iter()
+        .filter_map(option)
+        .flatten()
+        .collect()
 }
 
 /// The `ffprobe` arguments that print `input`'s format and streams as JSON

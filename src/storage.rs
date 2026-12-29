@@ -31,8 +31,8 @@ mod collections;
 mod media;
 use alerts::{SCHEMA11, SCHEMA12};
 use collections::{SCHEMA10, SCHEMA13};
-use media::SCHEMA14;
 pub use media::{MAX_MEDIA_TITLE_CHARS, MediaBook, MediaFile, MediaProperties, MediaUsers};
+use media::{SCHEMA14, SCHEMA15};
 
 const APP: i64 = 0x53454c41;
 pub const MAX_SONG_BYTES: usize = 256 * 1024;
@@ -337,8 +337,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-const CURRENT: i64 = 14;
+const SCHEMA_VERSIONS: [i64; 15] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const CURRENT: i64 = 15;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -808,6 +808,7 @@ impl Repository {
             tx.execute_batch(SCHEMA12)?;
             tx.execute_batch(SCHEMA13)?;
             tx.execute_batch(SCHEMA14)?;
+            tx.execute_batch(SCHEMA15)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -980,6 +981,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 15 && upgrade {
+            tx.execute_batch(SCHEMA15)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA15").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -1032,6 +1040,9 @@ impl Repository {
         }
         if version >= 14 || upgrade {
             tx.prepare("SELECT video,name,title,repeating,aspect FROM media_files")?;
+        }
+        if version >= 15 || upgrade {
+            tx.prepare("SELECT clip FROM media_files")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -2939,7 +2950,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=15").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=16").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3194,7 +3205,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=15", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=16", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);

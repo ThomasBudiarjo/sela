@@ -670,7 +670,7 @@ pub(crate) fn theme_preview(
             }
         }
         // A video theme thumbnails as its first frame (UNOBSERVED best guess).
-        Plan::Video(video, aspect, _) => {
+        Plan::Video(video, aspect, ..) => {
             let poster = profile
                 .ok_or(sela::videos::Substitute::Missing)
                 .and_then(|profile| {
@@ -680,6 +680,7 @@ pub(crate) fn theme_preview(
                         video,
                         aspect,
                         PREVIEW,
+                        Duration::ZERO,
                     )
                 });
             match poster {

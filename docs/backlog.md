@@ -1519,13 +1519,16 @@ Progress (2026-12-29, Linux, implemented-unqualified): an image or a video is an
 item of its own. The Media tab previews it, sends it live and adds it to the Schedule
 ([media](media.md#images-and-videos-as-items-m2-06)). Several files are imported at once,
 from the file dialog or dropped on the list, and a file can be deleted. Files are tiles
-with pictures, a search field and arrow keys, and can be grouped in collections. A file can have a title and settings of its own.
+with pictures, a search field and arrow keys, and can be grouped in collections. A file can
+have a title and settings of its own; a video also a start and an end, and a volume.
 
 - [x] Images and videos in Preview, on Live and in the Schedule (EW8-OBS-098).
 - [ ] Clear hides a picture or video that is an item (EW8-OBS-099, PP-MED-03).
 - [x] Title, Repeating and Aspect Ratio per file (EW8-OBS-103, PP-MED-07).
-- [ ] Media Usage, volume, start/end position and the Info tab per file, and Update items
-  in Schedule for a file (EW8-OBS-098/103).
+- [x] Start and End Position, Volume and Mute per video (EW8-OBS-104, PP-MED-08).
+- [ ] Mark In and Mark Out while the video plays in its properties (EW8-OBS-104).
+- [ ] Media Usage and the Info tab per file, and Update items in Schedule for a file
+  (EW8-OBS-098/103).
 - [x] Import of several files with progress, cancellation and the reason for each file
   that was refused; delete, after naming what shows the file (EW8-OBS-100, PP-MED-04).
 - [x] Tiles with pictures of images and videos, search by name, arrow keys (EW8-OBS-101,

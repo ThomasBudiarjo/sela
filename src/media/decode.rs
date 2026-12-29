@@ -112,6 +112,8 @@ pub struct DecodeOptions {
     /// Where in the clip to start; frames keep their time in the clip.
     /// Not with `looping`: FFmpeg's timestamps go wrong at the loop point.
     pub start: Duration,
+    /// Stop this long after `start`. Not with `looping`, for the same reason.
+    pub length: Option<Duration>,
 }
 
 impl Default for DecodeOptions {
@@ -126,6 +128,7 @@ impl Default for DecodeOptions {
             content_id: None,
             looping: false,
             start: Duration::ZERO,
+            length: None,
         }
     }
 }
@@ -406,14 +409,16 @@ pub fn first_frame(
     extent: Extent,
     timeout: Duration,
 ) -> Result<(MediaInfo, VideoFrame), MediaError> {
-    first_frame_fit(tools, input, Fit::Exact(extent), timeout)
+    first_frame_fit(tools, input, Fit::Exact(extent), Duration::ZERO, timeout)
 }
 
-/// [`first_frame`] with any [`Fit`] (a background's aspect choice).
+/// [`first_frame`] with any [`Fit`] (a background's aspect choice), or the
+/// first one from `start` on.
 pub fn first_frame_fit(
     tools: &Tools,
     input: &Path,
     fit: Fit,
+    start: Duration,
     timeout: Duration,
 ) -> Result<(MediaInfo, VideoFrame), MediaError> {
     let decoder = Decoder::start(
@@ -423,6 +428,7 @@ pub fn first_frame_fit(
             fit,
             queue_frames: 1,
             max_frames: Some(1),
+            start,
             ..Default::default()
         },
     );
@@ -529,7 +535,7 @@ fn filter_chain(picture: Extent, frame: Extent) -> String {
 
 /// The full `ffmpeg` command line for one decode; `looping` repeats the
 /// input forever (`-stream_loop -1`, an input option before `-i`), and
-/// `start` skips to that place.
+/// `start` skips to that place, `length` ends it that long after.
 pub fn decode_args(
     input: &Path,
     stream: u32,
@@ -537,6 +543,7 @@ pub fn decode_args(
     frame: Extent,
     looping: bool,
     start: Duration,
+    length: Option<Duration>,
 ) -> Result<Vec<OsString>, MediaError> {
     let mut args: Vec<OsString> = ["-loglevel", "info", "-nostats"]
         .into_iter()
@@ -545,7 +552,7 @@ pub fn decode_args(
     if looping {
         args.extend(["-stream_loop", "-1"].map(OsString::from));
     }
-    args.extend(ffmpeg::start_args(start));
+    args.extend(ffmpeg::part_args(start, length));
     args.extend(ffmpeg::input_args(input).map_err(MediaError::Input)?);
     let map = format!("0:{stream}");
     let filter = filter_chain(picture, frame);
@@ -742,6 +749,7 @@ impl Job {
             frame,
             self.options.looping,
             self.options.start,
+            self.options.length,
         )?;
         let frame_rate = video.frame_rate.map(|rate| rate.as_f64());
         if self
@@ -1269,6 +1277,7 @@ mod tests {
             extent(64, 36),
             false,
             Duration::ZERO,
+            None,
         )
         .unwrap();
         let args: Vec<String> = args
@@ -1291,7 +1300,8 @@ mod tests {
                 extent(1, 1),
                 extent(1, 1),
                 false,
-                Duration::ZERO
+                Duration::ZERO,
+                None
             ),
             Err(MediaError::Input(ffmpeg::InputRefused::Url))
         );
@@ -1302,6 +1312,7 @@ mod tests {
             extent(64, 36),
             true,
             Duration::ZERO,
+            None,
         )
         .unwrap();
         let looping: Vec<String> = looping
@@ -1313,6 +1324,17 @@ mod tests {
         assert_eq!(looping[at("-stream_loop") + 1], "-1");
         assert!(at("-stream_loop") < at("-i"));
         assert!(!args.contains(&"-stream_loop".to_owned()));
+        let part = decode_args(
+            Path::new("/media/clip.mkv"),
+            1,
+            extent(64, 36),
+            extent(64, 36),
+            false,
+            Duration::from_millis(1_500),
+            Some(Duration::from_millis(2_250)),
+        )
+        .unwrap();
+        assert_eq!(part[3..7], ["-ss", "1.500", "-t", "2.250"]);
     }
 
     #[test]

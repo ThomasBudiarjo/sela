@@ -9,7 +9,7 @@ use crate::{
     fonts::Face,
     i18n::Language,
     masks::Layer,
-    playback::{AudioState, Level, MediaAction, MediaStatus, PlayState},
+    playback::{AudioState, Clip, Level, MediaAction, MediaStatus, PlayState},
     scene::{
         ContentVersion, Extent, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
         RendererCapabilities, VideoSource,
@@ -398,7 +398,7 @@ impl Frame {
                 f.bytes.extend_from_slice(&extent.height.to_le_bytes());
                 put_blob(&mut f.bytes, rgba);
             }
-            // Tag 2: version, aspect, flags (bit 0 repeat), UTF-8 path.
+            // Tag 2: version, aspect, repeat, clip, UTF-8 path.
             PreparedBackground::Video { version, source } => {
                 let Some(path) = source.path.to_str().filter(|_| source.is_valid()) else {
                     return Err(invalid());
@@ -407,6 +407,7 @@ impl Frame {
                 put_version(&mut f.bytes, *version);
                 f.bytes.push(source.aspect as u8);
                 f.bytes.push(u8::from(source.repeat));
+                f.bytes.extend_from_slice(&source.clip.to_bytes());
                 put_blob(&mut f.bytes, path.as_bytes());
             }
         }
@@ -561,6 +562,7 @@ impl Frame {
                         1 => true,
                         _ => return Err(invalid()),
                     };
+                    let clip = Clip::from_bytes(payload.take(Clip::BYTES)?).ok_or_else(invalid)?;
                     let path = payload.string(MAX_VIDEO_PATH)?;
                     PreparedBackground::Video {
                         version,
@@ -568,6 +570,7 @@ impl Frame {
                             path: path.into(),
                             aspect,
                             repeat,
+                            clip,
                         }),
                     }
                 }
@@ -2350,12 +2353,22 @@ mod tests {
         );
     }
 
+    const PART: Clip = Clip {
+        start: 2_500,
+        end: Some(0x01_02_03_04),
+        level: Level {
+            percent: 35,
+            muted: true,
+        },
+    };
+
     fn video_command(path: &str, aspect: crate::background::Aspect, repeat: bool) -> Command {
         let now = Instant::now();
         let source = VideoSource {
             path: path.into(),
             aspect,
             repeat,
+            clip: PART,
         };
         let cue = PreparedCue::from_owned(
             ContentVersion { id: 7, revision: 1 },
@@ -2427,13 +2440,14 @@ mod tests {
             );
             assert_eq!(source.path, std::path::Path::new(&path));
             assert_eq!((source.aspect, source.repeat), (aspect, repeat));
+            assert_eq!(source.clip, PART);
         }
-        // Bad aspect or repeat bytes and a refused path fail framing.
+        // Bad aspect, repeat or clip bytes and a refused path fail framing.
         let command = video_command(&local("/v.mp4"), crate::background::Aspect::Zoom, true);
         let bytes = wire(&Frame::command(&command, Instant::now()).unwrap());
         // Body: 8 header + 4 length + 61 metadata, tag 2, 24 version bytes.
         let aspect_at = 8 + 4 + 61 + 1 + 24;
-        for (at, value) in [(aspect_at, 3u8), (aspect_at + 1, 2)] {
+        for (at, value) in [(aspect_at, 3u8), (aspect_at + 1, 2), (aspect_at + 10, 101)] {
             let mut bad = bytes.clone();
             bad[at] = value;
             assert!(
@@ -2444,7 +2458,7 @@ mod tests {
                 "{at}"
             );
         }
-        let path_at = aspect_at + 2 + 4;
+        let path_at = aspect_at + 2 + Clip::BYTES + 4;
         let mut relative = bytes.clone();
         relative[path_at..path_at + 2].copy_from_slice(b"vv");
         assert!(
@@ -2459,6 +2473,7 @@ mod tests {
             path: "http://example.com/v.mp4".into(),
             aspect: crate::background::Aspect::Zoom,
             repeat: true,
+            clip: Clip::default(),
         };
         assert!(!source.is_valid());
     }
