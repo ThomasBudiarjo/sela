@@ -8,6 +8,7 @@ pub mod assistant;
 pub mod autosave;
 pub mod background;
 pub mod bundle;
+pub mod collections;
 pub mod delivery;
 pub mod diagnostics;
 pub mod fonts;

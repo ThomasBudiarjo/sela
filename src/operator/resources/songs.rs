@@ -1,4 +1,4 @@
-use super::song_select::{SONG_ROW_H, SongStep};
+use super::song_select::{SONG_ROW_H, SongStep, shown_songs};
 use super::*;
 
 actions!(
@@ -71,10 +71,9 @@ impl Operator {
         };
     }
 
-    /// The rows Songs shows: search hits while a query of two or more
-    /// characters has answered, otherwise the whole catalog.
+    /// The rows Songs shows (`shown_songs`).
     pub(crate) fn songs(&self) -> &[(Version, String)] {
-        self.search.hits().unwrap_or(&self.catalog)
+        shown_songs(&self.search, &self.collections, &self.catalog)
     }
 
     /// Typed text changed. Submits through the storage worker at once; the
@@ -196,6 +195,8 @@ impl Operator {
                 .text_color(rgb(MUTED))
                 .child(t!(Msg::SongSearchNoResults))
                 .into_any_element()
+        } else if let Some(empty) = self.empty_collection() {
+            empty
         } else {
             empty_detail(t!(Msg::SongsEmptyTitle), t!(Msg::SongsEmptyHint))
         };
@@ -283,7 +284,7 @@ impl Operator {
                     .song_cursor()
                     .and_then(|i| this.songs().get(i).map(|(v, _)| *v))
                 {
-                    this.open_dialog(Dialog::DeleteSong(version), window, cx);
+                    this.ask_delete_song(version, window, cx);
                 }
             }))
             .child(body)
@@ -338,6 +339,7 @@ impl Operator {
         let cursor = self.song_cursor().filter(|i| range.contains(i));
         let tab_stop = cursor.unwrap_or(range.start);
         let count = self.songs().len();
+        let operator = cx.weak_entity();
         let rows: Vec<(usize, Version, String)> = self
             .songs()
             .iter()
@@ -350,6 +352,7 @@ impl Operator {
             .map(|(index, version, title)| {
                 let selected = self.is_song_selected(version);
                 let handle = self.song_row_handle(index, cx).tab_stop(index == tab_stop);
+                let operator = operator.clone();
                 let drag = SongDrag {
                     version,
                     title: title.clone(),
@@ -418,8 +421,16 @@ impl Operator {
                             }
                         }),
                     )
-                    .on_drag(drag, |drag, _, _, cx| {
-                        cx.new(|_| DragLabel(drag.title.clone().into()))
+                    .on_drag(drag, move |drag, grabbed, _, cx| {
+                        let more = operator
+                            .read_with(cx, |this, _| this.dragged_songs(drag).len() - 1)
+                            .unwrap_or(0);
+                        let text = match more {
+                            0 => drag.title.clone(),
+                            more => format!("{} (+{more})", drag.title),
+                        }
+                        .into();
+                        cx.new(|_| DragLabel { text, grabbed })
                     })
                     .child(name)
                     .into_any_element()

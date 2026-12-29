@@ -120,6 +120,7 @@ impl Render for Operator {
         self.focus_pending_dialog(window, cx);
         self.focus_live_if_pending(window, cx);
         self.resume_guarded(window, cx);
+        self.finish_collection(window, cx);
         self.song_import_render(window, cx);
         self.sync_window_title(window);
         if self.activation.is_none() {
@@ -359,6 +360,7 @@ impl Render for Operator {
             .when(!self.collapsed, |d| {
                 let detail = self.resource_detail(window, cx);
                 let sidebar = match self.tab {
+                    0 if self.library.is_some() => Some(self.collection_sidebar(cx)),
                     1 => Some(self.scripture_sidebar(cx)),
                     2 => Some(self.media_sidebar(cx)),
                     _ => None,
@@ -427,6 +429,14 @@ impl Render for Operator {
                             .gap_1()
                             .border_t_1()
                             .border_color(rgb(BORDER))
+                            // Under the tree, as wide as it is.
+                            .child(
+                                div()
+                                    .w(px(left - SPACE_XS))
+                                    .flex_shrink_0()
+                                    .px_1()
+                                    .child(self.collection_add(cx)),
+                            )
                             .child(self.button(
                                 Control::NewSongButton,
                                 "open-library",
@@ -447,7 +457,13 @@ impl Render for Operator {
                             )
                             .children(self.song_message.clone().map(|(message, failed)| {
                                 div()
+                                    .id("song-message")
                                     .debug_selector(|| "song-message".into())
+                                    .role(Role::Label)
+                                    // AccessKit names a Label node by its value.
+                                    .aria_label(message.clone())
+                                    .aria_value(message.clone())
+                                    .accessibility_id("song-message")
                                     .px_2()
                                     .min_w_0()
                                     .text_size(px(TEXT_CAPTION))
@@ -683,12 +699,19 @@ impl Render for Operator {
             })
             .children(self.assistant_panel(window, cx))
             .children(self.song_menu_overlay(cx))
+            .children(
+                self.collections
+                    .menu
+                    .filter(|menu| menu.on_row())
+                    .and_then(|_| self.collection_menu(cx)),
+            )
             .children(self.bar_menu_overlay(cx))
             .children(self.dialog_overlay(cx))
             .children(self.options_overlay(cx))
             .children(self.import_overlay(window, cx))
             .children(self.stage_message_overlay(cx))
             .children(self.profiles_overlay(cx))
+            .children(self.collection_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

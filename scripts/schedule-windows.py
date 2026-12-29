@@ -130,10 +130,10 @@ def main() -> int:
 
         # Song 0 -> Add (twice: a duplicate) -> song 1 -> Add.
         keys(operator, *["tab"] * lo.TABS_TO_FIRST_SONG, "enter")
-        keys(operator, *["shift+tab"] * 4, "enter", "enter")
+        keys(operator, *["shift+tab"] * 6, "enter", "enter")
         # Only the selected song row is a tab stop: Down moves to song 1.
-        keys(operator, *["tab"] * 4, "down")
-        keys(operator, *["shift+tab"] * 4, "enter")
+        keys(operator, *["tab"] * 6, "down")
+        keys(operator, *["shift+tab"] * 6, "enter")
         time.sleep(0.3)
         save(operator, "operator-three-items")
 

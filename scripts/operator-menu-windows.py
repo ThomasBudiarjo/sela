@@ -246,9 +246,9 @@ def main() -> int:
         nw.activate(operator)
         time.sleep(0.5)
 
-        # Schedule the song, then back to its row (Add to Schedule is four
+        # Schedule the song, then back to its row (Add to Schedule is six
         # stops before the first row).
-        keys(operator, *["shift+tab"] * 4, "enter", *["tab"] * 4)
+        keys(operator, *["shift+tab"] * 6, "enter", *["tab"] * 6)
         time.sleep(0.3)
 
         # Delete asks first; Enter on the default Keep leaves the song.

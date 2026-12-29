@@ -3,8 +3,9 @@
 //! independent; the operator submits `take_command` through the storage worker.
 use sela::{
     search::{Generations, Results},
-    storage::{Command, Version},
+    storage::{Command, Id, Version},
 };
+use std::{collections::HashSet, sync::Arc};
 
 /// Owner decision: no full-text query below two characters. EasyWorship
 /// filters from one (EW8-OBS-045); Sela shows the unfiltered list instead.
@@ -55,6 +56,13 @@ impl SongSearch {
         }
     }
 
+    /// Another collection is shown: the hits of the last one go at once.
+    pub(crate) fn rescope(&mut self) {
+        self.hits = None;
+        self.truncated = false;
+        self.refresh();
+    }
+
     fn restart(&mut self) {
         // Advancing also makes any reply still in flight stale.
         let generation = self.generations.advance();
@@ -71,13 +79,18 @@ impl SongSearch {
         self.wanted.is_some()
     }
 
-    pub(crate) fn take_command(&mut self) -> Option<Command> {
+    /// The next query, `among` the shown collection's songs.
+    pub(crate) fn take_command(&mut self, among: Option<Arc<HashSet<Id>>>) -> Option<Command> {
         let (query, generation) = self.wanted.take()?;
         #[cfg(test)]
         {
             self.submitted += 1;
         }
-        Some(Command::Search { query, generation })
+        Some(Command::Search {
+            query,
+            generation,
+            among,
+        })
     }
 
     /// Shows `results` only while they answer the newest query.
@@ -138,6 +151,12 @@ impl SongSearch {
         }
     }
 
+    pub(crate) fn forget_songs(&mut self, songs: &HashSet<Id>) {
+        if let Some(hits) = &mut self.hits {
+            hits.retain(|(v, _)| !songs.contains(&v.id));
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn submitted(&self) -> u64 {
         self.submitted
@@ -152,7 +171,7 @@ impl SongSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sela::{search::Hit, storage::Id};
+    use sela::search::Hit;
 
     fn version(n: u8) -> Version {
         Version {
@@ -188,12 +207,12 @@ mod tests {
         let mut search = SongSearch::default();
         for text in ["", "g", " g ", "   "] {
             assert!(!search.set_text(text));
-            assert!(search.take_command().is_none());
+            assert!(search.take_command(None).is_none());
         }
         assert_eq!(search.submitted(), 0);
         assert!(search.hits().is_none() && !search.active());
         assert!(search.set_text("gr"));
-        generation(search.take_command());
+        generation(search.take_command(None));
         assert_eq!(search.submitted(), 1);
     }
 
@@ -201,7 +220,7 @@ mod tests {
     fn shortening_below_two_returns_to_the_unfiltered_list_and_drops_late_replies() {
         let mut search = SongSearch::default();
         search.set_text("gr");
-        let g = generation(search.take_command());
+        let g = generation(search.take_command(None));
         assert!(search.accept(results(g, &["Grace"])));
         assert_eq!(search.hits().map(<[_]>::len), Some(1));
         assert!(search.set_text("g"));
@@ -217,12 +236,15 @@ mod tests {
     fn a_newer_query_replaces_the_pending_one_and_stale_replies_are_dropped() {
         let mut search = SongSearch::default();
         search.set_text("gr");
-        let older = generation(search.take_command());
+        let older = generation(search.take_command(None));
         search.set_text("gra");
         search.set_text("grac");
-        let newer = generation(search.take_command());
+        let newer = generation(search.take_command(None));
         assert!(newer > older);
-        assert!(search.take_command().is_none(), "only the newest is sent");
+        assert!(
+            search.take_command(None).is_none(),
+            "only the newest is sent"
+        );
         assert!(search.accept(results(newer, &["Grace"])));
         assert!(!search.accept(results(older, &["Gray", "Great"])));
         let titles: Vec<_> = search.hits().unwrap().iter().map(|(_, t)| t).collect();
@@ -233,11 +255,11 @@ mod tests {
     fn whitespace_changes_do_not_resubmit_and_refresh_reruns_the_query() {
         let mut search = SongSearch::default();
         search.set_text("gr");
-        let first = generation(search.take_command());
+        let first = generation(search.take_command(None));
         assert!(!search.set_text(" gr "));
-        assert!(search.take_command().is_none());
+        assert!(search.take_command(None).is_none());
         search.refresh();
-        let second = generation(search.take_command());
+        let second = generation(search.take_command(None));
         assert!(second > first);
         assert!(!search.accept(results(first, &[])));
     }
@@ -247,7 +269,7 @@ mod tests {
         let mut search = SongSearch::default();
         assert!(!search.truncated());
         search.set_text("gr");
-        let g = generation(search.take_command());
+        let g = generation(search.take_command(None));
         let mut capped = results(g, &["Grace"]);
         capped.truncated = true;
         assert!(search.accept(capped));
@@ -260,6 +282,6 @@ mod tests {
     fn refresh_while_unfiltered_does_nothing() {
         let mut search = SongSearch::default();
         search.refresh();
-        assert!(search.take_command().is_none());
+        assert!(search.take_command(None).is_none());
     }
 }

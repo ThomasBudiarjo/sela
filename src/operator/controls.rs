@@ -69,6 +69,13 @@ pub(crate) enum Control {
     ProfileNew,
     ProfileSwitch,
     ProfileEdit,
+    /// Songs › collections: the + button, then the items of its menu and of
+    /// a row's menu (M1-04).
+    CollectionAdd,
+    CollectionNewFolder,
+    CollectionNew,
+    CollectionEdit,
+    CollectionDelete,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -80,7 +87,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 52] = [
+    pub(crate) const ALL: [Control; 57] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -133,6 +140,11 @@ impl Control {
         Self::ProfileNew,
         Self::ProfileSwitch,
         Self::ProfileEdit,
+        Self::CollectionAdd,
+        Self::CollectionNewFolder,
+        Self::CollectionNew,
+        Self::CollectionEdit,
+        Self::CollectionDelete,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -180,6 +192,7 @@ impl Control {
                 | Self::Normalize
                 | Self::AddToSchedule
                 | Self::SongList
+                | Self::CollectionAdd
         )
     }
 
@@ -196,6 +209,11 @@ impl Control {
             Self::DialogSave => DIALOG_TAB_INDEX + 1,
             Self::DialogConfirm => DIALOG_TAB_INDEX + 2,
             Self::DialogCancel => DIALOG_TAB_INDEX + 3,
+            Self::CollectionAdd
+            | Self::CollectionNewFolder
+            | Self::CollectionNew
+            | Self::CollectionEdit
+            | Self::CollectionDelete => SONG_TAB_INDEX - 1,
             Self::SongList => SONG_TAB_INDEX,
             // Last, right before the panel it opens.
             Self::Assistant => super::assistant::TAB,
@@ -214,6 +232,10 @@ impl Control {
             | Self::NewSchedule
             | Self::ItemMenuRemove
             | Self::ItemMenuDuplicate
+            | Self::CollectionNewFolder
+            | Self::CollectionNew
+            | Self::CollectionEdit
+            | Self::CollectionDelete
             | Self::ImageMenuLogo => Role::MenuItem,
             Self::SongList => Role::List,
             _ => Role::Button,
@@ -444,6 +466,7 @@ impl Operator {
                 if self.collapsed
                     && (self.controls.resources_focused(window)
                         || self.song_rows.values().any(|f| f.is_focused(window))
+                        || self.collections.focus.is_focused(window)
                         || self.image_rows.iter().any(|f| f.is_focused(window))
                         || self.presentations.row_focused(window))
                 {
@@ -577,6 +600,19 @@ impl Operator {
             | Control::ProfileNew
             | Control::ProfileSwitch
             | Control::ProfileEdit => self.manage_profiles(control, window, cx),
+            Control::CollectionAdd if !self.collapsed && self.tab == 0 => {
+                self.toggle_collection_menu(window, cx);
+            }
+            Control::CollectionNewFolder
+            | Control::CollectionNew
+            | Control::CollectionEdit
+            | Control::CollectionDelete => self.choose_collection_item(control, window, cx),
+            Control::DialogConfirm if self.dialog == Some(Dialog::EditCollection) => {
+                self.confirm_collection(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::EditCollection) => {
+                self.leave_collection(window, cx);
+            }
             Control::DialogConfirm if self.dialog == Some(Dialog::Profiles) => {
                 self.confirm_profile_page(window, cx);
             }
@@ -598,6 +634,14 @@ impl Operator {
                 Some(Dialog::DeleteSong(version)) => {
                     self.close_dialog(window, cx);
                     self.queue_delete(version);
+                }
+                Some(Dialog::DeleteCollection(id)) => {
+                    self.close_dialog(window, cx);
+                    self.delete_collection(id);
+                }
+                Some(Dialog::TakeSongs) => {
+                    self.confirm_taking();
+                    self.close_dialog(window, cx);
                 }
                 Some(Dialog::Unsaved(then)) => {
                     self.close_dialog(window, cx);
@@ -631,6 +675,7 @@ impl Operator {
                     | Dialog::FileError
                     | Dialog::StageMessage
                     | Dialog::Profiles
+                    | Dialog::EditCollection
                     | Dialog::Bundle
                     | Dialog::About,
                 )
@@ -742,7 +787,9 @@ impl Operator {
                     return;
                 }
                 this.controls[control].focus(window, cx);
-                if control == Control::NewMenu && this.swallow_new_menu_click() {
+                if matches!(control, Control::NewMenu | Control::CollectionAdd)
+                    && this.swallow_new_menu_click()
+                {
                     cx.notify();
                     return;
                 }

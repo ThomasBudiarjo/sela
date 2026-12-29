@@ -30,6 +30,13 @@ pub(crate) enum Dialog {
     Remove(EntryId),
     /// Delete a library song (Songs menu → Delete).
     DeleteSong(Version),
+    /// Songs leave a collection (`collections.taking`); they stay in the
+    /// library unless its box is checked.
+    TakeSongs,
+    /// A folder or collection leaves the tree; its songs stay.
+    DeleteCollection(sela::storage::Id),
+    /// Name and rules of a collection; drawn by `collection_overlay`.
+    EditCollection,
     /// Options (Edit › Options in EW8-OBS-053); drawn by `options_overlay`.
     Options,
     /// Missing, changed or corrupt files found by the schedule preflight.
@@ -123,6 +130,8 @@ impl Operator {
         self.stage.draft = None;
         self.stage.message_input = None;
         self.profiles.manager = None;
+        self.collections.editor = None;
+        self.collections.taking = None;
         match self.dialog_return.take() {
             Some(handle) => handle.focus(window, cx),
             None => self.focus.focus(window, cx),
@@ -249,9 +258,15 @@ impl Operator {
                 Some(entry) => t!(Msg::DialogRemoveTitled, title = entry.title),
                 None => t!(Msg::DialogRemoveGeneric).into(),
             },
-            Dialog::Options | Dialog::ImportSongs | Dialog::StageMessage | Dialog::Profiles => {
+            Dialog::Options
+            | Dialog::ImportSongs
+            | Dialog::StageMessage
+            | Dialog::Profiles
+            | Dialog::EditCollection => {
                 return None;
             }
+            Dialog::TakeSongs => self.taking_heading(),
+            Dialog::DeleteCollection(id) => self.delete_collection_heading(id),
             Dialog::Preflight => t!(Msg::PreflightHeading).into(),
             Dialog::Bundle => self
                 .bundles
@@ -274,8 +289,11 @@ impl Operator {
         let confirm = match dialog {
             Dialog::Unsaved(_) => Some(t!(Msg::ConfirmDontSave)),
             Dialog::Remove(_) => Some(t!(Msg::ConfirmRemove)),
-            Dialog::DeleteSong(_) => Some(t!(Msg::ConfirmYes)),
-            Dialog::Options
+            Dialog::DeleteSong(_) | Dialog::TakeSongs | Dialog::DeleteCollection(_) => {
+                Some(t!(Msg::ConfirmYes))
+            }
+            Dialog::EditCollection
+            | Dialog::Options
             | Dialog::StageMessage
             | Dialog::Profiles
             | Dialog::Preflight
@@ -312,11 +330,16 @@ impl Operator {
             Dialog::GoLiveMissing => Some(self.go_live_missing_body()),
             Dialog::UpdateItems => Some(self.update_items_body()),
             Dialog::Recovery => Some(self.recovery_body()),
-            Dialog::DeleteSong(_) => Some(
+            Dialog::TakeSongs => self.taking_body(cx),
+            Dialog::DeleteSong(_) | Dialog::DeleteCollection(_) => Some(
                 div()
                     .text_size(px(TEXT_SMALL))
                     .text_color(rgb(MUTED))
-                    .child(t!(Msg::DialogDeleteNote))
+                    .child(if matches!(dialog, Dialog::DeleteSong(_)) {
+                        t!(Msg::DialogDeleteNote)
+                    } else {
+                        t!(Msg::CollectionDeleteNote)
+                    })
                     .into_any_element(),
             ),
             _ => None,
@@ -325,6 +348,7 @@ impl Operator {
         // (SC2-A11Y-01).
         let description = match dialog {
             Dialog::DeleteSong(_) => Some(t!(Msg::DialogDeleteNote).to_string()),
+            Dialog::DeleteCollection(_) => Some(t!(Msg::CollectionDeleteNote).to_string()),
             Dialog::FileError => self.file_error.clone(),
             _ => None,
         };
@@ -378,7 +402,13 @@ impl Operator {
                     })
                     .children(confirm.map(|label| {
                         // Filled only when it loses nothing and holds no risk.
-                        let removes = matches!(dialog, Dialog::Remove(_) | Dialog::DeleteSong(_));
+                        let removes = matches!(
+                            dialog,
+                            Dialog::Remove(_)
+                                | Dialog::DeleteSong(_)
+                                | Dialog::TakeSongs
+                                | Dialog::DeleteCollection(_)
+                        );
                         let risky =
                             removes || matches!(dialog, Dialog::Unsaved(_) | Dialog::GoLiveMissing);
                         self.dialog_button(
@@ -397,7 +427,10 @@ impl Operator {
                     .child(self.dialog_button(
                         Control::DialogCancel,
                         "dialog-cancel",
-                        if matches!(dialog, Dialog::DeleteSong(_)) {
+                        if matches!(
+                            dialog,
+                            Dialog::DeleteSong(_) | Dialog::TakeSongs | Dialog::DeleteCollection(_)
+                        ) {
                             t!(Msg::ButtonNo)
                         } else if matches!(dialog, Dialog::Remove(_)) {
                             t!(Msg::ButtonKeep)

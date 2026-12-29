@@ -3,6 +3,7 @@ use crate::arrangement::{
     Arrangement, Occurrence, OccurrenceId, SectionId, SourceSnapshot, Variant, VariantId,
 };
 use crate::background::Background;
+use crate::collections::Collection;
 use crate::format::SlideFormat;
 use crate::import::batch::{self, DuplicateKey};
 use crate::search;
@@ -11,7 +12,7 @@ use crate::theme::{MAX_THEMES, Theme, ThemeId, ThemeSet};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -20,6 +21,9 @@ use std::{
     },
     time::Duration,
 };
+
+mod collections;
+use collections::SCHEMA10;
 
 const APP: i64 = 0x53454c41;
 pub const MAX_SONG_BYTES: usize = 256 * 1024;
@@ -123,6 +127,8 @@ pub const MAX_SONG_NUMBER: usize = 12;
 /// Most songs one `Command::SetSongTheme` restyles (Select All in a large
 /// library); the operator refuses a bigger selection with its own message.
 pub const MAX_SONG_THEME_BATCH: usize = 10_000;
+/// Most songs put into or taken out of a collection at once.
+pub const MAX_COLLECTION_BATCH: usize = 100_000;
 /// Song Number is empty or ASCII digits only.
 pub fn song_number_ok(s: &str) -> bool {
     s.len() <= MAX_SONG_NUMBER && s.bytes().all(|b| b.is_ascii_digit())
@@ -322,8 +328,8 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-const CURRENT: i64 = 9;
+const SCHEMA_VERSIONS: [i64; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const CURRENT: i64 = 10;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // The first schema whose search index has the current shape (`SEARCH`); a
@@ -788,6 +794,7 @@ impl Repository {
             tx.execute_batch(SCHEMA7)?;
             tx.execute_batch(SCHEMA8)?;
             tx.execute_batch(SCHEMA9)?;
+            tx.execute_batch(SCHEMA10)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -925,6 +932,13 @@ impl Repository {
                 std::process::abort();
             }
         }
+        if version < 10 && upgrade {
+            tx.execute_batch(SCHEMA10)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA10").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -958,6 +972,11 @@ impl Repository {
         }
         if version >= 9 || upgrade {
             tx.prepare("SELECT id,kind FROM songs")?;
+        }
+        if version >= 10 || upgrade {
+            tx.prepare("SELECT id,parent,folder,name,matching FROM collections")?;
+            tx.prepare("SELECT collection,position,field,test,text FROM collection_rules")?;
+            tx.prepare("SELECT collection,song FROM collection_songs")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -1283,6 +1302,15 @@ impl Repository {
     /// Ranked current songs matching every term of `query` (see `search`);
     /// an empty or punctuation-only query returns no hits without I/O.
     pub fn search(&self, query: &str, generation: u64) -> Result<search::Results> {
+        self.search_among(query, generation, None)
+    }
+    /// `search` among these songs only (a collection).
+    pub fn search_among(
+        &self,
+        query: &str,
+        generation: u64,
+        among: Option<&HashSet<Id>>,
+    ) -> Result<search::Results> {
         if query.len() > search::MAX_QUERY_BYTES {
             return Err(Error::Invalid);
         }
@@ -1295,8 +1323,18 @@ impl Repository {
             return Ok(results);
         };
         let mut statement = self.db.prepare_cached(SEARCH_SQL)?;
-        let mut rows = statement.query(params![expression, search::MAX_HITS as i64 + 1])?;
+        // A hit outside the collection must not use up a place, so then every
+        // match comes back ranked and the first ones inside it are kept.
+        let limit = match among {
+            None => search::MAX_HITS as i64 + 1,
+            Some(_) => i64::MAX,
+        };
+        let mut rows = statement.query(params![expression, limit])?;
         while let Some(row) = rows.next()? {
+            let id = read_id(row.get(0)?)?;
+            if among.is_some_and(|songs| !songs.contains(&id)) {
+                continue;
+            }
             if results.hits.len() == search::MAX_HITS {
                 results.truncated = true;
                 break;
@@ -1307,7 +1345,7 @@ impl Repository {
             }
             results.hits.push(search::Hit {
                 version: Version {
-                    id: read_id(row.get(0)?)?,
+                    id,
                     revision: row.get(1)?,
                 },
                 title,
@@ -1923,6 +1961,8 @@ pub enum Command {
     Search {
         query: String,
         generation: u64,
+        /// Only these songs (`Repository::search_among`).
+        among: Option<Arc<HashSet<Id>>>,
     },
     /// Checks the search index and rebuilds it only if the check fails.
     RepairSearch,
@@ -1947,6 +1987,14 @@ pub enum Command {
     SetDefaultTheme(Option<ThemeId>),
     /// Names a theme for these songs (by id); replies with the theme set.
     SetSongTheme(Vec<Id>, Option<ThemeId>),
+    /// Folders and collections of songs (M1-04); every change to one replies
+    /// with the list as well.
+    Collections,
+    SaveCollection(Collection),
+    DeleteCollection(Id),
+    /// Puts songs into a collection (`true`) or takes them out.
+    ChangeCollectionSongs(Id, Vec<Id>, bool),
+    CollectionSongs(Id),
 }
 #[derive(Debug)]
 pub enum Reply {
@@ -1973,6 +2021,8 @@ pub enum Reply {
     /// `SetSongTheme` named a theme the library no longer has (deleted
     /// through another connection): no song changed; the current set.
     ThemeGone(ThemeSet),
+    Collections(Vec<Collection>),
+    CollectionSongs(HashSet<Id>),
 }
 struct Request {
     command: Command,
@@ -2009,7 +2059,21 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
             destination,
         } => Repository::restore_new(&source, &destination, &request.canceled)
             .map(|()| Reply::Copied),
-        Command::Search { query, generation } => repo.search(&query, generation).map(Reply::Search),
+        Command::Search {
+            query,
+            generation,
+            among,
+        } => repo
+            .search_among(&query, generation, among.as_deref())
+            .map(Reply::Search),
+        Command::Collections => repo.collections().map(Reply::Collections),
+        Command::SaveCollection(c) => repo.save_collection(&c).map(Reply::Collections),
+        Command::DeleteCollection(id) => repo.delete_collection(id).map(Reply::Collections),
+        Command::ChangeCollectionSongs(id, songs, put) => {
+            repo.change_collection_songs(id, &songs, put)?;
+            repo.collections().map(Reply::Collections)
+        }
+        Command::CollectionSongs(id) => repo.collection_songs(id).map(Reply::CollectionSongs),
         Command::RepairSearch => repo.repair_search().map(Reply::SearchIndex),
         Command::RebuildSearch => repo.rebuild_search().map(Reply::SearchIndex),
         Command::FindDuplicates(keys) => repo.find_duplicates(&keys).map(Reply::Duplicates),
@@ -2784,7 +2848,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=10").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=11").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3039,7 +3103,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=10", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=11", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -3946,6 +4010,7 @@ mod tests {
             .submit(Command::Search {
                 query: "   ".into(),
                 generation: 7,
+                among: None,
             })
             .unwrap();
         assert!(matches!(
@@ -3956,6 +4021,7 @@ mod tests {
             worker.submit(Command::Search {
                 query: "x".repeat(search::MAX_QUERY_BYTES + 1),
                 generation: 8,
+                among: None,
             }),
             Err(Error::Invalid)
         ));
@@ -4163,6 +4229,7 @@ mod tests {
             .submit(Command::Search {
                 query: "lant".into(),
                 generation: 4,
+                among: None,
             })
             .unwrap();
         assert!(matches!(
@@ -4188,12 +4255,14 @@ mod tests {
         a.submit(Command::Search {
             query: "faith".into(),
             generation: older,
+            among: None,
         })
         .unwrap();
         let newer = generations.advance();
         b.submit(Command::Search {
             query: "grace".into(),
             generation: newer,
+            among: None,
         })
         .unwrap();
         // The newer reply is consumed first; the older one arrives after it.
@@ -4215,6 +4284,7 @@ mod tests {
             .submit(Command::Search {
                 query: "faith".into(),
                 generation: first,
+                among: None,
             })
             .unwrap();
         let second = generations.advance();
@@ -4222,6 +4292,7 @@ mod tests {
             a.submit(Command::Search {
                 query: "grace".into(),
                 generation: second,
+                among: None,
             }),
             Err(Error::Busy)
         ));
@@ -4236,6 +4307,7 @@ mod tests {
         a.submit(Command::Search {
             query: "grace".into(),
             generation: second,
+            among: None,
         })
         .unwrap();
         assert!(matches!(
@@ -4248,6 +4320,7 @@ mod tests {
             command: Command::Search {
                 query: "grace".into(),
                 generation: 1,
+                among: None,
             },
             canceled,
         };
@@ -5348,7 +5421,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -5359,7 +5432,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let path = d.path().join("library");
         let v = schema8_without_kind(&path);
         let mut repo = Repository::open(&path).unwrap();
-        assert_eq!(schema_of(&path), 9);
+        assert_eq!(schema_of(&path), CURRENT);
         assert_eq!(repo.library(SongOrder::default()).unwrap().len(), 1);
         assert!(repo.presentations().unwrap().is_empty());
         repo.save_presentation(deck("After")).unwrap();
@@ -5405,7 +5478,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v
@@ -5416,7 +5489,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let path = d.path().join("library");
         let v = schema7_without_themes(&path);
         let repo = Repository::open(&path).unwrap();
-        assert_eq!(schema_of(&path), 9);
+        assert_eq!(schema_of(&path), CURRENT);
         assert_eq!(repo.themes().unwrap(), ThemeSet::default());
         assert_eq!(repo.song_theme(v.id).unwrap(), None);
         let current = repo.song(v).unwrap();
@@ -5472,7 +5545,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         )
         .unwrap();
         Repository::open(&path).unwrap();
-        assert_eq!(schema_of(&path), 9);
+        assert_eq!(schema_of(&path), CURRENT);
     }
 
     #[test]

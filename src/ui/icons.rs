@@ -27,6 +27,9 @@ icons! {
     CLEAR "clear"
     CHEVRON_DOWN "chevron-down"
     CHEVRON_UP "chevron-up"
+    CHEVRON_RIGHT "chevron-right"
+    SONGS "songs"
+    COLLECTION "collection"
 }
 
 pub(crate) fn icon(data: &'static [u8], color: u32) -> Svg {

@@ -456,8 +456,9 @@ impl Operator {
                                     cx.notify();
                                 },
                             ))
-                            .on_drag(drag, |drag, _, _, cx| {
-                                cx.new(|_| DragLabel(drag.title.clone().into()))
+                            .on_drag(drag, |drag, grabbed, _, cx| {
+                                let text = drag.title.clone().into();
+                                cx.new(|_| DragLabel { text, grabbed })
                             })
                             .child(div().truncate().child(title.clone()))
                     }),

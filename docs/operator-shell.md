@@ -6,8 +6,8 @@ not song editing, storage, an audience renderer or EasyWorship parity.
 
 Schedule / Preview / Live occupy the upper row at provisional 24/38/38 percent;
 Resources spans the bottom. Five resource tabs change the truthful empty-library
-label, retaining the selected tab through collapse and reset. Collections have
-no stored entries. Go Live, Black, Clear and Logo are disabled text with **no
+label, retaining the selected tab through collapse and reset. Collections had
+no stored entries (built in Songs since M1-04, [storage](storage.md#song-collections-schema-10-m1-04)). Go Live, Black, Clear and Logo are disabled text with **no
 handlers**; Live says Output not connected. Quit is clickable and uses the existing
 semantic `Quit` action / Sela key context / Ctrl+Q. No other shortcuts were invented.
 
@@ -715,7 +715,8 @@ named "n · slide name", selected); the New/song/schedule-item/image popups
 (Menu with a localized name, e.g. "Song actions"). Names follow the Options
 language and were verified in English and Indonesian.
 
-Tab order is unchanged in count (25 tabs to the first song row) and is now
+Tab order is unchanged in count (25 tabs to the first song row; 27 since M1-04,
+which puts the collections tree and its + button before it) and is now
 documented end to end from the native walk: song rows, schedule rows,
 preview slides, reset-layout, quit, collapse-resources, the five resource
 tabs, open-library, new-menu, live-output, go-live, live-previous,

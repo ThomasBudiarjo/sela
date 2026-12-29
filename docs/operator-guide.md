@@ -67,7 +67,7 @@ label in a colored bar above its text. Press **Slides** to go back. Each pane ke
 both. A line too long for the pane ends in "…"; the slide itself is complete.
 
 Some controls are shown but not built yet. They are grey and do nothing:
-**Web**, **Remote** and **Alerts** in the toolbar (hidden in a narrow window), **Collections** in Songs,
+**Web**, **Remote** and **Alerts** in the toolbar (hidden in a narrow window)
 and the grey sections and tabs in **Options**. There is no remote control.
 
 | Menu | Rows that work | Grey rows |
@@ -124,6 +124,18 @@ Click a song in **Songs** to see it in **Preview**.
 | New song | **+ New Song**, or **New Song** in the **New ▾** menu |
 | Other actions | Right-click a row, or press `Shift+F10`, for **New Song…**, **Edit Song…**, **Delete**, **Update items in Schedule**, **Sort by ▸**, **Refresh** |
 | Delete | Answer **Yes** or **No**. Schedules that use the song keep their copy and Live does not change |
+
+**Collections.** The tree beside the list groups songs, for example by season.
+A song can be in several collections, and stays in **All Songs**.
+
+| Task | How |
+| --- | --- |
+| New collection or folder | **+** under the tree. A folder holds collections and other folders, and shows all their songs |
+| Put songs in | Select them in the list and drag them onto the collection |
+| Take a song out | Open the collection, select the song, press `Delete`. It stays in the library unless you check **Permanently delete from the library** |
+| Fill by rules | Double-click the collection and turn on **Match**, for example **Words** contains "Christmas". New songs that match join by themselves |
+| Rename or delete | Right-click the row. Deleting a folder deletes the collections in it, never the songs |
+| Search inside | Select the collection, then type in the search box |
 
 To import files, open **File** and use a row under **Import**: **Songs…** for
 files, **Song Folder…** for folders (three levels deep). Sela reads OpenLyrics,
@@ -467,7 +479,10 @@ its way, or waiting for Live output. Pale red means the output confirmed it.
 | `Shift` with `Up`, `Down`, `Home`, `End` | Extend the selection | Songs list |
 | `Ctrl+A` | Select all songs | Songs list |
 | `Delete` | Ask to delete the song | Songs list |
-| `Shift+F10`, Menu key | Open the row menu | Songs list |
+| `Shift+F10`, Menu key | Open the row menu | Songs list, collections |
+| `Up`, `Down` | Select the row above or below | Collections |
+| `Right`, `Left` | Open or close a folder | Collections |
+| `Delete` | Ask to delete the collection or folder | Collections |
 | `Esc` | Clear the box | Search and reference boxes |
 | `Ctrl+A`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Select all, copy, cut, paste | Text fields |
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo | Text fields, Song Editor |

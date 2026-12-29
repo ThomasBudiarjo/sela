@@ -75,6 +75,19 @@ impl SongSelection {
     }
 }
 
+/// The rows Songs shows: search hits while a query of two or more characters
+/// has answered, else the selected collection, else the whole catalog.
+pub(super) fn shown_songs<'a>(
+    search: &'a SongSearch,
+    collections: &'a CollectionState,
+    catalog: &'a [(Version, String)],
+) -> &'a [(Version, String)] {
+    search
+        .hits()
+        .or_else(|| collections.rows())
+        .unwrap_or(catalog)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SongStep {
     Next,
@@ -181,14 +194,16 @@ impl Operator {
             .selected_song
             .filter(|_| self.selected_entry.is_none())
             .map(|v| v.id);
-        let rows: &[(Version, String)] = self.search.hits().unwrap_or(&self.catalog);
+        let rows: &[(Version, String)] =
+            shown_songs(&self.search, &self.collections, &self.catalog);
         self.song_selection.range(rows, fallback, index);
         self.focus_song(version);
         cx.notify();
     }
 
     pub(crate) fn select_all_songs(&mut self, cx: &mut Context<Self>) {
-        let rows: &[(Version, String)] = self.search.hits().unwrap_or(&self.catalog);
+        let rows: &[(Version, String)] =
+            shown_songs(&self.search, &self.collections, &self.catalog);
         let Some(primary) = self
             .selected_song
             .filter(|_| self.selected_entry.is_none())

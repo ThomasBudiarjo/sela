@@ -141,21 +141,33 @@ struct SongDrag {
 #[derive(Clone, Copy)]
 struct EntryDrag(EntryId);
 
-struct DragLabel(SharedString);
+/// What is dragged, just below the pointer. GPUI draws a drag view as if it
+/// were the row it left, so `grabbed`, the pointer's place in that row, is
+/// added back; a wide row would otherwise put the label outside the window.
+struct DragLabel {
+    text: SharedString,
+    grabbed: Point<Pixels>,
+}
 
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px_2()
-            .py_1()
-            .rounded(px(RADIUS))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SURFACE))
-            .shadow_md()
-            .text_size(px(TEXT_SMALL))
-            .text_color(rgb(TEXT))
-            .child(self.0.clone())
+            .pl(self.grabbed.x + px(SPACE_M))
+            .pt(self.grabbed.y + px(SPACE_M))
+            .child(
+                div()
+                    .debug_selector(|| "drag-label".into())
+                    .px_2()
+                    .py_1()
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(SURFACE))
+                    .shadow_md()
+                    .text_size(px(TEXT_SMALL))
+                    .text_color(rgb(TEXT))
+                    .child(self.text.clone()),
+            )
     }
 }
 
@@ -298,6 +310,8 @@ pub(crate) enum Request {
     RecoveryCheck(u64),
     /// A theme load or write (M1-08).
     Themes(resources::ThemeJob),
+    /// Reading or changing the song collections (M1-04).
+    Collections(resources::CollectionJob),
 }
 
 pub(super) struct Operator {
@@ -320,6 +334,8 @@ pub(super) struct Operator {
     pub(super) catalog: Vec<(Version, String)>,
     pub(super) search: SongSearch,
     pub(super) search_input: Entity<TextInput>,
+    /// Folders and collections beside the Songs list (M1-04).
+    pub(super) collections: resources::CollectionState,
     /// Focus handles by row index, created for rows as they first scroll
     /// into view. Only the active visible row is a tab stop.
     pub(super) song_rows: HashMap<usize, FocusHandle>,
@@ -652,6 +668,7 @@ impl Operator {
             catalog: Vec::new(),
             search: SongSearch::default(),
             search_input,
+            collections: resources::CollectionState::new(cx),
             song_rows: HashMap::new(),
             song_scroll: UniformListScrollHandle::new(),
             song_visible: 0..0,
@@ -828,6 +845,7 @@ impl Operator {
             KeyBinding::new("escape", MenuDismiss, Some("SelaMenuBar")),
         ]);
         resources::bind_scripture_keys(cx);
+        resources::bind_collection_keys(cx);
         assistant::bind_keys(cx);
     }
 }

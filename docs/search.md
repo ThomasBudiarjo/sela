@@ -355,6 +355,14 @@ screen so a frame the compositor delays shows as latency; not measured on the
 older integrated-GPU laptop or with Live output driving the GPU. The Songs list is now virtualized
 (see below), so clearing the box no longer rebuilds 20,000 rows.
 
+### Inside a collection (M1-04)
+
+With a folder or collection selected, the box searches only its songs. The
+worker gets their ids with the query (`Repository::search_among`) and drops
+other hits before the 200-hit limit, so a match is found behind any number of
+better-ranked songs outside the collection. Selecting another row repeats the
+query.
+
 ## Songs list virtualization and scrolling (focus-scopes-resource-browser)
 
 The Songs list is a GPUI `uniform_list` (fixed 28 px rows) over the whole

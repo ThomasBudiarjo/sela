@@ -712,6 +712,19 @@ session (observe only; never save in EW; cancelling a Save dialog is fine).
 | EW8-OBS-085 | observed (RUN-W08) | **Songs row menu open.** Ctrl+B, Page Down and B do nothing and the menu stays; Esc closes it. Matches SC2-FOCUS-01. |
 | EW8-OBS-086 | observed (RUN-W08) | **Preview list.** Home and End select the first and last slide without touching Live. Up, Down, Left, Right, N, P, Space and Backspace did nothing, which leaves the one Up step in EW8-OBS-049 unexplained. A click anywhere on slide 4, the only slide of the second labelled group, selected slide 2, and so did Live slide 4: an apparent EW defect, not to be copied. |
 
+### Song collections (EasyWorship manual, read 2026-12-29)
+
+From the public manual pages "Collections" and "Song, Scripture, Presentation
+and Theme Collections" (help.easyworship.com). None was observed in 8.0.49.
+
+| ID | Status | Observation |
+| --- | --- | --- |
+| EW8-OBS-087 | documented-only | **Tree.** Beside the list of each resource tab: COLLECTIONS and MY COLLECTIONS. A folder holds folders and collections, never songs; selecting it shows the songs of every collection under it. Collections belong to the database and its backup. My Collections are private to one Windows user and are not backed up. |
+| EW8-OBS-088 | documented-only | **Menus.** + offers New Folder, New Collection, New My Folder and New My Collection. A right-click on a collection has Edit…; a double-click opens it too. |
+| EW8-OBS-089 | documented-only | **Edit Song Collection.** Name, then a Match box with All or Any "of the following rules". A rule is a field (Title, Author, Copyright, Administrator, Words, Any Field), a condition, a text, and − and +. The pictures show no list of the conditions for songs. |
+| EW8-OBS-090 | documented-only | **Songs.** Songs are dragged from the list onto a collection. Taking one out asks whether to remove it from the collection, with a "Permanently delete from Library" box; No is the default. |
+| EW8-OBS-091 | documented-only | **Deleting.** Deleting a folder also deletes the collections in it. Both ask first. |
+
 ### Profiles (PP-AUTO-10)
 
 - The Profiles menu lists the profiles (check mark on the current one), then

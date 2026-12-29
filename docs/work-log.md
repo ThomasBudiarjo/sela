@@ -6,7 +6,7 @@ include timezone for timed hardware/rehearsal evidence.
 
 ## Current state
 
-**2026-12-29 · Windows technical preview · M1-12b**. Audit baseline
+**2026-12-29 · Windows technical preview · M1-04**. Audit baseline
 `73bf9d7`. Start with [Windows priorities](backlog.md#windows-preview-priorities)
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
@@ -15,6 +15,9 @@ history. Later results supersede their "next" and "not run" notes.
    hierarchy, new toolbar and dialogs, wait messages only when a wait is slow.
    Passes on Linux. Next: the owner looks at it on Windows, then the affected
    Windows scripts (record below).
+0. **M1-04 collections** (owner asked to continue features): folders,
+   collections and rules work in the Songs tab on Linux (record at the end).
+   Next: a Windows script, then PP-COL-01..03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -316,10 +319,10 @@ of the acceptance criteria. Row numbers refer to the
 | M0-08 | implemented-unqualified | M0-08a mask layer and logo slot: `masks` (None/Black/Logo plus independent Clear), Safety-lane masks and Cue-lane logo over the delivery wire (kinds 5 MASK, 6 LOGO), per-lane ordering, audience Black/Clear/Logo rendering. Operator side is M1-10c. Native hardware capture, reference mask semantics for combined masks (EW8-OBS-020) and video logo (M2-03) open. |
 | M0-09 | active | Surface resize, outdated, timeout and occlusion handling in `src/audience.rs`; frame timing lines in the renderer log (2026-12-29). Measure them on Windows and verify recovery paths, hotplug and explicit reassignment. |
 | M0-10 | blocked | Needs remaining EW observations, M0-09 and physical Windows failure and timing evidence. See the M0-10 checklist. |
-| M1-01 | implemented-unqualified | SQLite schema 9 with backed-up migrations and abort tests. Verify upgrade recovery, unsupported versions and physical power loss. |
+| M1-01 | implemented-unqualified | SQLite schema 10 with backed-up migrations and abort tests. Verify upgrade recovery, unsupported versions and physical power loss. |
 | M1-02 | implemented-unqualified | Separate-pane contemporary shell, documented-reference toolbar correction and M1-02d menu bar (EW order, Alt+mnemonic and mouse access, action parity, native script passed); layout persistence (splitters, collapsed, window placement; native PASS) done; modes/installed-reference/mixed-DPI checks open. |
 | M1-03 | implemented-unqualified | Contextual actions and menu, editor and modal focus checks including row 25. Compare focus after double-click, keyboard and mask cases with EW. |
-| M1-04 | active | Songs list, sort, multi-select, search and delete implemented (rows 19, 20, 20a). Exercise delayed queries, collections, grid sizing and other tabs. |
+| M1-04 | active | Songs list, sort, multi-select, search and delete implemented (rows 19, 20, 20a). Song collections, folders and rules built (2026-12-29). Exercise delayed queries, grid sizing and other tabs; compare collections with EW (PP-COL-01..03). |
 | M1-05 | active | Song editing, metadata, per-slide format and background, copyright display and close guard exist (rows 17, 18, 20a). Follow M1-05j–t for remaining controls. Cross-cell selection, IME and accessibility remain open. |
 | M1-06 | implemented-unqualified | Stable IDs, immutable domain, backed-up migration, editor data/undo persistence; M1-06d adds the editor Arrangement tab, per-schedule-item arrangement (`.selaschedule` v2), deterministic overflow pagination with feedback; reference repair UI and EW observation open. |
 | M1-07 | active | Schema 7 added label search. Windows row 20a passed. Verify ranking, Narrator and 20k timings on the reference laptop (PP-SB-04/10). |
@@ -5293,3 +5296,51 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Found, not fixed: the message line under the Schedule has no accessibility
   node, so Narrator does not read it (M1-16).
 - Next: run row 39 on Windows.
+
+### M1-04 — Song collections (2026-12-29)
+
+- State: M1-04 stays **active**; collections in the Songs tab are
+  **implemented-unqualified**. The owner asked to continue features instead of
+  the Windows run of row 39.
+- Built from EasyWorship's public manual (EW8-OBS-087..091), not from 8.0.49:
+  folders and collections in a tree beside the list, filled by dragging songs or
+  by rules, search inside the selected row, and removal that asks about the
+  collection first. Code: `src/collections.rs`, `src/storage/collections.rs`
+  (schema 10), `src/operator/resources/collections.rs` and
+  `collection_editor.rs`.
+- Decisions: "contains" and "is" are the only conditions, as the manual shows no
+  other for songs; matching ignores capitals, punctuation and line breaks; a
+  collection with only empty rules is refused; turning Match off brings back the
+  songs put in by hand; the library box shows for one song only; a folder or a
+  rule-filled collection refuses a dropped song with a message. The questions to
+  settle with EW are PP-COL-01..03.
+- Also changed: every selected song now drags together, to the Schedule too. The
+  label of a dragged song, schedule item or presentation follows the pointer;
+  it was drawn left of the window when the drag began far right in a wide row.
+  The message under the Songs list has a name for screen readers.
+- Tab order: the tree and its + button come before the first song row (27 tabs,
+  was 25). The scripts that count tabs were changed; the Windows ones among them
+  (`live-output`, `schedule`, `operator-menu`, `menu-bar`, `prep`, `slide-tiles`)
+  were not run since.
+- Not built: My Collections, the gear menu, collections in the other tabs,
+  moving a row by dragging it, scrolling the tree while dragging a song.
+- Verification (Linux orb, software Vulkan, debug build): fmt; clippy
+  `-D warnings`; `cargo test --locked --all-targets` (lib 885, bins 476, all other
+  suites) passed. `collections` (new), `songs-browser`, `schedule`, `bundle`,
+  `profiles`, `live-output`, `scenario-s01`, `scenario-s02` and `stage-display`
+  `-x11.py` passed. New tests: five in `collections`, six in
+  `storage::collections` (two of them the schema 9 upgrade and its abort) and
+  four in `tests::collections`.
+- Native run on Xvfb: with a song live, taking it out of its collection and
+  deleting the folder left the audience picture the same pixel for pixel.
+- Captures inspected in English and Indonesian at 1280x800 and 720x440: tree,
+  both menus, dialog with one and two rules, open list, drag, both questions,
+  empty collection.
+- Measured once on 20,000 songs of about 1 kB (`collection_bench_20k`, release
+  build, this 4-CPU orb), all on the storage worker: a rule over the words
+  204 ms, a hand-filled collection 14 ms, a search inside a collection 73 ms
+  against 46 ms in all songs, putting all 20,000 in at once 73 ms.
+- Not run: Windows (no `collections-windows.py` yet), Narrator, comparison with
+  EW.
+- Next: M3-04 public alerts (the grey Alerts button), or `collections-windows.py`
+  when a Windows run is wanted.

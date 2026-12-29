@@ -142,7 +142,7 @@ def main() -> int:
         # No UIA before the timing: an attached client makes frames dearer.
         run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", "tab", "enter")
         time.sleep(1.5)
-        run.keys(*["shift+tab"] * 15, "enter")  # Live output on
+        run.keys(*["shift+tab"] * 17, "enter")  # Live output on
         if not lo.audience(app.process.pid, 15):
             raise nw.Failure("no audience window")
         time.sleep(2.0)

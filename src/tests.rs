@@ -23,6 +23,7 @@ mod assistant;
 mod autosave_health;
 mod autosave_recovery;
 mod bundle_transfer;
+mod collections;
 mod diagnostics;
 mod ew_library_import;
 mod focus_modality;
@@ -529,6 +530,7 @@ fn keyboard_traversal_and_activation(cx: &mut TestAppContext) {
         Control::MoveUp,
         Control::MoveDown,
         Control::RemoveItem,
+        Control::CollectionAdd,
         Control::Assistant,
     ];
     for index in order.iter().copied() {

@@ -128,6 +128,17 @@ impl Operator {
         };
     }
 
+    /// Library songs dropped before entry `at`, in their list order. A full
+    /// schedule takes the ones that fit and says so.
+    fn drop_songs(&mut self, at: usize, drag: &SongDrag) {
+        for (place, (version, title)) in self.dragged_songs(drag).into_iter().enumerate() {
+            self.add_entry(at.saturating_add(place), version, title);
+            if self.schedule_message.is_some() {
+                break;
+            }
+        }
+    }
+
     /// Context menu Duplicate: a copy of each selected entry right after its
     /// original. The copies become the selection.
     pub(crate) fn duplicate_entries(&mut self, id: EntryId) {
@@ -509,12 +520,13 @@ impl Operator {
                             this.open_item_menu(index, id, event.position, window, cx);
                         }),
                     )
-                    .on_drag(EntryDrag(id), move |_, _, _, cx| {
-                        cx.new(|_| DragLabel(drag_title.clone().into()))
+                    .on_drag(EntryDrag(id), move |_, grabbed, _, cx| {
+                        let text = drag_title.clone().into();
+                        cx.new(|_| DragLabel { text, grabbed })
                     })
                     // Dropping a library song on a row inserts it before the row.
                     .on_drop(cx.listener(move |this, drag: &SongDrag, _, cx| {
-                        this.add_entry(index, drag.version, drag.title.clone());
+                        this.drop_songs(index, drag);
                         cx.notify();
                     }))
                     .on_drop(cx.listener(move |this, drag: &EntryDrag, _, cx| {
@@ -614,7 +626,7 @@ impl Operator {
                         },
                     ))
                     .on_drop(cx.listener(|this, drag: &SongDrag, _, cx| {
-                        this.add_entry(usize::MAX, drag.version, drag.title.clone());
+                        this.drop_songs(usize::MAX, drag);
                         cx.notify();
                     }))
                     .on_drop(cx.listener(|this, drag: &EntryDrag, _, cx| {

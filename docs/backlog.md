@@ -472,8 +472,9 @@ M1-01a/b are locally merged as prerequisites to the UI-first exception:
 worker exist. Verified online backup and fresh-profile restore include live WAL
 and actual process-abort tests. M1-06b adds schema-2 section IDs/arrangements and
 transactional schema-1 upgrade gated by verified backup, including actual aborted
-migration rollback. The current schema is 9 (`src/storage.rs`, `SCHEMA9`),
-including metadata, search labels, themes and the presentation discriminator.
+migration rollback. The current schema is 10 (`src/storage/collections.rs`, `SCHEMA10`),
+including metadata, search labels, themes, the presentation discriminator and
+song collections.
 Verify upgrade recovery on real volumes and power loss. M0-10 remains open.
 
 - [ ] Define songs, revisions, arrangements, themes, schedules and asset references;
@@ -570,7 +571,7 @@ B/C/L-in-search best guess), 061, 064, 065 (context menu, sort, delete confirm).
 
 - [ ] Implement observed resource tabs, list/grid sizing, sorting, context actions,
   collections/folders and selection behavior; audit any missing browser controls.
-  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media, Presentations, Scriptures and Themes have implementations. Audit per-tab controls, grid sizing and collections.)
+  (Songs: Sort by Title/Date modified with Ascending/Descending persisted, multi-select, Delete with Yes/No default No are done; Author, Copyright, Administrator and Song Number sort added by songs-browser 2026-10-22 (schema 7 sort keys, empty keys last, Song Number numeric; implemented-unqualified, EW order rules UNOBSERVED, parity-pending PP-SB-01..03). Media, Presentations, Scriptures and Themes have implementations. Song collections, folders and rules are built (2026-12-29, implemented-unqualified, PP-COL-01..03). Open: My Collections, the gear menu, collections in the other tabs (media: M2-06), per-tab controls and grid sizing.)
 - [ ] Add asynchronous, cancellable search with result generations to reject
   stale queries; implement empty/loading/error states without list selection drift.
 - [ ] Virtualize large lists and bound thumbnail requests/cache ownership.

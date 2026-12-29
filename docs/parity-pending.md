@@ -924,6 +924,34 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   character and ends in "…" (dropped when not even that fits). Re-run:
   `cargo test --lib a_long_license_line_is_cut`, `songs-browser-windows.py`.
 
+- [ ] **PP-COL-01 Collections tree and menus** (EW8-OBS-087/088, M1-04).
+  Steps, on a disposable profile: make a folder with two collections and one
+  collection beside it; record the order of the rows, the menus of +, the gear
+  and a right-click on each kind of row, the name a new one starts with, what
+  arrows, Enter, Delete and F2 do, and whether rows can be dragged. Restart and
+  record which folders are open and what is selected. Sela now (best guess):
+  sorted by name; the + menu has New Folder and New Collection, a row also
+  Edit… and Delete; Left and Right fold; rows cannot be dragged; every folder
+  is open and All Songs is selected after a restart. Known differences: no My
+  Collections, no gear menu, and only the Songs tab has collections.
+  Re-run: `cargo test --bin sela tests::collections`, `collections-x11.py`.
+- [ ] **PP-COL-02 Rules** (EW8-OBS-089, M1-04). Steps: open Edit… on a
+  collection and turn Match on; record the conditions offered for each field;
+  try "contains" with other capitals, punctuation and two words across a line
+  break; press OK with an empty text; turn Match off on a collection that held
+  songs before. Sela now (best guess): "contains" and "is"; capitals,
+  punctuation and line breaks do not matter; an empty rule is ignored, and a
+  collection with only empty rules is refused; the songs put in by hand come
+  back when Match is off.
+- [ ] **PP-COL-03 Songs in and out** (EW8-OBS-090/091, M1-04). Steps: drag one
+  and three selected songs onto a collection, a folder and a collection with
+  rules; press Delete on a song inside each; delete two songs at once; type in
+  the search box while a collection is selected. Sela now (best guess): all
+  selected songs go; a folder and a rule-filled collection refuse with a
+  message; Delete asks about the collection only where songs were put in by
+  hand, else about the library; the library box shows for one song only; the
+  search looks inside the selected folder or collection.
+
 ## Stream: media-core
 
 - [ ] **PP-MC-01 Undecodable and damaged video in EasyWorship** (M2-02;

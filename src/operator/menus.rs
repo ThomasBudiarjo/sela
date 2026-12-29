@@ -307,7 +307,7 @@ impl Operator {
         match item {
             SongItem::NewSong => self.open_editor(None, cx),
             SongItem::EditSong => self.open_editor(Some(menu.version), cx),
-            SongItem::Delete => self.open_dialog(Dialog::DeleteSong(menu.version), window, cx),
+            SongItem::Delete => self.ask_delete_song(menu.version, window, cx),
             SongItem::Refresh => self.catalog_stale = true,
             SongItem::UpdateSchedule => self.begin_update_scan(),
             SongItem::SortBy => {}
@@ -336,6 +336,7 @@ impl Operator {
             .filter(|_| self.tab == 0 && !self.collapsed)?;
         let schedule_items = self.schedule.entries().len();
         let order = self.song_order;
+        let picked = self.picked_collection().is_some();
         let items = song_menu_lines(menu.sort_open)
             .into_iter()
             .enumerate()
@@ -343,11 +344,15 @@ impl Operator {
                 let enabled = item.enabled(schedule_items);
                 let checked = item.checked(order);
                 let nested = !matches!(item, SongLine::Item(_));
+                let label = match item {
+                    SongLine::Item(SongItem::Delete) if picked => t!(Msg::MenuRemove),
+                    item => item.label(),
+                };
                 div()
                     .id(item.id())
                     .debug_selector(move || item.id().into())
                     .role(Role::MenuItem)
-                    .aria_label(item.label())
+                    .aria_label(label)
                     .accessibility_id(item.id())
                     .when(!enabled, mark_disabled)
                     .when(nested, |d| {
@@ -375,7 +380,7 @@ impl Operator {
                     .when(menu.highlight == Some(index), |d| {
                         d.bg(rgb(FOCUS_BG)).text_color(rgb(FOCUS_TEXT))
                     })
-                    .child(item.label())
+                    .child(label)
                     .when(checked, |d| d.child("\u{2713}"))
             })
             .collect::<Vec<_>>();
@@ -445,11 +450,21 @@ impl Operator {
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
 const ITEM_MENU_ITEMS: [Control; 2] = [Control::ItemMenuDuplicate, Control::ItemMenuRemove];
 const IMAGE_MENU_ITEMS: [Control; 1] = [Control::ImageMenuLogo];
+/// The + button of the collections has the first two (EW8-OBS-088).
+const COLLECTION_MENU_ITEMS: [Control; 4] = [
+    Control::CollectionNewFolder,
+    Control::CollectionNew,
+    Control::CollectionEdit,
+    Control::CollectionDelete,
+];
 
 impl Operator {
     /// A New, Schedule item or (shown) image popup menu is open.
     pub(crate) fn popup_menu_open(&self) -> bool {
-        self.new_menu || self.item_menu.is_some() || self.image_menu_shown().is_some()
+        self.new_menu
+            || self.item_menu.is_some()
+            || self.image_menu_shown().is_some()
+            || self.collections.menu.is_some()
     }
 
     /// The image menu is drawn only on the Media tab of open Resources.
@@ -457,8 +472,14 @@ impl Operator {
         self.image_menu.filter(|_| self.tab == 2 && !self.collapsed)
     }
 
-    fn popup_items(&self) -> &'static [Control] {
-        if self.item_menu.is_some() {
+    pub(crate) fn popup_items(&self) -> &'static [Control] {
+        if self.collections.menu.is_some() {
+            if self.collection_menu_on_row() {
+                &COLLECTION_MENU_ITEMS
+            } else {
+                &COLLECTION_MENU_ITEMS[..2]
+            }
+        } else if self.item_menu.is_some() {
             &ITEM_MENU_ITEMS
         } else if self.image_menu_shown().is_some() {
             &IMAGE_MENU_ITEMS
@@ -550,6 +571,7 @@ impl Operator {
             .iter()
             .chain(&ITEM_MENU_ITEMS)
             .chain(&IMAGE_MENU_ITEMS)
+            .chain(&COLLECTION_MENU_ITEMS)
             .any(|c| self.controls[*c].is_focused(window))
     }
 
@@ -576,6 +598,7 @@ impl Operator {
         self.new_menu = false;
         self.item_menu = None;
         self.image_menu = None;
+        self.collections.menu = None;
         if (open && refocus) || self.popup_item_focused(window) {
             match self.popup_origin.clone() {
                 Some(origin) => origin.focus(window, cx),
@@ -1146,6 +1169,7 @@ impl Operator {
         self.new_menu = false;
         self.item_menu = None;
         self.image_menu = None;
+        self.collections.menu = None;
         self.song_menu = None;
         self.bar_menu = Some(BarMenu {
             top,

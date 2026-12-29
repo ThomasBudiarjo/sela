@@ -346,6 +346,12 @@ impl TextInput {
     pub fn set_placeholder(&mut self, placeholder: &'static str) {
         self.placeholder = Some(placeholder);
     }
+    /// Moves the field in the tab order, for a row whose place changed.
+    #[allow(dead_code)] // Standalone input_check has one field.
+    pub fn set_tab_index(&mut self, tab_index: isize) {
+        self.focus = self.focus.clone().tab_index(tab_index);
+        self.tab_index = tab_index;
+    }
     /// Exposes the field to UI Automation as an Edit with a stable id and a
     /// localized name; call again after a language change.
     #[allow(dead_code)] // Standalone input_check is not scripted through UI Automation.

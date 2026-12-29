@@ -239,6 +239,7 @@ impl Operator {
                         self.selected_song = Some(*head);
                     }
                     self.catalog = catalog;
+                    self.collections.catalog_changed(&self.catalog);
                     self.library_error = None;
                     rescan = std::mem::take(&mut self.view.scan_wanted);
                 }
@@ -252,12 +253,7 @@ impl Operator {
                 }
                 (Some(Request::Search), Err(storage::Error::Canceled)) => {}
                 (Some(Request::DeleteSong(version, title)), Ok(Reply::Deleted)) => {
-                    let shown = self
-                        .search
-                        .hits()
-                        .unwrap_or(&self.catalog)
-                        .iter()
-                        .position(|(v, _)| *v == version);
+                    let shown = self.songs().iter().position(|(v, _)| *v == version);
                     if self.selected_song == Some(version) && self.selected_entry.is_none() {
                         // Preview keeps the slides it already prepared
                         // (provisional); the selection moves to a neighbour.
@@ -266,6 +262,7 @@ impl Operator {
                     }
                     self.catalog.retain(|(v, _)| *v != version);
                     self.search.forget(version);
+                    self.collections.forget(version);
                     self.song_message =
                         Some((t!(Msg::DeletedSong, title = shown_title(&title)), false));
                     self.catalog_stale = true;
@@ -313,6 +310,9 @@ impl Operator {
                     self.theme_gone(job, set);
                 }
                 (Some(Request::Themes(job)), Err(error)) => self.themes_replied(job, Err(error)),
+                (Some(Request::Collections(job)), reply) => {
+                    deleted_at = self.collections_replied(job, reply);
+                }
                 (Some(Request::SaveSchedule(job)), Ok(Reply::ThemedSongs(songs))) => {
                     to_write = Some((job, songs));
                 }
@@ -384,7 +384,9 @@ impl Operator {
                 ))
             } else if let Some(job) = self.take_theme_job() {
                 Some(job)
-            } else if let Some(command) = self.search.take_command() {
+            } else if let Some(job) = self.take_collection_job() {
+                Some(job)
+            } else if let Some(command) = self.search.take_command(self.collections.scope()) {
                 Some((command, Request::Search))
             } else if let Some(song) = self.presentations.take_save() {
                 Some((
@@ -434,6 +436,12 @@ impl Operator {
                     Err(error) if matches!(request, Request::DeleteSong(..)) => {
                         self.song_message =
                             Some((t!(Msg::DeleteQueueFull, error = format!("{error:?}")), true));
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::Collections(_)) => {
+                        if let Request::Collections(job) = request {
+                            self.collections_replied(job, Err(error));
+                        }
                         changed = true;
                     }
                     Err(error) if schedule => {
