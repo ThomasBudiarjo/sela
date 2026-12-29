@@ -491,7 +491,12 @@ impl Schedule {
 
     fn hold(&mut self, items: Vec<StoredItem>) {
         self.document += 1;
-        self.entries = items
+        self.entries = self.entries_of(items);
+    }
+
+    /// With IDs of this Schedule.
+    fn entries_of(&mut self, items: Vec<StoredItem>) -> Vec<Entry> {
+        items
             .into_iter()
             .map(|item| Entry {
                 id: self.allocate(),
@@ -502,7 +507,7 @@ impl Schedule {
                 scripture: item.scripture,
                 remarks: item.remarks,
             })
-            .collect();
+            .collect()
     }
 
     /// Replaces the contents with a schedule file's items, in file order. The
@@ -515,6 +520,21 @@ impl Schedule {
         self.baseline = self.pins().collect();
         self.path = Some(path);
         Ok(())
+    }
+
+    /// The items of another schedule file after these. Its file and what was
+    /// saved stay.
+    pub fn append(&mut self, items: Vec<StoredItem>) -> Result<Vec<EntryId>, Error> {
+        if !items.iter().all(StoredItem::valid) {
+            return Err(Error::Invalid);
+        }
+        if self.entries.len() + items.len() > MAX_ITEMS {
+            return Err(Error::Full);
+        }
+        let added = self.entries_of(items);
+        let ids = added.iter().map(|entry| entry.id).collect();
+        self.entries.extend(added);
+        Ok(ids)
     }
 
     /// An empty, untitled schedule. Entry IDs keep counting.

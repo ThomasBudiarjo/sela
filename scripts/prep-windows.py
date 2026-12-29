@@ -84,9 +84,9 @@ def main() -> int:
         run = lo.Run(operator, args.out, summary)
         nw.activate(operator)
         time.sleep(1.0)
-        run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+        run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
         time.sleep(1.5)  # faces resolve off the UI thread
-        run.keys(*["shift+tab"] * 20, "enter")  # Live output on
+        run.keys(*["shift+tab"] * 22, "enter")  # Live output on
         found = lo.audience(app.process.pid, 15)
         if not found:
             raise nw.Failure("no audience window")

@@ -47,6 +47,24 @@ pub(crate) enum Control {
     DialogCancel,
     NewSchedule,
     ItemMenuRemove,
+    ItemMenuExpand,
+    ItemMenuCollapse,
+    ItemMenuCheck,
+    ItemMenuAutoExpand,
+    ItemMenuRefresh,
+    ItemMenuAdd,
+    AddSchedule,
+    AddBlank,
+    AddPowerPoint,
+    AddMedia,
+    ItemMenuView,
+    ViewSmall,
+    ViewMedium,
+    ViewLarge,
+    ViewSummary,
+    /// The two buttons at the right of the Schedule's header.
+    ScheduleView,
+    ScheduleMore,
     CancelImport,
     ReviewFiles,
     ItemMenuDuplicate,
@@ -121,7 +139,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 83] = [
+    pub(crate) const ALL: [Control; 100] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -158,6 +176,23 @@ impl Control {
         Self::DialogCancel,
         Self::NewSchedule,
         Self::ItemMenuRemove,
+        Self::ItemMenuExpand,
+        Self::ItemMenuCollapse,
+        Self::ItemMenuCheck,
+        Self::ItemMenuAutoExpand,
+        Self::ItemMenuRefresh,
+        Self::ItemMenuAdd,
+        Self::AddSchedule,
+        Self::AddBlank,
+        Self::AddPowerPoint,
+        Self::AddMedia,
+        Self::ItemMenuView,
+        Self::ViewSmall,
+        Self::ViewMedium,
+        Self::ViewLarge,
+        Self::ViewSummary,
+        Self::ScheduleView,
+        Self::ScheduleMore,
         Self::CancelImport,
         Self::ReviewFiles,
         Self::ItemMenuDuplicate,
@@ -269,6 +304,7 @@ impl Control {
     pub(crate) fn tab_position(self) -> isize {
         match self {
             Self::NewSchedule => 2 * 11 + 1,
+            Self::ScheduleView | Self::ScheduleMore => SCHEDULE_TAB_INDEX - 1,
             // Drawn before it.
             Self::Mute | Self::Volume => Self::Previous.tab_position(),
             Self::AlertAdd
@@ -308,9 +344,24 @@ impl Control {
             return Role::Tab;
         }
         match self {
+            Self::ItemMenuAutoExpand
+            | Self::ViewSmall
+            | Self::ViewMedium
+            | Self::ViewLarge
+            | Self::ViewSummary => Role::MenuItemCheckBox,
             Self::NewSongItem
             | Self::NewSchedule
             | Self::ItemMenuRemove
+            | Self::ItemMenuExpand
+            | Self::ItemMenuCollapse
+            | Self::ItemMenuCheck
+            | Self::ItemMenuRefresh
+            | Self::ItemMenuAdd
+            | Self::AddSchedule
+            | Self::AddBlank
+            | Self::AddPowerPoint
+            | Self::AddMedia
+            | Self::ItemMenuView
             | Self::ItemMenuDuplicate
             | Self::ItemMenuEdit
             | Self::ItemMenuCombine
@@ -903,8 +954,8 @@ impl Operator {
             Control::Logo => self.toggle_mask(Mask::Logo),
             Control::Black => self.toggle_mask(Mask::Black),
             Control::Clear => self.toggle_mask(Mask::Clear),
-            Control::ImportImage | Control::ImportVideo => self.prompt_media_import(cx),
-            Control::ImportPresentation => self.prompt_presentation(cx),
+            Control::ImportImage | Control::ImportVideo => self.prompt_media_import(false, cx),
+            Control::ImportPresentation => self.prompt_presentation(false, cx),
             Control::DeletePresentation => self.delete_presentation(window, cx),
             Control::MediaVideos if !self.collapsed && self.tab == 2 => {
                 self.show_media_category(video::Category::Videos);
@@ -991,7 +1042,25 @@ impl Operator {
             | Control::ItemMenuDown
             | Control::ItemMenuDuplicate
             | Control::ItemMenuCombine
-            | Control::ItemMenuRemove => self.choose_item(control, window, cx),
+            | Control::ItemMenuRemove
+            | Control::ItemMenuExpand
+            | Control::ItemMenuCollapse
+            | Control::ItemMenuCheck
+            | Control::ItemMenuAutoExpand
+            | Control::ItemMenuRefresh
+            | Control::ItemMenuAdd
+            | Control::AddSchedule
+            | Control::AddBlank
+            | Control::AddPowerPoint
+            | Control::AddMedia
+            | Control::ItemMenuView
+            | Control::ViewSmall
+            | Control::ViewMedium
+            | Control::ViewLarge
+            | Control::ViewSummary => self.choose_item(control, window, cx),
+            Control::ScheduleView | Control::ScheduleMore => {
+                self.open_schedule_menu(control, window, cx);
+            }
             Control::NewSchedule if self.new_menu => {
                 self.new_menu = false;
                 self.controls[Control::NewMenu].focus(window, cx);
@@ -1041,6 +1110,12 @@ impl Operator {
             }
             Control::DialogCancel if self.dialog == Some(Dialog::Playlist) => {
                 self.leave_playlist(window, cx);
+            }
+            Control::DialogConfirm if self.dialog == Some(Dialog::ScheduleCheck) => {
+                self.confirm_schedule_check(window, cx);
+            }
+            Control::DialogCancel if self.dialog == Some(Dialog::ScheduleCheck) => {
+                self.leave_schedule_check(window, cx);
             }
             Control::DialogConfirm if self.dialog == Some(Dialog::Profiles) => {
                 self.confirm_profile_page(window, cx);
@@ -1099,7 +1174,7 @@ impl Operator {
                 }
                 Some(Dialog::UpdateItems) => {
                     self.close_dialog(window, cx);
-                    self.apply_update_review();
+                    self.apply_update_review(cx);
                 }
                 // Stays open until the commit lands (`song_import`).
                 Some(Dialog::ImportSongs) => self.confirm_song_import(),
@@ -1119,6 +1194,7 @@ impl Operator {
                     | Dialog::EditCollection
                     | Dialog::MediaProperties
                     | Dialog::Playlist
+                    | Dialog::ScheduleCheck
                     | Dialog::Bundle
                     | Dialog::About,
                 )
@@ -1318,7 +1394,12 @@ mod tests {
             assert!(
                 matches!(
                     control.role(),
-                    Role::Button | Role::Tab | Role::MenuItem | Role::List | Role::Slider
+                    Role::Button
+                        | Role::Tab
+                        | Role::MenuItem
+                        | Role::MenuItemCheckBox
+                        | Role::List
+                        | Role::Slider
                 ),
                 "{control:?} has no accessibility role"
             );

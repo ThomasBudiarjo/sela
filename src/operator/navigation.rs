@@ -54,11 +54,12 @@ impl Operator {
 
     /// Preview shows this schedule entry, as the entry is now, and nothing that
     /// changes its look is on its way.
-    fn entry_previewed(&self, id: EntryId) -> bool {
+    pub(crate) fn entry_previewed(&self, id: EntryId) -> bool {
         let entry = self.schedule.get(id).zip(self.preview.as_ref());
         entry.is_some_and(|(entry, shown)| {
             (shown.version, shown.entry) == (entry.version, Some(id))
-                && (entry.scripture.is_some() || self.shows_wanted_theme(shown))
+                && (entry.scripture.is_some()
+                    || shown.chosen == entry.arrangement && self.shows_wanted_theme(shown))
         }) && !self.look_is_changing(id)
     }
 
@@ -185,7 +186,7 @@ impl Operator {
             self.preview_slide.checked_sub(1)?
         };
         (target < count).then(|| {
-            self.preview_slide = target;
+            self.choose_in_preview(target);
             target
         })
     }
@@ -194,7 +195,7 @@ impl Operator {
     /// previewed item; Live does not move (EW8-OBS-049). Returns that slide.
     pub(crate) fn preview_edge(&mut self, last: bool) -> Option<usize> {
         let end = self.preview.as_ref()?.slides.len().checked_sub(1)?;
-        self.preview_slide = if last { end } else { 0 };
+        self.choose_in_preview(if last { end } else { 0 });
         Some(self.preview_slide)
     }
 

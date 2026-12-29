@@ -2,12 +2,22 @@
 //! (M1-09a, EW8-OBS-108): its menu, a title and a note of its own, Cut, Copy
 //! and Paste, and Edit Item…, whose words the library song never gets.
 use super::controls::{Look, dialog_surface, dialog_title, menu_surface};
+use super::menus::{MenuCloseSub, MenuOpenSub};
 use super::*;
-use sela::schedule::{Entry, MAX_REMARK_BYTES, Remarks};
+use crate::ui::icons;
+use sela::{
+    schedule::{Entry, MAX_REMARK_BYTES, Remarks},
+    settings::ItemsView,
+};
+
+type Choice = (Control, &'static str, Msg);
 
 /// The menu of a row in EasyWorship's order; Duplicate and Combine are Sela's.
-const GROUPS: [&[(Control, &str, Msg)]; 5] = [
-    &[(Control::ItemMenuEdit, "item-menu-edit", Msg::MenuEditItem)],
+const GROUPS: [&[Choice]; 8] = [
+    &[
+        (Control::ItemMenuAdd, "item-menu-add", Msg::MenuAddItem),
+        (Control::ItemMenuEdit, "item-menu-edit", Msg::MenuEditItem),
+    ],
     &[
         (
             Control::ItemMenuTitle,
@@ -37,11 +47,159 @@ const GROUPS: [&[(Control, &str, Msg)]; 5] = [
         "item-menu-remove",
         Msg::RemoveFromSchedule,
     )],
+    &[
+        (
+            Control::ItemMenuExpand,
+            "item-menu-expand",
+            Msg::MenuExpandAll,
+        ),
+        (
+            Control::ItemMenuCollapse,
+            "item-menu-collapse",
+            Msg::MenuCollapseAll,
+        ),
+    ],
+    &[
+        (
+            Control::ItemMenuCheck,
+            "item-menu-check",
+            Msg::MenuCheckSchedule,
+        ),
+        (
+            Control::ItemMenuAutoExpand,
+            "item-menu-auto-expand",
+            Msg::MenuAutoExpand,
+        ),
+        (
+            Control::ItemMenuRefresh,
+            "item-menu-refresh",
+            Msg::MenuRefreshThumbnails,
+        ),
+    ],
+    &[(Control::ItemMenuView, "item-menu-view", Msg::MenuView)],
 ];
 
-/// `GROUPS` without the lines between them.
+/// Under Add Item. EasyWorship also has Browse For Presentation File…; Sela has
+/// no file of its own for one.
+const ADDS: [Choice; 4] = [
+    (
+        Control::AddSchedule,
+        "item-add-schedule",
+        Msg::AddScheduleFile,
+    ),
+    (
+        Control::AddBlank,
+        "item-add-blank",
+        Msg::AddBlankPresentation,
+    ),
+    (
+        Control::AddPowerPoint,
+        "item-add-powerpoint",
+        Msg::AddPowerPointFile,
+    ),
+    (Control::AddMedia, "item-add-media", Msg::AddMediaFile),
+];
+
+/// Under View, in the order of `ItemsView::ALL`.
+const VIEWS: [Choice; 4] = [
+    (
+        Control::ViewSmall,
+        "schedule-view-small",
+        Msg::ViewSmallIcons,
+    ),
+    (
+        Control::ViewMedium,
+        "schedule-view-medium",
+        Msg::ViewMediumIcons,
+    ),
+    (
+        Control::ViewLarge,
+        "schedule-view-large",
+        Msg::ViewLargeIcons,
+    ),
+    (
+        Control::ViewSummary,
+        "schedule-view-summary",
+        Msg::ViewSummary,
+    ),
+];
+
+/// What a choice of a menu opens under itself.
+fn nested(parent: Control) -> &'static [Choice] {
+    match parent {
+        Control::ItemMenuAdd => &ADDS,
+        Control::ItemMenuView => &VIEWS,
+        _ => &[],
+    }
+}
+
+/// Choices for the whole Schedule: they need no item.
+fn for_all(choice: Control) -> bool {
+    let nested = ADDS.iter().chain(&VIEWS);
+    matches!(
+        choice,
+        Control::ItemMenuAdd
+            | Control::ItemMenuExpand
+            | Control::ItemMenuCollapse
+            | Control::ItemMenuCheck
+            | Control::ItemMenuAutoExpand
+            | Control::ItemMenuRefresh
+            | Control::ItemMenuView
+    ) || nested.into_iter().any(|(control, ..)| *control == choice)
+}
+
+fn view_of(choice: Control) -> Option<ItemsView> {
+    let at = VIEWS.iter().position(|(control, ..)| *control == choice)?;
+    Some(ItemsView::ALL[at])
+}
+
+/// Every choice of the menus of the Schedule.
 pub(crate) fn item_menu_controls() -> impl Iterator<Item = Control> {
-    GROUPS.into_iter().flatten().map(|(control, ..)| *control)
+    let rows = GROUPS.into_iter().flatten();
+    rows.flat_map(|row| std::iter::once(row).chain(nested(row.0)))
+        .map(|(control, ..)| *control)
+}
+
+/// The open menu of the Schedule.
+#[derive(Clone, Copy)]
+pub(crate) struct ItemMenu {
+    /// The row it is for; without one it has only what is for the whole
+    /// Schedule.
+    pub(crate) item: Option<EntryId>,
+    pub(crate) position: Point<Pixels>,
+    /// Only the views, from their own button.
+    views: bool,
+    /// The choice whose own choices are shown under it.
+    sub: Option<Control>,
+}
+
+impl ItemMenu {
+    pub(crate) fn new(item: Option<EntryId>, position: Point<Pixels>) -> Self {
+        Self {
+            item,
+            position,
+            views: false,
+            sub: None,
+        }
+    }
+
+    /// Its choices between the lines, and whether each is under another one.
+    fn rows(self) -> Vec<Vec<(Choice, bool)>> {
+        if self.views {
+            return vec![VIEWS.map(|choice| (choice, false)).to_vec()];
+        }
+        let group = |group: &[Choice]| {
+            let kept = |choice: &&Choice| self.item.is_some() || for_all(choice.0);
+            let rows = group.iter().filter(kept).flat_map(|choice| {
+                let open = self.sub == Some(choice.0);
+                let under = nested(choice.0).iter().filter(move |_| open);
+                std::iter::once((*choice, false)).chain(under.map(|choice| (*choice, true)))
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let groups = GROUPS.into_iter().map(group);
+        groups.filter(|group| !group.is_empty()).collect()
+    }
 }
 
 #[derive(Default)]
@@ -54,14 +212,19 @@ pub(crate) struct ItemEdits {
     pub(crate) wanted: Option<EntryId>,
     /// Title and note in the open dialog, after the title it opened with.
     fields: Option<(String, [Entity<TextInput>; 2])>,
+    /// Of the open menu, which can be higher than the window.
+    menu_scroll: ScrollHandle,
 }
 
 impl Operator {
     /// Whether an item of a row's menu can be chosen; every item of another
     /// popup menu always can.
     pub(crate) fn item_choice_enabled(&self, item: Control) -> bool {
-        let Some((id, _)) = self.item_menu else {
+        let Some(menu) = self.item_menu else {
             return true;
+        };
+        let Some(id) = menu.item else {
+            return for_all(item);
         };
         // Moving the group would change the order.
         let movable = |up: bool| {
@@ -83,6 +246,8 @@ impl Operator {
             Control::ItemMenuUp => movable(true),
             Control::ItemMenuDown => movable(false),
             Control::ItemMenuCombine => self.group_of(id).len() > 1,
+            // Summary does not show it (EW8-OBS-110).
+            Control::ItemMenuNote => self.settings.current.schedule_view != ItemsView::Summary,
             _ => true,
         }
     }
@@ -93,10 +258,49 @@ impl Operator {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, _)) = self.item_menu.filter(|_| self.item_choice_enabled(item)) else {
+        let Some(menu) = self.item_menu.filter(|_| self.item_choice_enabled(item)) else {
             return;
         };
+        if !nested(item).is_empty() {
+            self.open_sub(menu.sub != Some(item), window, cx);
+            return;
+        }
         self.dismiss_popup_menus(true, window, cx);
+        if let Some(view) = view_of(item) {
+            self.settings.current.schedule_view = view;
+            self.save_settings_now();
+            return;
+        }
+        match item {
+            Control::ItemMenuExpand => self.open_all_items(true),
+            Control::ItemMenuCollapse => self.open_all_items(false),
+            Control::ItemMenuCheck => {
+                self.schedule_check.wanted = Some(schedule_check::Why::Asked);
+            }
+            Control::ItemMenuAutoExpand => {
+                self.settings.current.expand_on_drag ^= true;
+                self.save_settings_now();
+            }
+            Control::ItemMenuRefresh => self.refresh_schedule_pictures(),
+            Control::AddSchedule => self.prompt_schedule(true, cx),
+            Control::AddBlank => self.add_blank(),
+            Control::AddPowerPoint => self.prompt_presentation(true, cx),
+            Control::AddMedia => self.prompt_media_import(true, cx),
+            _ => {
+                if let Some(id) = menu.item {
+                    self.choose_for_item(id, item, window, cx);
+                }
+            }
+        }
+    }
+
+    fn choose_for_item(
+        &mut self,
+        id: EntryId,
+        item: Control,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match item {
             Control::ItemMenuEdit => {
                 // A Go Live that waits for the same item goes on.
@@ -123,22 +327,166 @@ impl Operator {
         }
     }
 
-    pub(crate) fn item_menu_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (_, position) = self.item_menu?;
-        let menu = GROUPS
+    /// The choices of the open menu of the Schedule that can be chosen.
+    pub(crate) fn item_menu_choices(&self) -> Vec<Control> {
+        let rows = self.item_menu.map(ItemMenu::rows).unwrap_or_default();
+        rows.into_iter()
+            .flatten()
+            .map(|((control, ..), _)| control)
+            .filter(|control| self.item_choice_enabled(*control))
+            .collect()
+    }
+
+    /// Brings a choice into view in a menu that is higher than the window.
+    pub(crate) fn scroll_to_choice(&self, choice: Control) {
+        let mut at = 0;
+        for group in self.item_menu.map(ItemMenu::rows).unwrap_or_default() {
+            if let Some(row) = group
+                .iter()
+                .position(|((control, ..), _)| *control == choice)
+            {
+                self.item_edits.menu_scroll.scroll_to_item(at + row);
+                return;
+            }
+            // And the line after it.
+            at += group.len() + 1;
+        }
+    }
+
+    /// New Blank Presentation…: an item of one empty slide, open for editing.
+    fn add_blank(&mut self) {
+        let song = storage::Song {
+            title: t!(Msg::PlaylistNew).into(),
+            authors: String::new(),
+            copyright: String::new(),
+            license: String::new(),
+            administrator: String::new(),
+            song_number: String::new(),
+            sections: vec![storage::Section {
+                id: SectionId::allocate(),
+                label: String::new(),
+                lyrics: String::new(),
+                format: Default::default(),
+                background: None,
+            }],
+            variants: Vec::new(),
+            master: None,
+            looping: false,
+        };
+        // No library song has this version: it is always its own.
+        let none = Version {
+            id: storage::Id([0; 16]),
+            revision: 0,
+        };
+        self.queue(
+            storage::Command::ImportSongs(vec![(none, song)]),
+            Request::BlankItem,
+        );
+    }
+
+    pub(crate) fn blank_stored(&mut self, songs: Vec<(Version, storage::Song)>) {
+        let Some((version, song)) = songs.into_iter().next() else {
+            return;
+        };
+        if let Some(id) = self.add_entry(usize::MAX, version, song.title) {
+            self.select_entry(id);
+            self.item_edits.wanted = Some(id);
+        }
+    }
+
+    /// Right, Left, Enter and a click on a choice that has choices of its own:
+    /// they open under it, as in the Songs menu.
+    fn open_sub(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.item_menu_choices();
+        let focused = focused
             .into_iter()
-            .enumerate()
-            .fold(menu_surface(), |menu, (index, group)| {
-                let line = div().h(px(1.)).mx_2().my_1().bg(rgb(BORDER));
-                menu.when(index > 0, |d| d.child(line))
-                    .children(group.iter().map(|&(control, id, label)| {
-                        // Always drawn, so nothing moves under the pointer
-                        // when Preview has caught up.
-                        let enabled = self.item_choice_enabled(control);
-                        self.menu_button(control, id, t!(label), cx)
-                            .when(!enabled, |d| mark_disabled(d).text_color(rgb(DISABLED)))
-                    }))
+            .find(|c| self.controls[*c].is_focused(window));
+        let Some((menu, focused)) = self.item_menu.as_mut().zip(focused) else {
+            return;
+        };
+        if open && !nested(focused).is_empty() {
+            menu.sub = Some(focused);
+            if let Some((last, ..)) = nested(focused).last() {
+                self.scroll_to_choice(*last);
+            }
+        } else if !open && let Some(sub) = menu.sub.take() {
+            self.controls[sub].focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The buttons in the header of the Schedule: how it draws its items, and
+    /// what its menu has for all of them.
+    pub(crate) fn open_schedule_menu(
+        &mut self,
+        button: Control,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.view.scroll.bounds();
+        let from_right = if button == Control::ScheduleView {
+            64.
+        } else {
+            36.
+        };
+        let menu = ItemMenu {
+            views: button == Control::ScheduleView,
+            ..ItemMenu::new(None, point(list.right() - px(from_right), list.top()))
+        };
+        self.open_item_menu(menu, Some(self.controls[button].clone()), window, cx);
+    }
+
+    pub(crate) fn item_menu_overlay(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let open = self.item_menu?;
+        let row = |((control, id, label), under): (Choice, bool), cx: &mut Context<Self>| {
+            // Always drawn, so nothing moves under the pointer when Preview has
+            // caught up.
+            let enabled = self.item_choice_enabled(control);
+            let view = view_of(control);
+            let settings = &self.settings.current;
+            let on = match control {
+                Control::ItemMenuAutoExpand => Some(settings.expand_on_drag),
+                _ => view.map(|view| view == settings.schedule_view),
+            };
+            let arrow = (!nested(control).is_empty()).then(|| match open.sub == Some(control) {
+                true => icons::CHEVRON_DOWN,
+                false => icons::CHEVRON_RIGHT,
             });
+            self.menu_button(control, id, t!(label), cx)
+                .flex_shrink_0()
+                .when(under, |d| d.pl(px(MENU_ITEM_PAD_X + 16.)))
+                .when_some(on, |d, on| {
+                    d.aria_toggled(if on { Toggled::True } else { Toggled::False })
+                })
+                .when(on == Some(true), |d| {
+                    d.child(div().ml_auto().child("\u{2713}"))
+                })
+                .when_some(arrow, |d, arrow| {
+                    d.aria_expanded(open.sub == Some(control)).child(
+                        div()
+                            .ml_auto()
+                            .child(icons::icon(arrow, MUTED).size(px(12.))),
+                    )
+                })
+                .when(!enabled, |d| mark_disabled(d).text_color(rgb(DISABLED)))
+        };
+        let mut menu = menu_surface();
+        for (index, group) in open.rows().into_iter().enumerate() {
+            let line = div()
+                .h(px(1.))
+                .flex_shrink_0()
+                .mx_2()
+                .my_1()
+                .bg(rgb(BORDER));
+            menu = menu.when(index > 0, |d| d.child(line));
+            for choice in group {
+                menu = menu.child(row(choice, cx));
+            }
+        }
         let menu = menu
             .id("item-menu-popup")
             .role(Role::Menu)
@@ -158,15 +506,24 @@ impl Operator {
             .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
                 this.move_popup_focus(false, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &MenuOpenSub, window, cx| {
+                this.open_sub(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MenuCloseSub, window, cx| {
+                this.open_sub(false, window, cx);
+            }))
             .occlude()
             .min_w(px(220.))
+            .max_h(window.viewport_size().height - px(16.))
+            .overflow_y_scroll()
+            .track_scroll(&self.item_edits.menu_scroll)
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 this.dismiss_popup_menus(false, window, cx);
             }));
         Some(
             gpui::deferred(
                 gpui::anchored()
-                    .position(position)
+                    .position(open.position)
                     .snap_to_window_with_margin(px(8.))
                     .child(menu),
             )

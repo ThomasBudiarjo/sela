@@ -12,11 +12,11 @@ use sela::{
     theme::{Theme, ThemeId},
 };
 
-type Open = (VisualTestContext, Entity<Operator>, tempfile::TempDir);
+pub(super) type Open = (VisualTestContext, Entity<Operator>, tempfile::TempDir);
 
 const NAVY: [u8; 3] = [20, 30, 90];
 
-fn navy() -> Theme {
+pub(super) fn navy() -> Theme {
     let mut theme = Theme::new("Evening Navy");
     theme.id = ThemeId([0x11; 16]);
     theme.format.bold = Some(true);
@@ -32,13 +32,23 @@ fn pale() -> Theme {
 }
 
 /// The hymn (three slides) twice and the canticle; two images and two themes.
-fn open(cx: &mut TestAppContext) -> Open {
+pub(super) fn open(cx: &mut TestAppContext) -> Open {
     open_as(cx, |_| (), None)
 }
 
-/// `open` with a hymn that `change` made, and its theme in the library.
 fn open_as(
     cx: &mut TestAppContext,
+    change: impl Fn(&mut Song),
+    song_theme: Option<ThemeId>,
+) -> Open {
+    open_with(cx, "apply", change, song_theme)
+}
+
+/// `open` with a renderer in `mode`, a hymn that `change` made, and its theme
+/// in the library.
+pub(super) fn open_with(
+    cx: &mut TestAppContext,
+    mode: &'static str,
     change: impl Fn(&mut Song),
     song_theme: Option<ThemeId>,
 ) -> Open {
@@ -70,7 +80,7 @@ fn open_as(
         }
     }
     drop(repository);
-    let (mut cx, operator, _) = with_library(cx, Some(library), "apply");
+    let (mut cx, operator, _) = with_library(cx, Some(library), mode);
     cx.simulate_resize(size(px(1280.), px(800.)));
     settle(&mut cx, &operator, "listed", |o| {
         o.catalog.len() == 2 && o.images.len() == 2 && o.themes.loaded
@@ -81,12 +91,12 @@ fn open_as(
     (cx, operator, dir)
 }
 
-fn tab(cx: &mut VisualTestContext, name: &'static str) {
+pub(super) fn tab(cx: &mut VisualTestContext, name: &'static str) {
     click(cx, name);
     cx.run_until_parked();
 }
 
-fn show(cx: &mut VisualTestContext, operator: &Entity<Operator>, row: &'static str) {
+pub(super) fn show(cx: &mut VisualTestContext, operator: &Entity<Operator>, row: &'static str) {
     click(cx, row);
     settle(cx, operator, "previewed", |o| {
         let shown = o.preview.as_ref();
@@ -96,7 +106,7 @@ fn show(cx: &mut VisualTestContext, operator: &Entity<Operator>, row: &'static s
 }
 
 /// What is behind each slide in Preview.
-fn behind(o: &Operator) -> Vec<String> {
+pub(super) fn behind(o: &Operator) -> Vec<String> {
     let slides = o.preview.iter().flat_map(|item| item.slides.iter());
     slides
         .map(|slide| match slide.background.as_ref().map(|b| &b.fill) {
@@ -108,16 +118,16 @@ fn behind(o: &Operator) -> Vec<String> {
         .collect()
 }
 
-fn versions(o: &Operator) -> Vec<sela::storage::Version> {
+pub(super) fn versions(o: &Operator) -> Vec<sela::storage::Version> {
     o.schedule.entries().iter().map(|e| e.version).collect()
 }
 
-fn done(o: &Operator) -> bool {
+pub(super) fn done(o: &Operator) -> bool {
     !o.playlists_waiting() && o.request.is_none()
 }
 
 /// Everything asked for is stored and Preview shows it.
-fn rest(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+pub(super) fn rest(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
     settle(cx, operator, "at rest", |o| {
         done(o)
             && o.preview.as_ref().is_some_and(|p| {
@@ -438,22 +448,24 @@ fn the_last_thing_dropped_wins(cx: &mut TestAppContext) {
     operator.read_with(&cx, |o, _| assert_eq!(behind(o), ["navy"; 3]));
 }
 
+/// Two arrangements for a song of three slides.
+pub(super) fn two_orders(song: &mut Song) {
+    for order in [[0, 1, 2], [2, 0, 1]] {
+        song.variants.push(Variant {
+            id: VariantId(SectionId::allocate().0),
+            name: format!("{order:?}"),
+            occurrences: order
+                .map(|at| Occurrence {
+                    id: OccurrenceId(SectionId::allocate().0),
+                    section: song.sections[at].id,
+                })
+                .to_vec(),
+        });
+    }
+}
+
 #[gpui::test]
 fn a_drop_stays_on_its_slide_when_the_order_changes(cx: &mut TestAppContext) {
-    let two_orders = |song: &mut Song| {
-        for order in [[0, 1, 2], [2, 0, 1]] {
-            song.variants.push(Variant {
-                id: VariantId(SectionId::allocate().0),
-                name: format!("{order:?}"),
-                occurrences: order
-                    .map(|at| Occurrence {
-                        id: OccurrenceId(SectionId::allocate().0),
-                        section: song.sections[at].id,
-                    })
-                    .to_vec(),
-            });
-        }
-    };
     let (mut cx, operator, _dir) = open_as(cx, two_orders, None);
     show(&mut cx, &operator, "schedule-item-0");
     let label = |o: &Operator, at: usize| o.preview.as_ref().unwrap().slides[at].label.clone();
@@ -569,7 +581,7 @@ fn a_drop_preview_cannot_take_says_why(cx: &mut TestAppContext) {
         operator.read_with(&cx, |o, _| {
             let message = "Drop files on a song or presentation in the Schedule";
             assert_eq!(o.media_message.as_deref(), Some(message));
-            assert!(done(o) && versions(o).len() == count);
+            assert!(!o.playlists_waiting() && versions(o).len() == count);
         });
     }
 

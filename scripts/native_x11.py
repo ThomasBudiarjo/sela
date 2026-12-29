@@ -1939,6 +1939,17 @@ class App:
         if owner:
             activate(owner)
 
+    def leave_schedule_check(self, window: int) -> None:
+        """Cancel the check that comes up when an opened schedule has items
+        that differ from the library."""
+
+        def shown() -> bool:
+            return "check-dialog" in self.controls(window)
+
+        wait_until(shown, 15, "the check of the opened schedule")
+        press(window, "escape")
+        wait_until(lambda: not shown(), 5, "the check to close")
+
     # -- cleanup
 
     def close(self) -> None:

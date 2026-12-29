@@ -47,6 +47,8 @@ pub(crate) enum Dialog {
     /// Slides and times of an item made of media; drawn by
     /// `playlist_overlay`.
     Playlist,
+    /// Check Schedule for changes…; drawn by `schedule_check_overlay`.
+    ScheduleCheck,
     /// Options (Edit › Options in EW8-OBS-053); drawn by `options_overlay`.
     Options,
     /// Missing, changed or corrupt files found by the schedule preflight.
@@ -153,6 +155,7 @@ impl Operator {
         self.media_files.forget_deletion();
         self.media_details.close();
         self.close_playlist();
+        self.schedule_check.close();
         self.close_remarks();
         self.close_template_editor(cx);
         self.collections.taking = None;
@@ -253,6 +256,7 @@ impl Operator {
     pub(crate) fn clear_schedule(&mut self, cx: &mut App) {
         crate::song_library::close_item_editors(None, cx);
         self.schedule.clear();
+        self.forget_schedule_files();
         self.playlists.forget();
         self.clear_entry_selection();
         self.schedule_message = None;
@@ -301,6 +305,7 @@ impl Operator {
             | Dialog::Profiles
             | Dialog::EditCollection
             | Dialog::Playlist
+            | Dialog::ScheduleCheck
             | Dialog::ItemRemarks(_)
             | Dialog::MediaProperties => {
                 return None;
@@ -337,6 +342,7 @@ impl Operator {
             Dialog::EditCollection
             | Dialog::MediaProperties
             | Dialog::Playlist
+            | Dialog::ScheduleCheck
             | Dialog::ItemRemarks(_)
             | Dialog::Options
             | Dialog::StageMessage

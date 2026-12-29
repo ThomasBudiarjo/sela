@@ -29,6 +29,30 @@ const HEADER: &str = "sela-settings";
 const QUEUE: usize = 8;
 pub const MAX_RECENT: usize = 10;
 
+/// How the Schedule draws its items (EW8-OBS-110).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemsView {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    /// Titles only, without notes.
+    Summary,
+}
+
+impl ItemsView {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Summary];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+            Self::Summary => "summary",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// Device name of the audience output monitor (for example `\\.\DISPLAY6`);
@@ -62,6 +86,14 @@ pub struct Settings {
     /// Options › Advanced › "Advance Schedule after Go Live is pressed" is
     /// off (`advance_schedule=0`, written only then; EW default: on).
     pub hold_schedule: bool,
+    /// Auto-Expand Items When Dragging in the menu of a Schedule row
+    /// (`expand_on_drag=1`, written only when on).
+    pub expand_on_drag: bool,
+    /// View in the same menu (`schedule_view`, written only when not Medium).
+    pub schedule_view: ItemsView,
+    /// Check Schedule for changes… does not come up when a schedule opens
+    /// (`check_schedule=0`, written only then; EW default: it does).
+    pub no_schedule_check: bool,
     /// Options › Main Output › Alerts (`alert_*`; written only when not the
     /// default).
     pub alerts: AlertSettings,
@@ -406,6 +438,13 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.live_text = value == "1";
         } else if key == "advance_schedule" {
             settings.hold_schedule = value == "0";
+        } else if key == "expand_on_drag" {
+            settings.expand_on_drag = value == "1";
+        } else if key == "check_schedule" {
+            settings.no_schedule_check = value == "0";
+        } else if key == "schedule_view" {
+            let named = ItemsView::ALL.into_iter().find(|v| v.name() == value);
+            settings.schedule_view = named.unwrap_or_default();
         } else if key.starts_with("alert_") {
             settings.alerts.accept(key, value);
         } else if let Some(row) = key.strip_prefix("transition_") {
@@ -474,6 +513,18 @@ pub fn render(settings: &Settings) -> String {
     }
     if settings.hold_schedule {
         text.push_str("advance_schedule=0\n");
+    }
+    if settings.expand_on_drag {
+        text.push_str("expand_on_drag=1\n");
+    }
+    if settings.no_schedule_check {
+        text.push_str("check_schedule=0\n");
+    }
+    if settings.schedule_view != ItemsView::default() {
+        text.push_str(&format!(
+            "schedule_view={}\n",
+            settings.schedule_view.name()
+        ));
     }
     settings.alerts.render(&mut text);
     for (name, row) in TRANSITIONS.iter().zip(settings.transitions.rows()) {
@@ -1304,6 +1355,9 @@ mod tests {
         let mut settings = Settings::default();
         assert!(!render(&settings).contains("_text"));
         settings.live_text = true;
+        settings.expand_on_drag = true;
+        settings.schedule_view = ItemsView::Summary;
+        settings.no_schedule_check = true;
         let text = render(&settings);
         assert!(text.contains("live_text=1\n") && !text.contains("preview_text"));
         assert_eq!(parse(&text), Ok(settings));

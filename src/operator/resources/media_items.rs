@@ -9,7 +9,7 @@ use crate::operator::playlist::{Becomes, Want as Playlist};
 use sela::{
     background::{Aspect, Background, Fill},
     format::SlideFormat,
-    storage::{Id, MediaBook, MediaProperties, Section, Song},
+    storage::{MediaBook, MediaProperties, Section, Song},
     videos::{self, Lookups},
 };
 
@@ -118,7 +118,7 @@ fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song,
         song_number: String::new(),
         sections: vec![Section {
             // The same file gives the same song, so it is stored once.
-            id: SectionId(Id(*b"sela-media-slide")),
+            id: sela::deck::MEDIA_SLIDE,
             label: String::new(),
             lyrics: String::new(),
             format: SlideFormat::default(),
@@ -261,7 +261,7 @@ impl Operator {
             let Some(version) = version else { return };
             match to {
                 MediaUse::Add(at) => {
-                    self.add_entry(at, version, self.media_title(&file).to_owned())
+                    self.add_entry(at, version, self.media_title(&file).to_owned());
                 }
                 MediaUse::Join(..) => {
                     let title = self.media_title(&file).to_owned();

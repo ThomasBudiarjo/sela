@@ -229,7 +229,11 @@ impl Operator {
 
     /// The look of an item's tiles now; `None` until its fonts are resolved.
     pub(crate) fn look(&self, item: &Item) -> Option<Look> {
-        let (width, height) = tile_picture(self.slide_extent());
+        self.look_sized(item, tile_picture(self.slide_extent()))
+    }
+
+    /// The same for a picture of another size, in points.
+    pub(crate) fn look_sized(&self, item: &Item, (width, height): (f32, f32)) -> Option<Look> {
         let pixels = |points: f32| (points * self.slide_images.scale).round().max(1.) as u32;
         Some(Look {
             item: item.version,

@@ -49,6 +49,7 @@ mod diagnostics;
 mod dialogs;
 mod frame_log;
 mod item_edit;
+mod item_slides;
 mod layout;
 mod media_backend;
 mod menus;
@@ -60,6 +61,7 @@ mod preview_live;
 mod profiles;
 mod resources;
 mod schedule;
+mod schedule_check;
 mod schedule_files;
 mod slide_images;
 mod slider;
@@ -102,6 +104,8 @@ use resources::{
 };
 #[cfg(test)]
 pub(crate) use resources::{MediaUse, ScriptureTab};
+#[cfg(test)]
+pub(crate) use schedule_check::Action;
 pub(super) use stage::StageLauncher;
 #[cfg(test)]
 pub(crate) use video::Category;
@@ -326,7 +330,14 @@ pub(crate) enum Request {
     /// Reading the songs a schedule file save embeds.
     SaveSchedule(schedule_files::SaveJob),
     /// Resolving an opened schedule file's songs against the library.
-    ImportSchedule(PathBuf, Vec<schedule_files::OwnParts>),
+    /// With `Opens::Behind` they join the items that are there.
+    ImportSchedule(
+        PathBuf,
+        Vec<schedule_files::OwnParts>,
+        schedule_files::Opens,
+    ),
+    /// Storing the empty presentation of Add Item.
+    BlankItem,
     /// Loading the old and new revision of each outdated entry's song;
     /// `versions` names the songs in reply order.
     UpdateScan {
@@ -347,6 +358,12 @@ pub(crate) enum Request {
     MediaBook(resources::MediaJob),
     /// Storing an image or video as an item.
     MediaItem(MediaFile),
+    /// Loading the song of an open item of the Schedule for its slides (M1-09c).
+    ItemSlides(EntryId, Version),
+    /// Comparing the Schedule with the library; the document it was for.
+    ScheduleCheck(schedule_check::Why, u64),
+    /// Items of the Schedule go into the library.
+    TakeOver,
     /// What shows a file that is about to be deleted.
     MediaUsers(MediaFile),
     /// Reading or changing the alert templates (M3-04).
@@ -501,7 +518,7 @@ pub(super) struct Operator {
     /// Ancestor of every modal dialog control; Tab wraps inside it.
     pub(super) dialog_scope: FocusHandle,
     pub(super) dialog_message: Option<String>,
-    pub(super) item_menu: Option<(EntryId, Point<Pixels>)>,
+    pub(super) item_menu: Option<item_edit::ItemMenu>,
     /// Where keyboard focus returns when the New, Schedule item or image
     /// popup menu closes (SC2-FOCUS-02).
     popup_origin: Option<FocusHandle>,
@@ -582,6 +599,8 @@ pub(super) struct Operator {
     pub(super) media_grid: resources::MediaGrid,
     /// Presentations made of media, and the time of the slide on screen.
     pub(super) playlists: playlist::Playlists,
+    pub(super) item_slides: item_slides::ItemSlides,
+    pub(super) schedule_check: schedule_check::ScheduleCheck,
     /// The assistant panel and its running turn (M6-01).
     pub(super) assistant: assistant::AssistantState,
     /// The profile list and a switch in progress (M1-12b).
@@ -842,6 +861,8 @@ impl Operator {
             media_details: resources::MediaDetails::new(cx),
             media_grid: resources::MediaGrid::new(cx),
             playlists: Default::default(),
+            item_slides: Default::default(),
+            schedule_check: Default::default(),
             level: Level::default(),
             volume_track: ScrollHandle::new(),
             video: video::VideoState::start(profile_for_video, visited.clone()),
@@ -863,6 +884,8 @@ impl Operator {
             // Ctrl+C stays Clear here, as everywhere outside a text field: it
             // must never miss the screen because of where the focus is.
             KeyBinding::new("ctrl-x", CutItems, Some("SelaScheduleRow")),
+            KeyBinding::new("right", MenuOpenSub, Some("SelaScheduleRow")),
+            KeyBinding::new("left", MenuCloseSub, Some("SelaScheduleRow")),
             KeyBinding::new("ctrl-v", PasteItems, Some("SelaScheduleRow")),
             KeyBinding::new("ctrl-a", SelectAllItems, Some("SelaScheduleRow")),
             KeyBinding::new("down", NextSongRow, Some("SelaSongRow")),
@@ -893,6 +916,8 @@ impl Operator {
             // New, Schedule item and image popups (SC2-FOCUS-02).
             KeyBinding::new("down", MenuNext, Some("SelaPopupMenu")),
             KeyBinding::new("up", MenuPrevious, Some("SelaPopupMenu")),
+            KeyBinding::new("right", MenuOpenSub, Some("SelaPopupMenu")),
+            KeyBinding::new("left", MenuCloseSub, Some("SelaPopupMenu")),
             KeyBinding::new("escape", MenuDismiss, Some("SelaPopupOpen")),
             KeyBinding::new("escape", ClearSongSearch, Some("SelaSongSearch")),
         ]);

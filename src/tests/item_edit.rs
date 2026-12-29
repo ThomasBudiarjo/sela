@@ -72,7 +72,7 @@ const APPLY: usize = 1;
 pub(super) const OK: usize = 15;
 /// Of the question before an editor closes.
 pub(super) const DISCARD: usize = 10;
-const CANCEL: usize = 11;
+pub(super) const CANCEL: usize = 11;
 
 pub(super) fn press(cx: &mut VisualTestContext, editor: &Entity<Library>, button: usize) {
     cx.update(|window, cx| editor.update(cx, |e, cx| e.probe_action(button, window, cx)));
@@ -617,6 +617,7 @@ fn a_note_and_a_title_belong_to_one_item_and_survive_its_file(cx: &mut TestAppCo
 fn drops_land_between_rows_of_different_heights(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = three_songs(cx);
     let ids = operator.update(&mut cx, |o, cx| {
+        o.settings.current.schedule_view = sela::settings::ItemsView::Small;
         let ids: Vec<_> = o.schedule.entries().iter().map(|e| e.id).collect();
         for id in &ids[..2] {
             let note = sela::schedule::Remarks::new("", "Two lines");

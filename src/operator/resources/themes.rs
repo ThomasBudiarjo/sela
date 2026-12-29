@@ -372,13 +372,24 @@ impl Operator {
         song: &storage::Song,
         song_theme: Option<ThemeId>,
     ) -> Item {
-        let capturable = self.capturable_theme(song_theme);
-        let snapshot = self.selected_entry.and_then(|entry| match &capturable {
-            Some(theme) => self.schedule.capture_theme(entry, theme).cloned(),
-            None => self.schedule.get(entry).and_then(|e| e.theme.clone()),
-        });
+        let entry = self.selected_entry;
+        if let Some((entry, theme)) = entry.zip(self.capturable_theme(song_theme)) {
+            self.schedule.capture_theme(entry, &theme);
+        }
+        self.themed_entry(entry, version, song, song_theme)
+    }
+
+    /// The song as `entry` of the Schedule shows it, or as a library song.
+    pub(crate) fn themed_entry(
+        &self,
+        entry: Option<EntryId>,
+        version: Version,
+        song: &storage::Song,
+        song_theme: Option<ThemeId>,
+    ) -> Item {
+        let snapshot = entry.and_then(|entry| self.schedule.get(entry)?.theme.clone());
         let tried = self.themes.composed_for(version).cloned();
-        let tried = tried.filter(|_| self.selected_entry.is_none());
+        let tried = tried.filter(|_| entry.is_none());
         // As on an item, it replaces the look the song has of its own.
         let bare = tried.as_ref().map(|_| look::plain(song));
         let song = bare.as_ref().unwrap_or(song);
@@ -386,12 +397,12 @@ impl Operator {
             Some(theme) => (theme, false, false),
             None => self.library_view(song_theme),
         };
-        let chosen = schedule::entry_arrangement(&self.schedule, self.selected_entry);
+        let chosen = schedule::entry_arrangement(&self.schedule, entry);
         let themed = theme::apply(song, &applied);
         let projection = slides::project(&themed, chosen);
         Item {
             version,
-            entry: self.selected_entry,
+            entry,
             title: song.title.clone(),
             slides: projection.slides.into(),
             pages: projection.pages.into(),

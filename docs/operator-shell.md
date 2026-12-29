@@ -565,6 +565,66 @@ model is `Remarks`, `StoredItem` and `paste` in `src/schedule.rs`.
 Tests: `tests::item_edit`, `schedule::tests`, `schedule_file::tests`,
 `autosave::tests`. Native: `scripts/schedule-items-x11.py`.
 
+## Items that open, sizes, Add Item, and the check (M1-09c, 2026-12-29)
+
+Implemented-unqualified, on Linux only (EW8-OBS-110). Code:
+`src/operator/item_slides.rs`, `item_edit.rs` (menus), `schedule_check.rs` and
+`src/storage/check.rs`.
+
+- **An item opens** with its arrow, or with Right and Left on its row. A click on a
+  slide under it shows that slide in Preview, a double-click sends it live. A file or a
+  theme dropped on a slide changes that slide only, as in Preview (M1-09b). Which items
+  are open is not saved. A row is read only while the list shows it, the slides of an open
+  item always; they are drawn only in view. When the item changed since the list was drawn,
+  a double-click sends the slide with the words that were shown, at its new place; when
+  that slide is gone it sends nothing and says so. The slides are no Tab stops:
+  the arrow keys in Preview go through them.
+- **View** is small, medium (default) or large pictures, or Summary: titles without
+  pictures and notes. It is kept in the profile (`schedule_view`). The header has a
+  button for it and one for the choices that need no item; so has a right-click on the
+  empty list.
+- **Add Item** takes the items of a schedule file or package (after the ones that are
+  there; the open file stays the same), an empty presentation that opens for editing, a
+  PowerPoint file and media files. Browse For Presentation File… is left out until
+  Sela has such a file (M4-06a).
+- **Check Schedule for changes…** lists each song or presentation of the Schedule that
+  the library does not have, or has otherwise. An item belongs to its library song. Any
+  other is matched with one that has slides of it (an edited copy keeps their ids), else
+  with one of its kind and title; of several, the one with its title, then most of its
+  slides, then most slides that show the same. Slides made of files have the same ids
+  everywhere, so they count only by what they show. When two are as near, the item counts
+  as new.
+- Ids and line ends are no difference, nor is an item's own theme. One image or video is
+  never listed: the Media tab has it.
+- An item the library lacks starts with Add to Library, one that is only behind the
+  library with Update Schedule, one made from a library song with Replace in Library.
+  When they share a title and no slide, the row says so and starts with Add, however alike
+  the words are: this week's "New Presentation" repeats most of last week's. Two items
+  cannot replace the same song, and of two equal ones only one is added: the last choice
+  counts, and the other one goes to Do Nothing.
+- Import changes the library first, in one transaction, then the Schedule. If a song
+  changed since the check, nothing is stored and the list is made again: choices stay,
+  except for the items of that song, which go to Do Nothing. An item whose editor has
+  words that are not stored holds Import back, whatever is chosen for it; when they were
+  stored since the check, the list is made again.
+- "Only lyrics" keeps the title, authors, look and theme that the library song has, and
+  its arrangements that still have all their slides. Each slide takes the look of the one
+  it was, found by id, words, label or place; a slide that is a picture keeps it. An added
+  song then has no look of its own. Pictures become a presentation. Live waits for the
+  next Go Live.
+- **Compare** opens with a button or a double-click, at the first slide that differs; a
+  dot marks every slide that does, themes aside. Its choice goes on to the next item.
+- The window also comes up when a schedule is opened and something differs, after the
+  check of the files, unless that is turned off in it (`check_schedule=0`). While
+  something is live and the output is on, the Schedule only says how many items differ: a
+  window would take the keys away from Live.
+
+Sela says "library" where EasyWorship says "resource". Update items in Schedule in the
+Songs menu stays: it only brings newer revisions into the Schedule.
+
+Tests: `storage::check::tests`, `tests::open_items`, `tests::schedule_check`,
+`tests::presentations`. Native: `scripts/open-items-x11.py`.
+
 ## M1-05i — Operator song menu
 
 Implemented-unqualified; merged into local `main` in parallel wave 1. Ticket M1-05i of

@@ -338,7 +338,12 @@ fn text_place(slide: &Slide) -> gpui::Div {
 
 /// Text view: the slide's number and label in the color its kind has in the
 /// Song Editor, above its lines, with the border a tile would have.
-fn text_row(slide: &Slide, index: usize, page: Option<slides::Page>, border: u32) -> gpui::Div {
+pub(crate) fn text_row(
+    slide: &Slide,
+    index: usize,
+    page: Option<slides::Page>,
+    border: u32,
+) -> gpui::Div {
     let (bar, ink) = if slide.label.trim().is_empty() {
         (HOVER, MUTED)
     } else {
@@ -689,19 +694,23 @@ impl Operator {
         wanted
     }
 
-    /// Tile thumbnails wanted for the file whose properties are open and the
-    /// previewed and live items: the image backgrounds of their slides at tile
-    /// size, bounded.
+    /// Tile thumbnails wanted for the file whose properties are open, the
+    /// previewed and live items and the open items of the Schedule: the image
+    /// backgrounds of their slides at tile size, bounded.
     pub(crate) fn wanted_thumbnails(&self) -> Vec<images::BackgroundKey> {
         let tile = thumbnail_extent(self.slide_extent());
         let mut wanted = Vec::new();
         let edited = self.edited_media();
         let items = self.preview.iter().chain(self.live.iter());
-        for slide in edited
+        let slides = edited
             .iter()
-            .chain(items.flat_map(|item| item.slides.iter()))
-        {
-            if let Plan::Image(image, aspect) = background::plan(slide.background.as_ref()) {
+            .chain(items.flat_map(|item| item.slides.iter()));
+        let backgrounds = slides
+            .filter_map(|slide| slide.background.as_ref())
+            .chain(self.item_slides.pictures())
+            .chain(self.schedule_check.backgrounds());
+        for shown in backgrounds {
+            if let Plan::Image(image, aspect) = background::plan(Some(shown)) {
                 let key = (image.clone(), aspect, tile);
                 if !wanted.contains(&key) {
                     wanted.push(key);
@@ -1005,8 +1014,11 @@ impl Operator {
             .as_ref()
             .is_some_and(|item| index < item.slides.len())
         {
-            self.preview_slide = index;
+            self.choose_in_preview(index);
             if go_live {
+                // The newest command wins (EW8-OBS-066b).
+                self.live_on_load = None;
+                self.live_entry_on_load = None;
                 self.go_live();
             }
             cx.notify();

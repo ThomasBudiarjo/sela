@@ -10,6 +10,16 @@ use crate::storage::{Id, Section, Song};
 pub const MAX_SLIDES: usize = 128;
 pub(crate) const MAX_LABEL: usize = 256;
 
+/// The one slide of an image or a video that is an item of its own.
+pub const MEDIA_SLIDE: SectionId = SectionId(Id(*b"sela-media-slide"));
+const DECK_SLIDE: [u8; 16] = *b"sela-deck-slide\0";
+
+/// Slides made here have the same identities in every presentation: these say
+/// nothing about where a slide comes from.
+pub fn says_origin(id: SectionId) -> bool {
+    id != MEDIA_SLIDE && id.0.0[..15] != DECK_SLIDE[..15]
+}
+
 /// What a slide without words shows, `master` being that of its song.
 pub(crate) fn picture<'a>(
     section: &'a Section,
@@ -73,7 +83,7 @@ pub fn join(title: &str, decks: &[&Song]) -> Option<Song> {
 /// ones. By place, so the same slides are stored once.
 fn number(sections: &mut [Section]) {
     for (place, section) in sections.iter_mut().enumerate() {
-        let mut id = *b"sela-deck-slide\0";
+        let mut id = DECK_SLIDE;
         id[15] = place as u8;
         section.id = SectionId(Id(id));
     }

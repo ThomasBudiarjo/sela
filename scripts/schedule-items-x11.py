@@ -49,9 +49,10 @@ def body(session: nx.Session) -> str:
         profile / "library.sqlite", "--second-song", seed=session.args.seed
     )
     songs = nx.catalog_song_ids(library)
-    # Cuts, so a captured frame belongs to one slide.
+    # Cuts, so a captured frame belongs to one slide. Small icons, because beside
+    # a larger picture a note needs no higher row.
     (profile / "settings.txt").write_text(
-        "sela-settings 1\ntransition_slide=none,500,50,left-down,0,0,0\n"
+        "sela-settings 1\nschedule_view=small\ntransition_slide=none,500,50,left-down,0,0,0\n"
         "transition_background=none,500,50,left-down,0,0,0\n"
     )
 
@@ -207,6 +208,7 @@ def body(session: nx.Session) -> str:
     app.drive_file_dialog(saved)
     nx.activate(window)
     expect([song, other, TITLE], "the reopened Schedule")
+    app.leave_schedule_check(window)
     if control("schedule-item-2").height <= control("schedule-item-0").height:
         raise nx.Failure("the note is gone after a restart")
     click("live-output")

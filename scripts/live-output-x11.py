@@ -54,7 +54,8 @@ import native_x11 as nx
 # Operator tab order: controls 0-9, Live output, Go Live, Alerts, Mute,
 # Volume, Previous, Next, Logo, Black, Clear, Normalize text size (Songs tab),
 # Open, Save, Add to
-# Schedule, schedule Up/Down/Remove, collections, their + button, songs,
+# Schedule, schedule Up/Down/Remove, collections, their + button, songs, the
+# two buttons of the Schedule's header,
 # schedule items, slides.
 TABS_TO_FIRST_SONG = 30
 NEXT = "click:live-next"
@@ -264,16 +265,17 @@ def body(session: nx.Session) -> str:
     app, run = start_operator(session, library, "operator", strict=False)
     operator = run.operator
 
-    run.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+    run.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
     time.sleep(0.3)
     run.save(operator, "operator-preview")
     if app.audience(0.5):
         raise nx.Failure("an audience output exists before Live output is on")
 
-    # Slide 0 -> song 0 -> +, collections -> Remove, Down, Up, Add, Save,
+    # Slide 0 -> the Schedule's two buttons -> song 0 -> +, collections -> Remove,
+    # Down, Up, Add, Save,
     # Open -> Normalize -> Clear, Black, Logo -> Next -> Previous -> Volume,
     # Mute -> Alerts -> Go Live -> Live output.
-    run.keys(*["shift+tab"] * 20, "enter")
+    run.keys(*["shift+tab"] * 22, "enter")
     pid, screen = run.audience(app, "first", tolerate)
     summary["audience_client"] = [nx.geometry(screen).width, nx.geometry(screen).height]
     image = run.save(screen, "audience-new-session")
@@ -343,10 +345,10 @@ def body(session: nx.Session) -> str:
         data / "formatted" / "library.sqlite", "--formatted-song", seed=args.seed
     )
     app2, run2 = start_operator(session, formatted, "formatted", strict=False)
-    run2.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+    run2.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
     time.sleep(0.3)
     run2.save(run2.operator, "formatted-preview")
-    run2.keys(*["shift+tab"] * 20, "enter")
+    run2.keys(*["shift+tab"] * 22, "enter")
     pid2, screen2 = run2.audience(app2, "formatted", tolerate)
 
     # Go Live: bold bundled face, gold fill, right/bottom aligned, with Outer
@@ -415,10 +417,10 @@ def body(session: nx.Session) -> str:
         data / "backdrop" / "library.sqlite", "--background-song", seed=args.seed
     )
     app3, run3 = start_operator(session, backdrop_library, "backdrop", strict=False)
-    run3.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+    run3.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
     time.sleep(0.3)
     run3.save(run3.operator, "backdrop-preview")
-    run3.keys(*["shift+tab"] * 20, "enter")
+    run3.keys(*["shift+tab"] * 22, "enter")
     pid3, screen3 = run3.audience(app3, "backdrop", tolerate)
     red, green, blue = BANDS_RGB
     black = (0, 0, 0)

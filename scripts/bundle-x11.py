@@ -290,7 +290,9 @@ def machine_b(
     # The pointer: keyboard focus stays with the portal dialog's owner
     # window, not necessarily inside the report, after Locate....
     click_id(app, operator, "dialog-cancel")
-    time.sleep(0.4)
+    # Harbor Light is not in this library, so the check of the opened
+    # schedule follows the report.
+    app.leave_schedule_check(operator)
 
     hostile = data / "usb" / "Hostile.selapackage"
     hostile_package(hostile)

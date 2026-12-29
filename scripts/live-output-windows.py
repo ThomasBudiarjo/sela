@@ -48,7 +48,8 @@ OPERATOR_TITLE = "Sela — Technical preview"
 # Operator tab order: controls 0-9, Live output, Go Live, Alerts, Mute,
 # Volume, Previous, Next, Logo, Black, Clear, Normalize text size (Songs tab),
 # Open, Save, Add to
-# Schedule, schedule Up/Down/Remove, collections, their + button, songs,
+# Schedule, schedule Up/Down/Remove, collections, their + button, songs, the
+# two buttons of the Schedule's header,
 # schedule items, slides. The
 # Options toolbar button moved to the Edit menu (M1-02), shortening the
 # pre-songs traversal by one.
@@ -419,16 +420,17 @@ def main() -> int:
         nw.activate(operator)
         time.sleep(1.0)  # storage worker loads the catalog off the UI thread
 
-        run.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+        run.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
         time.sleep(0.3)
         run.save(operator, "operator-preview")
         if audience(app.process.pid, 0.5):
             raise nw.Failure("an audience output exists before Live output is on")
 
-        # Slide 0 -> song 0 -> +, collections -> Remove, Down, Up, Add, Save,
+        # Slide 0 -> the Schedule's two buttons -> song 0 -> +, collections -> Remove,
+        # Down, Up, Add, Save,
         # Open -> Normalize -> Clear, Black, Logo -> Next -> Previous -> Volume,
         # Mute -> Alerts -> Go Live -> Live output.
-        run.keys(*["shift+tab"] * 20, "enter")
+        run.keys(*["shift+tab"] * 22, "enter")
         started = time.monotonic()
         found = audience(app.process.pid, 15)
         if not found:
@@ -520,10 +522,10 @@ def main() -> int:
             nw.activate(operator2)
             time.sleep(1.0)  # the catalog scan and song load run off the UI thread
             run2 = Run(operator2, args.out, summary)
-            run2.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+            run2.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
             time.sleep(0.3)
             run2.save(operator2, "formatted-preview")
-            run2.keys(*["shift+tab"] * 20, "enter")
+            run2.keys(*["shift+tab"] * 22, "enter")
             found = audience(second.process.pid, 15)
             if not found:
                 raise nw.Failure(f"no formatted audience window: {second.log()}")
@@ -618,10 +620,10 @@ def main() -> int:
             nw.activate(operator3)
             time.sleep(1.0)
             run3 = Run(operator3, args.out, summary)
-            run3.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+            run3.keys(*["tab"] * TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
             time.sleep(0.3)
             run3.save(operator3, "backdrop-preview")
-            run3.keys(*["shift+tab"] * 20, "enter")
+            run3.keys(*["shift+tab"] * 22, "enter")
             found = audience(third_app.process.pid, 15)
             if not found:
                 raise nw.Failure(f"no backdrop audience window: {third_app.log()}")

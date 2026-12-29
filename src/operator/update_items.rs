@@ -147,12 +147,17 @@ impl Operator {
 
     /// Confirm: re-pins every listed entry that is still on the revision the
     /// review was built from. Only the schedule and Preview change.
-    pub(crate) fn apply_update_review(&mut self) {
+    pub(crate) fn apply_update_review(&mut self, cx: &mut App) {
         let Some(review) = self.view.review.take() else {
             return;
         };
-        let mut count = 0;
+        let (mut count, mut waits) = (0, false);
         for update in review.updates {
+            // Words typed for it could not be stored any more.
+            if crate::song_library::ask_item_editor(Some(update.entry), cx) {
+                waits = true;
+                continue;
+            }
             let current = self.schedule.get(update.entry).map(|e| e.version);
             if current == Some(update.from)
                 && self
@@ -160,12 +165,16 @@ impl Operator {
                     .set_version(update.entry, update.to, update.title)
             {
                 count += 1;
+                crate::song_library::close_item_editors(Some(update.entry), cx);
                 if self.selected_entry == Some(update.entry) {
                     self.selected_song = Some(update.to);
                 }
             }
         }
-        self.schedule_message = Some(t!(Msg::ScheduleItemsUpdated, count = count));
+        self.schedule_message = Some(match waits {
+            true => t!(Msg::ItemEditorWaits).into(),
+            false => t!(Msg::ScheduleItemsUpdated, count = count),
+        });
     }
 
     pub(crate) fn discard_update_review(&mut self) {

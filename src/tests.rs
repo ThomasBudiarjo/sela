@@ -34,12 +34,14 @@ mod layout_startup;
 mod media_backend;
 mod media_items;
 mod navigation;
+mod open_items;
 mod pending_go_live;
 mod playlist;
 mod presentations;
 mod profiles;
 mod resource_browser;
 mod safety_lane;
+mod schedule_check;
 mod scripture;
 mod scrutiny_r2;
 mod slide_tiles;
@@ -612,6 +614,8 @@ fn keyboard_traversal_and_activation(cx: &mut TestAppContext) {
         Control::MoveDown,
         Control::RemoveItem,
         Control::CollectionAdd,
+        Control::ScheduleView,
+        Control::ScheduleMore,
         Control::Assistant,
     ];
     for index in order.iter().copied() {
@@ -707,10 +711,10 @@ fn collapsed_traversal_reset_and_rejection(cx: &mut TestAppContext) {
     cx.simulate_click(b.center(), Default::default());
     assert_control(&mut cx, &operator, Control::CollapseResources);
     // 2 → 9 → Live output, Go Live, Alerts, Mute, Volume, Previous, Next → Logo,
-    // Black, Clear → Open, Save → schedule Up, Down, Remove → Assistant → 0
+    // Black, Clear → Open, Save → schedule Up, Down, Remove, View, More → Assistant → 0
     // (Options lives in Edit › now).
     cx.simulate_keystrokes(
-        "tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter",
+        "tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab tab enter",
     );
     assert_control(&mut cx, &operator, Control::ResetLayout);
     assert!(!operator.read_with(&cx, |o, _| o.collapsed));
@@ -6001,6 +6005,10 @@ mod schedule_remainder_ui {
         let (mut cx, operator, _) = with_library(cx, Some(library_with_songs(dir)), "apply");
         cx.simulate_resize(size(px(1280.), px(800.)));
         settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
+        // Low rows, so that many of them fit.
+        operator.update(&mut cx, |o, _| {
+            o.settings.current.schedule_view = sela::settings::ItemsView::Small;
+        });
         (cx, operator)
     }
 

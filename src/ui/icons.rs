@@ -36,6 +36,9 @@ icons! {
     RESTART "restart"
     SPEAKER "speaker"
     SPEAKER_OFF "speaker-off"
+    VIEW "view"
+    MORE "more"
+    SCRIPTURE "scripture"
 }
 
 pub(crate) fn icon(data: &'static [u8], color: u32) -> Svg {

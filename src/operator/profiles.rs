@@ -384,6 +384,7 @@ impl Operator {
                     | Request::Search
                     | Request::Presentations
                     | Request::Song(_)
+                    | Request::ItemSlides(..)
                     | Request::UpdateScan { .. }
                     | Request::RecoveryCheck(_)
                     | Request::Themes(resources::ThemeJob::Load)

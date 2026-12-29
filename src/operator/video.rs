@@ -312,12 +312,15 @@ impl Operator {
         let mut wanted = Vec::new();
         let edited = self.edited_media();
         let items = self.preview.iter().chain(self.live.iter());
-        for slide in edited
+        let slides = edited
             .iter()
-            .chain(items.flat_map(|item| item.slides.iter()))
-        {
-            if let Plan::Video(video, aspect, _, clip) = background::plan(slide.background.as_ref())
-            {
+            .chain(items.flat_map(|item| item.slides.iter()));
+        let backgrounds = slides
+            .filter_map(|slide| slide.background.as_ref())
+            .chain(self.item_slides.pictures())
+            .chain(self.schedule_check.backgrounds());
+        for shown in backgrounds {
+            if let Plan::Video(video, aspect, _, clip) = background::plan(Some(shown)) {
                 let key = ThumbKey::Pinned(video.clone(), aspect, tile, clip.start);
                 if !wanted.contains(&key) {
                     wanted.push(key);

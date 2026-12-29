@@ -551,7 +551,7 @@ impl Render for Operator {
                         )),
                 )
             })
-            .children(self.item_menu_overlay(cx))
+            .children(self.item_menu_overlay(window, cx))
             .children(self.assistant_panel(window, cx))
             .children(self.song_menu_overlay(cx))
             .children(
@@ -571,6 +571,7 @@ impl Render for Operator {
             .children(self.collection_overlay(cx))
             .children(self.media_overlay(cx))
             .children(self.playlist_overlay(cx))
+            .children(self.schedule_check_overlay(window, cx))
             .children(self.remarks_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())

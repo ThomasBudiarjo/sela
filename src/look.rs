@@ -34,7 +34,7 @@ pub fn as_background(
 
 /// A slide that is only a picture or a video of its own keeps it: that is what
 /// it shows, not what is behind it.
-fn is_picture(section: &Section) -> bool {
+pub(crate) fn is_picture(section: &Section) -> bool {
     section.background.is_some() && deck::picture(section, None).is_some()
 }
 

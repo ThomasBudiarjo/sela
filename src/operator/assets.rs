@@ -60,7 +60,7 @@ pub(crate) struct Assets {
     /// Last Locate… outcome, shown in the report; true when it failed.
     pub(crate) note: Option<(String, bool)>,
     /// A dialog opened from `poll` takes focus on the next render.
-    focus_dialog: bool,
+    pub(crate) focus_dialog: bool,
     /// A Go Live was sent or is waiting on its check; the next render hands
     /// focus to the Live pane once something is live.
     focus_live_pending: bool,
@@ -122,6 +122,11 @@ impl Assets {
         }
     }
 
+    /// Whose files the report is about.
+    pub(crate) fn checked_songs(&self) -> Vec<Song> {
+        self.songs.clone()
+    }
+
     pub(crate) fn needs_review(&self) -> bool {
         self.report.as_ref().is_some_and(attention)
     }
@@ -164,6 +169,11 @@ impl Operator {
         self.recheck_schedule();
     }
 
+    /// The schedule is gone, and with it what was found about its files.
+    pub(crate) fn forget_schedule_files(&mut self) {
+        self.start_schedule_check(Vec::new());
+    }
+
     fn recheck_schedule(&mut self) {
         let assets = &mut self.assets;
         if let Some(worker) = &mut assets.worker
@@ -194,8 +204,8 @@ impl Operator {
     pub(crate) fn focus_pending_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A dialog closed from `poll` (no window), such as the bundle
         // working dialog replaced by the opened schedule, leaves focus on
-        // its vanished buttons: hand it back like a closed dialog does, and
-        // never treat those buttons as the place to return to (M1-13).
+        // something in it that vanished: hand it back like a closed dialog
+        // does, and never treat that as the place to return to (M1-13).
         let stale = [
             Control::DialogCancel,
             Control::DialogConfirm,
@@ -203,14 +213,14 @@ impl Operator {
         ]
         .iter()
         .any(|c| self.controls[*c].is_focused(window));
-        if stale && self.dialog.is_none() {
+        if self.dialog.is_none() && (stale || self.dialog_return.is_some()) {
             match self.dialog_return.take() {
                 Some(handle) => handle.focus(window, cx),
                 None => self.focus.focus(window, cx),
             }
         }
         if std::mem::take(&mut self.assets.focus_dialog) && self.dialog.is_some() {
-            if !stale {
+            if !stale && self.dialog_return.is_none() {
                 self.dialog_return = self.focus_to_return(window, cx);
             }
             // The non-destructive choice, so Enter never confirms by accident.

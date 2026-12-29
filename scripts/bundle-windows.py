@@ -298,6 +298,11 @@ def run(args, data: pathlib.Path, summary: dict, check, apps: list) -> None:
     )
     b.save("04-repaired")
     b.click("dialog-cancel")
+    # Harbor Light is not in this library, so the check of the opened
+    # schedule follows the report.
+    b.wait("the check of the opened schedule", lambda n: n.get("check-dialog"))
+    nw.press(b.hwnd, "escape")
+    b.wait("the check to close", lambda n: "check-dialog" not in n)
 
     hostile = usb / "Hostile.selapackage"
     hostile_package(hostile)

@@ -401,7 +401,7 @@ pub fn song_bytes(song: &Song) -> usize {
 
 /// Lower-cased words of `text`: letters and digits are kept, every other
 /// run of characters becomes one space.
-fn words(text: &str) -> String {
+pub(crate) fn words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut gap = false;
     for c in text.chars() {

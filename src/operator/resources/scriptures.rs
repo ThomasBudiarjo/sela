@@ -441,15 +441,19 @@ fn import_error(error: &ImportError) -> String {
 }
 
 impl Operator {
-    /// Preview of a scripture schedule entry: its pinned verses, labelled
+    /// The slides of a scripture schedule entry: its pinned verses, labelled
     /// with the installed translation's chapter ends when it is installed.
-    pub(crate) fn preview_snapshot(&mut self, entry: EntryId, snapshot: &Snapshot) {
+    pub(crate) fn snapshot_item(&self, snapshot: &Snapshot) -> Item {
         let inventory = self
             .scripture
             .inventory_of(&snapshot.translation)
             .map(|inventory| (*inventory).clone())
             .unwrap_or_else(|| snapshot.inventory());
-        let mut item = passage_item(&snapshot.info(), &inventory, &snapshot.verses);
+        passage_item(&snapshot.info(), &inventory, &snapshot.verses)
+    }
+
+    pub(crate) fn preview_snapshot(&mut self, entry: EntryId, snapshot: &Snapshot) {
+        let mut item = self.snapshot_item(snapshot);
         item.entry = Some(entry);
         if self
             .preview

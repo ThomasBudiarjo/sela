@@ -37,6 +37,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M1-09b files and themes on an item**: a file or a theme dropped on a song's row or on
    a slide in Preview, and a theme tried with a double-click, on Linux (record at the end).
    Next: PP-MED-10 with EW, and a Windows script.
+0. **M1-09c the rest of the Schedule's menu**: items open into their slides, picture sizes,
+   Add Item, and Check Schedule for changes… with Compare, on Linux (record at the end).
+   Next: PP-SCH-07 with EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5934,3 +5937,43 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Captures inspected in English and Indonesian.
 - Not run: Windows, Narrator, comparison with EW, a video behind the words on real hardware.
 - Next: M1-09c, items that open into their slides.
+
+### M1-09c — Items that open, Add Item and the check (2026-12-29)
+
+- State: M1-09c becomes **implemented-unqualified** (EW8-OBS-110,
+  [operator shell](operator-shell.md#items-that-open-sizes-add-item-and-the-check-m1-09c-2026-12-29)).
+- Code: `src/operator/item_slides.rs`, `src/operator/schedule_check.rs`,
+  `src/storage/check.rs`, the menus in `src/operator/item_edit.rs`.
+- Decisions: an edited item is matched with its library song by the slides they share; one
+  that shares a title and equal words, but no slide, starts with Add, never with Replace. The library changes in one transaction, before the Schedule. The window comes up
+  by itself when a schedule opens, as in EasyWorship, but only when something differs and
+  nothing is live.
+- Best guesses: PP-SCH-07.
+- Not built: Browse For Presentation File… (M4-06a), Edit Item… for scripture (M1-09d).
+- First review by a fresh agent: two blockers and five major findings, all fixed with tests. The
+  main ones: an item could replace a song that only had its title; "only lyrics" broke
+  arrangements; a conflict lost every choice; the window took the keys during a service; a
+  double-click could send another slide than the one shown.
+- Second review, by the same agent: one blocker, one major and eleven minor findings, all fixed,
+  with tests except for the retry of video pictures. One equal slide and the same title still
+  started with Replace, so last week's presentation could be overwritten; Import stored the
+  words from before an edit that was open or just stored.
+- Third review: one major and five minor findings, all fixed. Most slides alike still started
+  with Replace, so only slides of the library song itself count now; a slide chosen from the
+  list is kept until Preview has its final version, so two changes in a row cannot send
+  another one; a list that changed since it was drawn no longer decides what a click means.
+- Fourth review: one major and three minor findings, all fixed with tests except for a drop on a
+  list that was replaced since it was drawn. The major one: right after the arrangement
+  changed, a double-click could send the slide of the old one with that number.
+- Fifth and sixth review, of those fixes: two major and five minor findings. Fixed with tests:
+  the same double-click in Preview sent another slide; a click in Preview while another item
+  was loading let that one go live at its first slide; a plain click changed what a waiting Go
+  Live sent (it ends that now, and says so); an older Go Live replaced a newer one. Left: after
+  the arrangement changed, the focus ring in Preview can stay on the row of the old number.
+- Verification: `scripts/gate.sh` on the candidate passed 983 library and 611 program tests, the
+  Windows cross-check and 23 of 24 X11 scripts. `transitions-x11.py` failed there while a build
+  and a review's tests shared the four processors (load 8 to 16), each time at another of its
+  timed steps; it then passed on the same build without them, twice. Mutations of the matching, of the choices and of Go
+  Live all fail a test.
+- Not run: Windows, Narrator, comparison with EW.
+- Next: M1-02f, the views of the window and the dark interface.

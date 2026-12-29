@@ -222,6 +222,7 @@ def body(session: nx.Session) -> str:
     app.drive_file_dialog(saved)
     nx.activate(window)
     nx.wait_until(lambda: rows() == 3, 10, "the reopened Schedule")
+    app.leave_schedule_check(window)
     click("live-output")
     _, screen = app.audience(30)
     if item(0).digest() != navy.digest():

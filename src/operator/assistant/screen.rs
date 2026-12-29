@@ -3,7 +3,7 @@
 //! mouse and keyboard, so the same rules hold: cues are prepared first and
 //! Live shows what the renderer acknowledged.
 use super::super::*;
-use crate::operator::controls::Control;
+use crate::operator::{controls::Control, schedule_files::Opens};
 use sela::assistant::{Tool, library::unhex};
 use serde_json::{Value, json};
 
@@ -356,7 +356,9 @@ impl Operator {
                 self.begin_save(sela::schedule_file::with_extension(&path), None);
             }
             "open" => match path {
-                Some(path) if sela::bundle::is_bundle(&path) => self.begin_package_open(path),
+                Some(path) if sela::bundle::is_bundle(&path) => {
+                    self.begin_package_open(path, Opens::Alone)
+                }
                 Some(path) => self.open_recent(path),
                 None => return fail("path is missing"),
             },
@@ -416,7 +418,7 @@ impl Operator {
             if n == 0 || n > count as u64 {
                 return Err(format!("there is no slide {n}, only {count}"));
             }
-            self.preview_slide = n as usize - 1;
+            self.choose_in_preview(n as usize - 1);
         }
         Ok(true)
     }

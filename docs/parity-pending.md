@@ -324,9 +324,23 @@ Common Windows prerequisites are listed once in
   Live changes with the next Go Live; the words stay in the editor; Paste goes after the
   last selected item and selects what it pasted; another program gets the titles; Ctrl+C
   is Clear. Known differences: Duplicate Item and Combine into Presentation are Sela's; no
-  Edit Item… for scripture (M1-09d); no Add Item, Expand, Check Schedule for changes or
-  View yet (M1-09c). Re-run: `schedule-items-x11.py`, `cargo test --bin sela
+  Edit Item… for scripture (M1-09d). Re-run: `schedule-items-x11.py`, `cargo test --bin sela
   tests::item_edit`.
+- [ ] **PP-SCH-07 Items that open, View, Add Item and the check** (EW8-OBS-110, M1-09c).
+  Steps, with a song, a scripture and a presentation: open each with its arrow; record what
+  a click and a double-click on a slide do, and the keys. Drag a file over a closed item with
+  Auto-Expand on and time it. Record the height of a row in each view and what Summary
+  leaves out. Add another schedule file with Add Item: where its items land and which file
+  Save writes. Change a song in the Schedule, another in the database, and rename a third;
+  delete a fourth from the database. Open Check Schedule for changes… and record which
+  items it lists, the choice each starts with, and what Skip, Use Resource Item and Import
+  only lyrics do. Have the same song in the Schedule twice with different words. Close and
+  open the schedule and record when the window comes up by itself. Sela now (best guess): a
+  click shows the slide in Preview; 0.7 seconds; an item only behind the library starts with
+  Update Schedule, one that only shares a title with Add; the window comes up only when
+  something differs and nothing is live. Known differences:
+  "library" for "resource"; no Browse For Presentation File…. Re-run: `open-items-x11.py`,
+  `cargo test --bin sela tests::schedule_check`.
 
 ## Options and settings
 
@@ -429,8 +443,7 @@ Common Windows prerequisites are listed once in
   and at full volume; the middle half of a row takes it, with Ctrl it is the last slide; a
   theme on the row takes away what the slides had of their own, except their times; a theme
   tried on a song of the library is gone with the next selection, and Add to Schedule keeps
-  it; Live waits for Go Live. Known differences: a row does not open into its slides
-  (M1-09c), so one slide is reached in Preview; scripture takes neither (M1-08c). Re-run:
+  it; Live waits for Go Live. Known difference: scripture takes neither (M1-08c). Re-run:
   `item-look-x11.py`, `cargo test --bin sela tests::item_look`.
 - [ ] **PP-TRN-01 Transitions** (EW8-OBS-107, M0-07e). Steps, with two pictures, two
   slides over the same picture, a clip and a logo, filmed at 60 frames a second: record the

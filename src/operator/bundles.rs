@@ -4,7 +4,7 @@
 //! Profile… (UNOBSERVED placement). Every file operation runs on
 //! `bundle::Worker`; the UI only shows progress and the result. Format and
 //! policy: `docs/bundle.md`.
-use super::*;
+use super::{schedule_files::Opens, *};
 use sela::bundle::{
     self, BackupSummary, Done, ExportSummary, ImportSummary, Job, RestoreSummary, Skip,
     manifest::Kind,
@@ -40,6 +40,8 @@ pub(crate) struct Bundles {
     /// preflight report (or alone when the report is clean), and the
     /// schedule file they belong to.
     pub(crate) opened: Option<(PathBuf, Vec<(String, bool)>)>,
+    /// What becomes of the items of the package being unpacked.
+    opens: Option<Opens>,
     /// The cancel was requested; the reply is still to come.
     pub(crate) cancelling: bool,
 }
@@ -501,12 +503,13 @@ impl Operator {
     }
 
     /// A standalone schedule picked in File › Open Schedule.
-    pub(crate) fn begin_package_open(&mut self, path: PathBuf) {
+    pub(crate) fn begin_package_open(&mut self, path: PathBuf, to: Opens) {
         if self.profile.is_none() {
             self.schedule_message = Some(t!(Msg::BundleNoProfile).into());
             return;
         }
         self.bundles.opened = None;
+        self.bundles.opens = Some(to);
         self.start_bundle_job(
             Running::Open(path.clone()),
             Job::ImportSchedule { package: path },
@@ -706,8 +709,13 @@ impl Operator {
                     self.dialog = None;
                 }
                 let lines = open_lines(&package, &summary);
-                self.bundles.opened = Some((summary.schedule.clone(), lines));
-                self.open_recent(summary.schedule);
+                if self.bundles.opens == Some(Opens::Behind) {
+                    self.show_bundle_result(&running, lines);
+                    self.begin_read(summary.schedule, Opens::Behind);
+                } else {
+                    self.bundles.opened = Some((summary.schedule.clone(), lines));
+                    self.open_recent(summary.schedule);
+                }
             }
             Done::Imported(package, Err(error)) => failed(self, error, &package, true),
             Done::BackedUp(path, Ok(summary)) => {

@@ -1,20 +1,27 @@
+use super::controls::Look;
 use super::*;
-use menus::OpenItemMenu;
+use crate::ui::icons;
+use item_edit::ItemMenu;
+use menus::{MenuCloseSub, MenuOpenSub, OpenItemMenu};
 use playlist::{Becomes, Want as Playlist};
 use resources::MediaUse;
-use sela::schedule::Entry;
+use sela::{schedule::Entry, settings::ItemsView};
 use update_items::UpdateReview;
 
 const SCHEDULE_ROW_H: f32 = 28.;
 /// A row with a note under its title.
 const NOTE_ROW_H: f32 = 44.;
 
-fn row_h(entry: &Entry) -> f32 {
-    if entry.note().is_empty() {
-        SCHEDULE_ROW_H
-    } else {
-        NOTE_ROW_H
-    }
+fn shows_note(view: ItemsView, entry: &Entry) -> bool {
+    view != ItemsView::Summary && !entry.note().is_empty()
+}
+
+pub(crate) fn row_h(view: ItemsView, entry: &Entry) -> f32 {
+    let words = match shows_note(view, entry) {
+        true => NOTE_ROW_H,
+        false => SCHEDULE_ROW_H,
+    };
+    item_slides::picture(view).map_or(words, |(_, h)| words.max(h + 12.))
 }
 /// Pointer distance from the list edge where a drag starts autoscrolling.
 const EDGE_ZONE: f32 = 24.;
@@ -49,6 +56,8 @@ pub(crate) struct ScheduleView {
     /// Or it becomes slides of the row now at this index.
     drop_onto: Option<usize>,
     pub(crate) scroll: ScrollHandle,
+    /// The item a drag is over, with its slides.
+    over: Option<EntryId>,
     /// When the pointer is on a row and not between two.
     onto: Onto,
     list_bounds: Option<gpui::Bounds<Pixels>>,
@@ -59,16 +68,16 @@ pub(crate) struct ScheduleView {
     pub(crate) review: Option<UpdateReview>,
 }
 
-/// Horizontal insertion line at a row's top (`before`) or bottom edge.
-fn drop_line(top: bool) -> gpui::Div {
-    let line = div()
+/// Horizontal insertion line at a row's top edge, or below the last one.
+fn drop_line() -> gpui::Div {
+    div()
         .debug_selector(|| "schedule-drop-indicator".into())
         .absolute()
+        .top_0()
         .left_0()
         .right_0()
         .h(px(2.))
-        .bg(rgb(ACCENT));
-    if top { line.top_0() } else { line.bottom_0() }
+        .bg(rgb(ACCENT))
 }
 
 /// The arrangement a schedule entry stores; `None` for a library song.
@@ -155,8 +164,15 @@ impl Operator {
         self.focus_entry(id);
     }
 
-    pub(crate) fn add_entry(&mut self, at: usize, version: Version, title: String) {
-        self.schedule_message = match self.schedule.insert(at, version, title) {
+    /// The new item; `None` when the Schedule is full, which it says.
+    pub(crate) fn add_entry(
+        &mut self,
+        at: usize,
+        version: Version,
+        title: String,
+    ) -> Option<EntryId> {
+        let added = self.schedule.insert(at, version, title);
+        self.schedule_message = match added {
             Ok(id) => {
                 // It comes as Preview shows it: without a look of its own too.
                 if let Some(theme) = self.themes.composed_for(version).cloned() {
@@ -167,11 +183,12 @@ impl Operator {
             }
             Err(_) => Some(t!(Msg::ScheduleFull, max = MAX_ITEMS)),
         };
+        added.ok()
     }
 
     /// Library songs dropped before entry `at`, in their list order. A full
     /// schedule takes the ones that fit and says so.
-    fn drop_songs(&mut self, at: usize, drag: &SongDrag) {
+    pub(super) fn drop_songs(&mut self, at: usize, drag: &SongDrag) {
         for (place, (version, title)) in self.dragged_songs(drag).into_iter().enumerate() {
             self.add_entry(at.saturating_add(place), version, title);
             if self.schedule_message.is_some() {
@@ -279,9 +296,20 @@ impl Operator {
         if !event.bounds.contains(&event.event.position) {
             self.view.drop_before = None;
             self.view.drop_onto = None;
+            self.rest_on_item(None, cx);
             return;
         }
         self.locate_drop();
+        // A dragged item, song or a row's Ctrl never goes into one.
+        let over = self.view.over.filter(|_| {
+            let dragged = std::any::TypeId::of::<D>();
+            [
+                std::any::TypeId::of::<MediaDrag>(),
+                std::any::TypeId::of::<ThemeDrag>(),
+            ]
+            .contains(&dragged)
+        });
+        self.rest_on_item(over, cx);
         let y = event.event.position.y;
         let near_top = y < event.bounds.top() + px(EDGE_ZONE);
         let near_bottom = y > event.bounds.bottom() - px(EDGE_ZONE);
@@ -296,6 +324,8 @@ impl Operator {
                                 this.view.scroller = None;
                                 return false;
                             }
+                            // Another row is under the pointer now.
+                            this.rest_on_item(None, cx);
                             cx.notify();
                             true
                         })
@@ -345,12 +375,24 @@ impl Operator {
         let rel = f32::from(pointer.y - bounds.top() - self.view.scroll.offset().y);
         let entries = self.schedule.entries();
         let (mut row, mut top) = (0, 0.);
-        while let Some(height) = entries.get(row).map(row_h).filter(|h| rel >= top + h) {
+        let view = self.settings.current.schedule_view;
+        let height = |entry: &Entry| row_h(view, entry) + self.slides_h(entry.id);
+        while let Some(height) = entries.get(row).map(height).filter(|h| rel >= top + h) {
             row += 1;
             top += height;
         }
-        // How far down that row; none is under the pointer past the last.
-        let part = entries.get(row).map(|entry| (rel - top) / row_h(entry));
+        // How far down that row; none is under the pointer past the last. On
+        // its slides it is past the middle.
+        let part = entries
+            .get(row)
+            .map(|entry| (rel - top) / row_h(view, entry));
+        self.view.over = entries.get(row).map(|entry| entry.id);
+        // A slide takes a file itself.
+        if matches!(self.view.onto, Onto::Middle) && part.is_some_and(|part| part >= 1.) {
+            self.view.drop_onto = None;
+            self.view.drop_before = None;
+            return;
+        }
         let held = part.is_some_and(|part| match self.view.onto {
             Onto::Never => false,
             // Its edges are the places between the rows.
@@ -419,6 +461,7 @@ impl Operator {
             let scripture = entry.scripture.clone();
             self.selected_entry = Some(id);
             self.selected_song = Some(entry.version);
+            self.item_slides.forget_choice();
             self.live_on_load = None;
             self.live_entry_on_load = None;
             self.schedule_message = None;
@@ -563,10 +606,13 @@ impl Operator {
         }
         let bounds = self.view.scroll.bounds();
         let rows = self.schedule.entries().iter().take(index + 1);
-        let bottom: f32 = rows.map(row_h).sum();
+        let above: f32 = rows.clone().take(index).map(|e| self.slides_h(e.id)).sum();
+        let view = self.settings.current.schedule_view;
+        let bottom: f32 = above + rows.map(|entry| row_h(view, entry)).sum::<f32>();
         let under = bounds.top() + self.view.scroll.offset().y + px(bottom);
         let at = point(bounds.left() + px(16.), under.min(bounds.bottom()));
-        self.open_item_menu(index, id, at, window, cx);
+        let origin = self.schedule_rows.get(index).cloned();
+        self.open_item_menu(ItemMenu::new(Some(id), at), origin, window, cx);
     }
 
     pub(crate) fn schedule_pane(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
@@ -600,6 +646,8 @@ impl Operator {
         }
         let (drop_at, drop_onto) = (self.view.drop_before, self.view.drop_onto);
         let chosen = self.view.selected.len();
+        let slides = self.open_rows(on_screen, confirmed, cx);
+        let view = self.settings.current.schedule_view;
         let rows = self
             .schedule
             .entries()
@@ -608,7 +656,7 @@ impl Operator {
             .map(|(index, entry)| {
                 let id = entry.id;
                 let title = shown_title(entry.name());
-                let note = Some(entry.note().to_owned()).filter(|note| !note.is_empty());
+                let note = shows_note(view, entry).then(|| entry.note().to_owned());
                 let selected = self.is_entry_selected(id);
                 let drag_title = if selected && chosen > 1 {
                     format!("{title} (+{})", chosen - 1)
@@ -624,12 +672,13 @@ impl Operator {
                     .aria_selected(selected)
                     .aria_position_in_set(index)
                     .aria_size_of_set(count)
+                    .aria_expanded(self.is_item_open(id))
                     .accessibility_id(format!("schedule-item-{index}"))
                     .track_focus(&self.schedule_rows[index])
                     .key_context("SelaControl SelaScheduleRow")
                     .flex_shrink_0()
                     .relative()
-                    .h(px(row_h(entry)))
+                    .h(px(row_h(view, entry)))
                     .px(px(PANE_PAD_X))
                     .flex()
                     .items_center()
@@ -681,11 +730,22 @@ impl Operator {
                             // The menu takes the keys and the focus, not the row
                             // (SC2-FOCUS-02).
                             window.prevent_default();
-                            this.open_item_menu(index, id, event.position, window, cx);
+                            cx.stop_propagation();
+                            let origin = this.schedule_rows.get(index).cloned();
+                            let menu = ItemMenu::new(Some(id), event.position);
+                            this.open_item_menu(menu, origin, window, cx);
                         }),
                     )
                     .on_action(cx.listener(move |this, _: &OpenItemMenu, window, cx| {
                         this.item_menu_from_keys(index, id, window, cx);
+                    }))
+                    .on_action(cx.listener(move |this, _: &MenuOpenSub, _, cx| {
+                        this.open_item(id, true);
+                        cx.notify();
+                    }))
+                    .on_action(cx.listener(move |this, _: &MenuCloseSub, _, cx| {
+                        this.open_item(id, false);
+                        cx.notify();
                     }))
                     .on_action(cx.listener(|this, _: &CutItems, _, cx| {
                         this.cut_items(cx);
@@ -721,10 +781,8 @@ impl Operator {
                         this.release_entry(drag.0, index, window.modifiers().control);
                         cx.notify();
                     }))
-                    .when(drop_at == Some(index), |d| d.child(drop_line(true)))
-                    .when(drop_at == Some(count) && index + 1 == count, |d| {
-                        d.child(drop_line(false))
-                    })
+                    .when(drop_at == Some(index), |d| d.child(drop_line()))
+                    .child(self.item_arrow(index, id, cx))
                     .child(
                         div()
                             .w(px(18.))
@@ -733,6 +791,7 @@ impl Operator {
                             .text_color(rgb(MUTED))
                             .child(format!("{}", index + 1)),
                     )
+                    .children(self.item_picture(entry))
                     .child(
                         div()
                             .flex_1()
@@ -759,6 +818,11 @@ impl Operator {
                         )
                     })
             })
+            .collect::<Vec<_>>();
+        let rows = rows
+            .into_iter()
+            .zip(slides)
+            .flat_map(|(row, slides)| std::iter::once(row.into_any_element()).chain(slides))
             .collect::<Vec<_>>();
         div()
             .debug_selector(|| "Schedule".into())
@@ -804,7 +868,29 @@ impl Operator {
                                 .text_color(rgb(MUTED))
                                 .child(t!(Msg::ScheduleUnsaved)),
                         )
-                    }),
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        div().flex().flex_shrink_0().mr(px(-SPACE_S)).children(
+                            [
+                                (
+                                    Control::ScheduleView,
+                                    "schedule-view",
+                                    t!(Msg::ScheduleViewButton),
+                                    icons::VIEW,
+                                ),
+                                (
+                                    Control::ScheduleMore,
+                                    "schedule-more",
+                                    t!(Msg::ScheduleMoreButton),
+                                    icons::MORE,
+                                ),
+                            ]
+                            .map(|(control, id, label, icon)| {
+                                self.icon_button(control, id, label, Look::Plain, icon, cx)
+                            }),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -820,6 +906,15 @@ impl Operator {
                     .flex()
                     .flex_col()
                     .bg(rgb(SURFACE))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            let menu = ItemMenu::new(None, event.position);
+                            let origin = this.controls[Control::ScheduleMore].clone();
+                            this.open_item_menu(menu, Some(origin), window, cx);
+                        }),
+                    )
                     .drag_over::<SongDrag>(|s, _, _, _| s.bg(rgb(DROP_TARGET)))
                     .drag_over::<MediaDrag>(|s, _, _, _| s.bg(rgb(DROP_TARGET)))
                     .on_drag_move::<EntryDrag>(cx.listener(
@@ -864,7 +959,10 @@ impl Operator {
                             .text_center()
                             .child(t!(Msg::ScheduleEmptyHint))
                     })
-                    .children(rows),
+                    .children(rows)
+                    .when(drop_at == Some(count), |d| {
+                        d.child(div().relative().flex_shrink_0().child(drop_line()))
+                    }),
             )
             .children(self.schedule_note().map(|message| {
                 div()

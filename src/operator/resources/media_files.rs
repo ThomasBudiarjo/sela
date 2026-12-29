@@ -27,7 +27,11 @@ struct Deleting {
 pub(crate) struct MediaFiles {
     /// The file being copied in.
     pub(crate) importing: Option<MediaFile>,
-    waiting: VecDeque<PathBuf>,
+    /// Files still to be copied in, and whether each becomes an item of the
+    /// Schedule (Browse For Media File…).
+    waiting: VecDeque<(PathBuf, bool)>,
+    /// The same of the file being copied in.
+    adds: bool,
     /// Of this import: files chosen, and files stored.
     total: usize,
     stored: usize,
@@ -74,12 +78,18 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Operator {
-    pub(crate) fn prompt_media_import(&mut self, cx: &mut Context<Self>) {
-        if self.profile.is_none() {
-            self.media_message = Some(t!(Msg::NoProfileImport).into());
-            return;
-        }
-        if self.media_files.busy() {
+    /// `add`: what is chosen also goes to the end of the Schedule.
+    pub(crate) fn prompt_media_import(&mut self, add: bool, cx: &mut Context<Self>) {
+        let refused = if self.profile.is_none() {
+            Some(t!(Msg::NoProfileImport))
+        } else {
+            self.media_files.busy().then_some(t!(Msg::MediaImportRuns))
+        };
+        if let Some(why) = refused {
+            match add {
+                true => self.schedule_message = Some(why.into()),
+                false => self.media_message = Some(why.into()),
+            }
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -93,7 +103,7 @@ impl Operator {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.import_media(paths);
+                this.take_media(paths, add);
                 cx.notify();
             });
         })
@@ -104,6 +114,10 @@ impl Operator {
     /// extension, anything else as an image. More of them join an import that
     /// is running.
     pub(crate) fn import_media(&mut self, paths: Vec<PathBuf>) {
+        self.take_media(paths, false);
+    }
+
+    fn take_media(&mut self, paths: Vec<PathBuf>, add: bool) {
         let is_video = |path: &PathBuf| videos::extension(&file_name(path)).is_some();
         if paths.is_empty() {
             return;
@@ -126,7 +140,8 @@ impl Operator {
         }
         files.total += paths.len();
         let room = MAX_WAITING - files.waiting.len();
-        files.waiting.extend(paths.into_iter().take(room));
+        let paths = paths.into_iter().map(|path| (path, add));
+        files.waiting.extend(paths.take(room));
         self.next_import();
     }
 
@@ -135,7 +150,7 @@ impl Operator {
     pub(crate) fn next_import(&mut self) -> bool {
         let mut changed = false;
         while self.media_files.importing.is_none()
-            && let Some(path) = self.media_files.waiting.front().cloned()
+            && let Some((path, adds)) = self.media_files.waiting.front().cloned()
         {
             let name = file_name(&path);
             let video = videos::extension(&name).is_some();
@@ -163,6 +178,7 @@ impl Operator {
             changed = true;
             let files = &mut self.media_files;
             files.waiting.pop_front();
+            files.adds = adds;
             let at = files.total - files.waiting.len();
             self.media_message = Some(if files.total == 1 {
                 t!(Msg::ImportingName, name = name)
@@ -198,6 +214,19 @@ impl Operator {
             return;
         };
         files.stored += usize::from(result.is_ok());
+        let adds = std::mem::take(&mut files.adds);
+        if let (true, Err((_, message))) = (adds, &result) {
+            self.schedule_message = Some(message.clone());
+        }
+        // Its own name in the profile, which another file may have had.
+        let stored = match file {
+            MediaFile::Image(_) => self.selected_image.clone().map(MediaFile::Image),
+            MediaFile::Video(_) => self.video.selected.clone().map(MediaFile::Video),
+        };
+        if let Some(stored) = stored.filter(|_| adds && result.is_ok()) {
+            self.want_media(stored, MediaUse::Add(usize::MAX));
+        }
+        let files = &mut self.media_files;
         if files.total == 1 {
             files.notes = notes;
             self.media_message = Some(match result {
@@ -442,7 +471,7 @@ impl Operator {
     ) {
         self.dismiss_popup_menus(true, window, cx);
         match control {
-            Control::MediaMenuImport => self.prompt_media_import(cx),
+            Control::MediaMenuImport => self.prompt_media_import(false, cx),
             Control::MediaMenuProperties => self.edit_media(window, cx),
             Control::ImageMenuLogo => self.use_as_logo(),
             Control::MediaMenuDelete => self.ask_delete_media(window, cx),

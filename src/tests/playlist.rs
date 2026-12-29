@@ -604,3 +604,41 @@ fn a_go_live_that_was_left_does_not_hold_the_show(cx: &mut TestAppContext) {
     });
     settle(&mut cx, &operator, "the video", on_slide(1));
 }
+
+/// A picture that joins an item makes none of its slides another one, though a
+/// single picture gets another identity then.
+#[gpui::test]
+fn a_slide_goes_live_while_a_picture_joins_its_item(cx: &mut TestAppContext) {
+    for (files_before, slide) in [(1, "schedule-slide-0-0"), (2, "schedule-slide-0-1")] {
+        let (mut cx, operator, _dir) = three_items(&mut cx.clone());
+        click(&mut cx, "live-output");
+        settle(&mut cx, &operator, "output", connected);
+        click(&mut cx, "Media");
+        settle(&mut cx, &operator, "listed", |o| o.images.len() == 2);
+        click(&mut cx, "schedule-item-0");
+        settle(&mut cx, &operator, "shown", |o| files(o).len() == 1);
+        if files_before == 2 {
+            drag(&mut cx, "image-0", "schedule-item-0");
+            settle(&mut cx, &operator, "joined", |o| files(o).len() == 2);
+        }
+        click(&mut cx, "schedule-arrow-0");
+        settle(&mut cx, &operator, "read", |o| {
+            o.request.is_none() && !o.playlists_waiting()
+        });
+        cx.run_until_parked();
+        let chosen = operator.read_with(&cx, |o, _| files(o)[files_before - 1].clone());
+        drag(&mut cx, "image-1", "schedule-item-0");
+        settle(&mut cx, &operator, "the file is known", |o| {
+            o.look_is_changing(o.schedule.entries()[0].id)
+        });
+        double_click(&mut cx, slide);
+        operator.read_with(&cx, |o, _| assert_eq!(o.live_slide, None, "too early"));
+        settle(&mut cx, &operator, "live", |o| o.live_slide.is_some());
+        operator.read_with(&cx, |o, _| {
+            let live = o.live.as_ref().unwrap();
+            assert_eq!(live.slides.len(), files_before + 1);
+            let shown = live.slides[o.live_slide.unwrap()].background.as_ref();
+            assert!(format!("{shown:?}").contains(&chosen), "not {chosen}");
+        });
+    }
+}

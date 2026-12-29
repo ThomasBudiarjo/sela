@@ -240,6 +240,7 @@ def body(session: nx.Session) -> str:
     nx.press(window, "ctrl+o")
     app.drive_file_dialog(saved)
     nx.activate(window)
+    app.leave_schedule_check(window)
     click("schedule-item-0")
     nx.wait_until(lambda: "preview-slide-3" in app.controls(window), 10, "its slides")
     nx.press(window, "shift+F10")

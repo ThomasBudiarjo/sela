@@ -390,7 +390,7 @@ impl History {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Kind {
     pub(crate) ink: u32,
-    bar: u32,
+    pub(crate) bar: u32,
     pub(crate) border: u32,
 }
 const VERSE: Kind = Kind {

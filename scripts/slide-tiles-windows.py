@@ -140,9 +140,9 @@ def main() -> int:
         summary["dpi"] = nw.dpi(operator)
         time.sleep(1.0)
         # No UIA before the timing: an attached client makes frames dearer.
-        run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", "tab", "enter")
+        run.keys(*["tab"] * lo.TABS_TO_FIRST_SONG, "enter", *["tab"] * 3, "enter")
         time.sleep(1.5)
-        run.keys(*["shift+tab"] * 20, "enter")  # Live output on
+        run.keys(*["shift+tab"] * 22, "enter")  # Live output on
         if not lo.audience(app.process.pid, 15):
             raise nw.Failure("no audience window")
         time.sleep(2.0)

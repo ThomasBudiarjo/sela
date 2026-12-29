@@ -36,7 +36,16 @@ pub(crate) type OwnParts = (Option<VariantId>, Option<Remarks>);
 /// The one file operation on the schedule file worker.
 pub(crate) enum FileJob {
     Write(SaveJob),
-    Read,
+    Read(Opens),
+}
+
+/// What becomes of the items of a schedule file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opens {
+    /// They are the Schedule.
+    Alone,
+    /// Import Schedule File…: they come after the items that are there.
+    Behind,
 }
 
 /// `Schedule::open` derives the stamps.
@@ -248,6 +257,12 @@ impl Operator {
     }
 
     pub(crate) fn prompt_open(&mut self, cx: &mut Context<Self>) {
+        self.prompt_schedule(false, cx);
+    }
+
+    /// `add`: Import Schedule File….
+    pub(crate) fn prompt_schedule(&mut self, add: bool, cx: &mut Context<Self>) {
+        let to = if add { Opens::Behind } else { Opens::Alone };
         if self.worker.is_none() || self.file_worker.is_none() {
             return self.schedule_message = Some(t!(Msg::NoLibraryOpen).into());
         }
@@ -270,9 +285,9 @@ impl Operator {
                     // A standalone schedule is unpacked into the profile
                     // first (M1-13), then opened like any schedule file.
                     if sela::bundle::is_bundle(&path) {
-                        this.begin_package_open(path);
+                        this.begin_package_open(path, to);
                     } else {
-                        this.begin_read(path);
+                        this.begin_read(path, to);
                     }
                 }
                 cx.notify();
@@ -281,10 +296,10 @@ impl Operator {
     }
 
     pub(crate) fn open_recent(&mut self, path: PathBuf) {
-        self.begin_read(path);
+        self.begin_read(path, Opens::Alone);
     }
 
-    fn begin_read(&mut self, path: PathBuf) {
+    pub(crate) fn begin_read(&mut self, path: PathBuf, to: Opens) {
         if self.worker.is_none() {
             return self.schedule_message = Some(t!(Msg::NoLibraryOpen).into());
         }
@@ -296,7 +311,7 @@ impl Operator {
             .as_ref()
             .is_some_and(|worker| worker.read(path));
         if queued {
-            self.file_job = Some(FileJob::Read);
+            self.file_job = Some(FileJob::Read(to));
             self.schedule_message = None;
         } else {
             self.schedule_message = Some(t!(Msg::WaitScheduleBusy).into());
@@ -388,15 +403,18 @@ impl Operator {
         path: PathBuf,
         items: Vec<(Version, storage::Song)>,
         own: Vec<OwnParts>,
+        to: Opens,
         cx: &mut Context<Self>,
     ) -> Option<Vec<storage::Song>> {
         // Also typed while the file was being chosen or read.
-        if self.item_words_wait(cx) {
-            self.themes.opening = None;
-            self.scripture.opening = None;
-            return None;
+        if to == Opens::Alone {
+            if self.item_words_wait(cx) {
+                self.themes.opening = None;
+                self.scripture.opening = None;
+                return None;
+            }
+            crate::song_library::close_item_editors(None, cx);
         }
-        crate::song_library::close_item_editors(None, cx);
         let name = schedule_file::display_name(&path);
         let item_themes = match self.themes.opening.take() {
             Some((opened, themes)) if opened == path && themes.len() == items.len() => themes,
@@ -433,24 +451,43 @@ impl Operator {
                 },
             }
         }
-        match self.schedule.open(path.clone(), entries) {
-            Ok(()) => {
+        let count = entries.len();
+        let opened = match to {
+            Opens::Alone => self.schedule.open(path.clone(), entries).map(|()| {
                 self.playlists.forget();
                 self.clear_entry_selection();
                 self.remember_recent(path);
-                self.schedule_message = Some(t!(Msg::OpenedSchedule, title = name));
+                if !self.settings.current.no_schedule_check {
+                    self.schedule_check.wanted = Some(schedule_check::Why::Opened);
+                }
+                t!(Msg::OpenedSchedule, title = name)
+            }),
+            Opens::Behind => match self.schedule.append(entries) {
+                Err(sela::schedule::Error::Full) => {
+                    self.schedule_message = Some(t!(Msg::ScheduleFull, max = MAX_ITEMS));
+                    return None;
+                }
+                added => added.map(|added| {
+                    self.select_new(Ok(added));
+                    t!(Msg::AddedSchedule, title = name, count = count)
+                }),
+            },
+        };
+        match opened {
+            Ok(message) => {
+                self.schedule_message = Some(message);
                 // Preflight checks what will be shown: a theme snapshot's
                 // background stands behind songs without their own.
-                Some(
-                    items
-                        .into_iter()
-                        .zip(item_themes)
-                        .map(|((_, song), theme)| match theme {
-                            Some(theme) => sela::theme::apply(&song, &theme.theme),
-                            None => song,
-                        })
-                        .collect(),
-                )
+                let mut songs = match to {
+                    Opens::Alone => Vec::new(),
+                    Opens::Behind => self.assets.checked_songs(),
+                };
+                let added = items.into_iter().zip(item_themes);
+                songs.extend(added.map(|((_, song), theme)| match theme {
+                    Some(theme) => sela::theme::apply(&song, &theme.theme),
+                    None => song,
+                }));
+                Some(songs)
             }
             Err(_) => {
                 self.report_file_error(t!(Msg::ScheduleReadCorrupt, name = name));
@@ -475,8 +512,8 @@ impl Operator {
                 (Some(FileJob::Write(job)), schedule_file::Reply::Written(path, result)) => {
                     self.file_written(job, path, result);
                 }
-                (Some(FileJob::Read), schedule_file::Reply::Read(path, result)) => {
-                    self.file_read(path, result);
+                (Some(FileJob::Read(to)), schedule_file::Reply::Read(path, result)) => {
+                    self.file_read(path, to, result);
                 }
                 (job, _) => self.file_job = job,
             }
@@ -508,7 +545,7 @@ impl Operator {
         }
     }
 
-    fn file_read(&mut self, path: PathBuf, result: Result<ScheduleFile, ReadError>) {
+    fn file_read(&mut self, path: PathBuf, to: Opens, result: Result<ScheduleFile, ReadError>) {
         let name = schedule_file::display_name(&path);
         match result {
             Ok(file) => {
@@ -532,7 +569,7 @@ impl Operator {
                     .collect();
                 self.followup = Some((
                     storage::Command::ImportSongs(items),
-                    Request::ImportSchedule(path, own),
+                    Request::ImportSchedule(path, own, to),
                 ));
             }
             Err(error) => {

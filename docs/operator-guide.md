@@ -205,7 +205,10 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | Change the words for this service only | Right-click a row and choose **Edit Item...**. The library song and other copies in the schedule stay as they are. A slide that is live changes with the next **Go Live**. Scripture cannot be edited this way yet |
 | Change the background | Drop an image or a video from **Media** on the middle of a song's row, or on one slide in Preview. Only this item changes. With `Ctrl` held it becomes a slide after the words |
 | Change the look | Drop a theme from **Themes** on a row, or on one slide in Preview |
-| Get later corrections of the library song | An item whose words, background or slides you changed here is a song of its own: **Update items in Schedule** passes it by. Add the song again to get the new words. An item that only follows another theme is still updated |
+| Get later corrections of the library song | An item whose words, background or slides you changed here is a song of its own: **Update items in Schedule** passes it by. Use **Check Schedule for changes…** and choose **Update Schedule** for it. An item that only follows another theme is still updated |
+| See and use its slides | Press the arrow of a row, or `Right`. A click shows a slide in Preview, a double-click sends it live. Drop an image, a video or a theme on one slide to change only that one |
+| Larger or smaller pictures | The view button above the list, or right-click and **View** |
+| Add from a file | The **⋯** button above the list, then **Add Item**: the items of another schedule, an empty presentation, PowerPoint or media |
 | Make a presentation | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
 | Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
 | Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
@@ -233,6 +236,23 @@ Editing the song later does not change the schedule. To bring edits in:
 
 If nothing changed, Sela says "Schedule items are up to date". Live keeps its
 slide until the next Go Live.
+
+**Check Schedule for changes.** This is for a schedule from another computer, and for
+words you changed with **Edit Item...** that the library should keep. Right-click a row
+and choose **Check Schedule for changes…**. Sela also opens it by itself when a schedule
+you open has songs that differ from your library. While something is live it only says so
+under the Schedule. For each item choose:
+
+- **Add to Library** or **Replace in Library**: the library gets the item's version.
+- **Update Schedule**: the item gets the library's version.
+- **Do Nothing**: both stay as they are.
+
+**Compare** shows both versions side by side; a dot marks the slides that differ. Then
+press **Import**. With **Import only lyrics for songs** the library keeps its own title,
+authors, backgrounds and fonts. Live keeps its slide until the next Go Live.
+
+When the row says "The library has another ...", the two only share a title. Choose
+**Replace in Library** only if they are the same song.
 
 **Arrangements.** When the selected item's song has several arrangements,
 Preview shows an "Arrangement" button with the name. Each press moves this item
@@ -623,6 +643,7 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+X`, `Ctrl+V`, `Ctrl+A` | Cut, paste, select all items | Schedule row |
 | `Ctrl+Q` | Quit (asks if unsaved) | Main window. In the Song Editor it closes that window |
 | `Right`, `Left` | Next or previous Live slide | Not on a Songs or Schedule row or a Preview slide |
+| `Right`, `Left` | Open or close the slides of an item | Schedule row |
 | `N`, `Space` | Next Live slide | Live pane |
 | `P`, `Backspace` | Previous Live slide | Live pane |
 | `Home`, `End` | First or last Live slide | Not on a Songs or Schedule row or a Preview slide |

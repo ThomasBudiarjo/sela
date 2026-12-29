@@ -281,3 +281,27 @@ fn show_keys_never_reach_the_audience_while_the_import_dialog_is_open(cx: &mut T
         assert!(!o.presentation_importing(), "Esc is Cancel");
     });
 }
+
+/// Add Item › Browse For PowerPoint File…: listed as ever, and in the Schedule.
+#[gpui::test]
+fn a_deck_chosen_for_the_schedule_is_its_last_item(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir);
+    import(&mut cx, &operator);
+    assert!(operator.read_with(&cx, |o, _| o.schedule.entries().is_empty()));
+    operator.update(&mut cx, |o, cx| {
+        o.fake_presentation_export(Arc::new(deck(3)));
+        o.prompt_presentation(true, cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec!["Sunday Notices.pptx".into()]));
+    settle(&mut cx, &operator, "review", |o| o.presentation_reviewing());
+    cx.run_until_parked();
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "added", |o| {
+        !o.schedule.entries().is_empty()
+    });
+    assert_eq!(
+        operator.read_with(&cx, |o, _| entry_titles(o)),
+        ["Sunday Notices"]
+    );
+}

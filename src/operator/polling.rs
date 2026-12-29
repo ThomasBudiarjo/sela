@@ -15,6 +15,7 @@ impl Operator {
             | self.poll_scripture(cx)
             | self.poll_assistant(cx);
         changed |= self.poll_autosave(cx);
+        changed |= self.poll_schedule_check();
         changed |= self.poll_videos(cx);
         changed |= self.poll_media_items();
         changed |= self.poll_cues();
@@ -306,14 +307,20 @@ impl Operator {
                             shown.entry == item.entry && (shown.entry.is_some() || same)
                         })
                         .map(|shown| shown.slides.len());
+                    let chosen = self.item_slides.choice(&item, self.preview_slide);
                     if before != Some(item.slides.len()) {
                         // The slide chosen for a waiting Go Live may be another
                         // one now, and nobody chose that.
-                        if before.is_some() && self.preview_slide > 0 && self.waits_to_go_live() {
-                            self.live_entry_on_load = None;
-                            self.live_message = Some(t!(Msg::LiveSlidesChanged).into());
+                        let moved = before.is_some() && self.preview_slide > 0;
+                        if moved && chosen.is_none() && self.waits_to_go_live() {
+                            self.refuse_changed_slide();
                         }
                         self.preview_slide = 0;
+                    }
+                    match chosen {
+                        Some(Some(slide)) => self.preview_slide = slide,
+                        Some(None) if self.waits_to_go_live() => self.refuse_changed_slide(),
+                        _ => {}
                     }
                     self.preview = Some(item);
                     self.name_preview();
@@ -347,8 +354,11 @@ impl Operator {
                 (Some(Request::SaveSchedule(job)), Ok(Reply::ThemedSongs(songs))) => {
                     to_write = Some((job, songs));
                 }
-                (Some(Request::ImportSchedule(path, own)), Ok(Reply::Imported(items))) => {
-                    to_open = Some((path, items, own));
+                (Some(Request::ImportSchedule(path, own, to)), Ok(Reply::Imported(items))) => {
+                    to_open = Some((path, items, own, to));
+                }
+                (Some(Request::BlankItem), Ok(Reply::Imported(songs))) => {
+                    self.blank_stored(songs);
                 }
                 (Some(Request::RecoveryCheck(document)), Ok(Reply::Songs(songs))) => {
                     // A schedule replaced since the restore has its own check.
@@ -363,6 +373,7 @@ impl Operator {
                     Some(
                         Request::SaveSchedule(_)
                         | Request::ImportSchedule(..)
+                        | Request::BlankItem
                         | Request::UpdateScan { .. }
                         | Request::RecoveryCheck(_),
                     ),
@@ -376,6 +387,13 @@ impl Operator {
                     self.presentations.set_list(list);
                 }
                 (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
+                (Some(Request::ScheduleCheck(why, document)), reply) => {
+                    self.schedule_checked(why, document, reply, cx);
+                }
+                (Some(Request::TakeOver), reply) => self.taken_over(reply, cx),
+                (Some(Request::ItemSlides(id, version)), reply) => {
+                    self.item_slides_replied(id, version, reply);
+                }
                 (Some(Request::MediaItem(file)), Ok(Reply::Imported(songs))) => {
                     media_reply = Some((file, Ok(songs)));
                 }
@@ -430,6 +448,10 @@ impl Operator {
                 ))
             } else if let Some(job) = self.take_theme_job() {
                 Some(job)
+            } else if let Some(job) = self.take_check_job() {
+                Some(job)
+            } else if let Some(job) = self.take_slides_job() {
+                Some(job)
             } else if let Some(job) = self.take_collection_job() {
                 Some(job)
             } else if let Some(job) = self.take_template_job() {
@@ -475,6 +497,7 @@ impl Operator {
                     request,
                     Request::SaveSchedule(_)
                         | Request::ImportSchedule(..)
+                        | Request::BlankItem
                         | Request::UpdateScan { .. }
                         | Request::RecoveryCheck(_)
                 );
@@ -503,6 +526,22 @@ impl Operator {
                     Err(error) if matches!(request, Request::MediaItem(_)) => {
                         if let Request::MediaItem(file) = request {
                             media_reply = Some((file, Err(error)));
+                        }
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::ScheduleCheck(..)) => {
+                        if let Request::ScheduleCheck(why, document) = request {
+                            self.schedule_checked(why, document, Err(error), cx);
+                        }
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::TakeOver) => {
+                        self.taken_over(Err(error), cx);
+                        changed = true;
+                    }
+                    Err(error) if matches!(request, Request::ItemSlides(..)) => {
+                        if let Request::ItemSlides(id, version) = request {
+                            self.item_slides_replied(id, version, Err(error));
                         }
                         changed = true;
                     }
@@ -595,8 +634,8 @@ impl Operator {
             self.write_schedule(job, songs);
             changed = true;
         }
-        if let Some((path, items, own)) = to_open {
-            opened_songs = self.finish_open(path, items, own, cx);
+        if let Some((path, items, own, to)) = to_open {
+            opened_songs = self.finish_open(path, items, own, to, cx);
             changed = true;
         }
         if let Some(songs) = opened_songs {
@@ -610,6 +649,7 @@ impl Operator {
         if live_now {
             self.go_live_requested();
         }
+        self.settle_choice();
         if resolve_now {
             self.resolve_fonts(cx);
         }

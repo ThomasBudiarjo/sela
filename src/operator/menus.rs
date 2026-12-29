@@ -1,5 +1,5 @@
 use super::controls::menu_surface;
-use super::item_edit::item_menu_controls;
+use super::item_edit::{ItemMenu, item_menu_controls};
 use super::*;
 
 actions!(
@@ -494,9 +494,7 @@ impl Operator {
     /// The items of the open popup menu that can be chosen.
     pub(crate) fn popup_items(&self) -> Vec<Control> {
         if self.item_menu.is_some() {
-            return item_menu_controls()
-                .filter(|item| self.item_choice_enabled(*item))
-                .collect();
+            return self.item_menu_choices();
         }
         let items: &[Control] = if self.collections.menu.is_some() {
             if self.collection_menu_on_row() {
@@ -517,20 +515,19 @@ impl Operator {
         items.to_vec()
     }
 
-    /// Opens the Schedule item menu on row `index` with focus on its first
-    /// item.
+    /// Opens a menu of the Schedule with focus on its first item, and gives
+    /// that back to `origin`.
     pub(crate) fn open_item_menu(
         &mut self,
-        index: usize,
-        id: EntryId,
-        position: Point<Pixels>,
+        menu: ItemMenu,
+        origin: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.new_menu = false;
         self.media_menu = None;
-        self.item_menu = Some((id, position));
-        self.popup_origin = self.schedule_rows.get(index).cloned();
+        self.item_menu = Some(menu);
+        self.popup_origin = origin;
         if let Some(first) = self.popup_items().first() {
             self.controls[*first].focus(window, cx);
         }
@@ -661,6 +658,7 @@ impl Operator {
             Some(index) => (index + count - 1) % count,
         };
         self.controls[items[next]].focus(window, cx);
+        self.scroll_to_choice(items[next]);
         cx.notify();
     }
 }

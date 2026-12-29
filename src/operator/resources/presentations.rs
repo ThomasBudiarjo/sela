@@ -49,6 +49,8 @@ pub(crate) struct PresentationsTab {
     pending: Option<(String, usize)>,
     import: Option<Import>,
     failure: Option<String>,
+    /// The deck being imported also goes to the end of the Schedule.
+    adds: bool,
     exporter: Exporter,
 }
 
@@ -63,6 +65,7 @@ impl Default for PresentationsTab {
             pending: None,
             import: None,
             failure: None,
+            adds: false,
             exporter: Arc::new(powerpoint::export),
         }
     }
@@ -123,14 +126,21 @@ impl Operator {
             .map(|(_, title)| title.clone())
     }
 
-    pub(crate) fn prompt_presentation(&mut self, cx: &mut Context<Self>) {
+    /// `add`: the deck also goes to the end of the Schedule (Browse For
+    /// PowerPoint File…).
+    pub(crate) fn prompt_presentation(&mut self, add: bool, cx: &mut Context<Self>) {
         if self.profile.is_none() {
-            self.media_message = Some(t!(Msg::PresentationNoProfile).into());
+            let why = Some(t!(Msg::PresentationNoProfile).into());
+            match add {
+                true => self.schedule_message = why,
+                false => self.media_message = why,
+            }
             return;
         }
         if self.presentations.import.is_some() || self.file_prompt.is_some() {
             return;
         }
+        self.presentations.adds = add;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -311,6 +321,9 @@ impl Operator {
             Ok(Reply::Saved(version)) => {
                 self.presentations.selected = Some(version);
                 self.focus_song(version);
+                if let Some((title, _)) = pending.as_ref().filter(|_| self.presentations.adds) {
+                    self.add_entry(usize::MAX, version, title.clone());
+                }
                 if let (Some(import), Some((title, slides))) =
                     (self.presentations.import.as_mut(), pending)
                 {
@@ -357,7 +370,9 @@ impl Operator {
     pub(crate) fn add_presentation(&mut self) {
         let selected = self.presentations.selected;
         match selected.and_then(|v| self.library_title(v).map(|title| (v, title))) {
-            Some((version, title)) => self.add_entry(usize::MAX, version, title),
+            Some((version, title)) => {
+                self.add_entry(usize::MAX, version, title);
+            }
             None => self.schedule_message = Some(t!(Msg::PresentationSelectFirst).into()),
         }
     }

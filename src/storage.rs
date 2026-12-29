@@ -27,9 +27,11 @@ use std::{
 };
 
 mod alerts;
+mod check;
 mod collections;
 mod media;
 use alerts::{SCHEMA11, SCHEMA12};
+pub use check::{Checked, Resource, TakeOver};
 use collections::{SCHEMA10, SCHEMA13};
 pub use media::{MAX_MEDIA_TITLE_CHARS, MediaBook, MediaFile, MediaProperties, MediaUsers};
 use media::{SCHEMA14, SCHEMA15};
@@ -2060,6 +2062,11 @@ pub enum Command {
     /// What one item of a schedule made of the song at this revision
     /// (`Repository::import_item`); replies as `ImportSongs`.
     ImportItem(Version, Song),
+    /// What a schedule has that the library has otherwise
+    /// (`Repository::check_schedule`).
+    CheckSchedule(Vec<Version>),
+    /// Items of it go into the library (`Repository::take_over`).
+    TakeOver(Vec<TakeOver>),
     DeleteSong(Version),
     Heads {
         schedules: bool,
@@ -2138,6 +2145,7 @@ pub enum Reply {
     Schedule(Schedule, Vec<Song>),
     Songs(Vec<Song>),
     Imported(Vec<(Version, Song)>),
+    Checked(Vec<Checked>),
     Deleted,
     Heads(Vec<Version>),
     Catalog(Vec<(Version, String)>),
@@ -2146,7 +2154,7 @@ pub enum Reply {
     Search(search::Results),
     SearchIndex(search::IndexState),
     Duplicates(Vec<Option<LibraryMatch>>),
-    /// The saved version of each import write, in order.
+    /// The saved version of each import write or item taken over, in order.
     Committed(Vec<Version>),
     ThemedSong(Song, Option<ThemeId>),
     ThemedSongs(Vec<(Song, Option<ThemeId>)>),
@@ -2186,6 +2194,8 @@ fn execute(repo: &mut Repository, request: Request) -> Result<Reply> {
         Command::ImportItem(source, song) => repo
             .import_item(source, &song)
             .map(|v| Reply::Imported(vec![(v, song)])),
+        Command::CheckSchedule(v) => repo.check_schedule(&v).map(Reply::Checked),
+        Command::TakeOver(takes) => repo.take_over(&takes).map(Reply::Committed),
         Command::DeleteSong(v) => repo.delete_song(v).map(|()| Reply::Deleted),
         Command::Heads { schedules, after } => repo.heads(schedules, after).map(Reply::Heads),
         Command::Catalog(after) => repo.catalog(after).map(Reply::Catalog),
