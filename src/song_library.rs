@@ -125,16 +125,75 @@ pub fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
     open_song(path, None, cx)
 }
 
+/// Gives an item of the Schedule the song stored for it, which it had as the
+/// first version and has as the second from now on. False: the item is gone or
+/// changed meanwhile.
+pub type Stored = Box<dyn Fn(Version, Version, &Song, &mut App) -> bool>;
+
+/// Edit Item…: `version` as one item of the Schedule shows it. OK stores a copy
+/// that Songs never lists; the library song stays as it is (M1-09a).
+pub fn open_item(
+    path: PathBuf,
+    version: Version,
+    stored: Stored,
+    cx: &mut App,
+) -> Result<(), String> {
+    open_window(path, Some(version), Some(stored), cx)
+}
+
+/// The Schedule they belong to ends: what is typed in them from now on could
+/// not be stored. One with words nobody stored keeps them.
+pub fn close_item_editors(cx: &mut App) {
+    let editors = cx.windows().into_iter();
+    for editor in editors.filter_map(|w| w.downcast::<Library>()) {
+        let _ = editor.update(cx, |library, window, cx| {
+            if library.item.is_some() && !library.dirty(cx) {
+                window.remove_window();
+            }
+        });
+    }
+}
+
+/// Words in an item's editor that are not stored yet, which only the open
+/// Schedule can take: that editor comes forward and asks about them. True while
+/// there are any.
+pub fn ask_item_editor(cx: &mut App) -> bool {
+    let editors = cx.windows().into_iter();
+    editors
+        .filter_map(|w| w.downcast::<Library>())
+        .any(|editor| {
+            editor
+                .update(cx, |library, window, cx| {
+                    let waits = library.item.is_some() && library.dirty(cx);
+                    if waits {
+                        library.may_close_in(window, cx);
+                        window.activate_window();
+                    }
+                    waits
+                })
+                .unwrap_or(false)
+        })
+}
+
 /// Opens an editor window; with `version`, it loads that saved revision once
 /// its own storage worker has opened the library (never on the UI thread).
 pub fn open_song(path: PathBuf, version: Option<Version>, cx: &mut App) -> Result<(), String> {
+    open_window(path, version, None, cx)
+}
+
+fn open_window(
+    path: PathBuf,
+    version: Option<Version>,
+    item: Option<Stored>,
+    cx: &mut App,
+) -> Result<(), String> {
     let bounds = Bounds::centered(None, size(px(1180.), px(740.)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(760.), px(460.))),
             titlebar: Some(TitlebarOptions {
-                title: Some(window_title("").into()),
+                title: Some(window_title("", item.is_some()).into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -145,6 +204,7 @@ pub fn open_song(path: PathBuf, version: Option<Version>, cx: &mut App) -> Resul
                 let mut library = Library::new(path, cx);
                 library.window = Some(window_id);
                 library.open_version = version;
+                library.item = item;
                 library
             });
             let weak = view.downgrade();
@@ -161,14 +221,18 @@ pub fn open_song(path: PathBuf, version: Option<Version>, cx: &mut App) -> Resul
     Ok(())
 }
 
-fn window_title(title: &str) -> String {
+fn window_title(title: &str, item: bool) -> String {
     let title = title.trim();
     let title = if title.is_empty() {
         t!(Msg::Untitled)
     } else {
         title
     };
-    t!(Msg::EditorWindowTitle, title = title)
+    if item {
+        t!(Msg::ItemEditorTitle, title = title)
+    } else {
+        t!(Msg::EditorWindowTitle, title = title)
+    }
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -739,6 +803,8 @@ pub(crate) struct Library {
     entry_focus: Vec<FocusHandle>,
     /// Theme mode (M1-08): this window edits a theme, not a song.
     theme: Option<theme_mode::ThemeEdit>,
+    /// This window edits an item of the Schedule, not the library's song.
+    item: Option<Stored>,
 }
 
 impl Library {
@@ -848,6 +914,7 @@ impl Library {
             entry: None,
             entry_focus: Vec::new(),
             theme: None,
+            item: None,
         };
         this.load_fields(cx);
         this.sync_input_lock(cx);
@@ -1299,6 +1366,19 @@ impl Library {
                     self.refresh(cx);
                 }
             }
+            (Some(Pending::Save(song)), Ok(Reply::Imported(stored))) => {
+                let to = stored.first().map(|(version, _)| *version);
+                let kept = self.version.zip(to).zip(self.item.as_ref());
+                if kept.is_some_and(|((from, to), item)| item(from, to, &song, cx)) {
+                    self.baseline = song;
+                    self.version = to;
+                    self.set_confirm_close(false, cx);
+                    self.committed_close = self.close_after_save && !self.dirty(cx);
+                } else {
+                    self.reject_status(t!(Msg::ItemGone));
+                }
+                self.close_after_save = false;
+            }
             (Some(Pending::SaveTheme(song)), Ok(Reply::Themes(_))) => {
                 if let Some(edit) = &mut self.theme {
                     edit.stored = true;
@@ -1399,7 +1479,10 @@ impl Library {
             }
             1 | 2 => {
                 let song = self.current(cx);
-                if self
+                if self.item.is_some() && self.version.is_none() {
+                    // Saved without its revision it would be a library song.
+                    self.reject_status(t!(Msg::ItemNotLoaded));
+                } else if self
                     .fields
                     .iter()
                     .chain(self.cells.iter().flatten())
@@ -1414,11 +1497,15 @@ impl Library {
                     self.reject_status(t!(Msg::TitleRequired));
                 } else {
                     let previous = if index == 2 { None } else { self.version };
-                    self.submit(
-                        Command::SaveSong(previous, song.clone()),
-                        Pending::Save(song),
-                        cx,
-                    );
+                    let command = match (&self.item, self.version) {
+                        // The revision it has stays its own when nothing
+                        // changed (`Repository::import_hidden`).
+                        (Some(_), Some(version)) => {
+                            Command::ImportSongs(vec![(version, song.clone())])
+                        }
+                        _ => Command::SaveSong(previous, song.clone()),
+                    };
+                    self.submit(command, Pending::Save(song), cx);
                 }
             }
             3 if self.version.is_some() && !self.dirty(cx) => {
@@ -2653,12 +2740,14 @@ impl Render for Library {
             window.set_window_title(&if self.theme.is_some() {
                 theme_mode::theme_window_title(&title)
             } else {
-                window_title(&title)
+                window_title(&title, self.item.is_some())
             });
             self.title = title;
         }
         self.sync_theme(window, cx);
         let themed = self.theme.is_some();
+        // One document, and no list of others to go to.
+        let single = themed || self.item.is_some();
         self.ensure_preview(cx);
         self.ensure_thumbnails(cx);
         let busy = self.pending.is_some();
@@ -2754,7 +2843,7 @@ impl Render for Library {
                             .child(
                                 div()
                                     .flex()
-                                    .when(!themed, |d| {
+                                    .when(!single, |d| {
                                         d.child(self.button(0, t!(Msg::EditorNew), cx))
                                     })
                                     .child(self.button(5, t!(Msg::EditorUndo), cx))
@@ -2784,9 +2873,11 @@ impl Render for Library {
                     })
                     .children([t!(Msg::EditorAnimate), t!(Msg::EditorPresentation)].map(inert))
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
-                    .when(!themed, |d| {
+                    .when(!single, |d| {
                         d.child(self.button(13, t!(Msg::EditorLibrary), cx))
-                            .child(self.button(12, t!(Msg::EditorInspector), cx))
+                    })
+                    .when(!themed, |d| {
+                        d.child(self.button(12, t!(Msg::EditorInspector), cx))
                     }),
             )
             .child(
@@ -3194,7 +3285,7 @@ impl Render for Library {
                     .px_3()
                     .border_t_1()
                     .border_color(rgb(theme::BORDER))
-                    .when(!themed, |d| {
+                    .when(!single, |d| {
                         d.child(
                             div()
                                 .flex()

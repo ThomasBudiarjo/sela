@@ -1,4 +1,5 @@
 use super::controls::menu_surface;
+use super::item_edit::item_menu_controls;
 use super::*;
 
 actions!(
@@ -19,7 +20,10 @@ actions!(
         BarMenuRight,
         MenuOpenSub,
         MenuCloseSub,
-        OpenItemMenu
+        OpenItemMenu,
+        CutItems,
+        PasteItems,
+        SelectAllItems
     ]
 );
 
@@ -449,12 +453,6 @@ impl Operator {
 
 /// Items of each popup menu, in order.
 const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
-const ITEM_MENU_ITEMS: [Control; 4] = [
-    Control::ItemMenuEdit,
-    Control::ItemMenuCombine,
-    Control::ItemMenuDuplicate,
-    Control::ItemMenuRemove,
-];
 /// The order of EW8-OBS-100.
 const IMAGE_MENU_ITEMS: [Control; 6] = [
     Control::MediaMenuImport,
@@ -495,14 +493,17 @@ impl Operator {
 
     /// The items of the open popup menu that can be chosen.
     pub(crate) fn popup_items(&self) -> Vec<Control> {
+        if self.item_menu.is_some() {
+            return item_menu_controls()
+                .filter(|item| self.item_choice_enabled(*item))
+                .collect();
+        }
         let items: &[Control] = if self.collections.menu.is_some() {
             if self.collection_menu_on_row() {
                 &COLLECTION_MENU_ITEMS
             } else {
                 &COLLECTION_MENU_ITEMS[..2]
             }
-        } else if self.item_menu.is_some() {
-            &ITEM_MENU_ITEMS
         } else if self.media_menu_shown().is_some() {
             match self.video.category {
                 super::video::Category::Images => &IMAGE_MENU_ITEMS,
@@ -513,8 +514,7 @@ impl Operator {
         } else {
             &[]
         };
-        let enabled = |item: &&Control| self.playlist_item_enabled(**item);
-        items.iter().filter(enabled).copied().collect()
+        items.to_vec()
     }
 
     /// Opens the Schedule item menu on row `index` with focus on its first
@@ -598,10 +598,11 @@ impl Operator {
     fn popup_item_focused(&self, window: &Window) -> bool {
         NEW_MENU_ITEMS
             .iter()
-            .chain(&ITEM_MENU_ITEMS)
             .chain(&IMAGE_MENU_ITEMS)
             .chain(&COLLECTION_MENU_ITEMS)
-            .any(|c| self.controls[*c].is_focused(window))
+            .copied()
+            .chain(item_menu_controls())
+            .any(|c| self.controls[c].is_focused(window))
     }
 
     /// The focus a dialog or the menu bar returns to: a popup item that is
@@ -997,6 +998,19 @@ impl BarItem {
             BarItem::Recent(index) => (index as usize) < operator.recent_schedules().len(),
             BarItem::Profile(index) => operator.profile_at(usize::from(index)).is_some(),
             BarItem::ProfilesManager => operator.profile_at(0).is_some(),
+            // Of the field that had the focus, else of the Schedule.
+            BarItem::Cut
+            | BarItem::Copy
+            | BarItem::Paste
+            | BarItem::Delete
+            | BarItem::SelectAll
+                if operator.bar_text =>
+            {
+                true
+            }
+            BarItem::Cut | BarItem::Copy | BarItem::Delete => !operator.selected_ids().is_empty(),
+            BarItem::Paste => operator.can_paste_items(),
+            BarItem::SelectAll => !operator.schedule.entries().is_empty(),
             _ => false,
         }
     }
@@ -1194,6 +1208,9 @@ impl Operator {
         }
         if self.bar_menu.is_none() {
             self.bar_return = self.focus_to_return(window, cx);
+            let field = self.bar_return.as_ref();
+            self.bar_text =
+                field.is_some_and(|field| window.is_action_available_in(&text_input::Paste, field));
         }
         self.new_menu = false;
         self.item_menu = None;
@@ -1219,6 +1236,7 @@ impl Operator {
             return;
         }
         self.bar_opened_with_mouse = None;
+        self.bar_text = false;
         match self.bar_return.take() {
             Some(handle) => handle.focus(window, cx),
             None => self.focus.focus(window, cx),
@@ -1305,8 +1323,23 @@ impl Operator {
         if !item.selectable(self) {
             return;
         }
+        let text = self.bar_text;
         self.dismiss_bar_menu(window, cx);
         match item {
+            BarItem::Cut if text => window.dispatch_action(Box::new(text_input::Cut), cx),
+            BarItem::Copy if text => window.dispatch_action(Box::new(text_input::Copy), cx),
+            BarItem::Paste if text => window.dispatch_action(Box::new(text_input::Paste), cx),
+            BarItem::Delete if text => window.dispatch_action(Box::new(text_input::Delete), cx),
+            BarItem::SelectAll if text => {
+                window.dispatch_action(Box::new(text_input::SelectAll), cx);
+            }
+            BarItem::Cut => self.cut_items(cx),
+            BarItem::Copy => {
+                self.copy_items(cx);
+            }
+            BarItem::Paste => self.paste_items(cx),
+            BarItem::Delete => self.remove_selected(),
+            BarItem::SelectAll => self.select_all_entries(),
             BarItem::NewSong => self.open_editor(None, cx),
             BarItem::NewScheduleItem => self.guard(Then::New, window, cx),
             BarItem::OpenSchedule => self.open_schedule(window, cx),
@@ -1442,7 +1475,9 @@ impl Operator {
             .is_some_and(|menu| menu.highlight == Some(index));
         let checked = item.checked(self);
         let label: SharedString = self.bar_label(item).into();
-        let shortcut = item.shortcut();
+        // Ctrl+C copies only in a text field; elsewhere it is Clear.
+        let clears = item == BarItem::Copy && !self.bar_text;
+        let shortcut = item.shortcut().filter(|_| !clears);
         let is_header = item.is_header();
         let recent = matches!(item, BarItem::Recent(_));
         div()

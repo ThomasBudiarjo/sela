@@ -31,6 +31,9 @@ history. Later results supersede their "next" and "not run" notes.
 0. **M0-07e transitions**: slides, Black, Clear and Logo change with a transition of
    their own, set in Options, on Linux (record at the end). Next: PP-TRN-01 with EW, and
    smoothness on Windows with a projector.
+0. **M1-09a items of the Schedule**: Edit Item… for one item only, a title and a note of
+   its own, Move Item Up and Down, Cut, Copy, Paste and Select All, on Linux (record at the
+   end). Next: PP-SCH-06 with EW, and a Windows script.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
    pass with a local stand-in provider. Next: a session with the owner's own
    key on a real provider, then the instructions and tool texts.
@@ -5859,3 +5862,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Captures inspected in English and Indonesian at 1280x800, and in English at 720x440.
 - Not run: Windows, a graphics card, a projector (smoothness), comparison with EW.
 - Next: M1-09a, items of the Schedule edited, named, noted, copied and pasted.
+
+### M1-09a — Items of the Schedule (2026-12-29)
+
+- State: M1-09a becomes **implemented-unqualified**. The menu of a row has Edit Item…, Edit
+  Title…, Edit Note… and Move Item Up and Down; the Edit menu has Cut, Copy, Paste, Delete
+  and Select All for items and for text fields (EW8-OBS-108).
+- Code: `src/operator/item_edit.rs`; `Remarks` in `src/schedule.rs`; `open_item` in
+  `src/song_library.rs`; schedule file version 9 and autosave version 4, written only when an
+  item has a title or a note of its own.
+- Decisions: Edit Item… stores the words as a hidden song, as an opened schedule file does,
+  so files, bundles and autosave need nothing new. Ctrl+C on a row stays Clear. An item that
+  keeps its number of slides keeps the chosen slide when its words or look change.
+- Best guesses: PP-SCH-06.
+- Not built: Edit Item… for scripture (M1-09d).
+- Found by review and fixed, each with a test: Go Live right after OK showed the words from
+  before the edit; closing Sela, New, Open or another profile left typed words in an editor
+  that could no longer store them; no operator key worked after the focused last row was
+  removed; OK on an item whose song did not load added a library song; OK in Title and Note
+  could keep an old song title; a song without words under a picture could not be edited.
+- A second review of those fixes found more, fixed with tests: words typed while a file was
+  chosen, while Sela waited to close, or before the assistant's New were still lost; a chosen
+  slide could become slide 1 when the item had other slides; Edit Item… took back a waiting
+  Go Live; an unchanged editor outlived its Schedule.
+- Not checked: whether the editor comes to the front on Wayland, where GPUI may be refused.
+- Open from the review: words refused because their item is gone leave an unused hidden song
+  in the library.
+- Native run (`schedule-items-x11.py`), read from the audience's own pixels: the edit reaches
+  the audience only with the next Go Live, the other copy and the library keep their words,
+  title and note are never shown, and all of it is there after a restart.
+- `scripts/gate.sh` passed in one run: format, clippy, lib 965 and bins 551 tests, the Windows
+  cross-check and all native scripts. Its first run failed on
+  `cancelled_import_leaves_the_library_unchanged`: the first look at the folder still held the
+  worker, so the file waited. The test now allows that.
+- Captures inspected in English and Indonesian.
+- Not run: Windows, Narrator, comparison with EW.
+- Next: M1-09b, files and themes dropped on an item or a slide.

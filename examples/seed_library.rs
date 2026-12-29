@@ -358,6 +358,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 song,
                 arrangement: None,
                 theme: None,
+                remarks: None,
             }],
         };
         let bytes = sela::schedule_file::encode(&document).map_err(|e| format!("{e:?}"))?;

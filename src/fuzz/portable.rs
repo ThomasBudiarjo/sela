@@ -92,6 +92,7 @@ fn seeds() -> &'static (Vec<u8>, Vec<u8>) {
                 song: song(),
                 arrangement: None,
                 theme: None,
+                remarks: None,
             }],
             scripture: Vec::new(),
         };

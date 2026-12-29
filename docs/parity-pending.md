@@ -311,6 +311,22 @@ Common Windows prerequisites are listed once in
 - [ ] **PP-SCH-05 Schedule item types beyond songs** (M1-09). Steps: add
   scripture, media and presentation items; record their rows and menus. Sela
   now: songs only. Re-run: none yet (streams `scripture`, `media-core`).
+- [ ] **PP-SCH-06 Items edited, named, noted and pasted** (EW8-OBS-108, M1-09a). Steps, with
+  a song twice, a scripture and a presentation in the Schedule: open Edit Title… and
+  Edit Note… and record whether they are dialogs or typed in the row, and how long a text
+  may be. Record where the title and the note show: row, Preview, Live, Foldback. Change
+  the song with Edit Item… while it is live, with Apply and OK, and record when the
+  audience changes, whether the other copy does, and what the library has. Remove or update
+  the item while its editor is open, then press OK. Select two items and use Move Item
+  Up at the top, Cut, Copy and Paste: record where they land, what is selected, and what
+  Notepad gets. Press Ctrl+C on a row with Live on: Copy or Clear. Sela now (best
+  guess): one dialog for both; the audience never sees them, the stage shows the title;
+  Live changes with the next Go Live; the words stay in the editor; Paste goes after the
+  last selected item and selects what it pasted; another program gets the titles; Ctrl+C
+  is Clear. Known differences: Duplicate Item and Combine into Presentation are Sela's; no
+  Edit Item… for scripture (M1-09d); no Add Item, Expand, Check Schedule for changes or
+  View yet (M1-09c). Re-run: `schedule-items-x11.py`, `cargo test --bin sela
+  tests::item_edit`.
 
 ## Options and settings
 

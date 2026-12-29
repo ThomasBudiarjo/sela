@@ -177,6 +177,7 @@ def browser_run(args, summary: dict, check) -> None:
         session.click_aid("song-0")
 
         session.press("alt+e")
+        session.press("up")
         session.press("enter", pause=0.8)
         session.click_aid("options-tab-song")
         found = a11y.nodes_by_id(session.doc())
@@ -241,6 +242,7 @@ def browser_run(args, summary: dict, check) -> None:
             1.5,
             lambda: (
                 session.press("alt+e"),
+                session.press("up"),
                 session.press("enter", pause=0.6),
                 session.click_aid("options-tab-song"),
                 session.click_aid("options-copyright-first-slide"),

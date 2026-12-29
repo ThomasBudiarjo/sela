@@ -536,7 +536,7 @@ fn main() {
                 weak.update(cx, |operator, cx| {
                     let close = operator.may_close(window, cx);
                     if close {
-                        operator.window_will_close();
+                        operator.window_will_close(cx);
                     }
                     close
                 })

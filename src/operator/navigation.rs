@@ -42,7 +42,11 @@ impl Operator {
             return;
         };
         self.select_entry(id);
-        if self.entry_previewed(id) {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|item| item.entry == Some(id))
+        {
             self.preview_slide = 0;
         }
         self.entry_to_live(id);
@@ -88,6 +92,21 @@ impl Operator {
         true
     }
 
+    /// Go Live while Preview still shows the selected item with the song it had
+    /// before Edit Item… or Update Items: the audience gets what the Schedule
+    /// has now, as soon as Preview does. True when handled.
+    pub(crate) fn go_live_replaced(&mut self) -> bool {
+        let shown = self.preview.as_ref().and_then(|item| item.entry);
+        let Some(id) = self
+            .selected_entry
+            .filter(|id| shown == Some(*id) && !self.entry_previewed(*id))
+        else {
+            return false;
+        };
+        self.entry_to_live(id);
+        true
+    }
+
     /// After a schedule item went live the Schedule selects the next one and
     /// Preview shows it; the last item stays selected (EW8-OBS-082). A
     /// selection of several items is left as it is (unobserved). Options ›
@@ -97,7 +116,9 @@ impl Operator {
         if self.settings.current.hold_schedule {
             return;
         }
-        if self.selected_entry != Some(from) || self.selected_ids().len() > 1 {
+        // Its editor is about to open (`poll_item_edit`).
+        let edited = self.item_edits.wanted == Some(from);
+        if self.selected_entry != Some(from) || self.selected_ids().len() > 1 || edited {
             return;
         }
         if let Some(next) = self.schedule.neighbor(Some(from), true) {

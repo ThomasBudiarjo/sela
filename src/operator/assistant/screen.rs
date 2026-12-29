@@ -157,7 +157,7 @@ impl Operator {
                 }
                 Step::Done(Ok(json!({ "updated_items": changed }).to_string()))
             }
-            "schedule_file" => self.tool_schedule_file(input, progress),
+            "schedule_file" => self.tool_schedule_file(input, progress, cx),
             "show_in_preview" => match self.tool_preview(input, progress, cx) {
                 Ok(true) => Step::Settle,
                 Ok(false) => Step::Wait,
@@ -309,7 +309,12 @@ impl Operator {
         Step::Done(Ok(self.state_text()))
     }
 
-    fn tool_schedule_file(&mut self, input: &Value, progress: &mut Progress) -> Step {
+    fn tool_schedule_file(
+        &mut self,
+        input: &Value,
+        progress: &mut Progress,
+        cx: &mut Context<Self>,
+    ) -> Step {
         if progress.started {
             if self.schedule_busy() {
                 return Step::Wait;
@@ -327,6 +332,9 @@ impl Operator {
         }
         if action != "save" && self.schedule.is_dirty() && input["discard"] != true {
             return fail("the Schedule has unsaved changes: save it first, or pass discard");
+        }
+        if action != "save" && self.item_words_wait(cx) {
+            return fail("an item is still being edited: the operator is asked to save it first");
         }
         match action {
             "save" => {
@@ -352,7 +360,7 @@ impl Operator {
                 Some(path) => self.open_recent(path),
                 None => return fail("path is missing"),
             },
-            "new" => self.clear_schedule(),
+            "new" => self.clear_schedule(cx),
             _ => return fail("action is save, open or new"),
         }
         progress.started = true;
@@ -499,7 +507,10 @@ impl Operator {
             .iter()
             .enumerate()
             .map(|(i, entry)| {
-                let mut item = json!({ "item": i + 1, "title": entry.title });
+                let mut item = json!({ "item": i + 1, "title": entry.name() });
+                if !entry.note().is_empty() {
+                    item["note"] = entry.note().into();
+                }
                 if entry.scripture.is_none() {
                     item["song_id"] = sela::assistant::library::hex(&entry.version.id.0).into();
                 }

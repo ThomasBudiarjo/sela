@@ -337,7 +337,7 @@ impl Operator {
             .filter(|id| self.schedule.index(*id).is_some())
             .and_then(|id| self.schedule.neighbor(Some(id), true))
             .and_then(|id| self.schedule.get(id))
-            .map(|entry| entry.title.as_str());
+            .map(|entry| entry.name());
         // A presentation that loops goes back to its first slide.
         let upcoming = match item.neighbour(index, 1) {
             Some(0) => Upcoming::Slide {

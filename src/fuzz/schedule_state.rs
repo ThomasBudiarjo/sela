@@ -13,7 +13,7 @@
 //! - `neighbor` follows the model, stops at the ends and never wraps.
 use super::config;
 use crate::arrangement::VariantId;
-use crate::schedule::{EntryId, Pin, Schedule};
+use crate::schedule::{EntryId, Pin, Schedule, StoredItem};
 use crate::storage::{Id, MAX_ITEMS, Version};
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -45,6 +45,17 @@ impl Item {
             version: self.version,
             arrangement: self.arrangement,
             theme: None,
+            remarks: None,
+        }
+    }
+
+    fn stored(&self) -> StoredItem {
+        StoredItem {
+            pin: self.pin(),
+            title: format!("Song {}", self.version.revision),
+            theme: None,
+            scripture: None,
+            remarks: None,
         }
     }
 }
@@ -383,20 +394,10 @@ impl World {
                 self.baseline = pins;
             }
             Cmd::Open(count) => {
-                let items: Vec<_> = generated(*count, 3)
-                    .into_iter()
-                    .map(|item| {
-                        (
-                            item.pin(),
-                            format!("Song {}", item.version.revision),
-                            None,
-                            None,
-                        )
-                    })
-                    .collect();
+                let items = generated(*count, 3).iter().map(Item::stored).collect();
                 let result = self
                     .schedule
-                    .open_items(PathBuf::from("/services/Opened.selaschedule"), items);
+                    .open(PathBuf::from("/services/Opened.selaschedule"), items);
                 if usize::from(*count) > MAX_ITEMS {
                     assert_eq!(result, Err(crate::schedule::Error::Invalid));
                     return;
@@ -419,17 +420,7 @@ impl World {
                 self.path = None;
             }
             Cmd::Restore(count, base) => {
-                let items: Vec<_> = generated(*count, 5)
-                    .into_iter()
-                    .map(|item| {
-                        (
-                            item.pin(),
-                            format!("Song {}", item.version.revision),
-                            None,
-                            None,
-                        )
-                    })
-                    .collect();
+                let items = generated(*count, 5).iter().map(Item::stored).collect();
                 let baseline: Vec<Pin> = generated(*base, 9).iter().map(Item::pin).collect();
                 let result = self.schedule.restore(
                     Some(PathBuf::from("/services/Restored.selaschedule")),

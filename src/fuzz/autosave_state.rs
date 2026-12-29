@@ -299,10 +299,12 @@ fn entry(n: u8, revision: i64) -> Entry {
             },
             arrangement: None,
             theme: None,
+            remarks: None,
         },
         title: format!("Song {n}"),
         theme: None,
         scripture: None,
+        remarks: None,
     }
 }
 

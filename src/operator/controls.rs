@@ -102,6 +102,11 @@ pub(crate) enum Control {
     /// Items of the Schedule made of media (M4-02).
     ItemMenuEdit,
     ItemMenuCombine,
+    /// Of every item (M1-09a).
+    ItemMenuTitle,
+    ItemMenuNote,
+    ItemMenuUp,
+    ItemMenuDown,
     /// The sliders of Options › Transitions (M0-07e).
     TransitionDuration,
     TransitionEase,
@@ -116,7 +121,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 79] = [
+    pub(crate) const ALL: [Control; 83] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -194,6 +199,10 @@ impl Control {
         Self::MediaVolume,
         Self::ItemMenuEdit,
         Self::ItemMenuCombine,
+        Self::ItemMenuTitle,
+        Self::ItemMenuNote,
+        Self::ItemMenuUp,
+        Self::ItemMenuDown,
         Self::TransitionDuration,
         Self::TransitionEase,
     ];
@@ -305,6 +314,10 @@ impl Control {
             | Self::ItemMenuDuplicate
             | Self::ItemMenuEdit
             | Self::ItemMenuCombine
+            | Self::ItemMenuTitle
+            | Self::ItemMenuNote
+            | Self::ItemMenuUp
+            | Self::ItemMenuDown
             | Self::CollectionNewFolder
             | Self::CollectionNew
             | Self::CollectionEdit
@@ -971,22 +984,14 @@ impl Operator {
                 Some(id) => self.open_dialog(Dialog::Remove(id), window, cx),
                 None => self.schedule_message = Some(t!(Msg::SelectScheduleItem).into()),
             },
-            Control::ItemMenuRemove => {
-                if let Some((id, _)) = self.item_menu {
-                    // The dialog returns focus to the row, not the menu item.
-                    self.dismiss_popup_menus(true, window, cx);
-                    self.open_dialog(Dialog::Remove(id), window, cx);
-                }
-            }
-            Control::ItemMenuDuplicate => {
-                if let Some((id, _)) = self.item_menu {
-                    self.dismiss_popup_menus(true, window, cx);
-                    self.duplicate_entries(id);
-                }
-            }
-            Control::ItemMenuEdit | Control::ItemMenuCombine => {
-                self.choose_playlist_item(control, window, cx);
-            }
+            Control::ItemMenuEdit
+            | Control::ItemMenuTitle
+            | Control::ItemMenuNote
+            | Control::ItemMenuUp
+            | Control::ItemMenuDown
+            | Control::ItemMenuDuplicate
+            | Control::ItemMenuCombine
+            | Control::ItemMenuRemove => self.choose_item(control, window, cx),
             Control::NewSchedule if self.new_menu => {
                 self.new_menu = false;
                 self.controls[Control::NewMenu].focus(window, cx);
@@ -1053,8 +1058,9 @@ impl Operator {
             Control::DialogConfirm => match self.dialog.clone() {
                 Some(Dialog::Remove(id)) => {
                     self.close_dialog(window, cx);
-                    self.remove_entry(id);
+                    self.remove_group(id);
                 }
+                Some(Dialog::ItemRemarks(id)) => self.confirm_remarks(id, window, cx),
                 Some(Dialog::DeleteSong(version)) => {
                     self.close_dialog(window, cx);
                     self.queue_delete(version);

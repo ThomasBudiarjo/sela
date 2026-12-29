@@ -50,6 +50,9 @@ Files:
   `transitions-x11.py` (M0-07e, no Windows counterpart yet): films blends, pushes, an
   interrupted push, Black in the middle of one and a clip that leaves, and switches to a
   profile with other transitions.
+  `schedule-items-x11.py` (M1-09a, no Windows counterpart yet): changes the words of one of
+  two copies of a song, gives it a title and a note, moves, cuts and pastes it, and compares
+  the audience's pixels before, after and after a restart.
   `alerts-x11.py`
   (M3-04, no Windows counterpart yet): nursery calls and messages over a slide,
   under Clear and Black, with a stopped operator, and the stage beside them; then

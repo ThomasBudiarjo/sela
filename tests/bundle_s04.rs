@@ -125,6 +125,7 @@ fn s04_transfer_to_a_clean_machine_with_a_missing_font_and_asset() {
                 song,
                 arrangement: None,
                 theme: None,
+                remarks: None,
             })
             .collect(),
         scripture: Vec::new(),

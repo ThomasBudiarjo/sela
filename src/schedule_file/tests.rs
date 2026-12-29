@@ -49,6 +49,7 @@ fn item(n: u8, title: &str) -> Item {
         song: song(title),
         arrangement: None,
         theme: None,
+        remarks: None,
     }
 }
 
@@ -122,6 +123,7 @@ fn background_and_master_round_trip() {
         song: s,
         arrangement: None,
         theme: None,
+        remarks: None,
     }]);
     assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
 }
@@ -232,6 +234,7 @@ fn scripture(position: usize, translation: &str, redistributable: bool) -> Scrip
                 ),
             ],
         },
+        remarks: None,
     }
 }
 
@@ -335,6 +338,7 @@ fn video_backgrounds_round_trip_as_version_6_and_only_they_raise_it() {
                 song: s,
                 arrangement: None,
                 theme: None,
+                remarks: None,
             },
         ]);
         let v = value(&original);
@@ -637,4 +641,40 @@ fn full_queue_backpressures() {
         .count();
     assert!(accepted <= QUEUE + 1);
     release.store(true, Ordering::SeqCst);
+}
+
+/// Version 9 is written only for a schedule that needs it, and what an older
+/// file says about notes is ignored.
+#[test]
+fn titles_and_notes_round_trip_in_version_9_only() {
+    let remarks = |title, note| crate::schedule::Remarks::new(title, note);
+    let version = |bytes: &[u8]| {
+        serde_json::from_slice::<Value>(bytes).unwrap()["version"]
+            .as_u64()
+            .unwrap()
+    };
+    let mut original = file(vec![item(1, "A"), item(2, "B")]);
+    original.scripture = vec![scripture(1, "SYN", true)];
+    assert_eq!(
+        version(&encode(&original).unwrap()),
+        u64::from(SCRIPTURE_VERSION)
+    );
+    original.items[1].remarks = remarks("Opening", "Band “only”");
+    original.scripture[0].remarks = remarks("", "Read by Ana");
+    let bytes = encode(&original).unwrap();
+    assert_eq!(version(&bytes), u64::from(REMARKS_VERSION));
+    assert_eq!(decode(&bytes).unwrap(), original);
+
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+    value["version"] = TIMING_VERSION.into();
+    let older = decode(value.to_string().as_bytes()).unwrap();
+    assert!(older.items.iter().all(|item| item.remarks.is_none()));
+    value["version"] = REMARKS_VERSION.into();
+    for damaged in [json!(7), json!("n".repeat(MAX_REMARK_BYTES + 1))] {
+        value["items"][2]["note"] = damaged;
+        assert_eq!(
+            decode(value.to_string().as_bytes()),
+            Err(ReadError::Corrupt)
+        );
+    }
 }

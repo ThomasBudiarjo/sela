@@ -218,10 +218,12 @@ fn entry_of(version: sela::storage::Version, title: &str) -> Entry {
             version,
             arrangement: None,
             theme: None,
+            remarks: None,
         },
         title: title.into(),
         theme: None,
         scripture: None,
+        remarks: None,
     }
 }
 
@@ -372,6 +374,7 @@ fn a_saved_schedule_restores_with_its_file_and_only_the_unsaved_part_dirty(
             version: songs[0].0,
             arrangement: None,
             theme: None,
+            remarks: None,
         }],
     };
     crashed_profile(&library, &committed, 2);
@@ -598,6 +601,7 @@ fn a_file_saved_after_the_last_autosave_is_disclosed_instead_of_never_saved(
             version: songs[0].0,
             arrangement: None,
             theme: None,
+            remarks: None,
         }],
     };
     {

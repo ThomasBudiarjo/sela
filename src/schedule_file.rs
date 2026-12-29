@@ -14,16 +14,19 @@
 //! name, language and redistribution flag (M4-04). A file without scripture
 //! items is still written as version 4, so a Sela without scripture items
 //! opens it; one with them is version 5, which an older Sela refuses as
-//! newer. A later version adds item kinds or asset snapshots; readers reject
-//! a version they do not know instead of guessing. Formats and backgrounds are embedded as hex of
-//! their own library codecs (`SlideFormat::encode`, `Background::encode`).
+//! newer. Versions 6 to 8 add videos, their part and volume, and timed slides;
+//! version 9 the operator's own title and note of an item (`own_title`, `note`).
+//! Each is written only when the schedule has what it adds. Readers reject a
+//! version they do not know instead of guessing. Formats and backgrounds are
+//! embedded as hex of their own library codecs (`SlideFormat::encode`,
+//! `Background::encode`).
 //!
 //! All I/O here is blocking. Use `Worker`, which owns a thread, from the UI.
 use crate::arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId};
 use crate::background::{Background, Fill};
 use crate::format::SlideFormat;
 use crate::playback::Clip;
-use crate::schedule::ItemTheme;
+use crate::schedule::{ItemTheme, MAX_REMARK_BYTES, Remarks};
 use crate::scripture::{Snapshot, VerseId};
 use crate::storage::{Id, MAX_ITEMS, Section, Song, Version};
 use crate::theme::Theme;
@@ -41,7 +44,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -56,6 +59,9 @@ pub const CLIP_VERSION: u32 = 7;
 /// First version whose slides may go on by themselves and whose songs may
 /// loop (M4-02), written only when one does.
 pub const TIMING_VERSION: u32 = 8;
+/// First version whose items may have a title and a note of the operator's own
+/// (M1-09a), written only when one does.
+pub const REMARKS_VERSION: u32 = 9;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -71,6 +77,8 @@ pub struct Item {
     /// The item's theme snapshot (version 4); `None` takes the library theme
     /// when the item is first shown.
     pub theme: Option<ItemTheme>,
+    /// The operator's own title and note (version 9).
+    pub remarks: Option<Remarks>,
 }
 
 /// A scripture item (version 5) at its place in the schedule.
@@ -81,6 +89,8 @@ pub struct ScriptureItem {
     /// The reference shown in the Schedule, such as "John 3:16-18 (KJV)".
     pub title: String,
     pub snapshot: Snapshot,
+    /// As `Item::remarks`.
+    pub remarks: Option<Remarks>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -336,15 +346,35 @@ pub(crate) fn snapshot_from_json(value: &Value) -> Option<Snapshot> {
     snapshot.valid().then_some(snapshot)
 }
 
+/// The operator's title and note as JSON members (`own_title`, `note`) of an
+/// item; autosave revisions reuse it.
+pub(crate) fn remarks_json(remarks: &Remarks) -> Map<String, Value> {
+    [
+        ("own_title".to_owned(), remarks.title().into()),
+        ("note".to_owned(), remarks.note().into()),
+    ]
+    .into_iter()
+    .collect()
+}
+
+/// What `remarks_json` wrote into `value`; the outer `None` for a damaged one.
+pub(crate) fn remarks_from_json(value: &Value) -> Option<Option<Remarks>> {
+    let title = optional_text(value, "own_title")?;
+    let note = optional_text(value, "note")?;
+    let fits = title.len().max(note.len()) <= MAX_REMARK_BYTES;
+    fits.then(|| Remarks::new(&title, &note))
+}
+
 fn scripture_json(item: &ScriptureItem) -> Value {
     let mut value = Map::new();
     value.insert("kind".into(), "scripture".into());
     value.insert("title".into(), item.title.clone().into());
     value.extend(snapshot_json(&item.snapshot));
+    value.extend(item.remarks.iter().flat_map(remarks_json));
     Value::Object(value)
 }
 
-fn scripture_from_json(value: &Value, position: usize) -> Option<ScriptureItem> {
+fn scripture_from_json(value: &Value, position: usize, version: u64) -> Option<ScriptureItem> {
     let title = text(value, "title")?;
     if title.len() > MAX_TITLE_BYTES {
         return None;
@@ -353,6 +383,7 @@ fn scripture_from_json(value: &Value, position: usize) -> Option<ScriptureItem> 
         position,
         title,
         snapshot: snapshot_from_json(value)?,
+        remarks: remarks_since(value, version)?,
     })
 }
 
@@ -384,6 +415,7 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
                 value.insert("theme".into(), hex(&theme.theme.encode()).into());
                 value.insert("theme_explicit".into(), theme.explicit.into());
             }
+            value.extend(item.remarks.iter().flat_map(remarks_json));
             Value::Object(value).to_string()
         })
         .collect();
@@ -422,7 +454,11 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
         let mut formats = item.song.sections.iter().map(|s| &s.format).chain(theme);
         item.song.looping || formats.any(|format| format.timing.is_some())
     });
-    let version = if timed {
+    let songs_remarks = file.items.iter().map(|item| &item.remarks);
+    let mut remarks = songs_remarks.chain(file.scripture.iter().map(|item| &item.remarks));
+    let version = if remarks.any(Option::is_some) {
+        REMARKS_VERSION
+    } else if timed {
         TIMING_VERSION
     } else if let Some(clip) = videos.max() {
         if clip { CLIP_VERSION } else { VIDEO_VERSION }
@@ -483,7 +519,7 @@ pub fn decode(bytes: &[u8]) -> Result<ScheduleFile, ReadError> {
     for (position, item) in items.iter().enumerate() {
         let kind = item.get("kind").and_then(Value::as_str);
         if version >= u64::from(SCRIPTURE_VERSION) && kind == Some("scripture") {
-            scripture.push(scripture_from_json(item, position).ok_or(ReadError::Corrupt)?);
+            scripture.push(scripture_from_json(item, position, version).ok_or(ReadError::Corrupt)?);
         } else {
             songs.push(song_item(item, version).ok_or(ReadError::Corrupt)?);
         }
@@ -533,7 +569,16 @@ fn song_item(item: &Value, version: u64) -> Option<Item> {
         song,
         arrangement,
         theme,
+        remarks: remarks_since(item, version)?,
     })
+}
+
+/// An older file cannot have them; whatever it says is ignored.
+fn remarks_since(item: &Value, version: u64) -> Option<Option<Remarks>> {
+    if version < u64::from(REMARKS_VERSION) {
+        return Some(None);
+    }
+    remarks_from_json(item)
 }
 
 fn read_error(error: &io::Error) -> ReadError {

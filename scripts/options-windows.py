@@ -116,7 +116,7 @@ class Session:
         # The Options toolbar button moved to Edit > Options... (M1-02); the
         # Alt+E mnemonic is the EW8-OBS-010 route and works from any focus.
         del from_live
-        self.keys("alt+e", "enter")
+        self.keys("alt+e", "up", "enter")
         time.sleep(0.5)
 
     def quit(self) -> None:

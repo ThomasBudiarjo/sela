@@ -199,14 +199,18 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | Add | Select songs and press **Add to Schedule**, or drag them onto the pane. A song dropped on a row goes before it. A schedule holds at most 32 items |
 | Select | Click a row, or use `Up` and `Down`. Ctrl+click and Shift+click select several. Preview follows. The audience output does not change |
 | Reorder | Drag rows, or use **Up** and **Down**. `Esc` cancels a drag |
-| Copy | Right-click a row and choose **Duplicate Item** |
+| Move by one | Right-click a row and choose **Move Item Up** or **Move Item Down** |
+| Copy | Right-click a row and choose **Duplicate Item**. Or use **Copy** or **Cut** in the **Edit** menu, select another row and press `Ctrl+V`: the items go after it |
+| Name or note | Right-click a row and choose **Edit Title...** or **Edit Note...**. The note stands under the title. Both are for you: the audience sees neither. Empty the title to get the song's own back |
+| Change the words for this service only | Right-click a row and choose **Edit Item...**. The library song and other copies in the schedule stay as they are. A slide that is live changes with the next **Go Live**. Scripture cannot be edited this way yet |
 | Make a presentation | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
 | Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
 | Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
 | Open | **Open**, `Ctrl+O` or **Open Recent**. With unsaved changes Sela asks first, with **Save**, **Don't Save**, **Cancel** |
 | Start empty | **Close Schedule**, or **New Schedule** in the **New ▾** menu |
 
-> **Careful:** `Ctrl+Delete` removes the selected item without asking.
+> **Careful:** `Ctrl+Delete` removes the selected items without asking. `Ctrl+C`
+> on a row is **Clear**, not Copy: it takes the words off the screen.
 
 The pane shows "Unsaved" until you save. Removing the live item does not change
 the audience output. The Live pane then says "Live item is no longer in the
@@ -347,7 +351,7 @@ Use this for announcements before the service, or a row of videos.
 
 1. Add the images and videos to the Schedule.
 2. Select them with Ctrl+click, right-click and choose **Combine into Presentation**. They
-   become one item, and its window opens. **Edit Presentation…** in the same menu opens it
+   become one item, and its window opens. **Edit Item…** in the same menu opens it
    again later.
 3. Choose a slide, then how it advances:
 
@@ -607,7 +611,8 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+S`, `Ctrl+O` | Save, open schedule | Show keys |
 | `Down`, `Up` | Next or previous schedule item | Show keys, not in the Songs or verse list or on a Preview slide |
 | `Shift+Down`, `Shift+Up` | Extend the Schedule selection | Show keys, not in the Songs or verse list |
-| `Ctrl+Delete` | Remove the selected item, no question | Show keys |
+| `Ctrl+Delete` | Remove the selected items, no question | Show keys |
+| `Ctrl+X`, `Ctrl+V`, `Ctrl+A` | Cut, paste, select all items | Schedule row |
 | `Ctrl+Q` | Quit (asks if unsaved) | Main window. In the Song Editor it closes that window |
 | `Right`, `Left` | Next or previous Live slide | Not on a Songs or Schedule row or a Preview slide |
 | `N`, `Space` | Next Live slide | Live pane |

@@ -124,7 +124,7 @@ def main() -> int:
         park(hwnd)
         shots["main"] = Image(hwnd, args.out, "main")
 
-        for key in ("alt+e", "enter"):
+        for key in ("alt+e", "up", "enter"):
             nw.press(hwnd, key)
             time.sleep(0.5)
         time.sleep(0.5)

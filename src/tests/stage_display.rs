@@ -962,7 +962,7 @@ fn options_foldback_enables_routes_and_persists_the_stage(cx: &mut TestAppContex
     assert!(operator.read_with(&rig.cx, |o, _| o.stage.output.is_none()));
     rig.cx.simulate_keystrokes("escape");
 
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-section-foldback");
     assert!(rig.cx.debug_bounds("options-foldback-page").is_some());
     assert!(rig.cx.debug_bounds("options-monitor-0").is_none());
@@ -982,7 +982,7 @@ fn options_foldback_enables_routes_and_persists_the_stage(cx: &mut TestAppContex
 
     // Disabling it in Options stops only the stage.
     let audience_epoch = operator.read_with(&rig.cx, |o, _| o.output.as_ref().unwrap().epoch());
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-section-foldback");
     click(&mut rig.cx, "options-stage-enabled");
     click(&mut rig.cx, "dialog-confirm");
@@ -1303,7 +1303,7 @@ fn options_monitor_changes_restart_the_right_outputs(cx: &mut TestAppContext) {
     });
 
     // Foldback › STG2 (rows: Automatic, P, AUD, STG, STG2).
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-section-foldback");
     click(&mut rig.cx, "options-stage-monitor-4");
     click(&mut rig.cx, "dialog-confirm");
@@ -1325,7 +1325,7 @@ fn options_monitor_changes_restart_the_right_outputs(cx: &mut TestAppContext) {
 
     // Back to Automatic, then Main Output › STG: both outputs restart and the
     // stage moves to the free AUD (rows: Default, P, AUD, STG, STG2).
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-section-foldback");
     click(&mut rig.cx, "options-stage-monitor-0");
     click(&mut rig.cx, "dialog-confirm");
@@ -1336,7 +1336,7 @@ fn options_monitor_changes_restart_the_right_outputs(cx: &mut TestAppContext) {
         stage_connected,
     );
     let before = operator.read_with(&rig.cx, |o, _| stage_epoch(o));
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-monitor-3");
     click(&mut rig.cx, "dialog-confirm");
     settle(&mut rig.cx, &operator, "both restarted", |o| {
@@ -1367,7 +1367,7 @@ fn the_times_of_the_stage_are_set_on_their_own_options_tab(cx: &mut TestAppConte
         connected(o) && stage_connected(o)
     });
     let tab = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
         click(cx, "options-section-foldback");
         click(cx, "options-tab-alerts-clocks");
         assert!(cx.debug_bounds("options-clocks-page").is_some());
@@ -1434,7 +1434,7 @@ fn the_times_of_the_stage_are_set_on_their_own_options_tab(cx: &mut TestAppConte
     assert_audience_private(&rig.log);
 
     // Without a service the stage keeps the clock and shows no empty corner.
-    rig.cx.simulate_keystrokes("alt-e enter");
+    rig.cx.simulate_keystrokes("alt-e up enter");
     click(&mut rig.cx, "options-section-service-intervals");
     click(&mut rig.cx, "service-remove-0");
     click(&mut rig.cx, "dialog-confirm");

@@ -521,6 +521,50 @@ Mouse drag and drop is covered by GPUI tests only.
 Open: installed observation of schedule shortcuts, context menu, drag/drop
 insertion and delete confirmation; Linux/macOS native runs; UIA names.
 
+## Items of the Schedule: edit, name, note, copy (M1-09a, 2026-12-29)
+
+Implemented-unqualified, on Linux only. Code: `src/operator/item_edit.rs`; the
+model is `Remarks`, `StoredItem` and `paste` in `src/schedule.rs`.
+
+- **Menu** of a row in EasyWorship's order (EW8-OBS-108): Edit Item…; Edit Title…,
+  Edit Note…; Move Item Up, Move Item Down; Duplicate Item and Combine into
+  Presentation (Sela's own); Remove From Schedule. An entry that cannot be used is
+  grey. Move, Duplicate and Remove act on the whole selection when the row is part
+  of it.
+- **Edit Item…** opens the Song Editor as "Schedule Editor - title" on the revision
+  the item pins. Apply and OK store the words as a hidden song (as an opened
+  schedule file does) and pin it for this item only. Copies of the item, the
+  library song and Live stay as they are; Live changes with the next Go Live. OK
+  without a change keeps the library revision, so Update Items in Schedule still
+  finds the song. If the item left the Schedule or shows something else by then,
+  no item changes, and the words stay in the editor with a message. While an editor
+  holds words that are not stored, New, Open, another profile and closing Sela bring
+  it forward and ask, also when they were typed while a file was being chosen or read. An
+  editor without changes closes with its Schedule. Go Live right after OK waits until
+  Preview shows the new words; if the item has another number of slides by then and not the
+  first was chosen, nothing goes live and Live asks to choose again.
+  Images and videos open their list of slides instead (M4-02). A scripture item
+  cannot be edited yet (M1-09d).
+- **Edit Title… and Edit Note…** open one dialog, "Title and Note", with the field
+  asked for selected; Enter is OK. Schedule, Preview, "next" on the stage and the
+  assistant use the item's own title. The note stands under the title and makes the
+  row 44 px high instead of 28. The audience sees neither. An empty title, or the
+  one the song has, means the song's title. Each holds at most 1024 bytes; line
+  breaks become spaces.
+- **Edit menu**: Cut, Copy, Paste, Delete and Select All act on the text field that
+  had the focus, else on the Schedule. Copied items are kept in Sela with their
+  words, look, title and note; the system's clipboard gets their titles. Paste
+  works while it still holds those titles, puts the items after the last selected
+  one, and selects them. All of them fit or none is pasted. Ctrl+X and Ctrl+V work
+  on a row. **Ctrl+C on a row stays Clear** (best guess, PP-SCH-06), so Copy shows no
+  key there.
+- A title and a note are part of the unsaved state, the schedule file (version 9)
+  and autosave (version 4). Both versions are written only when an item has one, so
+  an older Sela still opens every other file.
+
+Tests: `tests::item_edit`, `schedule::tests`, `schedule_file::tests`,
+`autosave::tests`. Native: `scripts/schedule-items-x11.py`.
+
 ## M1-05i — Operator song menu
 
 Implemented-unqualified; merged into local `main` in parallel wave 1. Ticket M1-05i of
@@ -616,9 +660,10 @@ equivalent; Options is Edit › Options).
   Schedule As…, Close Schedule, Export Standalone Schedule… (M1-13, enabled
   with schedule items; [bundle.md](bundle.md)), Reports and Printing ▸
   (disabled), Exit.
-- **Edit**: Cut, Copy, Paste, Delete, Select All (all disabled until
-  text-editing targets exist) and **Options…**, which opens the existing
-  Options dialog.
+- **Edit**: Cut, Copy, Paste, Delete, Select All (for the text field that had
+  the focus, else for the Schedule; see
+  [Items of the Schedule](#items-of-the-schedule-edit-name-note-copy-m1-09a-2026-12-29))
+  and **Options…**, which opens the existing Options dialog.
 - **Live**: **Go Live**, Go Back (disabled), **Show Logo on Live Output**,
   **Black on Live Output**, **Clear Text on Live Output** and **Show Live
   Output** — the same code paths as the toolbar buttons and Ctrl+L/B/C, with

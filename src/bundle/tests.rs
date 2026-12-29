@@ -90,6 +90,7 @@ fn item(n: u8, song: Song) -> Item {
         song,
         arrangement: None,
         theme: None,
+        remarks: None,
     }
 }
 
@@ -105,6 +106,7 @@ fn verses(translation: &str, redistributable: bool, position: usize) -> Scriptur
             redistributable,
             verses: vec![(VerseId::new(john, 3, 16).unwrap(), "Synthetic verse".into())],
         },
+        remarks: None,
     }
 }
 

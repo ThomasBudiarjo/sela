@@ -1069,9 +1069,12 @@ impl Operator {
     }
 
     /// The previewed slide goes live and nothing else moves: a double-click in
-    /// Preview.
+    /// Preview. Only a slide of an item whose song was just replaced goes live
+    /// as with the Go Live button, once Preview has the new one.
     pub(crate) fn go_live(&mut self) {
-        self.start_go_live(false);
+        if !self.go_live_replaced() {
+            self.start_go_live(false);
+        }
     }
 
     pub(crate) fn start_go_live(&mut self, advance: bool) {

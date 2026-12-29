@@ -230,7 +230,7 @@ def body(session: nx.Session) -> str:
         click("options-transition-kind")
         click(f"options-transition-kind-{kind}")
 
-    nx.press(window, "alt+e", "Return")
+    nx.press(window, "alt+e", "up", "Return")
     click("options-tab-transitions")
     session.save(window, "02-page")
     pick("black", 0)

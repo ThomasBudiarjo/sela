@@ -657,7 +657,11 @@ its theme snapshot. Design and inheritance rules: [themes](themes.md).
 Version 5 (scripture integration, 2026-10-23) adds scripture items
 (`"kind":"scripture"` with the pinned verses; developed as version 4 on the
 scripture stream and renumbered because version 4 is the theme snapshot);
-a schedule without scripture items is still written as version 4. See
+a schedule without scripture items is still written as version 4. Versions 6
+to 8 add videos, their part and volume, and timed slides ([media](media.md)).
+Version 9 (M1-09a, 2026-12-29) adds an item's own title and note (`own_title`,
+`note`, at most 1024 bytes each, longer is corrupt), written only when an item
+has one; an older file that names them is read without. See
 [scripture](scripture.md).
 
 Integration note (2026-10-23): the themes stream developed this as schema 7;

@@ -298,7 +298,7 @@ fn the_schedule_stays_put_while_its_advance_is_turned_off(cx: &mut TestAppContex
         o.schedule.entries().iter().map(|e| e.id).collect()
     });
     let flip = |cx: &mut VisualTestContext, close: &'static str| {
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
         click(cx, "options-section-advanced");
         assert!(cx.debug_bounds("options-advanced-page").is_some());
         assert!(cx.debug_bounds("options-tab-general").is_none());

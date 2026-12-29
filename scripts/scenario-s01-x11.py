@@ -12,7 +12,7 @@ creates its library at XDG_DATA_HOME/sela/library.sqlite. Checks, in order:
 
 1. Fresh profile: the window title is "Sela — Technical preview", the library
    file is created and holds no song, Songs shows no row. Edit › Options
-   (Alt+E, Enter) is an AT-SPI `dialog` named "Options"; Esc closes it.
+   (Alt+E, Up, Enter) is an AT-SPI `dialog` named "Options"; Esc closes it.
 2. Create a song: toolbar New ▾ › New Song opens "Song Editor - Untitled" in
    the same process. By keyboard: two slides ("Verse 1": two lines, "Chorus":
    one line) and the title typed into the toolbar Title box; in the Slides
@@ -271,7 +271,7 @@ def body(session: nx.Session) -> str:
         raise nx.Failure("a fresh profile already has songs")
     session.save(operator, "01-fresh")
     # Options (Edit › Options…, Alt+E) is an announced dialog (SC2-A11Y-01).
-    nx.press(operator, "alt+e", "enter", pause=0.4)
+    nx.press(operator, "alt+e", "up", "enter", pause=0.4)
     options = nx.wait_until(
         lambda: app.controls(operator).get("options-dialog"), 5, "the Options dialog"
     )

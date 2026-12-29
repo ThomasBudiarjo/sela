@@ -15,7 +15,7 @@ fn open(cx: &mut TestAppContext, dir: &tempfile::TempDir) -> (VisualTestContext,
 }
 
 fn page(cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes("alt-e enter");
+    cx.simulate_keystrokes("alt-e up enter");
     click(cx, "options-tab-transitions");
     assert!(cx.debug_bounds("options-transitions-page").is_some());
 }

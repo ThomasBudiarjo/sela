@@ -48,6 +48,7 @@ mod controls;
 mod diagnostics;
 mod dialogs;
 mod frame_log;
+mod item_edit;
 mod layout;
 mod media_backend;
 mod menus;
@@ -80,13 +81,13 @@ use dialogs::{DismissDialog, ScrollDialogDown, ScrollDialogUp};
 pub(crate) use media_backend::MediaLocator;
 pub(crate) use menus::{BarMenu, TopMenu};
 use menus::{
-    BarMenuLeft, BarMenuRight, MenuConfirm, MenuDismiss, MenuNext, MenuPrevious, OpenEditMenu,
-    OpenFileMenu, OpenHelpMenu, OpenItemMenu, OpenLiveMenu, OpenProfilesMenu, OpenSongMenu,
-    OpenViewMenu, SongMenu,
+    BarMenuLeft, BarMenuRight, CutItems, MenuConfirm, MenuDismiss, MenuNext, MenuPrevious,
+    OpenEditMenu, OpenFileMenu, OpenHelpMenu, OpenItemMenu, OpenLiveMenu, OpenProfilesMenu,
+    OpenSongMenu, OpenViewMenu, PasteItems, SelectAllItems, SongMenu,
 };
 use menus::{MenuCloseSub, MenuOpenSub};
 #[cfg(test)]
-pub(super) use menus::{SONG_MENU, SongItem, TOP_MENUS};
+pub(super) use menus::{SONG_MENU, SongItem, TOP_MENUS, commands};
 pub(super) use options::{MonitorSlot, SettingsConfig};
 use options::{RecentChange, SettingsState};
 pub(super) use profiles::{HeldProfiles, ProfileRegistry};
@@ -311,7 +312,7 @@ pub(crate) enum Request {
     /// Reading the songs a schedule file save embeds.
     SaveSchedule(schedule_files::SaveJob),
     /// Resolving an opened schedule file's songs against the library.
-    ImportSchedule(PathBuf, Vec<Option<VariantId>>),
+    ImportSchedule(PathBuf, Vec<schedule_files::OwnParts>),
     /// Loading the old and new revision of each outdated entry's song;
     /// `versions` names the songs in reply order.
     UpdateScan {
@@ -501,6 +502,9 @@ pub(super) struct Operator {
     bar_menu_focus: FocusHandle,
     /// Focus to restore when the menu bar closes (EW8-OBS-010 Esc behavior).
     bar_return: Option<FocusHandle>,
+    /// `bar_return` is a text field, so Edit's commands are for its text.
+    bar_text: bool,
+    pub(crate) item_edits: item_edit::ItemEdits,
     /// Set when a label mouse-down opened a menu; the click completing that
     /// same press must not immediately close it again.
     bar_opened_with_mouse: Option<(TopMenu, Instant)>,
@@ -790,6 +794,8 @@ impl Operator {
             bar_menu: None,
             bar_menu_focus: cx.focus_handle(),
             bar_return: None,
+            bar_text: false,
+            item_edits: Default::default(),
             bar_opened_with_mouse: None,
             bar_bounds: Rc::default(),
             song_message: None,
@@ -840,6 +846,11 @@ impl Operator {
             KeyBinding::new("menu", OpenSongMenu, Some("SelaSongRow")),
             KeyBinding::new("shift-f10", OpenItemMenu, Some("SelaScheduleRow")),
             KeyBinding::new("menu", OpenItemMenu, Some("SelaScheduleRow")),
+            // Ctrl+C stays Clear here, as everywhere outside a text field: it
+            // must never miss the screen because of where the focus is.
+            KeyBinding::new("ctrl-x", CutItems, Some("SelaScheduleRow")),
+            KeyBinding::new("ctrl-v", PasteItems, Some("SelaScheduleRow")),
+            KeyBinding::new("ctrl-a", SelectAllItems, Some("SelaScheduleRow")),
             KeyBinding::new("down", NextSongRow, Some("SelaSongRow")),
             KeyBinding::new("up", PreviousSongRow, Some("SelaSongRow")),
             KeyBinding::new("shift-down", ExtendNextSongRow, Some("SelaSongRow")),

@@ -2,9 +2,20 @@ use super::*;
 use menus::OpenItemMenu;
 use playlist::Want as Playlist;
 use resources::MediaUse;
+use sela::schedule::Entry;
 use update_items::UpdateReview;
 
-pub(crate) const SCHEDULE_ROW_H: f32 = 28.;
+const SCHEDULE_ROW_H: f32 = 28.;
+/// A row with a note under its title.
+const NOTE_ROW_H: f32 = 44.;
+
+fn row_h(entry: &Entry) -> f32 {
+    if entry.note().is_empty() {
+        SCHEDULE_ROW_H
+    } else {
+        NOTE_ROW_H
+    }
+}
 /// Pointer distance from the list edge where a drag starts autoscrolling.
 const EDGE_ZONE: f32 = 24.;
 const SCROLL_STEP: f32 = 10.;
@@ -159,17 +170,28 @@ impl Operator {
     /// original. The copies become the selection.
     pub(crate) fn duplicate_entries(&mut self, id: EntryId) {
         let group = self.group_of(id);
-        match self.schedule.duplicate(&group) {
-            Ok(copies) => {
+        let copies = self.schedule.duplicate(&group);
+        self.select_new(copies);
+    }
+
+    /// Items that were just made become the selection.
+    pub(crate) fn select_new(&mut self, made: Result<Vec<EntryId>, sela::schedule::Error>) {
+        match made {
+            Ok(made) => {
                 self.schedule_message = None;
-                if let Some(last) = copies.last().copied() {
-                    self.view.selected = copies.iter().copied().collect();
-                    self.view.anchor = copies.first().copied();
+                if let Some(last) = made.last().copied() {
+                    self.view.selected = made.iter().copied().collect();
+                    self.view.anchor = made.first().copied();
                     self.focus_entry(last);
                 }
             }
             Err(_) => self.schedule_message = Some(t!(Msg::ScheduleFull, max = MAX_ITEMS)),
         }
+    }
+
+    /// Preview stays on the item it shows.
+    pub(crate) fn extend_selection_to_all(&mut self) {
+        self.view.selected = self.schedule.entries().iter().map(|e| e.id).collect();
     }
 
     /// Drop of a dragged entry (or its selection) at the drop indicator.
@@ -299,20 +321,23 @@ impl Operator {
             return;
         };
         let rel = f32::from(pointer.y - bounds.top() - self.view.scroll.offset().y);
-        let count = self.schedule.entries().len();
-        let row = rel / SCHEDULE_ROW_H;
-        let held = match self.view.onto {
+        let entries = self.schedule.entries();
+        let (mut row, mut top) = (0, 0.);
+        while let Some(height) = entries.get(row).map(row_h).filter(|h| rel >= top + h) {
+            row += 1;
+            top += height;
+        }
+        // How far down that row; none is under the pointer past the last.
+        let part = entries.get(row).map(|entry| (rel - top) / row_h(entry));
+        let held = part.is_some_and(|part| match self.view.onto {
             Onto::Never => false,
             // Its edges are the places between the rows.
-            Onto::Middle => (0.25..0.75).contains(&row.rem_euclid(1.)),
-            Onto::Row => true,
-        };
-        let onto = (held && row >= 0. && row < count as f32).then_some(row as usize);
-        self.view.drop_onto = onto;
-        self.view.drop_before = match onto {
-            Some(_) => None,
-            None => Some((row.round().max(0.) as usize).min(count)),
-        };
+            Onto::Middle => (0.25..0.75).contains(&part),
+            Onto::Row => part >= 0.,
+        });
+        self.view.drop_onto = held.then_some(row);
+        let below = part.is_some_and(|part| part >= 0.5);
+        self.view.drop_before = (!held).then_some(row + usize::from(below));
     }
 
     /// Esc during an entry drag: nothing moves.
@@ -345,8 +370,29 @@ impl Operator {
         }
     }
 
+    /// A removed last row leaves its keys to the row that is last now. GPUI
+    /// would send them to the root view, where no operator key works.
+    pub(crate) fn keep_row_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.schedule.entries().len();
+        let mut gone = self.schedule_rows.iter().skip(count);
+        if gone.any(|row| row.is_focused(window)) {
+            let heir = match count.checked_sub(1) {
+                Some(last) => &self.schedule_rows[last],
+                None => &self.focus,
+            };
+            heir.focus(window, cx);
+        }
+    }
+
+    /// Remove from Schedule on `id`'s row.
+    pub(crate) fn remove_group(&mut self, id: EntryId) {
+        for id in self.group_of(id) {
+            self.remove_entry(id);
+        }
+    }
+
     /// Focuses one entry (Preview follows) without touching the selection set.
-    fn focus_entry(&mut self, id: EntryId) {
+    pub(crate) fn focus_entry(&mut self, id: EntryId) {
         if let Some(entry) = self.schedule.get(id) {
             let scripture = entry.scripture.clone();
             self.selected_entry = Some(id);
@@ -359,6 +405,7 @@ impl Operator {
             if let Some(snapshot) = scripture {
                 self.selected_song = None;
                 self.preview_snapshot(id, &snapshot);
+                self.name_preview();
             }
         }
     }
@@ -388,7 +435,7 @@ impl Operator {
 
     pub(crate) fn remove_selected(&mut self) {
         match self.selected_entry {
-            Some(id) => self.remove_entry(id),
+            Some(id) => self.remove_group(id),
             None => self.schedule_message = Some(t!(Msg::SelectScheduleItem).into()),
         }
     }
@@ -470,6 +517,8 @@ impl Operator {
         } else if self.bundles.running() {
             // Cancel is on the working dialog; nothing half-written stays.
             self.schedule_message = Some(t!(Msg::BundleBusy).into());
+        } else if self.item_words_wait(cx) {
+            // Stored first, they are part of what is saved next.
         } else if self.schedule.is_dirty() {
             self.open_dialog(Dialog::Unsaved(Then::Quit), window, cx);
         } else {
@@ -491,7 +540,8 @@ impl Operator {
             self.select_entry(id);
         }
         let bounds = self.view.scroll.bounds();
-        let bottom = (index + 1) as f32 * SCHEDULE_ROW_H;
+        let rows = self.schedule.entries().iter().take(index + 1);
+        let bottom: f32 = rows.map(row_h).sum();
         let under = bounds.top() + self.view.scroll.offset().y + px(bottom);
         let at = point(bounds.left() + px(16.), under.min(bounds.bottom()));
         self.open_item_menu(index, id, at, window, cx);
@@ -535,7 +585,8 @@ impl Operator {
             .enumerate()
             .map(|(index, entry)| {
                 let id = entry.id;
-                let title = entry.title.clone();
+                let title = shown_title(entry.name());
+                let note = Some(entry.note().to_owned()).filter(|note| !note.is_empty());
                 let selected = self.is_entry_selected(id);
                 let drag_title = if selected && chosen > 1 {
                     format!("{title} (+{})", chosen - 1)
@@ -547,6 +598,7 @@ impl Operator {
                     .debug_selector(move || format!("schedule-item-{index}"))
                     .role(Role::ListItem)
                     .aria_label(title.clone())
+                    .when_some(note.clone(), |d, note| d.aria_description(note))
                     .aria_selected(selected)
                     .aria_position_in_set(index)
                     .aria_size_of_set(count)
@@ -555,7 +607,7 @@ impl Operator {
                     .key_context("SelaControl SelaScheduleRow")
                     .flex_shrink_0()
                     .relative()
-                    .h(px(SCHEDULE_ROW_H))
+                    .h(px(row_h(entry)))
                     .px(px(PANE_PAD_X))
                     .flex()
                     .items_center()
@@ -613,6 +665,18 @@ impl Operator {
                     .on_action(cx.listener(move |this, _: &OpenItemMenu, window, cx| {
                         this.item_menu_from_keys(index, id, window, cx);
                     }))
+                    .on_action(cx.listener(|this, _: &CutItems, _, cx| {
+                        this.cut_items(cx);
+                        cx.notify();
+                    }))
+                    .on_action(cx.listener(|this, _: &PasteItems, _, cx| {
+                        this.paste_items(cx);
+                        cx.notify();
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectAllItems, _, cx| {
+                        this.select_all_entries();
+                        cx.notify();
+                    }))
                     .on_drag(EntryDrag(id), move |_, grabbed, _, cx| {
                         let text = drag_title.clone().into();
                         cx.new(|_| DragLabel { text, grabbed })
@@ -642,7 +706,21 @@ impl Operator {
                             .text_color(rgb(MUTED))
                             .child(format!("{}", index + 1)),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(title))
+                            .children(note.map(|note| {
+                                div()
+                                    .debug_selector(move || format!("schedule-note-{index}"))
+                                    .truncate()
+                                    .italic()
+                                    .text_size(px(TEXT_CAPTION))
+                                    .text_color(rgb(MUTED))
+                                    .child(note)
+                            })),
+                    )
                     .when(on_screen == Some(id), |d| {
                         d.child(
                             div()

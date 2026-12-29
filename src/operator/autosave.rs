@@ -302,14 +302,13 @@ impl Operator {
             return self.decline_recovery_offer();
         };
         let snapshot = revision.snapshot;
-        let items = snapshot
-            .entries
-            .iter()
-            .map(|e| (e.pin, e.title.clone(), e.theme.clone(), e.scripture.clone()))
-            .collect();
         if self
             .schedule
-            .restore(snapshot.path.clone(), items, snapshot.baseline.clone())
+            .restore(
+                snapshot.path.clone(),
+                snapshot.entries.clone(),
+                snapshot.baseline.clone(),
+            )
             .is_err()
         {
             return self.decline_recovery_offer();
@@ -516,13 +515,14 @@ impl Operator {
     }
 
     /// Removes the window once a close path allowed it.
-    pub(crate) fn remove_for_close(&mut self, window: &mut Window) {
-        self.window_will_close();
+    pub(crate) fn remove_for_close(&mut self, window: &mut Window, cx: &mut App) {
+        self.window_will_close(cx);
         window.remove_window();
     }
 
     /// The platform or a close path is about to remove the window.
-    pub(crate) fn window_will_close(&mut self) {
+    pub(crate) fn window_will_close(&mut self, cx: &mut App) {
+        crate::song_library::close_item_editors(cx);
         self.autosave.window_closing = true;
     }
 
@@ -568,15 +568,17 @@ impl Operator {
                         }
                         // An import preview opened during the wait still
                         // holds the close back (PP-IMPF-09).
-                        let discarded =
-                            !this.song_import.holds_dialog() && this.discard_still_holds();
+                        // So do words typed meanwhile for an item.
+                        let discarded = !this.song_import.holds_dialog()
+                            && this.discard_still_holds()
+                            && !this.item_words_wait(cx);
                         let close = if discarded {
                             true
                         } else {
                             this.may_close(window, cx)
                         };
                         if close {
-                            this.remove_for_close(window);
+                            this.remove_for_close(window, cx);
                         }
                         cx.notify();
                         true

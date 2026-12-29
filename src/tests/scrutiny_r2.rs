@@ -362,16 +362,16 @@ fn show_keys_stay_inert_while_the_schedule_item_menu_is_open(cx: &mut TestAppCon
     right_click(&mut cx, "schedule-item-1");
     cx.run_until_parked();
     assert!(operator.read_with(&cx, |o, _| o.item_menu.is_some()));
-    assert_control(&mut cx, &operator, Control::ItemMenuDuplicate);
+    assert_control(&mut cx, &operator, Control::ItemMenuEdit);
     assert_show_keys_inert(&mut cx, &operator, "item menu", |o| o.item_menu.is_some());
 
     // Tab and Up/Down stay inside the menu.
     cx.simulate_keystrokes("tab");
+    assert_control(&mut cx, &operator, Control::ItemMenuTitle);
+    cx.simulate_keystrokes("up up");
     assert_control(&mut cx, &operator, Control::ItemMenuRemove);
     cx.simulate_keystrokes("tab");
-    assert_control(&mut cx, &operator, Control::ItemMenuDuplicate);
-    cx.simulate_keystrokes("up");
-    assert_control(&mut cx, &operator, Control::ItemMenuRemove);
+    assert_control(&mut cx, &operator, Control::ItemMenuEdit);
 
     // Esc closes it with the focus back on the row; the keys work again.
     cx.simulate_keystrokes("escape");
@@ -386,7 +386,7 @@ fn show_keys_stay_inert_while_the_schedule_item_menu_is_open(cx: &mut TestAppCon
     // Remove from the menu: the dialog returns focus to the row.
     right_click(&mut cx, "schedule-item-1");
     cx.run_until_parked();
-    cx.simulate_keystrokes("down enter");
+    cx.simulate_keystrokes("up enter");
     assert_eq!(
         operator.read_with(&cx, |o, _| o
             .dialog

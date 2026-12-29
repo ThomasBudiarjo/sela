@@ -590,15 +590,16 @@ impl Operator {
                         // close back (EW8-OBS-IMP-7, PP-IMPF-09); otherwise
                         // only the autosave flush (M1-12) may still have to
                         // finish first.
-                        let discarded =
-                            !this.song_import.holds_dialog() && this.discard_still_holds();
+                        let discarded = !this.song_import.holds_dialog()
+                            && this.discard_still_holds()
+                            && !this.item_words_wait(cx);
                         let close = if discarded {
                             this.autosave_allow_close(window, cx)
                         } else {
                             this.may_close(window, cx)
                         };
                         if close {
-                            this.remove_for_close(window);
+                            this.remove_for_close(window, cx);
                         }
                         true
                     });

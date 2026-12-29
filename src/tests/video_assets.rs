@@ -103,6 +103,7 @@ fn missing_media(dir: &tempfile::TempDir) -> Fixture {
         song: repository.song(version).unwrap(),
         arrangement: None,
         theme,
+        remarks: None,
     };
     let file = sela::schedule_file::ScheduleFile {
         title: "Sunday".into(),

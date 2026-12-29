@@ -322,7 +322,7 @@ impl Operator {
                 };
                 if this.schedule.is_dirty() && this.schedule_state() != switch.schedule {
                     this.guard(Then::Switch(switch.folder), window, cx);
-                } else {
+                } else if !this.item_words_wait(cx) {
                     this.adopt(opened, window, cx);
                 }
                 cx.notify();
@@ -412,6 +412,7 @@ impl Operator {
             worker,
             settings,
         } = opened;
+        crate::song_library::close_item_editors(cx);
         let held = cx.default_global::<HeldProfiles>();
         if let Some(lock) = lock {
             held.hold(folder.clone(), lock);

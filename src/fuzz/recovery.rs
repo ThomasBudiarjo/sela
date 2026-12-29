@@ -8,7 +8,7 @@ use crate::arrangement::VariantId;
 use crate::autosave::{
     Entry, MAX_REVISION_BYTES, Revision, Snapshot, decode_revision, encode_revision,
 };
-use crate::schedule::{ItemTheme, Pin};
+use crate::schedule::{ItemTheme, Pin, Remarks};
 use crate::schedule_file::MAX_TITLE_BYTES;
 use crate::storage::{Id, MAX_ITEMS, Version};
 use proptest::prelude::*;
@@ -67,15 +67,24 @@ fn pins() -> impl Strategy<Value = Pin> {
         1..=i64::MAX,
         proptest::option::of(any::<[u8; 16]>()),
         proptest::option::of(any::<u64>()),
+        proptest::option::of(any::<u64>()),
     )
-        .prop_map(|(id, revision, arrangement, theme)| Pin {
+        .prop_map(|(id, revision, arrangement, theme, remarks)| Pin {
             version: Version {
                 id: Id(id),
                 revision,
             },
             arrangement: arrangement.map(|a| VariantId(Id(a))),
             theme,
+            remarks,
         })
+}
+
+/// The stamp in the pin is what tells a revision it holds them.
+fn remark((mut entry, title, note): (Entry, String, String)) -> Entry {
+    entry.remarks = Remarks::new(&title, &note);
+    entry.pin.remarks = entry.remarks.as_ref().map(Remarks::stamp);
+    entry
 }
 
 fn entries() -> impl Strategy<Value = Entry> {
@@ -89,18 +98,24 @@ fn entries() -> impl Strategy<Value = Entry> {
             title,
             theme: theme.map(|(theme, explicit)| ItemTheme { theme, explicit }),
             scripture: None,
-        });
-    let scripture = ("[^\\x00]{0,40}", snapshots()).prop_map(|(title, verses)| Entry {
+            remarks: None,
+        })
+        // On the heap: nested deeper, the value trees overflow a test's stack.
+        .boxed();
+    let scripture = ("[^\\x00]{0,40}", snapshots().boxed()).prop_map(|(title, verses)| Entry {
         pin: Pin {
             version: verses.version(),
             arrangement: None,
             theme: None,
+            remarks: None,
         },
         title,
         theme: None,
         scripture: Some(Arc::new(verses)),
+        remarks: None,
     });
-    prop_oneof![3 => song, 1 => scripture]
+    let entry = prop_oneof![3 => song, 1 => scripture];
+    (entry, ".{0,20}", ".{0,20}").prop_map(remark)
 }
 
 fn revisions() -> impl Strategy<Value = Revision> {

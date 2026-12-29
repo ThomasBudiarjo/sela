@@ -28,6 +28,7 @@ mod collections;
 mod diagnostics;
 mod ew_library_import;
 mod focus_modality;
+mod item_edit;
 mod layout_startup;
 mod media_backend;
 mod media_items;
@@ -2702,7 +2703,7 @@ mod settings_ui {
     /// The toolbar has no Options button (EW8-OBS-010); Edit › Options... is
     /// the only route. Alt+E opens Edit with the first enabled row lit.
     fn open_options(cx: &mut VisualTestContext) {
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
     }
 
     #[gpui::test]
@@ -3642,7 +3643,7 @@ mod menu_bar {
         assert_eq!(operator.read_with(&cx, |o, _| o.bar_menu), None);
 
         // Options opens the existing Options dialog.
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
         assert_eq!(
             operator.read_with(&cx, |o, _| o.dialog.clone()),
             Some(Dialog::Options)
@@ -5115,6 +5116,7 @@ mod preflight_ui {
                 song,
                 arrangement: None,
                 theme: None,
+                remarks: None,
             }],
         };
         std::fs::write(&schedule, sela::schedule_file::encode(&file).unwrap()).unwrap();
@@ -5491,7 +5493,8 @@ mod preflight_ui {
         let picked = source.clone();
         cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
         cx.run_until_parked();
-        assert!(operator.read_with(&cx, |o, _| o.media_files.importing.is_some()));
+        // The first look at the folder may still hold the worker: the file waits.
+        assert!(operator.read_with(&cx, |o, _| o.media_files.busy()));
         operator.update(&mut cx, |o, _| o.cancel_import());
         settle(&mut cx, &operator, "cancelled", |o| {
             o.media_files.importing.is_none()
@@ -5712,6 +5715,7 @@ mod schedule_files_ui {
                 song,
                 arrangement: None,
                 theme: None,
+                remarks: None,
             }],
         };
         std::fs::write(&file, schedule_file::encode(&document).unwrap()).unwrap();

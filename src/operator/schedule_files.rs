@@ -3,14 +3,15 @@
 //! `.selaschedule` file (see `sela::schedule_file`); the library database only
 //! stores the song revisions it pins. Nothing here touches Live.
 use super::*;
+use sela::schedule::{Remarks, StoredItem};
 use sela::schedule_file::{ReadError, ScheduleFile, WriteError};
 
 /// A save waiting for the songs it embeds.
 pub(crate) struct SaveJob {
     pub(crate) path: PathBuf,
-    /// The song entries' revisions and arrangements, in schedule order.
+    /// The song entries' revisions, in schedule order.
     pub(crate) versions: Vec<Version>,
-    pub(crate) arrangements: Vec<Option<VariantId>>,
+    pub(crate) own: Vec<OwnParts>,
     /// Scripture entries with their positions (`.selaschedule` version 5).
     pub(crate) scripture: Vec<schedule_file::ScriptureItem>,
     /// Every entry's pin: the baseline once the file is written.
@@ -28,10 +29,34 @@ pub(crate) struct SaveJob {
     pub(crate) package: bool,
 }
 
+/// What a song's entry adds to its song: the arrangement, and the operator's
+/// title and note.
+pub(crate) type OwnParts = (Option<VariantId>, Option<Remarks>);
+
 /// The one file operation on the schedule file worker.
 pub(crate) enum FileJob {
     Write(SaveJob),
     Read,
+}
+
+/// `Schedule::open` derives the stamps.
+fn opened_pin(version: Version, arrangement: Option<VariantId>) -> Pin {
+    Pin {
+        version,
+        arrangement,
+        theme: None,
+        remarks: None,
+    }
+}
+
+fn opened_verses(item: schedule_file::ScriptureItem) -> StoredItem {
+    StoredItem {
+        pin: opened_pin(item.snapshot.version(), None),
+        title: item.title,
+        theme: None,
+        scripture: Some(Arc::new(item.snapshot)),
+        remarks: item.remarks,
+    }
 }
 
 impl Operator {
@@ -185,7 +210,9 @@ impl Operator {
         let job = SaveJob {
             path,
             versions: versions.clone(),
-            arrangements: songs().map(|e| e.arrangement).collect(),
+            own: songs()
+                .map(|e| (e.arrangement, e.remarks.clone()))
+                .collect(),
             scripture: entries
                 .iter()
                 .enumerate()
@@ -196,6 +223,7 @@ impl Operator {
                             position,
                             title: e.title.clone(),
                             snapshot: (**snapshot).clone(),
+                            remarks: e.remarks.clone(),
                         })
                 })
                 .collect(),
@@ -287,11 +315,11 @@ impl Operator {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut items = Vec::with_capacity(songs.len());
-        for (((source, (song, song_theme)), arrangement), (entry, snapshot)) in job
+        for (((source, (song, song_theme)), (arrangement, remarks)), (entry, snapshot)) in job
             .versions
             .iter()
             .zip(songs)
-            .zip(&job.arrangements)
+            .zip(&job.own)
             .zip(&job.themes)
         {
             // A saved item carries its theme snapshot (M1-08), so the file
@@ -318,6 +346,7 @@ impl Operator {
                 song,
                 arrangement: *arrangement,
                 theme,
+                remarks: remarks.clone(),
             });
         }
         let document = ScheduleFile {
@@ -358,8 +387,16 @@ impl Operator {
         &mut self,
         path: PathBuf,
         items: Vec<(Version, storage::Song)>,
-        arrangements: Vec<Option<VariantId>>,
+        own: Vec<OwnParts>,
+        cx: &mut Context<Self>,
     ) -> Option<Vec<storage::Song>> {
+        // Also typed while the file was being chosen or read.
+        if self.item_words_wait(cx) {
+            self.themes.opening = None;
+            self.scripture.opening = None;
+            return None;
+        }
+        crate::song_library::close_item_editors(cx);
         let name = schedule_file::display_name(&path);
         let item_themes = match self.themes.opening.take() {
             Some((opened, themes)) if opened == path && themes.len() == items.len() => themes,
@@ -368,14 +405,13 @@ impl Operator {
         let mut themes = item_themes.clone().into_iter();
         let mut songs = items
             .iter()
-            .zip(arrangements)
-            .map(|((version, song), arrangement)| {
-                let pin = Pin {
-                    version: *version,
-                    arrangement,
-                    theme: None,
-                };
-                (pin, song.title.clone(), themes.next().flatten(), None)
+            .zip(own)
+            .map(|((version, song), (arrangement, remarks))| StoredItem {
+                pin: opened_pin(*version, arrangement),
+                title: song.title.clone(),
+                theme: themes.next().flatten(),
+                scripture: None,
+                remarks,
             })
             .peekable();
         // Scripture items go back to their places between the songs.
@@ -389,29 +425,15 @@ impl Operator {
         let mut entries = Vec::new();
         while songs.peek().is_some() || scripture.peek().is_some() {
             match scripture.next_if(|item| item.position == entries.len()) {
-                Some(item) => {
-                    let pin = Pin {
-                        version: item.snapshot.version(),
-                        arrangement: None,
-                        theme: None,
-                    };
-                    entries.push((pin, item.title, None, Some(item.snapshot)));
-                }
+                Some(item) => entries.push(opened_verses(item)),
                 None => match songs.next() {
                     Some(song) => entries.push(song),
                     // A position past the songs: keep the file order.
-                    None => entries.extend(scripture.next().map(|item| {
-                        let pin = Pin {
-                            version: item.snapshot.version(),
-                            arrangement: None,
-                            theme: None,
-                        };
-                        (pin, item.title, None, Some(item.snapshot))
-                    })),
+                    None => entries.extend(scripture.next().map(opened_verses)),
                 },
             }
         }
-        match self.schedule.open_items(path.clone(), entries) {
+        match self.schedule.open(path.clone(), entries) {
             Ok(()) => {
                 self.clear_entry_selection();
                 self.remember_recent(path);
@@ -492,7 +514,11 @@ impl Operator {
                 // Scripture items need no library; they rejoin the songs in
                 // `finish_open`.
                 self.scripture.opening = Some(file.scripture);
-                let arrangements = file.items.iter().map(|item| item.arrangement).collect();
+                let own = file
+                    .items
+                    .iter()
+                    .map(|item| (item.arrangement, item.remarks.clone()))
+                    .collect();
                 // The snapshots wait beside the library import (M1-08).
                 self.themes.opening = Some((
                     path.clone(),
@@ -505,7 +531,7 @@ impl Operator {
                     .collect();
                 self.followup = Some((
                     storage::Command::ImportSongs(items),
-                    Request::ImportSchedule(path, arrangements),
+                    Request::ImportSchedule(path, own),
                 ));
             }
             Err(error) => {

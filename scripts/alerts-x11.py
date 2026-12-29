@@ -309,6 +309,7 @@ def body(session):
     begins = datetime.now() + timedelta(minutes=3)
     times = [f"{at:%H:%M:%S}" for at in (begins, begins + timedelta(hours=1))]
     nx.press(window, "alt+e")
+    nx.press(window, "up")
     nx.press(window, "Return")
     nx.wait_until(
         lambda: "options-section-service-intervals" in app.controls(window),

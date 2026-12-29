@@ -643,3 +643,42 @@ fn a_restored_backup_is_on_the_list_and_opens_from_the_menu(cx: &mut TestAppCont
             && o.catalog.len() == 1
     });
 }
+
+/// Words of an item that are not stored belong to the profile being left, also
+/// when they are typed while the other one opens.
+#[gpui::test]
+fn words_in_an_items_editor_hold_the_switch(cx: &mut TestAppContext) {
+    use super::item_edit::{DISCARD, edit, press, retitle};
+    let profiles = two();
+    save_song(
+        &library_in(&profiles.youth),
+        None,
+        "Youth Song",
+        "Young words",
+    );
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    add_song(&mut cx, &operator, "Signal Hymn");
+    let file = profiles.default.path().join("Sunday.selaschedule");
+    operator.update(&mut cx, |o, _| o.begin_save(file, None));
+    settle(&mut cx, &operator, "saved", |o| !o.schedule.is_dirty());
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    let switch = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| operator.update(cx, |o, cx| o.choose_profile(1, window, cx)));
+    };
+    switch(&mut cx);
+    retitle(&mut editor_cx, &editor, "Typed");
+    finish_switch(&mut cx, &operator);
+    assert!(operator.read_with(&cx, |o, _| o.is_current_profile(0)));
+    assert!(cx.read(crate::song_library::editor_prompt_open));
+    press(&mut editor_cx, &editor, DISCARD);
+    cx.run_until_parked();
+
+    // An editor without changes closes with the Schedule it belongs to.
+    edit(&mut cx, &operator, 0);
+    switch(&mut cx);
+    finish_switch(&mut cx, &operator);
+    assert!(operator.read_with(&cx, |o, _| o.is_current_profile(1)));
+    cx.run_until_parked();
+    assert!(super::editor_windows(&cx).is_empty());
+}

@@ -283,7 +283,16 @@ pub enum Msg {
     ScheduleTitled,
     ScheduleUnsaved,
     ScheduleDuplicate,
-    MenuEditPresentation,
+    MenuEditItem,
+    MenuEditTitle,
+    MenuEditNote,
+    MenuMoveUp,
+    MenuMoveDown,
+    ItemRemarksHeading,
+    ItemRemarksHint,
+    ItemTitleLabel,
+    ItemNoteLabel,
+    NothingToPaste,
     MenuCombine,
     PlaylistNew,
     PlaylistOnlyMedia,
@@ -414,6 +423,7 @@ pub enum Msg {
     UnderMask,
     OnScreen,
     LiveItemGone,
+    LiveSlidesChanged,
     SendingMask,
     MaskArmed,
     PreparingLogo,
@@ -445,6 +455,7 @@ pub enum Msg {
     ScheduleReadTooMany,
     ScheduleReadTitleLong,
     DialogRemoveTitled,
+    DialogRemoveSeveral,
     DialogRemoveGeneric,
     DialogDeleteTitled,
     DialogDeleteGeneric,
@@ -630,6 +641,10 @@ pub enum Msg {
     EditorUndo,
     EditorUnsaved,
     EditorWindowTitle,
+    ItemEditorTitle,
+    ItemGone,
+    ItemEditorWaits,
+    ItemNotLoaded,
     EditorWords,
     EmptySlideHint,
     InputRejected,
@@ -1594,7 +1609,16 @@ impl Msg {
         Msg::ScheduleTitled,
         Msg::ScheduleUnsaved,
         Msg::ScheduleDuplicate,
-        Msg::MenuEditPresentation,
+        Msg::MenuEditItem,
+        Msg::MenuEditTitle,
+        Msg::MenuEditNote,
+        Msg::MenuMoveUp,
+        Msg::MenuMoveDown,
+        Msg::ItemRemarksHeading,
+        Msg::ItemRemarksHint,
+        Msg::ItemTitleLabel,
+        Msg::ItemNoteLabel,
+        Msg::NothingToPaste,
         Msg::MenuCombine,
         Msg::PlaylistNew,
         Msg::PlaylistOnlyMedia,
@@ -1720,6 +1744,7 @@ impl Msg {
         Msg::UnderMask,
         Msg::OnScreen,
         Msg::LiveItemGone,
+        Msg::LiveSlidesChanged,
         Msg::SendingMask,
         Msg::MaskArmed,
         Msg::PreparingLogo,
@@ -1750,6 +1775,7 @@ impl Msg {
         Msg::ScheduleReadTooMany,
         Msg::ScheduleReadTitleLong,
         Msg::DialogRemoveTitled,
+        Msg::DialogRemoveSeveral,
         Msg::DialogRemoveGeneric,
         Msg::DialogDeleteTitled,
         Msg::DialogDeleteGeneric,
@@ -1931,6 +1957,10 @@ impl Msg {
         Msg::EditorUndo,
         Msg::EditorUnsaved,
         Msg::EditorWindowTitle,
+        Msg::ItemEditorTitle,
+        Msg::ItemGone,
+        Msg::ItemEditorWaits,
+        Msg::ItemNotLoaded,
         Msg::EditorWords,
         Msg::EmptySlideHint,
         Msg::InputRejected,
@@ -2904,7 +2934,18 @@ impl Msg {
             Self::ScheduleTitled => "Schedule · {title}",
             Self::ScheduleUnsaved => "Unsaved",
             Self::ScheduleDuplicate => "Duplicate Item",
-            Self::MenuEditPresentation => "Edit Presentation…",
+            Self::MenuEditItem => "Edit Item…",
+            Self::MenuEditTitle => "Edit Title…",
+            Self::MenuEditNote => "Edit Note…",
+            Self::MenuMoveUp => "Move Item Up",
+            Self::MenuMoveDown => "Move Item Down",
+            Self::ItemRemarksHeading => "Title and Note",
+            Self::ItemRemarksHint => {
+                "Only for this item of the schedule. The audience does not see it."
+            }
+            Self::ItemTitleLabel => "Title",
+            Self::ItemNoteLabel => "Note",
+            Self::NothingToPaste => "Copy or cut schedule items first",
             Self::MenuCombine => "Combine into Presentation",
             Self::PlaylistNew => "New Presentation",
             Self::PlaylistOnlyMedia => "Only images, videos and presentations can be combined",
@@ -3042,6 +3083,7 @@ impl Msg {
             Self::UnderMask => "Under mask: {slide}",
             Self::OnScreen => "On screen: {slide}",
             Self::LiveItemGone => "Live item is no longer in the schedule",
+            Self::LiveSlidesChanged => "This item has other slides now · choose the slide again",
             Self::SendingMask => "Sending mask: {layer}…",
             Self::MaskArmed => "Mask armed: {layer} · shown when Live output is on",
             Self::PreparingLogo => "Preparing logo · covering with Black",
@@ -3074,6 +3116,7 @@ impl Msg {
             Self::ScheduleReadTooMany => "“{name}” has more than {max} items.",
             Self::ScheduleReadTitleLong => "“{name}” has a title longer than {max} bytes.",
             Self::DialogRemoveTitled => "Remove “{title}” from the schedule?",
+            Self::DialogRemoveSeveral => "Remove {count} items from the schedule?",
             Self::DialogRemoveGeneric => "Remove this item from the schedule?",
             Self::DialogDeleteTitled => "Are you sure you want to permanently delete “{title}”?",
             Self::DialogDeleteGeneric => "Are you sure you want to permanently delete this song?",
@@ -3291,6 +3334,14 @@ impl Msg {
             Self::EditorUndo => "Undo",
             Self::EditorUnsaved => "Unsaved",
             Self::EditorWindowTitle => "Song Editor - {title}",
+            Self::ItemEditorTitle => "Schedule Editor - {title}",
+            Self::ItemGone => {
+                "This item changed or left the schedule meanwhile. Your edits are still here."
+            }
+            Self::ItemEditorWaits => "Save or discard in the Schedule Editor first",
+            Self::ItemNotLoaded => {
+                "The song of this item could not be loaded, so nothing can be stored for it."
+            }
             Self::EditorWords => "Words",
             Self::EmptySlideHint => "Double click to edit song",
             Self::InputRejected => {
@@ -4494,7 +4545,16 @@ impl Msg {
             Self::ScheduleTitled => "Jadwal · {title}",
             Self::ScheduleUnsaved => "Belum disimpan",
             Self::ScheduleDuplicate => "Duplikat Item",
-            Self::MenuEditPresentation => "Ubah Presentasi…",
+            Self::MenuEditItem => "Ubah Item…",
+            Self::MenuEditTitle => "Ubah Judul…",
+            Self::MenuEditNote => "Ubah Catatan…",
+            Self::MenuMoveUp => "Naikkan Item",
+            Self::MenuMoveDown => "Turunkan Item",
+            Self::ItemRemarksHeading => "Judul dan Catatan",
+            Self::ItemRemarksHint => "Hanya untuk item ini di jadwal. Tidak terlihat oleh jemaat.",
+            Self::ItemTitleLabel => "Judul",
+            Self::ItemNoteLabel => "Catatan",
+            Self::NothingToPaste => "Salin atau potong item jadwal terlebih dahulu",
             Self::MenuCombine => "Gabung Jadi Presentasi",
             Self::PlaylistNew => "Presentasi Baru",
             Self::PlaylistOnlyMedia => "Hanya gambar, video, dan presentasi yang bisa digabung",
@@ -4634,6 +4694,7 @@ impl Msg {
             Self::UnderMask => "Di balik masker: {slide}",
             Self::OnScreen => "Di layar: {slide}",
             Self::LiveItemGone => "Item tayang sudah tidak ada di jadwal",
+            Self::LiveSlidesChanged => "Slide item ini sudah berubah · pilih lagi slidenya",
             Self::SendingMask => "Mengirim masker: {layer}…",
             Self::MaskArmed => "Masker siap: {layer} · tampil saat output Langsung aktif",
             Self::PreparingLogo => "Menyiapkan logo · ditutup dengan Hitam",
@@ -4668,6 +4729,7 @@ impl Msg {
             Self::ScheduleReadTooMany => "“{name}” memiliki lebih dari {max} item.",
             Self::ScheduleReadTitleLong => "“{name}” memiliki judul lebih panjang dari {max} byte.",
             Self::DialogRemoveTitled => "Hapus “{title}” dari jadwal?",
+            Self::DialogRemoveSeveral => "Hapus {count} item dari jadwal?",
             Self::DialogRemoveGeneric => "Hapus item ini dari jadwal?",
             Self::DialogDeleteTitled => "Yakin ingin menghapus “{title}” secara permanen?",
             Self::DialogDeleteGeneric => "Yakin ingin menghapus lagu ini secara permanen?",
@@ -4895,6 +4957,14 @@ impl Msg {
             Self::EditorUndo => "Urungkan",
             Self::EditorUnsaved => "Belum disimpan",
             Self::EditorWindowTitle => "Editor Lagu - {title}",
+            Self::ItemEditorTitle => "Editor Jadwal - {title}",
+            Self::ItemGone => {
+                "Item ini sudah berubah atau tidak ada lagi di jadwal. Perubahan Anda masih di sini."
+            }
+            Self::ItemEditorWaits => "Simpan atau buang dulu di Editor Jadwal",
+            Self::ItemNotLoaded => {
+                "Lagu item ini tidak dapat dimuat, jadi tidak ada yang bisa disimpan untuknya."
+            }
             Self::EditorWords => "Lirik",
             Self::EmptySlideHint => "Klik ganda untuk mengedit lagu",
             Self::InputRejected => {
@@ -5994,7 +6064,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1290);
+        assert_eq!(Msg::ALL.len(), 1305);
     }
 
     #[test]

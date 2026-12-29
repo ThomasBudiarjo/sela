@@ -319,6 +319,7 @@ def small_run(args, summary: dict, check) -> None:
         session.click(a11y.nodes_by_id(doc)["Songs"])
         before_status = session.node("Live-status", session.doc())
         session.press("alt+e")
+        session.press("up")
         session.press("enter", pause=0.8)
         found = a11y.nodes_by_id(session.doc())
         check.expect("dialog-cancel" in found, "Options dialog is open")

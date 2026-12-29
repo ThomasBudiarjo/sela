@@ -27,7 +27,10 @@ pub(crate) enum Dialog {
     Unsaved(Then),
     /// A schedule file could not be saved or opened (ile_error).
     FileError,
+    /// This item, or the whole selection when it is part of it.
     Remove(EntryId),
+    /// Title and note of an item; drawn by `remarks_overlay` (M1-09a).
+    ItemRemarks(EntryId),
     /// Delete a library song (Songs menu → Delete).
     DeleteSong(Version),
     /// Songs leave a collection (`collections.taking`); they stay in the
@@ -150,6 +153,7 @@ impl Operator {
         self.media_files.forget_deletion();
         self.media_details.close();
         self.close_playlist();
+        self.close_remarks();
         self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
@@ -237,6 +241,8 @@ impl Operator {
         // the one it was saving.
         if self.schedule_busy() {
             self.report_busy();
+        } else if self.item_words_wait(cx) {
+            // Stored first, they are part of what is saved next.
         } else if self.schedule.is_dirty() {
             self.open_dialog(Dialog::Unsaved(then), window, cx);
         } else {
@@ -244,17 +250,22 @@ impl Operator {
         }
     }
 
-    pub(crate) fn clear_schedule(&mut self) {
+    pub(crate) fn clear_schedule(&mut self, cx: &mut App) {
+        crate::song_library::close_item_editors(cx);
         self.schedule.clear();
         self.clear_entry_selection();
         self.schedule_message = None;
     }
 
     pub(crate) fn proceed(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        // Also typed while the question about unsaved changes was open.
+        if self.item_words_wait(cx) {
+            return;
+        }
         match then {
             Then::Open => self.prompt_open(cx),
             Then::Recent(path) => self.open_recent(path),
-            Then::New => self.clear_schedule(),
+            Then::New => self.clear_schedule(cx),
             Then::Switch(folder) => self.begin_switch(folder, window, cx),
             // A Save-then-Quit resumes after the write; an import preview
             // opened meanwhile still holds the close back (PP-IMPF-09).
@@ -263,7 +274,7 @@ impl Operator {
             }
             Then::Quit => {
                 if self.allow_close(window, cx) {
-                    self.remove_for_close(window);
+                    self.remove_for_close(window, cx);
                 }
             }
         }
@@ -275,7 +286,10 @@ impl Operator {
             Dialog::Unsaved(_) => t!(Msg::DialogUnsaved).to_string(),
             Dialog::FileError => t!(Msg::ScheduleFileHeading).into(),
             Dialog::Remove(id) => match self.schedule.get(id) {
-                Some(entry) => t!(Msg::DialogRemoveTitled, title = entry.title),
+                Some(_) if self.group_of(id).len() > 1 => {
+                    t!(Msg::DialogRemoveSeveral, count = self.group_of(id).len())
+                }
+                Some(entry) => t!(Msg::DialogRemoveTitled, title = shown_title(entry.name())),
                 None => t!(Msg::DialogRemoveGeneric).into(),
             },
             Dialog::Options
@@ -286,6 +300,7 @@ impl Operator {
             | Dialog::Profiles
             | Dialog::EditCollection
             | Dialog::Playlist
+            | Dialog::ItemRemarks(_)
             | Dialog::MediaProperties => {
                 return None;
             }
@@ -321,6 +336,7 @@ impl Operator {
             Dialog::EditCollection
             | Dialog::MediaProperties
             | Dialog::Playlist
+            | Dialog::ItemRemarks(_)
             | Dialog::Options
             | Dialog::StageMessage
             | Dialog::AlertMessage

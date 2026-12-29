@@ -358,6 +358,7 @@ def main() -> int:
 
         # 7. Options > Foldback: disable stops only the stage.
         nw.press(run.hwnd, "alt+e")
+        nw.press(run.hwnd, "up")
         nw.press(run.hwnd, "enter")
         time.sleep(0.6)
         run.click("options-section-foldback")

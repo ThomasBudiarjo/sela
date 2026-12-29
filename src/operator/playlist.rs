@@ -192,58 +192,8 @@ impl Operator {
     // -----------------------------------------------------------------------
     // Items that become one
 
-    /// Of a row's menu; every other item of a popup menu always is.
-    pub(crate) fn playlist_item_enabled(&self, item: Control) -> bool {
-        let Some((id, _)) = self.item_menu else {
-            return true;
-        };
-        match item {
-            // Known once Preview shows the item, a moment after the click.
-            Control::ItemMenuEdit => self
-                .preview
-                .as_ref()
-                .is_some_and(|item| item.entry == Some(id) && item.is_deck()),
-            Control::ItemMenuCombine => self.group_of(id).len() > 1,
-            _ => true,
-        }
-    }
-
-    /// The two items of a row's menu about slides, always drawn, so nothing
-    /// moves under the pointer when Preview has caught up.
-    pub(crate) fn playlist_menu(&self, cx: &mut Context<Self>) -> [gpui::Stateful<gpui::Div>; 2] {
-        [
-            (
-                Control::ItemMenuEdit,
-                "item-menu-edit",
-                Msg::MenuEditPresentation,
-            ),
-            (
-                Control::ItemMenuCombine,
-                "item-menu-combine",
-                Msg::MenuCombine,
-            ),
-        ]
-        .map(|(control, id, label)| {
-            let enabled = self.playlist_item_enabled(control);
-            self.menu_button(control, id, t!(label), cx)
-                .when(!enabled, |d| mark_disabled(d).text_color(rgb(DISABLED)))
-        })
-    }
-
-    pub(crate) fn choose_playlist_item(
-        &mut self,
-        item: Control,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((id, _)) = self.item_menu.filter(|_| self.playlist_item_enabled(item)) else {
-            return;
-        };
-        self.dismiss_popup_menus(true, window, cx);
-        if item == Control::ItemMenuEdit {
-            self.want_playlist(Want::Edit(id));
-            return;
-        }
+    /// The items selected with `id` become slides of the first of them.
+    pub(crate) fn combine_items(&mut self, id: EntryId) {
         let mut items = self.group_of(id);
         let into = items.remove(0);
         self.want_playlist(Want::Combine { into, items });
@@ -364,6 +314,7 @@ impl Operator {
     fn join(&mut self, want: Want, songs: Vec<Song>, cx: &mut Context<Self>) {
         let decks = songs.iter().all(deck::is_deck);
         let (into, gone, edit) = match &want {
+            Want::Edit(id) if !decks => return self.edit_words(*id, cx),
             _ if !decks => return self.not_a_deck(want),
             Want::Edit(id) => {
                 if let Some(song) = songs.into_iter().next() {

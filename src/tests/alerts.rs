@@ -280,7 +280,7 @@ fn alert_options_reach_the_running_alerts_and_the_settings_file(cx: &mut TestApp
 
     // Cancel changes nothing.
     let options = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
         click(cx, "options-tab-alerts");
     };
     options(&mut cx);
@@ -679,7 +679,7 @@ fn services_are_set_in_options_and_a_message_counts_to_one(cx: &mut TestAppConte
     operator.read_with(&cx, |o, _| assert!(o.alerts.messages.is_empty()));
 
     let options = |cx: &mut VisualTestContext| {
-        cx.simulate_keystrokes("alt-e enter");
+        cx.simulate_keystrokes("alt-e up enter");
         click(cx, "options-section-service-intervals");
     };
     options(&mut cx);

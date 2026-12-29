@@ -17,6 +17,7 @@ fn pin(n: u8) -> Pin {
         version: v(n, 1),
         arrangement: None,
         theme: None,
+        remarks: None,
     }
 }
 
@@ -26,6 +27,7 @@ fn entry(n: u8, title: &str) -> Entry {
         title: title.into(),
         theme: None,
         scripture: None,
+        remarks: None,
     }
 }
 
@@ -182,10 +184,12 @@ fn a_revision_round_trips_and_any_damage_is_rejected() {
                         version: v(3, 9),
                         arrangement: Some(VariantId(Id([5; 16]))),
                         theme: None,
+                        remarks: None,
                     },
                     title: "Line\nbreak \"quoted\"".into(),
                     theme: None,
                     scripture: None,
+                    remarks: None,
                 },
                 entry(3, "Same song twice"),
             ],
@@ -208,6 +212,46 @@ fn a_revision_round_trips_and_any_damage_is_rejected() {
     assert!(untitled().unsaved());
     assert!(!saved().unsaved());
     assert!(!Snapshot::default().unsaved());
+}
+
+/// Only what needs version 4 is written as one, so an older Sela still offers
+/// every other revision; a note in an older revision means nothing.
+#[test]
+fn a_revision_keeps_titles_and_notes_and_version_4_only_with_them() {
+    let mut schedule = Schedule::default();
+    let id = schedule.push(v(1, 1), "Morning Light".into()).unwrap();
+    let version_of = |schedule: &Schedule| {
+        let bytes = encode_revision(&Revision {
+            sequence: 1,
+            saved_at: 1,
+            snapshot: Snapshot::of(schedule),
+        });
+        let body: Value =
+            serde_json::from_slice(bytes.split(|b| *b == b'\n').next().unwrap()).unwrap();
+        (body["version"].clone(), decode_revision(&bytes).unwrap())
+    };
+    let plain = fingerprint(&schedule);
+    assert_eq!(version_of(&schedule).0, 3);
+    schedule.set_remarks(id, Remarks::new("Opening", "Band “only”"));
+    assert_ne!(fingerprint(&schedule), plain, "a note is an edit");
+    let (version, decoded) = version_of(&schedule);
+    assert_eq!(version, 4);
+    assert_eq!(decoded.snapshot, Snapshot::of(&schedule));
+    let mut restored = Schedule::default();
+    let Snapshot {
+        path,
+        entries,
+        baseline,
+    } = decoded.snapshot;
+    restored.restore(path, entries, baseline).unwrap();
+    assert_eq!(restored.entries()[0].name(), "Opening");
+    assert_eq!(fingerprint(&restored), fingerprint(&schedule));
+    // Saved with a note that is gone since: the file's side still has it.
+    schedule.mark_saved("/s/A.selaschedule".into(), schedule.pins().collect());
+    schedule.set_remarks(id, None);
+    let (version, decoded) = version_of(&schedule);
+    assert_eq!(version, 4);
+    assert!(decoded.snapshot.unsaved());
 }
 
 #[test]
@@ -236,18 +280,14 @@ fn snapshot_and_fingerprint_follow_the_schedule() {
     restored
         .restore(
             saved.path.clone(),
-            saved
-                .entries
-                .iter()
-                .map(|e| (e.pin, e.title.clone(), e.theme.clone(), e.scripture.clone()))
-                .collect(),
+            saved.entries.clone(),
             saved.baseline.clone(),
         )
         .unwrap();
     assert_eq!(Snapshot::of(&restored), saved);
     assert!(!restored.is_dirty());
     restored
-        .restore(None, vec![(pin(2), "B".into(), None, None)], Vec::new())
+        .restore(None, vec![entry(2, "B")], Vec::new())
         .unwrap();
     assert!(restored.is_dirty(), "an untitled restore is unsaved");
 }
@@ -290,12 +330,7 @@ fn a_revision_keeps_item_themes_and_version_1_still_reads() {
     restored
         .restore(
             decoded.snapshot.path.clone(),
-            decoded
-                .snapshot
-                .entries
-                .iter()
-                .map(|e| (e.pin, e.title.clone(), e.theme.clone(), e.scripture.clone()))
-                .collect(),
+            decoded.snapshot.entries.clone(),
             decoded.snapshot.baseline.clone(),
         )
         .unwrap();
@@ -1349,16 +1384,7 @@ fn a_revision_keeps_scripture_items() {
     assert_eq!(decoded, revision);
     let mut restored = Schedule::default();
     restored
-        .restore(
-            None,
-            decoded
-                .snapshot
-                .entries
-                .iter()
-                .map(|e| (e.pin, e.title.clone(), e.theme.clone(), e.scripture.clone()))
-                .collect(),
-            Vec::new(),
-        )
+        .restore(None, decoded.snapshot.entries.clone(), Vec::new())
         .unwrap();
     assert_eq!(restored.entries()[0].scripture.as_deref(), Some(&passage));
     assert!(restored.entries()[1].scripture.is_none());

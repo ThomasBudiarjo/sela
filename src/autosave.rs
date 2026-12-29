@@ -46,7 +46,8 @@
 //! All I/O is blocking and runs on [`Worker`]'s thread. `Policy`,
 //! [`fingerprint`] and [`Snapshot::of`] are cheap and run on the caller.
 use crate::arrangement::VariantId;
-use crate::schedule::{ItemTheme, Pin, Schedule};
+pub use crate::schedule::StoredItem as Entry;
+use crate::schedule::{ItemTheme, Pin, Remarks, Schedule};
 use crate::storage::{Id, MAX_ITEMS, Version};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -75,8 +76,10 @@ const SESSION_FORMAT: &str = "sela-recovery-session";
 /// version 1 revisions still read, without snapshots. The session file
 /// keeps version 1. Version 3 (scripture integration, M4-04) adds a
 /// scripture item's pinned verses (`scripture`, the `.selaschedule` snapshot
-/// fields); versions 1 and 2 still read, with song items only.
-const VERSION: u64 = 3;
+/// fields); versions 1 and 2 still read, with song items only. Version 4 adds
+/// an item's own title and note (M1-09a) and is written only when one has them.
+const VERSION: u64 = 4;
+const NO_REMARKS_VERSION: u64 = 3;
 const SESSION_VERSION: u64 = 1;
 /// Larger files are damaged, not read: 32 items with 1 KiB titles stay far
 /// below it. Scripture items embed their verses (a chapter is tens of KiB);
@@ -277,17 +280,6 @@ impl Config {
     }
 }
 
-/// One schedule entry as a revision records it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub pin: Pin,
-    pub title: String,
-    /// The entry's theme snapshot (M1-08), explicit or captured.
-    pub theme: Option<ItemTheme>,
-    /// A scripture item's pinned verses (version 3); `None` for a song.
-    pub scripture: Option<Arc<crate::scripture::Snapshot>>,
-}
-
 /// The schedule as committed: entries, its file and the file's baseline.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -312,6 +304,7 @@ impl Snapshot {
                     title: e.title.clone(),
                     theme: e.theme.clone(),
                     scripture: e.scripture.clone(),
+                    remarks: e.remarks.clone(),
                 })
                 .collect(),
             baseline: schedule.baseline().to_vec(),
@@ -337,6 +330,7 @@ pub fn fingerprint(schedule: &Schedule) -> u64 {
         pin.version.revision.hash(hasher);
         pin.arrangement.map(|a| a.0.0).hash(hasher);
         pin.theme.hash(hasher);
+        pin.remarks.hash(hasher);
     };
     schedule.path().hash(&mut hasher);
     schedule.entries().len().hash(&mut hasher);
@@ -346,6 +340,7 @@ pub fn fingerprint(schedule: &Schedule) -> u64 {
                 version: entry.version,
                 arrangement: entry.arrangement,
                 theme: None,
+                remarks: entry.remarks.as_ref().map(Remarks::stamp),
             },
             &mut hasher,
         );
@@ -486,6 +481,9 @@ fn pin_json(pin: &Pin) -> Map<String, Value> {
     if let Some(stamp) = pin.theme {
         out.insert("theme_stamp".into(), stamp.into());
     }
+    if let Some(stamp) = pin.remarks {
+        out.insert("remarks_stamp".into(), stamp.into());
+    }
     out
 }
 
@@ -500,6 +498,10 @@ fn pin_from(value: &Value) -> Option<Pin> {
             other => Some(VariantId(id_from(other)?)),
         },
         theme: match value.get("theme_stamp") {
+            Some(stamp) => Some(stamp.as_u64()?),
+            None => None,
+        },
+        remarks: match value.get("remarks_stamp") {
             Some(stamp) => Some(stamp.as_u64()?),
             None => None,
         },
@@ -568,9 +570,16 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
                     Value::Object(crate::schedule_file::snapshot_json(snapshot)),
                 );
             }
+            if let Some(remarks) = &e.remarks {
+                item.extend(crate::schedule_file::remarks_json(remarks));
+            }
             Value::Object(item)
         })
         .collect();
+    let pins = snapshot.entries.iter().map(|e| &e.pin);
+    let remarked = pins
+        .chain(&snapshot.baseline)
+        .any(|pin| pin.remarks.is_some());
     let baseline: Vec<Value> = snapshot
         .baseline
         .iter()
@@ -584,7 +593,7 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
         .map_or(Value::Null, Value::from);
     let body = json!({
         "format": FORMAT,
-        "version": VERSION,
+        "version": if remarked { VERSION } else { NO_REMARKS_VERSION },
         "sequence": revision.sequence,
         "saved_at_ms": revision.saved_at,
         "path": path,
@@ -628,6 +637,7 @@ pub fn decode_revision(bytes: &[u8]) -> Option<Revision> {
                 (
                     Pin {
                         theme: None,
+                        remarks: None,
                         ..pin_from(item)?
                     },
                     None,
@@ -649,6 +659,10 @@ pub fn decode_revision(bytes: &[u8]) -> Option<Revision> {
                 title: title.to_owned(),
                 theme,
                 scripture,
+                remarks: match version {
+                    4.. => crate::schedule_file::remarks_from_json(item)?,
+                    _ => None,
+                },
             })
         })
         .collect::<Option<Vec<_>>>()?;

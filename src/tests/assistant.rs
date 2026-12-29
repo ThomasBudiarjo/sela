@@ -415,3 +415,23 @@ fn an_open_panel_is_open_again_after_a_restart(cx: &mut TestAppContext) {
         o.assistant.view == View::Settings
     });
 }
+
+#[gpui::test]
+fn a_new_schedule_waits_for_words_typed_for_an_item(cx: &mut TestAppContext) {
+    use super::item_edit::{edit, retitle};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator, script) = panel(cx, &dir);
+    add_song(&mut cx, &operator, "Signal Hymn");
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    retitle(&mut editor_cx, &editor, "Typed");
+    // Closed and opened, the panel has the keys again.
+    click(&mut cx, "assistant");
+    click(&mut cx, "assistant");
+    cx.run_until_parked();
+    script.calls(&[("schedule_file", json!({ "action": "new", "discard": true }))]);
+    script.says("done");
+    say(&mut cx, "start a new schedule");
+    finished(&mut cx, &operator);
+    assert!(cx.read(crate::song_library::editor_prompt_open));
+    operator.read_with(&cx, |o, _| assert_eq!(o.schedule.entries().len(), 1));
+}

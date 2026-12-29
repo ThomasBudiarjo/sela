@@ -347,7 +347,7 @@ def main() -> int:
 
         # 7. Edit > Options... opens the Options dialog; Cancel closes it.
         before = lo.digest(operator)
-        keys(operator, "alt+e", "enter")
+        keys(operator, "alt+e", "up", "enter")
         deadline = time.monotonic() + 3.0
         while lo.digest(operator) == before:
             if time.monotonic() > deadline:

@@ -212,7 +212,7 @@ def body(session: nx.Session) -> str:
     # Alt+mnemonics never fire from a text field (`!SelaTextInput`).
     nx.click(operator, *app.control("song-0", operator).center)
     time.sleep(0.3)
-    nx.press(operator, "alt+e", "enter")
+    nx.press(operator, "alt+e", "up", "enter")
     time.sleep(0.6)
     nx.click(operator, *app.control("options-tab-song", operator).center)
     time.sleep(0.4)

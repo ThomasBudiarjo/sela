@@ -7,6 +7,7 @@ use crate::arrangement::VariantId;
 use crate::scripture::Snapshot;
 use crate::storage::{MAX_ITEMS, Version};
 use crate::theme::Theme;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,6 +30,70 @@ pub struct Entry {
     /// A scripture item's pinned verses (M4-04); `None` for a song. Its
     /// `version` is `Snapshot::version`, which no library song has.
     pub scripture: Option<Arc<Snapshot>>,
+    /// What the operator wrote about this item (M1-09a).
+    pub remarks: Option<Remarks>,
+}
+
+impl Entry {
+    /// The operator's own title for the item, else its song's or reference.
+    pub fn name(&self) -> &str {
+        match self.remarks.as_ref().map(Remarks::title) {
+            Some(title) if !title.is_empty() => title,
+            _ => &self.title,
+        }
+    }
+
+    pub fn note(&self) -> &str {
+        self.remarks.as_ref().map_or("", Remarks::note)
+    }
+}
+
+/// Longest title or note the operator can give an item.
+pub const MAX_REMARK_BYTES: usize = 1024;
+
+/// A title and a note of the operator's own for one item of the Schedule.
+/// The audience sees neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remarks {
+    title: String,
+    note: String,
+    /// Tells two apart in a `Pin`.
+    stamp: u64,
+}
+
+impl Remarks {
+    /// `None` when there is nothing to remember. Line breaks and other control
+    /// characters become spaces; a text that is too long is cut.
+    pub fn new(title: &str, note: &str) -> Option<Self> {
+        let clean = |text: &str| {
+            let text = text.replace(char::is_control, " ");
+            let text = text.trim();
+            text[..text.floor_char_boundary(MAX_REMARK_BYTES)].to_owned()
+        };
+        let (title, note) = (clean(title), clean(note));
+        if title.is_empty() && note.is_empty() {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        hash.update((title.len() as u64).to_le_bytes());
+        hash.update(&title);
+        hash.update(&note);
+        let stamp = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap());
+        Some(Self { title, note, stamp })
+    }
+
+    /// Empty: the item keeps the title of its song.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
 }
 
 /// A schedule entry's own copy of the theme it renders with.
@@ -40,9 +105,25 @@ pub struct ItemTheme {
     pub explicit: bool,
 }
 
-/// One entry of an autosaved revision to restore: pin, title, theme
-/// snapshot and a scripture item's verses (see `Schedule::restore`).
-pub type RestoredItem = (Pin, String, Option<ItemTheme>, Option<Arc<Snapshot>>);
+/// One item as a schedule file or an autosaved revision holds it. The fields
+/// are those of `Entry`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredItem {
+    pub pin: Pin,
+    pub title: String,
+    pub theme: Option<ItemTheme>,
+    pub scripture: Option<Arc<Snapshot>>,
+    pub remarks: Option<Remarks>,
+}
+
+impl StoredItem {
+    /// A scripture item's version is that of its verses.
+    fn valid(&self) -> bool {
+        self.scripture
+            .as_ref()
+            .is_none_or(|s| s.valid() && s.version() == self.pin.version)
+    }
+}
 
 /// What a saved schedule remembers about one entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +132,8 @@ pub struct Pin {
     pub arrangement: Option<VariantId>,
     /// `Theme::stamp` of an explicitly applied theme.
     pub theme: Option<u64>,
+    /// Of the operator's own title and note.
+    pub remarks: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +209,7 @@ impl Schedule {
                 arrangement: None,
                 theme: None,
                 scripture: None,
+                remarks: None,
             },
         );
         Ok(id)
@@ -156,6 +240,7 @@ impl Schedule {
                 arrangement: None,
                 theme: None,
                 scripture: Some(Arc::new(snapshot)),
+                remarks: None,
             },
         );
         Ok(id)
@@ -208,6 +293,26 @@ impl Schedule {
             copies.push(id);
         }
         Ok(copies)
+    }
+
+    /// Inserts copies of `entries` before the entry at `at` (past the end
+    /// appends), each with a fresh ID. Nothing is inserted when they would not
+    /// all fit. Returns the new IDs in order.
+    pub fn paste(&mut self, at: usize, entries: &[Entry]) -> Result<Vec<EntryId>, Error> {
+        if self.entries.len() + entries.len() > MAX_ITEMS {
+            return Err(Error::Full);
+        }
+        let at = at.min(self.entries.len());
+        let copies: Vec<Entry> = entries
+            .iter()
+            .map(|entry| Entry {
+                id: self.allocate(),
+                ..entry.clone()
+            })
+            .collect();
+        let ids = copies.iter().map(|entry| entry.id).collect();
+        self.entries.splice(at..at, copies);
+        Ok(ids)
     }
 
     /// Moves every entry in `ids` so the group sits just before the entry
@@ -277,6 +382,13 @@ impl Schedule {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Gives one entry a title and a note of its own, or takes them away.
+    pub fn set_remarks(&mut self, id: EntryId, remarks: Option<Remarks>) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.remarks = remarks;
         }
     }
 
@@ -366,6 +478,7 @@ impl Schedule {
                 .as_ref()
                 .filter(|t| t.explicit)
                 .map(|t| t.theme.stamp()),
+            remarks: e.remarks.as_ref().map(Remarks::stamp),
         })
     }
 
@@ -376,51 +489,29 @@ impl Schedule {
         self.baseline = pins;
     }
 
-    /// Replaces the contents with a schedule file's song items (pin, song
-    /// title, theme snapshot), in file order. A pin's theme stamp is derived
-    /// from the snapshot.
-    pub fn open(
-        &mut self,
-        path: PathBuf,
-        items: Vec<(Pin, String, Option<ItemTheme>)>,
-    ) -> Result<(), Error> {
-        self.open_items(
-            path,
-            items
-                .into_iter()
-                .map(|(pin, title, theme)| (pin, title, theme, None))
-                .collect(),
-        )
-    }
-
-    /// `open` for a file that may hold scripture items: each comes with its
-    /// snapshot, whose version must be the pin's.
-    pub fn open_items(
-        &mut self,
-        path: PathBuf,
-        items: Vec<(Pin, String, Option<ItemTheme>, Option<Snapshot>)>,
-    ) -> Result<(), Error> {
-        if items.len() > MAX_ITEMS
-            || items.iter().any(|(pin, _, _, snapshot)| {
-                snapshot
-                    .as_ref()
-                    .is_some_and(|s| !s.valid() || s.version() != pin.version)
-            })
-        {
-            return Err(Error::Invalid);
-        }
+    fn hold(&mut self, items: Vec<StoredItem>) {
         self.document += 1;
         self.entries = items
             .into_iter()
-            .map(|(pin, title, theme, snapshot)| Entry {
+            .map(|item| Entry {
                 id: self.allocate(),
-                version: pin.version,
-                title,
-                arrangement: pin.arrangement,
-                theme,
-                scripture: snapshot.map(Arc::new),
+                version: item.pin.version,
+                title: item.title,
+                arrangement: item.pin.arrangement,
+                theme: item.theme,
+                scripture: item.scripture,
+                remarks: item.remarks,
             })
             .collect();
+    }
+
+    /// Replaces the contents with a schedule file's items, in file order. The
+    /// stamps in a pin are derived from the item.
+    pub fn open(&mut self, path: PathBuf, items: Vec<StoredItem>) -> Result<(), Error> {
+        if items.len() > MAX_ITEMS || !items.iter().all(StoredItem::valid) {
+            return Err(Error::Invalid);
+        }
+        self.hold(items);
         self.baseline = self.pins().collect();
         self.path = Some(path);
         Ok(())
@@ -445,32 +536,17 @@ impl Schedule {
     pub fn restore(
         &mut self,
         path: Option<PathBuf>,
-        items: Vec<RestoredItem>,
+        items: Vec<StoredItem>,
         baseline: Vec<Pin>,
     ) -> Result<(), Error> {
         if items.len() > MAX_ITEMS
             || baseline.len() > MAX_ITEMS
-            || items.iter().any(|(pin, _, _, snapshot)| {
-                snapshot
-                    .as_ref()
-                    .is_some_and(|s| !s.valid() || s.version() != pin.version)
-            })
+            || !items.iter().all(StoredItem::valid)
         {
             return Err(Error::Invalid);
         }
-        self.document += 1;
+        self.hold(items);
         self.baseline = baseline;
-        self.entries = items
-            .into_iter()
-            .map(|(pin, title, theme, snapshot)| Entry {
-                id: self.allocate(),
-                version: pin.version,
-                title,
-                arrangement: pin.arrangement,
-                theme,
-                scripture: snapshot,
-            })
-            .collect();
         self.path = path;
         Ok(())
     }
@@ -493,6 +569,17 @@ mod tests {
             version: v(n, revision),
             arrangement: None,
             theme: None,
+            remarks: None,
+        }
+    }
+
+    fn stored(pin: Pin, title: &str) -> StoredItem {
+        StoredItem {
+            pin,
+            title: title.into(),
+            theme: None,
+            scripture: None,
+            remarks: None,
         }
     }
 
@@ -693,8 +780,7 @@ mod tests {
         s.push(v(1, 1), "A".into()).unwrap();
         s.mark_saved("a".into(), s.pins().collect());
         assert_eq!(s.document(), first);
-        s.open("b".into(), vec![(pin(2, 1), "B".into(), None)])
-            .unwrap();
+        s.open("b".into(), vec![stored(pin(2, 1), "B")]).unwrap();
         let opened = s.document();
         assert_ne!(opened, first);
         s.clear();
@@ -743,22 +829,17 @@ mod tests {
         let pins: Vec<Pin> = s.pins().collect();
         s.mark_saved("a.selaschedule".into(), pins.clone());
         assert!(!s.is_dirty());
-        let items = vec![
-            (
-                pins[0],
-                "John 3:16 (SYN)".into(),
-                None,
-                Some(snapshot("One")),
-            ),
-            (pins[2], "Song".into(), None, None),
-        ];
-        s.open_items("b.selaschedule".into(), items).unwrap();
+        let verses = |text| StoredItem {
+            scripture: Some(Arc::new(snapshot(text))),
+            ..stored(pins[0], "John 3:16 (SYN)")
+        };
+        let items = vec![verses("One"), stored(pins[2], "Song")];
+        s.open("b.selaschedule".into(), items).unwrap();
         assert_eq!(s.entries().len(), 2);
         assert_eq!(s.entries()[0].scripture.as_deref(), Some(&snapshot("One")));
         // A snapshot whose content does not match its pin is refused.
-        let mismatched = vec![(pins[0], "x".into(), None, Some(snapshot("Other")))];
         assert_eq!(
-            s.open_items("c.selaschedule".into(), mismatched),
+            s.open("c.selaschedule".into(), vec![verses("Other")]),
             Err(Error::Invalid)
         );
         assert_eq!(s.entries().len(), 2, "a refused open keeps contents");
@@ -769,7 +850,7 @@ mod tests {
         let mut s = Schedule::default();
         let old = s.push(v(1, 1), "A".into()).unwrap();
         let too_many = (0..=MAX_ITEMS)
-            .map(|n| (pin(1, 1), n.to_string(), None))
+            .map(|n| stored(pin(1, 1), &n.to_string()))
             .collect();
         assert_eq!(
             s.open(PathBuf::from("a.selaschedule"), too_many),
@@ -779,9 +860,9 @@ mod tests {
         s.open(
             PathBuf::from("Evening.selaschedule"),
             vec![
-                (pin(1, 1), "A".into(), None),
-                (pin(1, 1), "A".into(), None),
-                (pin(2, 3), "B".into(), None),
+                stored(pin(1, 1), "A"),
+                stored(pin(1, 1), "A"),
+                stored(pin(2, 3), "B"),
             ],
         )
         .unwrap();
@@ -854,15 +935,14 @@ mod tests {
         let items: Vec<_> = s
             .entries()
             .iter()
-            .map(|e| {
-                (
+            .map(|e| StoredItem {
+                theme: e.theme.clone(),
+                ..stored(
                     Pin {
-                        version: e.version,
-                        arrangement: e.arrangement,
                         theme: None,
+                        ..s.pins().nth(s.index(e.id).unwrap()).unwrap()
                     },
-                    e.title.clone(),
-                    e.theme.clone(),
+                    &e.title,
                 )
             })
             .collect();
@@ -871,5 +951,58 @@ mod tests {
         assert!(!s.is_dirty());
         let reopened: Vec<_> = s.entries().iter().map(|e| e.theme.clone()).collect();
         assert_eq!(reopened, themes);
+    }
+    #[test]
+    fn a_title_and_note_of_ones_own_are_kept_and_part_of_the_saved_state() {
+        let mut s = Schedule::default();
+        let a = s.push(v(1, 1), "Amazing Grace".into()).unwrap();
+        s.mark_saved("a.selaschedule".into(), s.pins().collect());
+        s.set_remarks(a, Remarks::new("  ", "\t"));
+        assert!(!s.is_dirty(), "nothing was written");
+        s.set_remarks(a, Remarks::new(" Opening ", "Band\nonly"));
+        assert!(s.is_dirty());
+        let entry = s.get(a).unwrap();
+        assert_eq!((entry.name(), entry.note()), ("Opening", "Band only"));
+        // A song updated from the library keeps both.
+        s.set_version(a, v(1, 2), "Amazing Grace (new)".into());
+        assert_eq!(s.get(a).unwrap().name(), "Opening");
+        // Swapped or shifted between the two fields, it is another remark.
+        let stamp = |title, note| Remarks::new(title, note).map(|r| r.stamp());
+        assert_ne!(stamp("a", "b"), stamp("b", "a"));
+        assert_ne!(stamp("ab", ""), stamp("a", "b"));
+        s.set_remarks(a, Remarks::new("", "Band only"));
+        assert_eq!(s.get(a).unwrap().name(), "Amazing Grace (new)");
+        // Cut between characters, not inside one.
+        let long = Remarks::new(&"é".repeat(MAX_REMARK_BYTES), "").unwrap();
+        assert_eq!(long.title().len(), MAX_REMARK_BYTES);
+        assert_eq!(
+            Remarks::new(&format!("a{}", "é".repeat(MAX_REMARK_BYTES)), "")
+                .unwrap()
+                .title()
+                .len(),
+            MAX_REMARK_BYTES - 1
+        );
+    }
+
+    #[test]
+    fn pasted_items_are_copies_in_order_and_all_or_nothing() {
+        let (mut s, ids) = six();
+        s.set_remarks(ids[4], Remarks::new("", "slow"));
+        let cut: Vec<Entry> = [1, 4].map(|i| s.get(ids[i]).unwrap().clone()).into();
+        s.remove(ids[1]);
+        s.remove(ids[4]);
+        let first = s.paste(1, &cut).unwrap();
+        assert_eq!(
+            order(&s),
+            [ids[0], first[0], first[1], ids[2], ids[3], ids[5]]
+        );
+        assert!(!ids.contains(&first[0]), "a pasted item is a new one");
+        assert_eq!(s.get(first[1]).unwrap().note(), "slow");
+        assert_eq!(s.paste(usize::MAX, &cut).unwrap().len(), 2, "again");
+        while s.entries().len() < MAX_ITEMS - 1 {
+            s.push(v(9, 1), "x".into()).unwrap();
+        }
+        assert_eq!(s.paste(0, &cut), Err(Error::Full));
+        assert_eq!(s.entries().len(), MAX_ITEMS - 1);
     }
 }

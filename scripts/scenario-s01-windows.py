@@ -233,6 +233,7 @@ def main() -> int:
         shot(operator, "01-fresh")
         # Options (Edit > Options..., Alt+E) is an announced dialog.
         nw.press(operator, "alt+e")
+        nw.press(operator, "up")
         time.sleep(0.4)
         nw.press(operator, "enter")
         options = wait_for(5, "the Options dialog", lambda: nodes(operator).get("options-dialog"))

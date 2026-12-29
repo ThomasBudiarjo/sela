@@ -85,7 +85,7 @@ database access.
 ## Files and commit protocol
 
 - `Recovery/autosave-NNNNNNNNNNNN.selarecovery`: one JSON line
-  (`format "sela-recovery"`, `version 3`, `sequence`, `saved_at_ms`, `path`,
+  (`format "sela-recovery"`, `version 3` or `4`, `sequence`, `saved_at_ms`, `path`,
   `items[{song_id, revision, arrangement, theme_stamp?, theme?,
   theme_explicit?, scripture?, title}]`, `baseline[{..., theme_stamp?}]`) and a second
   line `sha256 <hex of the first line>`. Version 2 (themes integration,
@@ -99,7 +99,10 @@ database access.
   adds a scripture item's `scripture` object (the `.selaschedule` version 5
   snapshot fields: `translation`, `name`, `language`, `redistributable`,
   `verses`); its verses must match the item's pin (content identity) or the
-  revision is damaged; versions 1 and 2 still restore. A Restore checks only
+  revision is damaged; versions 1 and 2 still restore. Version 4 (M1-09a,
+  2026-12-29) adds an item's own title and note (`own_title`, `note`) and their
+  stamp in a pin (`remarks_stamp`); it is written only when an item or the
+  baseline has one, else version 3. A Restore checks only
   the song items against the library. Scripture verses count towards the
   512 KiB revision limit: a larger schedule is refused (`Error::Budget`) and
   reported, the older revisions stay. `session.json` stays version 1. A file whose checksum,

@@ -4,7 +4,7 @@
 use super::codecs::{backgrounds, slide_formats, themes};
 use super::{config, corpus, mutated, within};
 use crate::arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId};
-use crate::schedule::ItemTheme;
+use crate::schedule::{ItemTheme, Remarks};
 use crate::schedule_file::{
     self, Item, MAX_FILE_BYTES, MAX_TITLE_BYTES, ReadError, ScheduleFile, ScriptureItem, encode,
 };
@@ -187,7 +187,11 @@ pub(crate) fn snapshots() -> impl Strategy<Value = Snapshot> {
 #[derive(Clone, Debug)]
 enum Entry {
     Song(Box<Item>),
-    Scripture(String, Snapshot),
+    Scripture(String, Snapshot, Option<Remarks>),
+}
+
+fn remarks() -> impl Strategy<Value = Option<Remarks>> {
+    (".{0,20}", ".{0,20}").prop_map(|(title, note)| Remarks::new(&title, &note))
 }
 
 fn schedules() -> impl Strategy<Value = ScheduleFile> {
@@ -197,8 +201,9 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
         1..=i64::MAX,
         proptest::option::of(any::<prop::sample::Index>()),
         proptest::option::of((themes(), any::<bool>())),
+        remarks(),
     )
-        .prop_map(|(song, id, revision, pick, theme)| {
+        .prop_map(|(song, id, revision, pick, theme, remarks)| {
             let arrangement = pick
                 .filter(|_| !song.variants.is_empty())
                 .map(|pick| pick.get(&song.variants).id);
@@ -210,10 +215,11 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
                 song,
                 arrangement,
                 theme: theme.map(|(theme, explicit)| ItemTheme { theme, explicit }),
+                remarks,
             }))
         });
-    let scripture = ("[^\\x00]{0,40}", snapshots())
-        .prop_map(|(title, snapshot)| Entry::Scripture(title, snapshot));
+    let scripture = ("[^\\x00]{0,40}", snapshots(), remarks())
+        .prop_map(|(title, snapshot, remarks)| Entry::Scripture(title, snapshot, remarks));
     let entry = prop_oneof![3 => item, 1 => scripture];
     ("[^\\x00]{0,40}", proptest::collection::vec(entry, 0..5)).prop_map(|(title, entries)| {
         let mut file = ScheduleFile {
@@ -223,10 +229,11 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
         for (position, entry) in entries.into_iter().enumerate() {
             match entry {
                 Entry::Song(item) => file.items.push(*item),
-                Entry::Scripture(title, snapshot) => file.scripture.push(ScriptureItem {
+                Entry::Scripture(title, snapshot, remarks) => file.scripture.push(ScriptureItem {
                     position,
                     title,
                     snapshot,
+                    remarks,
                 }),
             }
         }

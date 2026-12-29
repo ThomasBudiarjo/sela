@@ -76,7 +76,7 @@ class Session:
         # Edit > Options... via the Alt+E mnemonic (M1-02); works from any
         # focus, so the from_start distinction no longer matters.
         del from_start
-        self.keys("alt+e", "enter")
+        self.keys("alt+e", "up", "enter")
         time.sleep(0.6)
 
     def pick_language(self, rows: int, indonesian: bool) -> None:

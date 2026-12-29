@@ -32,6 +32,7 @@ impl Operator {
         self.prefetch_backgrounds();
         changed |= self.sync_show(Instant::now());
         changed |= self.poll_playlist(Instant::now());
+        changed |= self.poll_item_edit(cx);
         changed |= self.poll_stage();
         changed |= self.poll_alerts();
         changed |= self.poll_waits(Instant::now());
@@ -295,8 +296,24 @@ impl Operator {
                 {
                     // The song under its theme (M1-08): an entry's snapshot,
                     // else the library theme.
-                    self.preview = Some(self.themed_item(version, &song, song_theme));
-                    self.preview_slide = 0;
+                    let item = self.themed_item(version, &song, song_theme);
+                    // The same item with other words or another look keeps its place.
+                    let before = self
+                        .preview
+                        .as_ref()
+                        .filter(|shown| shown.entry.is_some() && shown.entry == item.entry)
+                        .map(|shown| shown.slides.len());
+                    if before != Some(item.slides.len()) {
+                        // The slide chosen for a waiting Go Live may be another
+                        // one now, and nobody chose that.
+                        if before.is_some() && self.preview_slide > 0 && self.waits_to_go_live() {
+                            self.live_entry_on_load = None;
+                            self.live_message = Some(t!(Msg::LiveSlidesChanged).into());
+                        }
+                        self.preview_slide = 0;
+                    }
+                    self.preview = Some(item);
+                    self.name_preview();
                     if self.live_on_load == Some(version) && self.selected_entry.is_none() {
                         self.live_on_load = None;
                         live_now = true;
@@ -327,8 +344,8 @@ impl Operator {
                 (Some(Request::SaveSchedule(job)), Ok(Reply::ThemedSongs(songs))) => {
                     to_write = Some((job, songs));
                 }
-                (Some(Request::ImportSchedule(path, arrangements)), Ok(Reply::Imported(items))) => {
-                    to_open = Some((path, items, arrangements));
+                (Some(Request::ImportSchedule(path, own)), Ok(Reply::Imported(items))) => {
+                    to_open = Some((path, items, own));
                 }
                 (Some(Request::RecoveryCheck(document)), Ok(Reply::Songs(songs))) => {
                     // A schedule replaced since the restore has its own check.
@@ -574,8 +591,8 @@ impl Operator {
             self.write_schedule(job, songs);
             changed = true;
         }
-        if let Some((path, items, arrangements)) = to_open {
-            opened_songs = self.finish_open(path, items, arrangements);
+        if let Some((path, items, own)) = to_open {
+            opened_songs = self.finish_open(path, items, own, cx);
             changed = true;
         }
         if let Some(songs) = opened_songs {

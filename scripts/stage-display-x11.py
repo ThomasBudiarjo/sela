@@ -379,7 +379,7 @@ def body(session: nx.Session) -> str:
     run.save(operator, "operator-final")
 
     # 8. Options > Foldback shows the stored choice; Cancel changes nothing.
-    nx.press(operator, "alt+e", "Return")
+    nx.press(operator, "alt+e", "up", "Return")
     nx.wait_until(
         lambda: "options-section-foldback" in app.controls(operator),
         5,
@@ -408,7 +408,7 @@ def body(session: nx.Session) -> str:
         raise nx.Failure("cancelling Options ended an output")
 
     # 9. A clock with seconds and the service interval, on the stage only.
-    nx.press(operator, "alt+e", "Return")
+    nx.press(operator, "alt+e", "up", "Return")
     nx.wait_until(
         lambda: "options-section-foldback" in app.controls(operator),
         5,

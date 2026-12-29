@@ -95,7 +95,7 @@ is exact and saves tokens.
 
 - No request is made until the operator sends a message or lists models.
 - The provider receives the chat and whatever its tools read: titles, lyrics,
-  the Schedule, file paths of schedules.
+  the Schedule with the notes of its items, file paths of schedules.
 - Keys are in the system's credential store (Windows Credential Manager),
   under the provider and the server's host name, so a key is never sent to
   another server. They are pasted, never shown (only the last four characters),

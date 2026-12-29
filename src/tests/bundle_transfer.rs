@@ -102,6 +102,7 @@ fn package_from_elsewhere() -> Package {
         song,
         arrangement: None,
         theme: None,
+        remarks: None,
     };
     let file = ScheduleFile {
         title: "Evening Service".into(),

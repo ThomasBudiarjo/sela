@@ -119,6 +119,7 @@ impl Render for Operator {
             log.tick(self.catalog.len());
         }
         self.focus_pending_dialog(window, cx);
+        self.keep_row_focus(window, cx);
         self.focus_live_if_pending(window, cx);
         self.resume_guarded(window, cx);
         self.finish_collection(window, cx);
@@ -159,7 +160,7 @@ impl Render for Operator {
             }))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
                 if this.may_close(window, cx) {
-                    this.remove_for_close(window);
+                    this.remove_for_close(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveSchedule, _, cx| {
@@ -544,50 +545,7 @@ impl Render for Operator {
                         )),
                 )
             })
-            .when_some(self.item_menu, |d, (_, position)| {
-                d.child(
-                    menu_surface()
-                        .id("item-menu-popup")
-                        .role(Role::Menu)
-                        .aria_label(t!(Msg::A11yScheduleItemMenu))
-                        .accessibility_id("item-menu-popup")
-                        .key_context("SelaPopupMenu")
-                        .on_action(cx.listener(|this, _: &MenuNext, window, cx| {
-                            this.move_popup_focus(true, window, cx);
-                        }))
-                        .on_action(cx.listener(|this, _: &MenuPrevious, window, cx| {
-                            this.move_popup_focus(false, window, cx);
-                        }))
-                        // Tab stays inside the open menu.
-                        .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
-                            this.move_popup_focus(true, window, cx);
-                        }))
-                        .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
-                            this.move_popup_focus(false, window, cx);
-                        }))
-                        .occlude()
-                        .absolute()
-                        .left(position.x)
-                        .top(position.y)
-                        .min_w(px(180.))
-                        .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                            this.dismiss_popup_menus(false, window, cx);
-                        }))
-                        .children(self.playlist_menu(cx))
-                        .child(self.menu_button(
-                            Control::ItemMenuDuplicate,
-                            "item-menu-duplicate",
-                            t!(Msg::ScheduleDuplicate),
-                            cx,
-                        ))
-                        .child(self.menu_button(
-                            Control::ItemMenuRemove,
-                            "item-menu-remove",
-                            t!(Msg::RemoveFromSchedule),
-                            cx,
-                        )),
-                )
-            })
+            .children(self.item_menu_overlay(cx))
             .children(self.assistant_panel(window, cx))
             .children(self.song_menu_overlay(cx))
             .children(
@@ -607,6 +565,7 @@ impl Render for Operator {
             .children(self.collection_overlay(cx))
             .children(self.media_overlay(cx))
             .children(self.playlist_overlay(cx))
+            .children(self.remarks_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

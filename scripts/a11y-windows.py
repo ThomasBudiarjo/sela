@@ -692,6 +692,7 @@ def main() -> int:
         # for itself; move focus to a button first so the menu mnemonic works.
         click_node(hwnd, nodes_by_id(uia(hwnd))["Songs"])
         press("alt+e")
+        press("up")
         time.sleep(0.3)
         press("enter")
         time.sleep(0.8)
@@ -718,6 +719,7 @@ def main() -> int:
         # And back to English without a restart.
         click_node(hwnd, nodes_by_id(uia(hwnd))["Songs"])
         press("alt+e")
+        press("up")
         time.sleep(0.3)
         press("enter")
         time.sleep(0.8)

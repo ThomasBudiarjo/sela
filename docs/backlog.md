@@ -214,9 +214,10 @@ which replaces the limits of the October plan.
 | Ticket | What EasyWorship has and Sela lacks | State |
 | --- | --- | --- |
 | M0-07e | Transitions between slides and for Black, Clear and Logo, with a duration, easing and "Lock background" | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TRN-01); Preview Output is open |
-| M1-09a | Edit Item… for the item in the Schedule only, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | planned |
+| M1-09a | Edit Item… for the item in the Schedule only, Edit Title…, Edit Note…, Move Item Up and Down, Cut, Copy, Paste, Select All | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-06); Edit Item… for scripture is open and belongs to M1-09d |
+| M1-09d | Edit Item… for a scripture item in the Schedule: its text and look, for that item only | planned |
 | M1-09b | A media file or a theme dropped on an item, or on one slide of it, changes its background or look | planned |
-| M1-09c | Items open into their slides; icon sizes and Summary; Import Schedule File…; Check Schedule for changes… with Compare | planned |
+| M1-09c | Items open into their slides; icon sizes and Summary; Add Item ▸ with Import Schedule File… and browsing for presentations, PowerPoint and media files; Check Schedule for changes… with Compare | planned |
 | M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | planned |
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Ctrl+Space on one monitor; Go Back | planned |
 | M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | planned |
