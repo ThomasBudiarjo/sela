@@ -641,10 +641,12 @@ fn a_waiting_library_song_goes_live_as_it_is_now(cx: &mut TestAppContext) {
     let mut song = repository.song(old).unwrap();
     song.sections[0].lyrics = "Corrected verse".into();
     repository.save_song(Some(old), song).unwrap();
-    operator.update(&mut cx, |o, cx| {
-        o.catalog_stale = true;
-        o.poll(cx);
-        assert!(matches!(o.request, Some(crate::operator::Request::Catalog)));
+    operator.update(&mut cx, |o, _| o.catalog_stale = true);
+    // Pictures of slides are read before the list.
+    settle(&mut cx, &operator, "the list being read", |o| {
+        matches!(o.request, Some(crate::operator::Request::Catalog))
+    });
+    operator.update(&mut cx, |o, _| {
         o.selected_song = Some(old);
         o.go_live_pressed();
         assert!(o.waits_to_go_live());
