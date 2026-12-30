@@ -11,8 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-09d (Edit Item… for a scripture), M1-03c (one monitor and Ctrl+Space),
-then M1-16a, in the order of
+**Resume here:** M1-03c (one monitor and Ctrl+Space), then M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -6186,10 +6185,32 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Decisions: 48 is taken as pixels at 1080 lines, as Sela's own font sizes are; a verse too long for
   one slide is shared out evenly; the translation's long name is not on the slide any more, only its
   short one, as in EW; the lines are measured with the bundled face.
+- Reviewed. Fixed after it: bold and slanted themes and a 720-line output got words below the
+  smallest size; a word wider than the box gave slides of one line; long words broke; After Each
+  Passage left out all references but the last; more than 512 numbers, or many passages in one
+  reference, made slides the renderer refuses or a title the schedule file refuses; a long
+  reference was measured again for every verse; the red border could mark another slide after new
+  options and a Go Live that failed. The second review found a crash on a verse without words (only
+  a schedule file can have one) and a reference of more than 32 lines, both fixed.
 - Known gap: a look given to one slide is not seen while no slide begins with its verse.
 - Tried with the Terjemahan Baru in the real app: John 3:16-18, Psalm 23, Esther 8:9, John 11:35 and
   Psalm 119:1-40, before and after a change of the options. Its text is under copyright and is in
   neither the repository nor a fixture.
-- Checked: fmt, 997 library and 680 program tests, `scripture-x11.py --kind dual`. Captures inspected
-  in Indonesian at 1280x800 and 720x440.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS for this and M1-09d together: fmt,
+  clippy, 1001 library and 684 program tests, the Windows cross-check, the build and all 27 X11
+  scripts. Captures inspected in Indonesian at 1280x800 and 720x440. Removing a rule made a test
+  fail, but for two: a font result for an older layout (`laid` in `Projected`), and items of another
+  profile that keep their slides (`foreign` in `dress_verses`).
+- Not run: Windows, comparison with EW.
+
+### M1-09d — Edit Item… for Bible verses (2026-12-30)
+
+- State: **implemented-unqualified** (EW8-OBS-115, THO-1022).
+- Edit Item… on a scripture opens a dialog with its verses and the words of the chosen one. OK
+  changes that item only. Code: `src/operator/item_verses.rs`, `Schedule::set_scripture`.
+- Decisions: verses are changed one by one, not as slides, so the options of M4-04a still lay them
+  out; "edited" stands in the item's title for the operator, not in the reference on the output,
+  which EW leaves alone too. No new version of the schedule file.
+- Reviewed. Fixed after it: Preview stays at its verse when the new words need more slides.
+- Not built: text formatting of single words, as EW's Schedule Editor has.
 - Not run: Windows, comparison with EW.

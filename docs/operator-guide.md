@@ -220,7 +220,7 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | Move by one | Right-click a row and choose **Move Item Up** or **Move Item Down** |
 | Copy | Right-click a row and choose **Duplicate Item**. Or use **Copy** or **Cut** in the **Edit** menu, select another row and press `Ctrl+V`: the items go after it |
 | Name or note | Right-click a row and choose **Edit Title...** or **Edit Note...**. The note stands under the title. Both are for you: the audience sees neither. Empty the title to get the song's own back |
-| Change the words for this service only | Right-click a row and choose **Edit Item...**. The library song and other copies in the schedule stay as they are. A slide that is live changes with the next **Go Live**. Scripture cannot be edited this way yet |
+| Change the words for this service only | Right-click a row and choose **Edit Item...**. For Bible verses, pick a verse and type its words; the Bible stays as it is. The library song and other copies in the schedule stay as they are. A slide that is live changes with the next **Go Live**. Scripture cannot be edited this way yet |
 | Change the background | Drop an image or a video from **Media** on the middle of a song's row, or on one slide in Preview. Only this item changes. With `Ctrl` held it becomes a slide after the words |
 | Change the look | Drop a theme from **Themes** on a row, or on one slide in Preview |
 | Get later corrections of the library song | An item whose words, background or slides you changed here is a song of its own: **Update items in Schedule** passes it by. Use **Check Schedule for changes…** and choose **Update Schedule** for it. An item that only follows another theme is still updated |

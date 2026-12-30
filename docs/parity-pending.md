@@ -325,8 +325,8 @@ Common Windows prerequisites are listed once in
   guess): one dialog for both; the audience never sees them, the stage shows the title;
   Live changes with the next Go Live; the words stay in the editor; Paste goes after the
   last selected item and selects what it pasted; another program gets the titles; Ctrl+C
-  is Clear. Known differences: Duplicate Item and Combine into Presentation are Sela's; no
-  Edit Item… for scripture (M1-09d). Re-run: `schedule-items-x11.py`, `cargo test --bin sela
+  is Clear. Known differences: Duplicate Item and Combine into Presentation are Sela's.
+  Edit Item… on a scripture is PP-BIB-11. Re-run: `schedule-items-x11.py`, `cargo test --bin sela
   tests::item_edit`.
 - [ ] **PP-SCH-07 Items that open, View, Add Item and the check** (EW8-OBS-110, M1-09c).
   Steps, with a song, a scripture and a presentation: open each with its arrow; record what
@@ -1421,6 +1421,15 @@ is a Sela best guess recorded in docs/reference-observations.md
   Row 29 passed 2026-11-07. Reviewed 1080p captures `03-audience-kjv.png`,
   `05-audience-web.png` and `06-keyword-live.png` on 2026-12-25. The
   reference and translation are visible below the verses in each.
+- [ ] **PP-BIB-11 Edit Item… on a scripture** (M1-09d, EW8-OBS-115). Steps:
+  add John 3:16-18 to the Schedule, choose Edit Item…, change a word, press OK;
+  record what the editor shows (slides or verses, numbers, reference), whether
+  the title changes, and what a later change of Options › Scripture does to the
+  item. EW's manual also says that selecting a scripture in the Schedule shows
+  the same scripture in the Resource Area. Sela now: a list of verses with the
+  words of the chosen one; the title says "edited"; the options still apply; the
+  Resource Area stays. Re-run: `scripture-x11.py`, `cargo test --bin sela
+  tests::scripture::edit_item`.
 - [ ] **PP-BIB-10 Bible import** (M4-03). Steps: in EW, import one
   public-domain OSIS/Zefania file if EW offers it; record the dialog and the
   rights wording, and whether the shown passage, selection or Preview change

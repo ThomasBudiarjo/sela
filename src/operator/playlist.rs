@@ -339,7 +339,7 @@ impl Operator {
         self.want_media(file.clone(), resources::MediaUse::Join(into, becomes));
     }
 
-    fn has_verses(&self, id: EntryId) -> bool {
+    pub(crate) fn has_verses(&self, id: EntryId) -> bool {
         let entry = self.schedule.get(id);
         entry.is_some_and(|entry| entry.scripture.is_some())
     }

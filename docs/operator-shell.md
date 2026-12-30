@@ -543,8 +543,14 @@ model is `Remarks`, `StoredItem` and `paste` in `src/schedule.rs`.
   editor without changes closes with its Schedule. Go Live right after OK waits until
   Preview shows the new words; if the item has another number of slides by then and not the
   first was chosen, nothing goes live and Live asks to choose again.
-  Images and videos open their list of slides instead (M4-02). A scripture item
-  cannot be edited yet (M1-09d).
+  Images and videos open their list of slides instead (M4-02), and Bible verses
+  their own dialog (M1-09d, `src/operator/item_verses.rs`): a list of the verses and
+  the words of the chosen one. OK changes that item only, not the Bible or a copy, and
+  Live keeps its slide until the next Go Live. Numbers, reference and slides are made
+  again from the new words, so a line end in the field means nothing. The item is then
+  called "John 3:16-18 (KJV, edited)" for the operator; the audience sees the reference
+  alone, as in EW. A verse cannot be left empty. Look and theme come from a drop on the
+  item or slide, as before.
 - **Edit Title… and Edit Note…** open one dialog, "Title and Note", with the field
   asked for selected; Enter is OK. Schedule, Preview, "next" on the stage and the
   assistant use the item's own title. The note stands under the title and makes the

@@ -34,7 +34,8 @@ focus:
    labelled "(restricted)", the keyword hits keep their selection (the catalog refresh
    changes nothing the operator chose) and the audience is unchanged.
 8. Add to Schedule: the schedule gains the item (title "Untitled
-   schedule*"), so Ctrl+Q asks first; Cancel keeps it open.
+   schedule*"). Edit Item… changes its first verse; the item says "edited"
+   and the output stays. Ctrl+Q asks first; Cancel keeps it open.
 9. Ctrl+S through the portal Save dialog: the .selaschedule file is
    version 10 with the scripture item (kind, KJV, the verse text pinned in
    it); Ctrl+Q then quits without asking.
@@ -301,6 +302,21 @@ def body(session: nx.Session) -> str:
     )
     time.sleep(0.5)
     session.save(operator, "operator-schedule-item")
+
+    # Edit Item… changes the words of this item only (M1-09d).
+    nx.click(operator, *control("schedule-item-0").center, button=3)
+    click("item-menu-edit")
+    control("item-verses-dialog")
+    nx.press(operator, "ctrl+a")
+    nx.type_text(operator, "Edited words, not begotten twice")
+    session.save(operator, "operator-edit-verses")
+    kept = nx.digest(screen)
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: "edited" in control("schedule-item-0").name, 10, "the edited item"
+    )
+    if nx.digest(screen) != kept:
+        raise nx.Failure("Edit Item… changed the output before Go Live")
     nx.press(operator, "ctrl+q")
     time.sleep(1.0)
     if not app.running():
@@ -334,7 +350,7 @@ def body(session: nx.Session) -> str:
         or not summary["saved"]["look"]
         or summary["saved"]["kinds"] != ["scripture"]
         or item.get("translation") != "KJV"
-        or not any("begotten" in str(v) for v in verses)
+        or "Edited words, not begotten twice" not in str(verses)
     ):
         raise nx.Failure(f"unexpected saved schedule {summary['saved']}")
     nx.press(operator, "ctrl+q")  # saved: no question
@@ -372,7 +388,7 @@ def body(session: nx.Session) -> str:
 
     reopened = nx.wait_until(reopened_item, 40, "the reopened scripture item")
     summary["reopened_item"] = reopened.name
-    if "(KJV)" not in reopened.name:
+    if "(KJV, edited)" not in reopened.name:
         raise nx.Failure(f"unexpected reopened item {reopened.name!r}")
     click("schedule-item-0")
     click("live-output")

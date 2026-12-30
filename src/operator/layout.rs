@@ -548,6 +548,7 @@ impl Render for Operator {
             .children(self.playlist_overlay(cx))
             .children(self.schedule_check_overlay(window, cx))
             .children(self.remarks_overlay(cx))
+            .children(self.verses_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

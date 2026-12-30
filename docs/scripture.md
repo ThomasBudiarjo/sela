@@ -247,6 +247,10 @@ translation and verses, so re-selecting the same verses is the same item.
 
 ## Schedule items
 
+Edit Item… changes the words of the pinned verses for one item
+([operator-shell.md](operator-shell.md)). The identity follows the words, so an
+edited item is another item than the passage it came from.
+
 Add to Schedule pins a `Snapshot` of the selected verses (translation id,
 name, language, redistribution flag, verse text): the item plays the same
 text later even if the translation file is replaced, damaged or removed,

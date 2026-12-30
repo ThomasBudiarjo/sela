@@ -1054,3 +1054,223 @@ fn text_typed_with_no_usable_translation_applies_once_an_import_adds_one(cx: &mu
         );
     });
 }
+
+/// Edit Item… on Bible verses changes the words of that item only (M1-09d).
+/// The copy, the Bible and the slide on the output keep theirs.
+#[gpui::test]
+fn edit_item_changes_the_words_of_one_item_of_verses(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "John 3:16-18");
+    settle(&mut cx, &operator, "passage", |o| selected(o).len() == 3);
+    click(&mut cx, "scripture-add");
+    click(&mut cx, "scripture-add");
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "schedule-item-0");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    let words = |o: &Operator, at: usize| -> Vec<String> {
+        let verses = &o.schedule.entries()[at].scripture.as_ref().unwrap().verses;
+        verses.iter().map(|(_, text)| text.clone()).collect()
+    };
+    let field = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-a backspace");
+    };
+    let before = operator.read_with(&cx, |o, _| words(o, 0));
+    let open = |cx: &mut VisualTestContext| {
+        right_click(cx, "schedule-item-0");
+        click(cx, "item-menu-edit");
+        assert!(cx.debug_bounds("item-verses-dialog").is_some());
+    };
+
+    // OK without a change, and Cancel after one, leave it alone.
+    open(&mut cx);
+    click(&mut cx, "dialog-confirm");
+    open(&mut cx);
+    cx.simulate_input("Other ");
+    click(&mut cx, "dialog-cancel");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(words(o, 0), before);
+        assert_eq!(entry_titles(o)[0], "John 3:16-18 (SYA)");
+    });
+
+    // An empty verse is shown and nothing is stored.
+    open(&mut cx);
+    click(&mut cx, "item-verse-1");
+    field(&mut cx);
+    click(&mut cx, "item-verse-2");
+    click(&mut cx, "dialog-confirm");
+    assert!(cx.debug_bounds("item-verses-message").is_some());
+    operator.read_with(&cx, |o, _| assert_eq!(words(o, 0), before));
+    // The cursor is in it. Line ends of the field are not part of the words.
+    cx.simulate_input("Changed words");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("for this service");
+    click(&mut cx, "dialog-confirm");
+    let changed = "Changed words for this service";
+    let live = operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, None);
+        let mut wanted = before.clone();
+        wanted[1] = changed.into();
+        assert_eq!(words(o, 0), wanted);
+        assert_eq!(words(o, 1), before, "the copy");
+        let (edited, plain) = ("John 3:16-18 (SYA, edited)", "John 3:16-18 (SYA)");
+        assert_eq!(entry_titles(o), [edited, plain]);
+        let item = o.preview.as_ref().unwrap();
+        assert_eq!(item.title, edited);
+        assert!(item.slides[0].text.replace('\n', " ").contains(changed));
+        assert_eq!(reference(&item.slides[0]), Some(plain));
+        let live = o.live.as_ref().unwrap();
+        assert!(!live.slides[0].text.replace('\n', " ").contains(changed));
+        live.slides.clone()
+    });
+    settle(&mut cx, &operator, "faces", |o| {
+        o.preview.as_ref().is_some_and(|p| p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the new words", |o| {
+        o.on_screen() == Some("John 3:16-18 (SYA, edited) · John 3:16-18")
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_ne!(o.live.as_ref().unwrap().slides[0].text, live[0].text);
+    });
+
+    // They are saved with the schedule, and it knows that it changed.
+    cx.update(|window, cx| operator.read(cx).focus.clone().focus(window, cx));
+    cx.simulate_keystrokes("ctrl-s");
+    let typed = dir.path().join("Edited");
+    cx.simulate_new_path_selection(move |_| Some(typed));
+    settle(&mut cx, &operator, "saved", |o| {
+        o.schedule.path().is_some() && !o.schedule.is_dirty()
+    });
+    open_file(&mut cx, &operator, &dir.path().join("Edited.selaschedule"));
+    settle(&mut cx, &operator, "reopened", |o| {
+        o.schedule.entries().len() == 2 && words(o, 0)[1] == changed
+    });
+    let title = operator.read_with(&cx, |o, _| entry_titles(o)[0].to_owned());
+    assert_eq!(title, "John 3:16-18 (SYA, edited)");
+    // Cancel leaves nothing unsaved behind; another change is unsaved work.
+    for (button, dirty) in [("dialog-cancel", false), ("dialog-confirm", true)] {
+        open(&mut cx);
+        cx.simulate_input("Once more ");
+        click(&mut cx, button);
+        assert_eq!(operator.read_with(&cx, |o, _| o.schedule.is_dirty()), dirty);
+    }
+}
+
+/// The verse in Preview stays there when the words before it need more slides.
+#[gpui::test]
+fn edit_item_keeps_the_verse_in_preview(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = open_tab(cx, |_| {});
+    operator.update(&mut cx, |o, _| o.settings.current.scripture.min_size = 72);
+    type_box(&mut cx, &operator, "Psalm 119:1-24");
+    settle(&mut cx, &operator, "passage", |o| selected(o).len() == 24);
+    click(&mut cx, "scripture-add");
+    click(&mut cx, "schedule-item-0");
+    let shown = |o: &Operator| {
+        let item = o.preview.as_ref().unwrap();
+        (item.slides.len(), item.verses[o.preview_slide])
+    };
+    let id = operator.update(&mut cx, |o, _| {
+        o.preview_slide = 2;
+        let id = o.schedule.entries()[0].id;
+        o.open_item(id, true);
+        id
+    });
+    let (count, verse) = operator.read_with(&cx, |o, _| shown(o));
+    right_click(&mut cx, "schedule-item-0");
+    click(&mut cx, "item-menu-edit");
+    cx.simulate_input(&"more words ".repeat(120));
+    click(&mut cx, "dialog-confirm");
+    operator.read_with(&cx, |o, _| {
+        let (longer, now) = shown(o);
+        assert!(longer > count);
+        let after = o.preview.as_ref().unwrap().verses[o.preview_slide + 1];
+        assert!(now <= verse && verse < after, "{now:?} {verse:?} {after:?}");
+        // The rows under the item are its new slides too.
+        assert_eq!(o.item_slides.item(id).unwrap().slides.len(), longer);
+    });
+}
+
+/// New options give the live item other slides at Go Live. While that fails the
+/// audience keeps the one it has, which is none of them.
+#[gpui::test]
+fn a_failed_go_live_marks_no_slide_of_the_new_layout(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = open_tab(cx, |_| {});
+    // The first needs two slides, then one, so the next ones move. They are
+    // alike: only their verses tell their slides apart. No font has the last
+    // one: a slide with it cannot be shown.
+    let words = |n| match n {
+        1 => "a longer verse ".repeat(20),
+        6 => "bad \u{E123}".to_owned(),
+        _ => "the same words".to_owned(),
+    };
+    let list: Vec<_> = (1..=6).map(|n| (v(19, 119, n), words(n))).collect();
+    operator.update(&mut cx, |o, _| {
+        let snapshot = sela::scripture::Snapshot::new(&info("SYA", "en"), &list);
+        o.schedule
+            .insert_scripture(0, snapshot, "Item".into())
+            .unwrap();
+        o.settings.current.scripture.min_size = 96;
+        o.settings.current.scripture.numbers = false;
+        o.settings.current.scripture.apart = true;
+    });
+    cx.run_until_parked();
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "schedule-item-0");
+    let ready = |o: &Operator| o.preview.as_ref().is_some_and(|p| p.resolved.is_some());
+    settle(&mut cx, &operator, "faces", ready);
+    operator.update(&mut cx, |o, _| o.preview_slide = 2);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| {
+        o.confirmed_index() == Some(2)
+    });
+    let seen = operator.read_with(&cx, |o, _| o.on_screen().unwrap().to_owned());
+
+    operator.update(&mut cx, |o, _| o.settings.current.scripture.min_size = 48);
+    settle(&mut cx, &operator, "laid out again", |o| {
+        let count = |item: &Option<crate::operator::Item>| item.as_ref().unwrap().slides.len();
+        ready(o) && count(&o.preview) < count(&o.live)
+    });
+    operator.update(&mut cx, |o, cx| {
+        o.preview_slide = o.preview.as_ref().unwrap().slides.len() - 1;
+        cx.notify();
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "failed", |o| o.cue_failed);
+    assert!(cx.debug_bounds("schedule-live-marker").is_some());
+    operator.read_with(&cx, |o, _| {
+        let live = o.live.as_ref().unwrap();
+        assert_eq!(live.slides[2].text, "the same words");
+        assert_eq!(o.on_screen(), Some(seen.as_str()));
+        assert_eq!(o.confirmed_index(), None);
+        assert_eq!(o.live_slide, None, "no slide of it was presented");
+    });
+}
+
+/// A passage is divided for the shape of the output it goes to.
+#[gpui::test]
+fn verses_are_laid_out_for_the_output(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "Psalm 119:1-24");
+    settle(&mut cx, &operator, "passage", |o| selected(o).len() == 24);
+    let widest = |o: &Operator| {
+        let slides = &o.preview.as_ref().unwrap().slides;
+        let lines = slides.iter().flat_map(|s| s.text.lines());
+        lines.map(str::len).max().unwrap()
+    };
+    let wide = operator.read_with(&cx, |o, _| widest(o));
+    operator.update(&mut cx, |o, _| {
+        o.probe_output_extent(sela::scene::Extent {
+            width: 720,
+            height: 1280,
+        });
+    });
+    for _ in 0..3 {
+        operator.update(&mut cx, |o, cx| o.poll(cx));
+        cx.run_until_parked();
+    }
+    let tall = operator.read_with(&cx, |o, _| widest(o));
+    assert!(tall * 2 < wide, "{tall} {wide}");
+}

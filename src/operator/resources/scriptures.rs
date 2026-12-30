@@ -249,7 +249,7 @@ impl ScriptureTab {
         self.translations.iter().find(|e| e.info.id == id)
     }
 
-    fn inventory_of(&self, id: &str) -> Option<Arc<sela::scripture::Inventory>> {
+    pub(crate) fn inventory_of(&self, id: &str) -> Option<Arc<sela::scripture::Inventory>> {
         self.translations
             .iter()
             .find(|e| e.info.id == id)
@@ -491,15 +491,17 @@ impl Operator {
                 }
             })
             .collect();
-        let ids: Vec<VerseId> = snapshot.verses.iter().map(|(id, _)| *id).collect();
+        let title = match entry.and_then(|id| self.schedule.get(id)) {
+            Some(entry) => entry.name().to_owned(),
+            None => {
+                let ids: Vec<VerseId> = snapshot.verses.iter().map(|(id, _)| *id).collect();
+                source.reference(&ids, false)
+            }
+        };
         Item {
             version,
             entry,
-            title: format!(
-                "{} ({})",
-                passage::label(&ids, &inventory, language),
-                info.id
-            ),
+            title,
             pages: slides.iter().map(|_| None).collect(),
             sections: Default::default(),
             slides: slides.into(),

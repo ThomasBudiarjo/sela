@@ -219,6 +219,8 @@ pub(crate) struct ItemEdits {
     pub(crate) wanted: Option<EntryId>,
     /// Title and note in the open dialog, after the title it opened with.
     fields: Option<(String, [Entity<TextInput>; 2])>,
+    /// The open dialog for the words of Bible verses.
+    pub(crate) verses: Option<super::item_verses::VerseEditor>,
     /// Of the open menu, which can be higher than the window.
     menu_scroll: ScrollHandle,
 }
@@ -250,10 +252,7 @@ impl Operator {
             at_edge.iter().any(|entry| !group.contains(&entry.id))
         };
         match item {
-            Control::ItemMenuEdit => {
-                let entry = self.schedule.get(id);
-                entry.is_some_and(|entry| entry.scripture.is_none())
-            }
+            Control::ItemMenuEdit => self.schedule.get(id).is_some(),
             Control::ItemMenuUp => movable(true),
             Control::ItemMenuDown => movable(false),
             Control::ItemMenuCombine => self.group_of(id).len() > 1,
@@ -318,6 +317,7 @@ impl Operator {
         cx: &mut Context<Self>,
     ) {
         match item {
+            Control::ItemMenuEdit if self.has_verses(id) => self.open_verses(id, window, cx),
             Control::ItemMenuEdit => {
                 // A Go Live that waits for the same item goes on.
                 if self.selected_entry != Some(id) {

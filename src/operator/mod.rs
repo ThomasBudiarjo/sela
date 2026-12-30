@@ -52,6 +52,7 @@ mod dialogs;
 mod frame_log;
 mod item_edit;
 mod item_slides;
+mod item_verses;
 mod layout;
 mod media_backend;
 mod menus;

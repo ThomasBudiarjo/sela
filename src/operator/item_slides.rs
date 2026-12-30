@@ -203,6 +203,13 @@ impl Operator {
         }
     }
 
+    /// The item has other verses now.
+    pub(crate) fn reread_verses(&mut self, id: EntryId) {
+        if self.item_slides.read.remove(&id).is_some() {
+            self.read_verses(id);
+        }
+    }
+
     /// Verses under items that look otherwise now.
     pub(crate) fn dress_item_slides(&mut self) {
         let read = &self.item_slides.read;

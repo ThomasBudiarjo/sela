@@ -348,6 +348,11 @@ pub enum Msg {
     NextSlide,
     ScheduleViewButton,
     ScheduleMoreButton,
+    ItemVersesHeading,
+    ItemVersesHint,
+    ItemVerseText,
+    ItemVerseEmpty,
+    ItemVersesTitle,
     ItemRemarksHeading,
     ItemRemarksHint,
     ItemTitleLabel,
@@ -1768,6 +1773,11 @@ impl Msg {
         Msg::NextSlide,
         Msg::ScheduleViewButton,
         Msg::ScheduleMoreButton,
+        Msg::ItemVersesHeading,
+        Msg::ItemVersesHint,
+        Msg::ItemVerseText,
+        Msg::ItemVerseEmpty,
+        Msg::ItemVersesTitle,
         Msg::ItemRemarksHeading,
         Msg::ItemRemarksHint,
         Msg::ItemTitleLabel,
@@ -3201,6 +3211,13 @@ impl Msg {
             Self::NextSlide => "Next slide",
             Self::ScheduleViewButton => "How the Schedule shows its items",
             Self::ScheduleMoreButton => "Schedule options",
+            Self::ItemVersesHeading => "Edit Verses",
+            Self::ItemVersesHint => {
+                "Only for this item of the schedule. The Bible stays as it is. Slides break their lines by themselves."
+            }
+            Self::ItemVerseText => "Words of the verse",
+            Self::ItemVerseEmpty => "This verse has no words. Type them, or choose Cancel.",
+            Self::ItemVersesTitle => "{reference} ({id}, edited)",
             Self::ItemRemarksHeading => "Title and Note",
             Self::ItemRemarksHint => {
                 "Only for this item of the schedule. The audience does not see it."
@@ -4922,6 +4939,13 @@ impl Msg {
             Self::NextSlide => "Slide berikutnya",
             Self::ScheduleViewButton => "Cara jadwal menampilkan item",
             Self::ScheduleMoreButton => "Opsi jadwal",
+            Self::ItemVersesHeading => "Sunting Ayat",
+            Self::ItemVersesHint => {
+                "Hanya untuk item ini di jadwal. Alkitab tidak berubah. Baris di slide diatur otomatis."
+            }
+            Self::ItemVerseText => "Teks ayat",
+            Self::ItemVerseEmpty => "Ayat ini kosong. Isi teksnya, atau pilih Batal.",
+            Self::ItemVersesTitle => "{reference} ({id}, diedit)",
             Self::ItemRemarksHeading => "Judul dan Catatan",
             Self::ItemRemarksHint => "Hanya untuk item ini di jadwal. Tidak terlihat oleh jemaat.",
             Self::ItemTitleLabel => "Judul",
@@ -6472,7 +6496,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1399);
+        assert_eq!(Msg::ALL.len(), 1404);
     }
 
     #[test]

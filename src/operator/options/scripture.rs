@@ -196,11 +196,11 @@ impl Operator {
             .child(
                 div()
                     .w(px(LABEL_W))
-                    .flex_shrink_0()
+                    .min_w_0()
                     .text_color(rgb(if enabled { TEXT } else { DISABLED }))
                     .child(t!(name)),
             )
-            .child(drop_down(spec, on, cx))
+            .child(div().flex_shrink_0().child(drop_down(spec, on, cx)))
             .into_any_element()
     }
 

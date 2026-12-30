@@ -33,6 +33,8 @@ pub(crate) enum Dialog {
     Remove(EntryId),
     /// Title and note of an item; drawn by `remarks_overlay` (M1-09a).
     ItemRemarks(EntryId),
+    /// The words of an item's Bible verses; drawn by `verses_overlay` (M1-09d).
+    EditVerses,
     /// Delete a library song (Songs menu → Delete).
     DeleteSong(Version),
     /// Songs leave a collection (`collections.taking`); they stay in the
@@ -159,6 +161,7 @@ impl Operator {
         self.close_playlist();
         self.schedule_check.close();
         self.close_remarks();
+        self.item_edits.verses = None;
         self.close_template_editor(cx);
         self.collections.taking = None;
         match self.dialog_return.take() {
@@ -312,6 +315,7 @@ impl Operator {
             | Dialog::Playlist
             | Dialog::ScheduleCheck
             | Dialog::ItemRemarks(_)
+            | Dialog::EditVerses
             | Dialog::MediaProperties => {
                 return None;
             }
@@ -351,6 +355,7 @@ impl Operator {
             | Dialog::Playlist
             | Dialog::ScheduleCheck
             | Dialog::ItemRemarks(_)
+            | Dialog::EditVerses
             | Dialog::Options
             | Dialog::StageMessage
             | Dialog::AlertMessage

@@ -477,6 +477,17 @@ impl Schedule {
         }
     }
 
+    /// Other words for one entry's Bible verses. False when it is gone.
+    pub fn set_scripture(&mut self, id: EntryId, verses: Arc<Snapshot>, title: String) -> bool {
+        if !verses.valid() || !self.set_version(id, verses.version(), title) {
+            return false;
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            entry.scripture = Some(verses);
+        }
+        true
+    }
+
     /// Gives one entry a title and a note of its own, or takes them away.
     pub fn set_remarks(&mut self, id: EntryId, remarks: Option<Remarks>) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {

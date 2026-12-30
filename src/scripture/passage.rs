@@ -176,7 +176,8 @@ pub struct Source<'a> {
 }
 
 impl Source<'_> {
-    fn reference(&self, ids: &[VerseId], abbreviated: bool) -> String {
+    /// "John 3:16-18 (KJV)".
+    pub fn reference(&self, ids: &[VerseId], abbreviated: bool) -> String {
         let name = |book: Book| match abbreviated {
             true => book.abbreviation(self.language),
             false => book.name(self.language),

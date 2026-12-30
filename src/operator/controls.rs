@@ -1184,6 +1184,7 @@ impl Operator {
                     self.remove_group(id);
                 }
                 Some(Dialog::ItemRemarks(id)) => self.confirm_remarks(id, window, cx),
+                Some(Dialog::EditVerses) => self.confirm_verses(window, cx),
                 Some(Dialog::DeleteSong(version)) => {
                     self.close_dialog(window, cx);
                     self.queue_delete(version);
