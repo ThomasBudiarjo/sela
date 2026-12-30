@@ -90,6 +90,8 @@ pub(crate) enum Control {
     MediaMenuDelete,
     MediaMenuLocation,
     MediaMenuRefresh,
+    /// The menu of a translation.
+    BibleName,
     /// Live pane video transport (M2-03).
     VideoPlayPause,
     VideoRestart,
@@ -150,7 +152,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 109] = [
+    pub(crate) const ALL: [Control; 110] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -225,6 +227,7 @@ impl Control {
         Self::MediaMenuDelete,
         Self::MediaMenuLocation,
         Self::MediaMenuRefresh,
+        Self::BibleName,
         Self::VideoPlayPause,
         Self::VideoRestart,
         Self::VideoStop,
@@ -315,6 +318,7 @@ impl Control {
                 | Self::MediaMenuDelete
                 | Self::MediaMenuLocation
                 | Self::MediaMenuRefresh
+                | Self::BibleName
                 | Self::Normalize
                 | Self::AddToSchedule
                 | Self::PreviewAdd
@@ -411,7 +415,8 @@ impl Control {
             | Self::MediaMenuPresentationTheme
             | Self::MediaMenuDelete
             | Self::MediaMenuLocation
-            | Self::MediaMenuRefresh => Role::MenuItem,
+            | Self::MediaMenuRefresh
+            | Self::BibleName => Role::MenuItem,
             Self::SongList => Role::List,
             Self::VideoSeek
             | Self::Volume
@@ -1018,6 +1023,7 @@ impl Operator {
             | Control::MediaMenuDelete
             | Control::MediaMenuLocation
             | Control::MediaMenuRefresh => self.choose_media_item(control, window, cx),
+            Control::BibleName => self.ask_bible_name(window, cx),
             Control::Normalize if !self.collapsed && self.tab == 0 => {
                 self.sizing = match self.sizing {
                     Sizing::PerSlide => Sizing::Normalized,
@@ -1185,6 +1191,7 @@ impl Operator {
                 }
                 Some(Dialog::ItemRemarks(id)) => self.confirm_remarks(id, window, cx),
                 Some(Dialog::EditVerses) => self.confirm_verses(window, cx),
+                Some(Dialog::BibleName) => self.confirm_bible_name(window, cx),
                 Some(Dialog::DeleteSong(version)) => {
                     self.close_dialog(window, cx);
                     self.queue_delete(version);

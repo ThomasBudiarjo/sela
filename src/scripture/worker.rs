@@ -6,7 +6,9 @@
 //! caller's generation so a late answer to an older request can be dropped.
 use super::bundled::{self, Bundle};
 use super::import;
-use super::model::{Inventory, MAX_ID, TranslationInfo, VerseId, derive_id, valid_id};
+use super::model::{
+    Inventory, MAX_ID, TranslationInfo, VerseId, derive_id, valid_id, without_language,
+};
 use super::store::{self, MAX_PASSAGE, Translation};
 use std::{
     cell::Cell,
@@ -82,6 +84,11 @@ pub enum Command {
         query: String,
     },
     Import(PathBuf),
+    /// Another id for an imported translation.
+    Rename {
+        from: String,
+        to: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,6 +157,11 @@ pub enum Reply {
         result: Result<(Vec<(VerseId, String)>, bool), Error>,
     },
     Imported(Result<Imported, ImportError>),
+    /// The new id of `from`.
+    Renamed {
+        from: String,
+        result: Result<String, Error>,
+    },
 }
 
 pub struct Worker {
@@ -301,6 +313,10 @@ impl Provider {
                 }
             }
             Command::Import(path) => Reply::Imported(self.import(&path)),
+            Command::Rename { from, to } => {
+                let result = self.rename(&from, &to).map(|()| to);
+                Reply::Renamed { from, result }
+            }
         }
     }
 
@@ -414,6 +430,53 @@ impl Provider {
         entries
     }
 
+    /// Whether a translation has this id. Two that differ in case would be one
+    /// file on Windows.
+    fn taken(&self, id: &str) -> bool {
+        let bundled = self.bundles.iter().map(|b| b.id);
+        let installed = self.open.keys().chain(self.damaged.keys());
+        bundled
+            .chain(installed.map(String::as_str))
+            .any(|other| other.eq_ignore_ascii_case(id))
+            || store::path_for(&self.dir, id).exists()
+    }
+
+    /// The new file is complete before the old one goes, so there is always one
+    /// of them.
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), Error> {
+        self.translation(from)?;
+        if self.bundles.iter().any(|b| b.id == from) || !valid_id(to) || self.taken(to) {
+            let why = store::Error::Invalid("translation id".into());
+            return Err(Error::Store(why));
+        }
+        let [old, new] = [from, to].map(|id| store::path_for(&self.dir, id));
+        store::copy_as(&old, &new, to).map_err(Error::Store)?;
+        let undo = |error| {
+            let _ = std::fs::remove_file(&new);
+            Error::Store(error)
+        };
+        let renamed = store::open(&new).map_err(undo)?;
+        // Windows does not delete an open file.
+        let before = self.open.remove(from);
+        drop(before);
+        if let Err(error) = std::fs::remove_file(&old) {
+            drop(renamed);
+            match store::open(&old) {
+                Ok(kept) => {
+                    self.open.insert(from.to_owned(), kept);
+                }
+                Err(why) => {
+                    let info = placeholder(from, false);
+                    self.damaged
+                        .insert(from.to_owned(), (info, Damage::Store(why)));
+                }
+            }
+            return Err(undo(store::Error::Io(error.to_string())));
+        }
+        self.open.insert(to.to_owned(), renamed);
+        Ok(())
+    }
+
     fn import(&mut self, path: &Path) -> Result<Imported, ImportError> {
         let bytes = read_capped(path).map_err(ImportError::Unreadable)?;
         let parsed = import::parse(&bytes).map_err(ImportError::Rejected)?;
@@ -424,22 +487,17 @@ impl Provider {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let base = derive_id(&parsed.abbreviation)
-            .or_else(|| derive_id(&stem))
+        let short = |text| derive_id(without_language(text, &parsed.language));
+        let base = short(&parsed.abbreviation)
+            .or_else(|| short(&stem))
             .unwrap_or_else(|| "BIBLE".into());
-        let taken = |id: &str| {
-            self.open.contains_key(id)
-                || self.damaged.contains_key(id)
-                || self.bundles.iter().any(|b| b.id == id)
-                || store::path_for(&self.dir, id).exists()
-        };
         let id = std::iter::once(base.clone())
             .chain((2..100).map(|n| {
                 let suffix = format!("-{n}");
                 let keep = MAX_ID - suffix.len();
                 format!("{}{suffix}", &base[..base.len().min(keep)])
             }))
-            .find(|id| !taken(id))
+            .find(|id| !self.taken(id))
             .ok_or(ImportError::TooMany)?;
         let name = if parsed.name.is_empty() {
             stem.clone()
@@ -732,6 +790,72 @@ pub(crate) mod tests {
             wait(&worker),
             Reply::Imported(Err(ImportError::Unreadable(_)))
         ));
+    }
+
+    #[test]
+    fn an_imported_translation_takes_another_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Scripture");
+        let worker = Worker::start(folder.clone(), synthetic_bundles()).unwrap();
+        catalog(&worker);
+        let import = |work: &str| {
+            let file = dir.path().join("bible.xml");
+            let text = format!(
+                r#"<osis><osisText osisIDWork="{work}" xml:lang="ind"><header><work osisWork="{work}">
+                <title>Synthetic</title></work></header><div type="book" osisID="John">
+                <chapter osisID="John.3"><verse osisID="John.3.16">Teks sintetis</verse></chapter>
+                </div></osisText></osis>"#
+            );
+            std::fs::write(&file, text).unwrap();
+            worker.submit(Command::Import(file)).unwrap();
+            match wait(&worker) {
+                Reply::Imported(Ok(imported)) => imported.info.id,
+                other => panic!("{other:?}"),
+            }
+        };
+        // The language some files put before the name is not part of it.
+        assert_eq!(import("IndTB"), "TB");
+        assert_eq!(import("INDTB"), "INDTB");
+        let rename = |from: &str, to: &str| {
+            let (from, to) = (from.to_owned(), to.to_owned());
+            worker.submit(Command::Rename { from, to }).unwrap();
+            match wait(&worker) {
+                Reply::Renamed { result, .. } => result,
+                other => panic!("{other:?}"),
+            }
+        };
+        let ids = || -> Vec<String> {
+            let (entries, notes) = catalog(&worker);
+            assert_eq!(notes, []);
+            assert!(
+                entries
+                    .iter()
+                    .all(|e| matches!(e.state, State::Ready { .. }))
+            );
+            entries.into_iter().map(|e| e.info.id).collect()
+        };
+        // Taken (in any case), not a name, a translation of Sela, unknown.
+        for (from, to) in [
+            ("INDTB", "TB"),
+            ("INDTB", "tb"),
+            ("INDTB", "sya"),
+            ("INDTB", ""),
+            ("INDTB", "../X"),
+            ("SYA", "OTHER"),
+            ("NONE", "OTHER"),
+        ] {
+            assert!(rename(from, to).is_err(), "{from} to {to}");
+        }
+        assert_eq!(ids(), ["SYA", "SYB", "INDTB", "TB"]);
+
+        let verse = v(43, 3, 16);
+        assert_eq!(rename("INDTB", "TB1").as_deref(), Ok("TB1"));
+        // At once, and when the folder is read again.
+        assert_eq!(passage(&worker, "TB1", verse, verse), Ok(vec![verse.key()]));
+        assert!(passage(&worker, "INDTB", verse, verse).is_err());
+        assert_eq!(ids(), ["SYA", "SYB", "TB", "TB1"]);
+        assert_eq!(passage(&worker, "TB1", verse, verse), Ok(vec![verse.key()]));
+        assert!(!store::path_for(&folder, "INDTB").exists());
     }
 
     #[test]

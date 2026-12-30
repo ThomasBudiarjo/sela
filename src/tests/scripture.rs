@@ -1055,6 +1055,129 @@ fn text_typed_with_no_usable_translation_applies_once_an_import_adds_one(cx: &mu
     });
 }
 
+/// Short Name… of an imported translation: the tab and its Preview follow,
+/// what was scheduled or is live stays what it was (M4-04b).
+#[gpui::test]
+fn an_imported_translation_gets_another_short_name(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open_tab(cx, |_| {});
+    let file = dir.path().join("bible.xml");
+    std::fs::write(
+        &file,
+        r#"<XMLBIBLE biblename="Synthetic"><INFORMATION><identifier>INDTB</identifier>
+        <language>IND</language></INFORMATION><BIBLEBOOK bnumber="43"><CHAPTER cnumber="3">
+        <VERS vnumber="16">Teks enam belas</VERS><VERS vnumber="17">Teks tujuh belas</VERS>
+        </CHAPTER></BIBLEBOOK></XMLBIBLE>"#,
+    )
+    .unwrap();
+    let other = dir.path().join("other.xml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&other, text.replace("INDTB", "MMM")).unwrap();
+    for (file, count) in [(file, 3), (other, 4)] {
+        operator.update(&mut cx, |o, _| o.start_scripture_import(file));
+        settle(&mut cx, &operator, "import", |o| {
+            tab(o).translations.len() == count
+        });
+    }
+    click(&mut cx, "translation-INDTB");
+    type_box(&mut cx, &operator, "Yoh 3:16");
+    let old = "Yohanes 3:16 (INDTB)";
+    settle(&mut cx, &operator, "passage", |o| {
+        preview_title(o) == Some(old)
+    });
+    click(&mut cx, "scripture-add");
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    settle(&mut cx, &operator, "faces", |o| {
+        o.preview.as_ref().is_some_and(|p| p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+
+    // Those of Sela itself keep their names.
+    right_click(&mut cx, "translation-SYA");
+    assert!(cx.debug_bounds("translation-menu").is_none());
+
+    // By key, below the row; Escape gives the row its focus back.
+    let row = |o: &Operator, id: &str| {
+        let at = tab(o).translations.iter().position(|e| e.info.id == id);
+        tab(o).translation_focus[at.unwrap()].clone()
+    };
+    let handle = operator.read_with(&cx, |o, _| row(o, "INDTB"));
+    cx.update(|window, cx| handle.focus(window, cx));
+    cx.simulate_keystrokes("shift-f10");
+    let drawn = cx.debug_bounds("translation-INDTB").unwrap();
+    let menu = cx.debug_bounds("translation-menu").unwrap();
+    assert_eq!(menu.origin.y, drawn.bottom());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("translation-menu").is_none());
+    assert!(cx.update(|window, _| handle.is_focused(window)));
+
+    // Refused names stay in the box, with the reason.
+    right_click(&mut cx, "translation-INDTB");
+    click(&mut cx, "translation-menu-name");
+    for (name, why) in [
+        ("sya", "Another translation is called sya."),
+        (
+            "T B",
+            "Use 1 to 16 letters or digits. - and _ may follow them.",
+        ),
+    ] {
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(name);
+        cx.simulate_keystrokes("enter");
+        operator.read_with(&cx, |o, _| {
+            assert_eq!(o.dialog, Some(crate::operator::Dialog::BibleName));
+            assert_eq!(o.dialog_message.as_deref(), Some(why));
+        });
+    }
+    // A translation chosen while the name changes is not lost with the old one.
+    click(&mut cx, "dialog-cancel");
+    click(&mut cx, "translation-SYA");
+    settle(&mut cx, &operator, "the other one", |o| {
+        preview_title(o) == Some("John 3:16 (SYA)")
+    });
+    right_click(&mut cx, "translation-INDTB");
+    click(&mut cx, "translation-menu-name");
+    cx.simulate_input("TB");
+    click(&mut cx, "dialog-confirm");
+    click(&mut cx, "translation-INDTB");
+    let new = "Yohanes 3:16 (TB)";
+    settle(&mut cx, &operator, "the new name", |o| {
+        preview_title(o) == Some(new)
+    });
+    let ids = |o: &Operator| -> Vec<String> {
+        let entries = &tab(o).translations;
+        entries.iter().map(|e| e.info.id.clone()).collect()
+    };
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(ids(o), ["SYA", "SYB", "MMM", "TB"]);
+        assert_eq!(tab(o).current.as_deref(), Some("TB"));
+        assert_eq!(entry_titles(o), [old]);
+        assert_eq!(o.live.as_ref().unwrap().title, old);
+        assert_eq!(row(o, "TB"), handle, "the row keeps its focus");
+    });
+
+    // The verses in Preview follow without being asked for again, and the
+    // row moves to its place by name.
+    right_click(&mut cx, "translation-TB");
+    click(&mut cx, "translation-menu-name");
+    cx.simulate_input("AAA");
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx, &operator, "renamed again", |o| {
+        preview_title(o) == Some("Yohanes 3:16 (AAA)")
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(ids(o), ["SYA", "SYB", "AAA", "MMM"]);
+        assert_eq!(row(o, "AAA"), handle, "the focus moves with it");
+        assert_eq!(entry_titles(o), [old]);
+        let said = Some(("TB is now called AAA".to_owned(), false));
+        assert_eq!(tab(o).message, said);
+    });
+    click(&mut cx, "scripture-add");
+    let titles = operator.read_with(&cx, |o, _| entry_titles(o));
+    assert_eq!(titles, [old, "Yohanes 3:16 (AAA)"]);
+}
+
 /// Edit Item… on Bible verses changes the words of that item only (M1-09d).
 /// The copy, the Bible and the slide on the output keep theirs.
 #[gpui::test]

@@ -338,6 +338,10 @@ keeps its verses even if the translation file later changes. **Import Bible…**
 reads one OSIS, USFX or Zefania XML file. Sela marks an imported translation as
 restricted, because it cannot know the rights.
 
+The short name of a translation stands beside its verses, as in "John 3:16 (TB)". To
+change that of an imported one, right-click it and choose **Short Name…**. Items
+already in the schedule keep the old name; add them again to change it.
+
 ## Media: images and videos
 
 The **Media** tab has **Videos** and **Images** in its left column. Files are

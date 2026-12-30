@@ -21,6 +21,8 @@ use sela::scripture::{
 };
 use std::collections::BTreeSet;
 
+mod naming;
+
 actions!(
     operator,
     [
@@ -32,7 +34,8 @@ actions!(
         ExtendPreviousVerse,
         FirstVerse,
         LastVerse,
-        SelectAllVerses
+        SelectAllVerses,
+        OpenTranslationMenu
     ]
 );
 
@@ -72,6 +75,8 @@ pub(crate) fn bind_scripture_keys(cx: &mut App) {
         KeyBinding::new("home", FirstVerse, Some("SelaScriptureList")),
         KeyBinding::new("end", LastVerse, Some("SelaScriptureList")),
         KeyBinding::new("ctrl-a", SelectAllVerses, Some("SelaScriptureList")),
+        KeyBinding::new("shift-f10", OpenTranslationMenu, Some("SelaTranslation")),
+        KeyBinding::new("menu", OpenTranslationMenu, Some("SelaTranslation")),
     ]);
 }
 
@@ -143,6 +148,7 @@ pub(crate) struct ScriptureTab {
     queued: Option<Command>,
     in_flight: bool,
     pub(crate) importing: Option<String>,
+    pub(crate) naming: naming::Naming,
     /// The Import Bible… file dialog is open; a second click asks nothing.
     pub(crate) import_prompt: bool,
     /// Scripture items of a schedule file being opened, waiting for its
@@ -156,7 +162,7 @@ pub(crate) struct ScriptureTab {
     mode_focus: [FocusHandle; 2],
     clear_focus: FocusHandle,
     suggestion_focus: Vec<FocusHandle>,
-    translation_focus: Vec<FocusHandle>,
+    pub(crate) translation_focus: Vec<FocusHandle>,
     import_focus: FocusHandle,
     pub(crate) add_focus: FocusHandle,
     _observer: Subscription,
@@ -221,6 +227,7 @@ impl ScriptureTab {
             queued: None,
             in_flight: false,
             importing: None,
+            naming: Default::default(),
             import_prompt: false,
             opening: None,
             resolve_pending: false,
@@ -292,7 +299,7 @@ impl ScriptureTab {
         let Some(worker) = &self.worker else {
             return;
         };
-        if self.in_flight {
+        if self.in_flight || self.naming.running {
             self.queued = Some(command);
             return;
         }
@@ -781,10 +788,14 @@ impl Operator {
                 });
                 self.request_scripture_catalog();
             }
+            Reply::Renamed { from, result } => self.bible_renamed(from, result, cx),
         }
     }
 
     fn pump_scripture(&mut self) {
+        if self.scripture.naming.running {
+            return;
+        }
         if let Some(command) = self.scripture.queued.take() {
             self.scripture.submit(command);
         }
@@ -1663,7 +1674,12 @@ impl Operator {
         let rows: Vec<(usize, Entry)> = tab.translations.iter().cloned().enumerate().collect();
         let current = tab.current.clone();
         let count = rows.len();
+        let bounds = tab.naming.rows.clone();
         div()
+            .on_children_prepainted(move |children, _, _| {
+                // The heading comes first.
+                *bounds.borrow_mut() = children.into_iter().skip(1).collect();
+            })
             .id("scripture-translations")
             .role(Role::List)
             .aria_label(t!(Msg::ScriptureTranslationsHeader))
@@ -1698,6 +1714,8 @@ impl Operator {
                 // restricted translation is never marked by colour alone.
                 let name = translation_label(&entry);
                 let handle = self.scripture.translation_focus.get(index).cloned();
+                let (row, by_key) = (handle.clone(), handle.clone());
+                let (pressed, asked) = (id.clone(), id.clone());
                 let chosen = id.clone();
                 let keyboard = id.clone();
                 let accessibility = format!("translation-{id}");
@@ -1711,7 +1729,30 @@ impl Operator {
                     .aria_size_of_set(count)
                     .accessibility_id(format!("translation-{id}"))
                     .when_some(handle, |d, handle| d.track_focus(&handle))
-                    .key_context("SelaControl")
+                    .key_context("SelaControl SelaTranslation")
+                    .on_action(
+                        cx.listener(move |this, _: &OpenTranslationMenu, window, cx| {
+                            let at = this.scripture.naming.rows.borrow().get(index).copied();
+                            let at = at.map(|row| row.bottom_left() + point(px(16.), px(0.)));
+                            let row = by_key.clone();
+                            this.open_translation_menu(
+                                &asked,
+                                at.unwrap_or_default(),
+                                row,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            // The menu takes focus, not the row.
+                            window.prevent_default();
+                            let at = event.position;
+                            this.open_translation_menu(&pressed, at, row.clone(), window, cx);
+                        }),
+                    )
                     .px_2()
                     .py_1()
                     .rounded(px(RADIUS))
@@ -1735,7 +1776,8 @@ impl Operator {
                         this.choose_translation(keyboard.clone(), cx);
                     }))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                        if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                        if matches!(event, gpui::ClickEvent::Keyboard(_)) || event.is_right_click()
+                        {
                             return;
                         }
                         this.choose_translation(chosen.clone(), cx);

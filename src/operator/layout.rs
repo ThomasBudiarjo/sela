@@ -485,6 +485,7 @@ impl Render for Operator {
                 .when(self.tab == 2, |d| d.child(self.media_footer(left, cx)))
             })
             .children(self.media_menu_popup(cx))
+            .children(self.translation_menu_popup(cx))
             .when(self.new_menu, |d| {
                 d.child(
                     menu_surface()
@@ -549,6 +550,7 @@ impl Render for Operator {
             .children(self.schedule_check_overlay(window, cx))
             .children(self.remarks_overlay(cx))
             .children(self.verses_overlay(cx))
+            .children(self.bible_name_overlay(cx))
             .when(editor_prompt_open(cx), |d| {
                 d.child(div().occlude().absolute().size_full())
             })

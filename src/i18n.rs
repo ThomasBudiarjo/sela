@@ -1074,6 +1074,13 @@ pub enum Msg {
     ScriptureImportPrompt,
     ScriptureImporting,
     ScriptureImported,
+    MenuBibleName,
+    BibleNameHeading,
+    BibleNameHint,
+    BibleNameInvalid,
+    BibleNameTaken,
+    BibleRenamed,
+    BibleNameFailed,
     ScriptureImportFailed,
     ScriptureRejectTooLarge,
     ScriptureRejectEncoding,
@@ -2484,6 +2491,13 @@ impl Msg {
         Msg::ScriptureImportPrompt,
         Msg::ScriptureImporting,
         Msg::ScriptureImported,
+        Msg::MenuBibleName,
+        Msg::BibleNameHeading,
+        Msg::BibleNameHint,
+        Msg::BibleNameInvalid,
+        Msg::BibleNameTaken,
+        Msg::BibleRenamed,
+        Msg::BibleNameFailed,
         Msg::ScriptureImportFailed,
         Msg::ScriptureRejectTooLarge,
         Msg::ScriptureRejectEncoding,
@@ -4091,6 +4105,15 @@ impl Msg {
             Self::ScriptureImportPrompt => "Import",
             Self::ScriptureImporting => "Importing {name}…",
             Self::ScriptureImported => "Imported {translation}: {count} verses, {notes} notes",
+            Self::MenuBibleName => "Short Name…",
+            Self::BibleNameHeading => "Short Name of the Translation",
+            Self::BibleNameHint => {
+                "Shown beside the verses, as in “John 3:16 (TB)”. Items already in the schedule keep the old name."
+            }
+            Self::BibleNameInvalid => "Use 1 to {max} letters or digits. - and _ may follow them.",
+            Self::BibleNameTaken => "Another translation is called {name}.",
+            Self::BibleRenamed => "{from} is now called {to}",
+            Self::BibleNameFailed => "{name} keeps its name: {error}",
             Self::ScriptureImportFailed => "Import failed: {error}",
             Self::ScriptureRejectTooLarge => "the file is too large",
             Self::ScriptureRejectEncoding => "the file is not UTF-8 text",
@@ -5855,6 +5878,17 @@ impl Msg {
             Self::ScriptureImportPrompt => "Impor",
             Self::ScriptureImporting => "Mengimpor {name}…",
             Self::ScriptureImported => "{translation} diimpor: {count} ayat, {notes} catatan",
+            Self::MenuBibleName => "Nama Singkat…",
+            Self::BibleNameHeading => "Nama Singkat Terjemahan",
+            Self::BibleNameHint => {
+                "Tampil di samping ayat, seperti “Yohanes 3:16 (TB)”. Item yang sudah ada di jadwal tetap memakai nama lama."
+            }
+            Self::BibleNameInvalid => {
+                "Pakai 1 sampai {max} huruf atau angka. Setelahnya boleh ada - dan _."
+            }
+            Self::BibleNameTaken => "Terjemahan lain sudah bernama {name}.",
+            Self::BibleRenamed => "{from} sekarang bernama {to}",
+            Self::BibleNameFailed => "Nama {name} tidak jadi diganti: {error}",
             Self::ScriptureImportFailed => "Impor gagal: {error}",
             Self::ScriptureRejectTooLarge => "berkas terlalu besar",
             Self::ScriptureRejectEncoding => "berkas bukan teks UTF-8",
@@ -6496,7 +6530,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1404);
+        assert_eq!(Msg::ALL.len(), 1411);
     }
 
     #[test]

@@ -56,8 +56,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
-   out by Options › Main Output › Scripture, on Linux (record at the end). Next: PP-BIB-05 with
-   EW, then M4-04b.
+   out by Options › Main Output › Scripture, on Linux (record at the end). The short name of an
+   imported translation can be changed. Next: PP-BIB-05 and PP-BIB-12 with EW, then the rest of
+   M4-04b.
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6214,3 +6215,21 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Reviewed. Fixed after it: Preview stays at its verse when the new words need more slides.
 - Not built: text formatting of single words, as EW's Schedule Editor has.
 - Not run: Windows, comparison with EW.
+
+### M4-04b — Short name of a translation (2026-12-30)
+
+- State: **active**; this part is implemented-unqualified (THO-1133). The owner's Indonesian Bible
+  calls itself `IndTB`, so its verses read "(INDTB)" where he wants "(TB)".
+- An import drops a language that is set apart before the name. Short Name… in the right-click menu
+  of an imported translation changes the name later. Rules: `docs/scripture.md`.
+- Code: `without_language` in `src/scripture/model.rs`, `Command::Rename` in
+  `src/scripture/worker.rs`, `src/operator/resources/scriptures/naming.rs`.
+- Decisions: Schedule items and Live keep the old name, as they keep their words; the bundled KJV
+  and WEB have no such menu.
+- Tried with the Terjemahan Baru in the real app: a new import is TB, one named INDTB was renamed
+  in 0.7 s while its verses were live. Captures inspected in both languages at 1280x800 and 720x440.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1002 library and 685
+  program tests, the Windows cross-check, the build and all 27 X11 scripts. Removing a rule made a
+  test fail.
+- Not run: Windows, comparison with EW (PP-BIB-12).
+- Next: the fonts in Options › Scripture and Enable Scripture Support.

@@ -1430,6 +1430,11 @@ is a Sela best guess recorded in docs/reference-observations.md
   words of the chosen one; the title says "edited"; the options still apply; the
   Resource Area stays. Re-run: `scripture-x11.py`, `cargo test --bin sela
   tests::scripture::edit_item`.
+- [ ] **PP-BIB-12 Short name of a translation** (M4-04b). Steps: in EW, look which name
+  stands in the reference of a purchased and of an imported Bible, and whether it can be
+  changed. Sela now: right-click an imported translation, Short Name…; an import drops a
+  language before the name (IndTB is TB). On Windows also: rename while its verses are in
+  Preview, close and reopen Sela, and look in the profile's Scripture folder for one file.
 - [ ] **PP-BIB-10 Bible import** (M4-03). Steps: in EW, import one
   public-domain OSIS/Zefania file if EW offers it; record the dialog and the
   rights wording, and whether the shown passage, selection or Preview change

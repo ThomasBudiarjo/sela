@@ -140,13 +140,9 @@ pub fn write(
             return Err(Error::Invalid("metadata length".into()));
         }
     }
-    let mut partial = path.as_os_str().to_owned();
-    partial.push(".partial");
-    let partial = PathBuf::from(partial);
-    let _ = fs::remove_file(&partial);
-    let written = (|| {
+    place(path, |partial| {
         let mut db = connect(
-            &partial,
+            partial,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
         db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
@@ -185,10 +181,31 @@ pub fn write(
             "PRAGMA application_id={APPLICATION_ID}; PRAGMA user_version={FORMAT_VERSION};"
         ))?;
         tx.commit()?;
-        db.close().map_err(|(_, error)| Error::from(error))?;
-        Ok::<(), Error>(())
-    })();
-    if let Err(error) = written {
+        db.close().map_err(|(_, error)| Error::from(error))
+    })
+}
+
+/// Copies the translation at `from` to `path` with another id. The file at
+/// `from` stays; nothing may be writing to it.
+pub fn copy_as(from: &Path, path: &Path, id: &str) -> Result<()> {
+    if !valid_id(id) {
+        return Err(Error::Invalid("translation id".into()));
+    }
+    place(path, |partial| {
+        fs::copy(from, partial).map_err(|e| Error::Io(e.to_string()))?;
+        let db = connect(partial, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.execute("UPDATE meta SET value=? WHERE key='id'", [id])?;
+        db.close().map_err(|(_, error)| Error::from(error))
+    })
+}
+
+/// Writes a file under a temporary name, then renames it to `path`.
+fn place(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let _ = fs::remove_file(&partial);
+    if let Err(error) = write(&partial) {
         let _ = fs::remove_file(&partial);
         return Err(error);
     }

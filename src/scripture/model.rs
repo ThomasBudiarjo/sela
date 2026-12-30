@@ -199,6 +199,22 @@ pub fn derive_id(text: &str) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
+/// A work id without the language it begins with: "IndTB" of a text in `ind`
+/// is "TB". Only a prefix that is set apart counts, so "Indonesian" stays.
+pub fn without_language<'a>(text: &'a str, language: &str) -> &'a str {
+    let Some((head, rest)) = text.split_at_checked(3) else {
+        return text;
+    };
+    let apart = rest.starts_with(|c: char| !c.is_alphanumeric())
+        || (head.ends_with(|c: char| c.is_ascii_lowercase())
+            && rest.starts_with(|c: char| c.is_ascii_uppercase()));
+    let named = derive_id(rest).is_some_and(|id| id.len() > 1);
+    match head.eq_ignore_ascii_case(language.trim()) && apart && named {
+        true => rest,
+        false => text,
+    }
+}
+
 /// Which verses a translation has: per book, the verse count of each
 /// chapter (index 0 is chapter 1; 0 means the chapter is missing). Built
 /// from the verses themselves, so it is the translation's own versification.
@@ -274,6 +290,21 @@ mod tests {
         assert!(!valid_id("ABCDEFGHIJKLMNOPQ"));
         assert_eq!(derive_id("Bible.en.kjv").as_deref(), Some("BIBLEENKJV"));
         assert_eq!(derive_id("éé"), None);
+        for (text, language, short) in [
+            ("IndTB", "ind", "TB"),
+            ("ind_TB", "IND", "_TB"),
+            ("engKJV2006", "eng", "KJV2006"),
+            // Not set apart, another language, or nothing left.
+            ("INDTB", "ind", "INDTB"),
+            ("Indonesian", "ind", "Indonesian"),
+            ("IndTB", "id", "IndTB"),
+            ("IndTB", "", "IndTB"),
+            ("IndT", "ind", "IndT"),
+            ("ind", "ind", "ind"),
+            ("éàü", "ind", "éàü"),
+        ] {
+            assert_eq!(without_language(text, language), short, "{text}");
+        }
     }
 
     #[test]

@@ -491,6 +491,7 @@ impl Operator {
             || self.item_menu.is_some()
             || self.media_menu_shown().is_some()
             || self.collections.menu.is_some()
+            || self.scripture.naming.menu.is_some()
     }
 
     /// Drawn only on the Media tab of open Resources.
@@ -514,6 +515,8 @@ impl Operator {
                 super::video::Category::Images => &IMAGE_MENU_ITEMS,
                 super::video::Category::Videos => &VIDEO_MENU_ITEMS,
             }
+        } else if self.scripture.naming.menu.is_some() {
+            &[Control::BibleName]
         } else if self.new_menu {
             &NEW_MENU_ITEMS
         } else {
@@ -604,6 +607,7 @@ impl Operator {
             .iter()
             .chain(&IMAGE_MENU_ITEMS)
             .chain(&COLLECTION_MENU_ITEMS)
+            .chain(&[Control::BibleName])
             .copied()
             .chain(item_menu_controls())
             .any(|c| self.controls[c].is_focused(window))
@@ -633,6 +637,7 @@ impl Operator {
         self.item_menu = None;
         self.media_menu = None;
         self.collections.menu = None;
+        self.scripture.naming.menu = None;
         if (open && refocus) || self.popup_item_focused(window) {
             match self.popup_origin.clone() {
                 Some(origin) => origin.focus(window, cx),
@@ -1264,6 +1269,7 @@ impl Operator {
         self.item_menu = None;
         self.media_menu = None;
         self.collections.menu = None;
+        self.scripture.naming.menu = None;
         self.song_menu = None;
         self.bar_menu = Some(BarMenu {
             top,

@@ -151,11 +151,18 @@ Import Bible… (Scriptures footer) reads one OSIS, USFX or Zefania XML file
 - Only the 66-book canon is kept; other books are skipped with one warning
   each. A verse split over paragraphs is joined. Text is whitespace-collapsed.
 - The id comes from the file (`identifier`, OSIS work id) or the file name,
-  upper-cased ASCII, and never replaces another translation (`SYA-2`).
+  upper-cased ASCII, and never replaces another translation (`SYA-2`). A language
+  before it that is set apart goes: `IndTB` of a text in `ind` is `TB`, `INDTB` stays.
   Imported rights are unknown to Sela, so the translation is marked
   restricted (`redistributable = false`). The flag is recorded, not yet
   enforced: a schedule item pinned from it still carries its verse text in
   the `.selaschedule` file (see Schedule items).
+- Short Name… (`Command::Rename`, M4-04b) gives an imported translation another id:
+  1 to 16 letters or digits, `-` and `_` after the first, compared without case with
+  the others. The file is copied under the new name with the new id and opened with
+  all checks before the old one is deleted, so one of them always exists; when the old
+  one cannot be deleted, the copy goes. Bundled translations are built again by their
+  ids and keep them. Passages asked for meanwhile wait for the new name.
 - After an import (whether it succeeded or failed) the catalog is refreshed
   for the new row only: the verse list, its selection, Preview and the
   schedule selection stay as the operator left them. The one exception:
@@ -173,7 +180,10 @@ UNOBSERVED best guess (docs/reference-observations.md, "Scriptures —
 UNOBSERVED best guesses"):
 
 - Left column: the installed translations (shown one selected; a damaged one
-  in red). Clicking one switches translation as above.
+  in red). Clicking one switches translation as above. A right click, Shift+F10 or the
+  Menu key on an imported one opens a menu with Short Name…. The list and verses in
+  Preview that are not from the Schedule follow at once; Schedule items and Live keep
+  the name they were made with.
 - Top row: Reference / Keyword switch, the box, a clear button. Reference
   mode parses as you type; a book alone shows up to six book suggestions
   (`complete`), clicking one or pressing Tab takes the first; the hint "Type
@@ -218,7 +228,7 @@ wrap) and shares them out over slides by Options › Main Output › Scripture
   (32 lines, 4 KB, 512 numbers) still breaks.
 - A verse number is small and raised (`chapter:verse` after a chapter change)
   and never ends a line.
-- The reference, "Yohanes 3:16-18 (INDTB)", is part of the text block: smaller,
+- The reference, "Yohanes 3:16-18 (TB)", is part of the text block: smaller,
   at the right, before or after the words of each slide, or after the last one
   of each passage only. One of many passages ends in "..." after about 200
   letters, here and in titles. It can have the whole passage, a short book name, an indent and an empty

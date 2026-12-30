@@ -32,7 +32,8 @@ focus:
 7. Import Bible… through the portal Open dialog (a small synthetic
    Zefania file): the footer reports the import, the new row appears
    labelled "(restricted)", the keyword hits keep their selection (the catalog refresh
-   changes nothing the operator chose) and the audience is unchanged.
+   changes nothing the operator chose) and the audience is unchanged. Its
+   Short Name… is changed by a right click: the row, the file and nothing else.
 8. Add to Schedule: the schedule gains the item (title "Untitled
    schedule*"). Edit Item… changes its first verse; the item says "edited"
    and the output stays. Ctrl+Q asks first; Cancel keeps it open.
@@ -289,6 +290,22 @@ def body(session: nx.Session) -> str:
         )
     session.save(operator, "operator-imported")
 
+    # Short Name… of the imported translation (M4-04b).
+    nx.click(operator, *control("translation-SZEF").center, button=3)
+    click("translation-menu-name")
+    control("bible-name-dialog")
+    nx.type_text(operator, "SZ")
+    session.save(operator, "operator-short-name")
+    click("dialog-confirm")
+    summary["renamed_row"] = control("translation-SZ").name
+    files = sorted(f.name for f in folder.iterdir())
+    if files != ["KJV.selabible", "SZ.selabible", "WEB.selabible"]:
+        raise nx.Failure(f"unexpected translation files {files}")
+    if control("scripture-selection-count").name != count_before:
+        raise nx.Failure("a new short name changed the selection")
+    if nx.digest(screen) != keyword_live:
+        raise nx.Failure("a new short name changed the audience output")
+
     # Add to Schedule pins the selected verse as a schedule item: the
     # schedule becomes unsaved (window title) and Ctrl+Q asks first. The
     # AT-SPI frame is found by title, so this runs last.
@@ -417,7 +434,7 @@ def body(session: nx.Session) -> str:
         "B/./PageDown in the box left the output; "
         "'John 3:99' noted without changing Preview or Live; WEB switch went live; "
         "keyword 'only begotten' found and went live by double-click; "
-        "Import Bible… through the portal dialog added SZEF; "
+        "Import Bible… through the portal dialog added SZEF, then named SZ; "
         + (
             "reference drawn on the 1080p output; "
             if "reference_box" in summary
