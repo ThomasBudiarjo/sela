@@ -772,3 +772,29 @@ fn the_edit_menu_is_for_the_text_field_that_had_the_focus(cx: &mut TestAppContex
         "the Schedule was not meant"
     );
 }
+
+/// The item left the Schedule while its words were typed: nobody would ever
+/// see what is stored for it.
+#[gpui::test]
+fn words_for_an_item_that_is_gone_are_not_stored(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = three_songs(cx);
+    let songs = || {
+        let db = rusqlite::Connection::open(dir.path().join("library.sqlite")).unwrap();
+        db.query_row("SELECT count(*) FROM songs", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    retitle(&mut editor_cx, &editor, "Typed");
+    let before = songs();
+    operator.update(&mut cx, |o, _| {
+        let id = o.schedule.entries()[0].id;
+        o.remove_entry(id);
+    });
+    press(&mut editor_cx, &editor, OK);
+    settle_editor(&mut editor_cx, &editor, |(_, _, busy)| !busy);
+    editor.read_with(&editor_cx, |e, cx| {
+        assert!(e.probe_status_is_rejection());
+        assert_eq!(e.probe(cx).1.title, "Typed", "the words stay");
+    });
+    assert_eq!(songs(), before);
+}

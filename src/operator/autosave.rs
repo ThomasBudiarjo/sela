@@ -630,12 +630,13 @@ impl Operator {
             .is_some_and(|worker| worker.submit(Job::Close(last)));
     }
 
-    /// Work on a real thread that a close waits for: a settings write, or
-    /// the autosave worker's start-up open or close flush.
+    /// Work on a real thread that a close waits for: a settings write, items
+    /// being stored, or the autosave worker's start-up open or close flush.
     #[cfg(test)]
     pub(crate) fn close_work_outstanding(&self) -> bool {
         let state = &self.autosave;
         !self.settings_idle()
+            || self.items_coming()
             || state.worker.is_some()
                 && (state.health == Health::Starting || state.close_sent && !state.closed)
     }

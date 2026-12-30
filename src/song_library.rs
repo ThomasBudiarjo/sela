@@ -131,8 +131,8 @@ pub fn open(path: PathBuf, cx: &mut App) -> Result<(), String> {
 
 /// Gives an item of the Schedule the song stored for it, which it had as the
 /// first version and has as the second from now on. False: the item is gone or
-/// changed meanwhile.
-pub type Stored = Box<dyn Fn(Version, Version, &Song, &mut App) -> bool>;
+/// changed meanwhile. Without a second version it only asks that.
+pub type Stored = Box<dyn Fn(Version, Option<Version>, &Song, &mut App) -> bool>;
 
 /// Edit Item…: `version` as `item` of the Schedule shows it. OK stores a copy
 /// that Songs never lists; the library song stays as it is (M1-09a).
@@ -1381,7 +1381,7 @@ impl Library {
             (Some(Pending::Save(song)), Ok(Reply::Imported(stored))) => {
                 let to = stored.first().map(|(version, _)| *version);
                 let kept = self.version.zip(to).zip(self.item.as_ref());
-                if kept.is_some_and(|((from, to), (_, stored))| stored(from, to, &song, cx)) {
+                if kept.is_some_and(|((from, to), (_, stored))| stored(from, Some(to), &song, cx)) {
                     self.baseline = song;
                     self.version = to;
                     self.set_confirm_close(false, cx);
@@ -1494,6 +1494,11 @@ impl Library {
                 if self.item.is_some() && self.version.is_none() {
                     // Saved without its revision it would be a library song.
                     self.reject_status(t!(Msg::ItemNotLoaded));
+                } else if let Some((_, stored)) = &self.item
+                    && self.version.is_some_and(|v| !stored(v, None, &song, cx))
+                {
+                    // Stored for nobody it would only stay in the library.
+                    self.reject_status(t!(Msg::ItemGone));
                 } else if self
                     .fields
                     .iter()

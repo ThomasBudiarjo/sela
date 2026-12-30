@@ -486,6 +486,17 @@ impl Operator {
         self.playlists.store.is_some() || !self.playlists.wants.is_empty()
     }
 
+    /// Something is being read or stored that changes the Schedule once it is.
+    /// A close before that would lose it without a question.
+    pub(crate) fn items_coming(&self) -> bool {
+        let stores =
+            |request: &Request| matches!(request, Request::Playlist(_) | Request::BlankItem);
+        self.playlists_waiting()
+            || self.media_items.adding()
+            || self.request.as_ref().is_some_and(stores)
+            || self.queued.as_ref().is_some_and(|(_, next)| stores(next))
+    }
+
     pub(crate) fn take_playlist_job(&mut self) -> Option<(Command, Request)> {
         if let Some((song, store)) = self.playlists.store.take() {
             return Some((

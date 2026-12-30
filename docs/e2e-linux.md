@@ -13,7 +13,7 @@ Tools for work in an orb, in `scripts/orb` (each says at its top how it is calle
 `gatetree.sh` runs the gate on a commit in a worktree of its own, `calm.sh` runs cargo beside
 it, `quiet.sh` repeats a timed script on a calm machine, `mutate.sh` removes one rule at a time
 and runs the tests, `snapall.sh` and `restack.sh` move unfinished work onto a newer commit.
-`mutants/` holds the lists of M1-03b, which never ran, and M1-02f, where 4 of 33 ran.
+`mutants/` holds the lists of M1-03b, which never ran, M1-02f, where 4 of 33 ran, and THO-1027.
 
 Files:
 

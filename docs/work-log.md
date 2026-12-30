@@ -17,7 +17,6 @@ M4-04a (Scripture options and phrase search), then M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
-[THO-1027](https://linear.app/thomasb/issue/THO-1027),
 [THO-1028](https://linear.app/thomasb/issue/THO-1028) and
 [THO-1029](https://linear.app/thomasb/issue/THO-1029); tests that are owed are
 [THO-1030](https://linear.app/thomasb/issue/THO-1030).
@@ -5837,7 +5836,8 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   while the dialog was open was lost at Save; a Go Live left waiting on a row no longer
   selected held the show for good; Ctrl+drag of an item onto its own selection took items
   out of the Schedule; a missing file showed black for its whole delay.
-- Open from the review: closing Sela does not wait for a presentation still being stored.
+- Open from the review: closing Sela does not wait for a presentation still being stored
+  (fixed on 2026-12-30, THO-1027).
 - Native run (`playlist-x11.py`): two pictures of 2 s and a 3 s clip in a loop for two and a
   half rounds, read about 25 times a second from the audience. The pictures stayed 1.92 to
   2.11 s and the clip 2.94 to 2.97 s, with nothing else shown between them.
@@ -5913,7 +5913,7 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   Go Live; an unchanged editor outlived its Schedule.
 - Not checked: whether the editor comes to the front on Wayland, where GPUI may be refused.
 - Open from the review: words refused because their item is gone leave an unused hidden song
-  in the library.
+  in the library (fixed on 2026-12-30, THO-1027).
 - Native run (`schedule-items-x11.py`), read from the audience's own pixels: the edit reaches
   the audience only with the next Go Live, the other copy and the library keep their words,
   title and note are never shown, and all of it is there after a restart.
@@ -6149,3 +6149,17 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   stopped there, so the slice is **not on `main`**.
 - Not run: the other 11 X11 scripts, from `schedule-x11.py` on; mutations; captures of the menu.
 - Not run: Windows, Narrator, comparison with EW.
+
+### THO-1027 — Closing while an item is being stored (2026-12-30)
+
+- Combined items, a file on its way into the Schedule and a new blank presentation change the
+  Schedule only when the library has answered. Closing before that lost them without a question.
+- Code: `items_coming` in `src/operator/playlist.rs`. The wait that closing already had for
+  settings (`settings_allow_close` in `src/operator/options.rs`) covers them too: at most five
+  seconds, then the usual question about unsaved changes.
+- Edit Item… asks whether its item is still there before it stores the words, so a refused edit
+  leaves no unused song. An item removed in the moment while they are stored still leaves one.
+- Known gaps: New and Open do not wait for such items; closing still drops a song reset that
+  waits (THO-1019).
+@CVERIFY@
+- Not run: Windows.

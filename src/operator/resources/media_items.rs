@@ -93,6 +93,12 @@ impl MediaItems {
         self.wants.iter().any(|want| want.to == MediaUse::Live)
     }
 
+    /// A file that becomes an item of the Schedule.
+    pub(crate) fn adding(&self) -> bool {
+        let mut wants = self.wants.iter();
+        wants.any(|want| matches!(want.to, MediaUse::Add(_)))
+    }
+
     fn forget(&mut self, file: &MediaFile) {
         self.wants.retain(|want| want.file != *file);
     }

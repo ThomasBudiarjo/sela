@@ -1,0 +1,6 @@
+src/operator/schedule.rs	self.schedule.is_dirty() && !self.close_waits_for_items()	self.schedule.is_dirty()
+src/operator/options.rs	!self.settings.close_forced && self.items_coming()	false
+src/operator/options.rs	!self.settings.close_forced && self.items_coming()	self.items_coming()
+src/operator/playlist.rs	            || self.media_items.adding()	
+src/operator/playlist.rs	Request::Playlist(_) | Request::BlankItem	Request::Playlist(_)
+src/song_library.rs	!stored(v, None, &song, cx)	false
