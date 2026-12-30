@@ -41,21 +41,42 @@ pub enum IndexState {
 /// and parentheses are only ever text. The tokenizer then splits a term at
 /// punctuation into an adjacent-token phrase (`kasih-Mu` is "kasih mu"). The
 /// last term is a prefix query. Terms are implicitly ANDed.
+///
+/// Words in quotes are one phrase. A phrase that is still open ends in a prefix
+/// like a last word, so hits follow the typing; a closed one is exact.
 pub fn expression(query: &str) -> Option<String> {
-    // A quoted string without a token character is an empty FTS5 phrase, which
-    // matches nothing and would empty the whole AND, so such terms are dropped.
-    let terms: Vec<&str> = query
-        .split_whitespace()
-        .filter(|term| term.chars().any(char::is_alphanumeric))
-        .collect();
-    let (last, rest) = terms.split_last()?;
-    let mut out = String::with_capacity(query.len() + 4 * terms.len());
-    for term in rest {
-        quote(&mut out, term);
-        out.push(' ');
+    const QUOTES: [char; 3] = ['"', '\u{201c}', '\u{201d}'];
+    let mut out = String::with_capacity(query.len() + 16);
+    let mut closed = true;
+    let mut rest = query.trim_start();
+    while !rest.is_empty() {
+        let (term, exact, after) = match rest.strip_prefix(QUOTES) {
+            Some(phrase) => match phrase.split_once(QUOTES) {
+                Some((phrase, after)) => (phrase, true, after),
+                None => (phrase, false, ""),
+            },
+            None => {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                (&rest[..end], false, &rest[end..])
+            }
+        };
+        rest = after.trim_start();
+        // A quoted string without a token character is an empty FTS5 phrase,
+        // which matches nothing and would empty the whole AND: dropped.
+        if term.chars().any(char::is_alphanumeric) {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            quote(&mut out, term);
+            closed = exact;
+        }
     }
-    quote(&mut out, last);
-    out.push('*');
+    if out.is_empty() {
+        return None;
+    }
+    if !closed {
+        out.push('*');
+    }
     Some(out)
 }
 
@@ -102,6 +123,24 @@ mod tests {
         );
         assert_eq!(expression("  Yesus\t").as_deref(), Some("\"Yesus\"*"));
         assert_eq!(expression("kasih-Mu").as_deref(), Some("\"kasih-Mu\"*"));
+    }
+
+    #[test]
+    fn words_in_quotes_are_one_phrase() {
+        assert_eq!(
+            expression("\"God is love\"").as_deref(),
+            Some("\"God is love\"")
+        );
+        assert_eq!(
+            expression("\"God is lo").as_deref(),
+            Some("\"God is lo\"*"),
+            "still being typed"
+        );
+        assert_eq!(
+            expression("\u{201c}kasih setia\u{201d} Tuh").as_deref(),
+            Some("\"kasih setia\" \"Tuh\"*")
+        );
+        assert_eq!(expression("hope \"\"").as_deref(), Some("\"hope\"*"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ malformed note, the WEB switch, keyword search, Import Bible… through the
 portal dialog with the "(restricted)" row label, Add to Schedule, Ctrl+S /
 Ctrl+O of the `.selaschedule` v5 file through the portal dialogs with the
 item going live from its snapshot after its translation file was deleted;
-with `--kind dual` also the per-slide reference strip on a 1920x1080
+with `--kind dual` also the reference beside the words on a 1920x1080
 audience). A damaged or restricted translation row says so in words
 ("(damaged)", "(restricted)", EN/ID) in both its visible and accessible
 label, tested in GPUI. Its red color remains unverified. Windows row 29
@@ -83,7 +83,8 @@ Notes:
   (`BBCCCVVV`, canonical order).
 - `verse_index`: FTS5 over the verses (external content, `unicode61
   remove_diacritics 2`). Keyword search quotes every term
-  (`search::expression`), the last one as a prefix, all terms must match;
+  (`search::expression`), the last one as a prefix, all terms must match; words in
+  quotes are one phrase (EasyWorship's manual, Searching Scriptures);
   hits come in canonical order, 200 at most, with "more" reported.
 
 A file is written to `<ID>.selabible.partial`, synced and renamed, so a
@@ -201,13 +202,43 @@ system's error text) stays untranslated.
 
 The selection becomes a Preview item at once (no file work: the verses are
 already in the list), in canonical order whatever order they were picked
-in. `passage::paginate` word-wraps the text into lines of 44 characters
-(the renderer fits lines; it does not wrap) and fills slides of 6 lines,
-breaking between verses; a verse longer than a slide continues on the next
-slides without repeating its number. Verse numbers prefix each verse
-(`chapter:verse` after a chapter change). Each slide's footer is the
-two-line strip "<slide reference>" over "<translation name> (<ID>)", drawn by
-the existing copyright-strip path (it needs an output at least 360 px high).
+in. `passage::paginate` wraps the words (the renderer fits lines; it does not
+wrap) and shares them out over slides by Options › Main Output › Scripture
+(M4-04a, EW8-OBS-056, `passage::Options`):
+
+- A slide takes verses while its words stay at the smallest font size (48 at
+  1080 lines) or larger, then breaks before the next verse. Its words are then
+  as large as the box allows. A theme with a size of its own counts instead.
+- A verse that needs more than a slide is shared out evenly, with its number on
+  the first one only. A word breaks only when no line has room for it, or in a
+  long run without Latin letters, which is a script without spaces.
+- Verses that do not follow each other have slides of their own, as
+  EasyWorship's manual says. Break on new verse does it for every verse. Without
+  Automatically Flow all are on one slide; only what the renderer cannot take
+  (32 lines, 4 KB, 512 numbers) still breaks.
+- A verse number is small and raised (`chapter:verse` after a chapter change)
+  and never ends a line.
+- The reference, "Yohanes 3:16-18 (INDTB)", is part of the text block: smaller,
+  at the right, before or after the words of each slide, or after the last one
+  of each passage only. One of many passages ends in "..." after about 200
+  letters, here and in titles. It can have the whole passage, a short book name, an indent and an empty
+  line beside it, or stand alone. A theme for scriptures can hide it. The
+  translation's long name is not on the slide.
+
+Lines are measured with the bundled face, regular or bold as the theme is, in the
+theme's own box on the output. The theme's face is still being looked for then. Another face changes the size of the words, never which words
+are on a slide. A theme's fixed size that turns out too large for its lines is
+made smaller, since the operator did not choose those lines. `scene::Marks` takes
+the numbers and the reference to the renderer; `Slide::text` stays the words
+alone, for lists, the stage and a screen reader.
+
+The layout is made on the UI thread. 2,000 verses, the most a passage may have,
+take about 50 ms in an unoptimized build.
+
+New options lay out Preview and open items of the Schedule at once and keep the
+chosen verse. Live keeps its slides until the next Go Live. A look given to one
+slide belongs to the verse the slide begins with, so it is not seen while no
+slide begins there.
 Go Live, Next/Previous and masks go through the existing ordered cue path:
 the slides are prepared off the UI thread, Live changes only on the
 renderer's receipt, and a failed preparation keeps the current scene. The
@@ -264,10 +295,10 @@ against the loaded translation.
 
 A reference is a book name followed by a locator. Case does not matter.
 Whitespace may be added or left out anywhere except inside a number
-(`john3:16`, `John 3 : 16 - 4 : 2`). A space never joins numbers, so
-`John 1 2` and `Ps 11 9` are malformed rather than John 12 or Psalm 119. A
-space is not a chapter and verse separator either, because EasyWorship's
-handling of `John 3 16` is unobserved.
+(`john3:16`, `John 3 : 16 - 4 : 2`). A space between two numbers parts them, as
+EasyWorship's manual describes (Searching Scriptures): the first one parts
+chapter and verse, the next one verse and end verse. `Ps 11 9` is Psalm 11:9,
+never Psalm 119.
 
 | Form | Example | Result |
 | --- | --- | --- |
@@ -276,6 +307,7 @@ handling of `John 3 16` is unobserved.
 | Verse | `John 3:16` | 3:16 to 3:16 |
 | Verse range | `John 3:16-18` | 3:16 to 3:18 |
 | Cross-chapter range | `John 3:16-4:2` | 3:16 to 4:2 |
+| With spaces | `John 3 16`, `John 3 16 18` | 3:16, 3:16 to 3:18 |
 
 - `:` and `.` both separate chapter and verse (`John 3.16`, `Mzm 23.1-6`).
   Indonesian references use `:`, and `.` appears in European-style

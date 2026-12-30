@@ -715,6 +715,7 @@ pub(crate) fn theme_preview(
         warnings.push(t!(Msg::ThemeWarnContrast, ratio = format!("{ratio:.1}")));
     }
     let slide = sela::slides::Slide {
+        verse: None,
         label: String::new(),
         text: layout_sample().to_owned(),
         format: theme.format.clone(),

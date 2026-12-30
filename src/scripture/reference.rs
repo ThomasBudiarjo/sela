@@ -181,13 +181,24 @@ pub fn parse(input: &str) -> Result<Reference, ParseError> {
 }
 
 fn tokens(locator: &str) -> Result<Vec<Token>, ParseError> {
-    let mut tokens = Vec::new();
-    // Whitespace separates tokens but is not one, so it ends a number: `John
-    // 1 2` is two numbers (malformed), never chapter 12.
+    let mut tokens: Vec<Token> = Vec::new();
     let mut chars = locator.chars().peekable();
     while let Some(c) = chars.next() {
         if c.is_whitespace() {
             continue;
+        }
+        // Only a space parts two numbers. EasyWorship's manual types chapter,
+        // verse and end verse that way: `John 3 16 18` is 3:16-18.
+        if c.is_ascii_digit() && matches!(tokens.last(), Some(Token::Number(_))) {
+            let seen = |kind: fn(&Token) -> bool| tokens.iter().any(kind);
+            let between = if !seen(|t| matches!(t, Token::Separator)) {
+                Token::Separator
+            } else if !seen(|t| matches!(t, Token::Dash)) {
+                Token::Dash
+            } else {
+                return Err(ParseError::Malformed);
+            };
+            tokens.push(between);
         }
         tokens.push(match c {
             ':' | '.' => Token::Separator,
@@ -389,6 +400,22 @@ mod tests {
         assert_eq!(parse("Gen. 1.1-2.3"), Ok(verses(1, (1, 1), (2, 3))));
     }
 
+    /// EasyWorship's manual, Searching Scriptures: the book, Space, chapter,
+    /// Space, verse, Space, end verse.
+    #[test]
+    fn spaces_part_chapter_verse_and_end_verse() {
+        assert_eq!(parse("Yohanes 3 16"), Ok(verses(43, (3, 16), (3, 16))));
+        assert_eq!(parse("Yoh 3 16 18"), Ok(verses(43, (3, 16), (3, 18))));
+        assert_eq!(parse("1 The 1 1 10"), Ok(verses(52, (1, 1), (1, 10))));
+        assert_eq!(parse("John 3 16-18"), Ok(verses(43, (3, 16), (3, 18))));
+        assert_eq!(parse("John 3:16 18"), Ok(verses(43, (3, 16), (3, 18))));
+        assert_eq!(parse("John 3 16-4:2"), Ok(verses(43, (3, 16), (4, 2))));
+        // Never one number: this is not Psalm 119.
+        assert_eq!(parse("Ps 11 9"), Ok(verses(19, (11, 9), (11, 9))));
+        assert_eq!(parse("KPR 2 1 4"), Ok(verses(44, (2, 1), (2, 4))));
+        assert_eq!(parse("John 3 18 16"), Err(ParseError::InvalidRange));
+    }
+
     #[test]
     fn case_and_whitespace_do_not_matter() {
         for input in [
@@ -482,12 +509,10 @@ mod tests {
             "John 3:0-4",
             ":John 3:16",
             "Jo#hn 3:16",
-            "John 1 2",
-            "Ps 11 9",
-            "Mzm 2 3",
-            "John 3 16-18",
-            "John 3:1 6",
             "John 3:16-4 2",
+            "John 3-4 2",
+            "John 3 16 18 20",
+            "John 3 :",
         ] {
             assert_eq!(parse(input), Err(ParseError::Malformed), "{input}");
         }

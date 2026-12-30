@@ -239,7 +239,7 @@ impl Canvas<'_> {
             match text::glyph_coverage(
                 font,
                 face,
-                text,
+                (text, &Default::default()),
                 region.width,
                 region.height,
                 f32::from(size),

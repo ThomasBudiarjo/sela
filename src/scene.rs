@@ -4,6 +4,7 @@ use crate::format::{
     Align, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET, VAlign,
 };
 use sha2::{Digest, Sha256};
+use std::ops::Range;
 use std::{
     fs::File,
     io::{Cursor, Read},
@@ -147,10 +148,103 @@ impl Insets {
     }
 }
 
+/// Parts of a slide of Bible verses that are drawn otherwise than its words,
+/// as byte ranges of the content (M4-04a).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// Verse numbers: small and raised.
+    pub numbers: Vec<Range<usize>>,
+    /// Whole lines with the reference: smaller, at the right.
+    pub reference: Option<Range<usize>>,
+    /// The reference keeps away from the right edge.
+    pub indent: bool,
+}
+
+/// How a piece of a marked text is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Words,
+    Number,
+    Reference,
+}
+
+pub const MAX_MARKED_NUMBERS: usize = 512;
+
+impl Marks {
+    pub fn is_empty(&self) -> bool {
+        self.numbers.is_empty() && self.reference.is_none()
+    }
+
+    /// In order, apart from each other, on characters, and the reference on
+    /// lines of its own.
+    pub fn is_valid(&self, content: &str) -> bool {
+        let mut at = 0;
+        let apart = self.numbers.iter().all(|range| {
+            let after = range.start >= at && range.start < range.end;
+            at = range.end;
+            after
+                && content
+                    .get(range.clone())
+                    .is_some_and(|n| !n.contains('\n'))
+        });
+        let lines = self.reference.as_ref().is_none_or(|range| {
+            let whole = range.start < range.end
+                && content.get(range.clone()).is_some()
+                && (range.start == 0 || content.as_bytes()[range.start - 1] == b'\n')
+                && content
+                    .as_bytes()
+                    .get(range.end)
+                    .is_none_or(|b| *b == b'\n');
+            let clear = |n: &Range<usize>| n.end <= range.start || n.start >= range.end;
+            whole && self.numbers.iter().all(clear)
+        });
+        apart && lines && self.numbers.len() <= MAX_MARKED_NUMBERS
+    }
+
+    pub fn part(&self, at: usize) -> Part {
+        if self.reference.as_ref().is_some_and(|r| r.contains(&at)) {
+            Part::Reference
+        } else if self.numbers.iter().any(|r| r.contains(&at)) {
+            Part::Number
+        } else {
+            Part::Words
+        }
+    }
+
+    /// Whether the line that begins here is the reference's, also an empty one
+    /// between it and the words.
+    pub fn is_reference_line(&self, start: usize) -> bool {
+        let range = self.reference.as_ref();
+        range.is_some_and(|range| (range.start..=range.end).contains(&start))
+    }
+
+    /// The whole content in pieces of one part each.
+    pub fn pieces<'a>(&self, content: &'a str) -> Vec<(&'a str, Part)> {
+        let mut special: Vec<(Range<usize>, Part)> = self
+            .numbers
+            .iter()
+            .map(|range| (range.clone(), Part::Number))
+            .chain(self.reference.clone().map(|range| (range, Part::Reference)))
+            .collect();
+        special.sort_by_key(|(range, _)| range.start);
+        let mut out = Vec::new();
+        let mut at = 0;
+        for (range, part) in special {
+            out.push((&content[at..range.start], Part::Words));
+            out.push((&content[range.clone()], part));
+            at = range.end;
+        }
+        out.push((&content[at..], Part::Words));
+        out.retain(|(text, _)| !text.is_empty());
+        out
+    }
+}
+
 /// Owned text as the cue carries it: content, face, pixel size and style.
 #[derive(Clone)]
 pub struct OwnedText {
     pub content: String,
+    pub marks: Marks,
     pub font_version: ContentVersion,
     pub font: Arc<[u8]>,
     /// Face within a collection; validated by parsing, not a wire range.
@@ -217,6 +311,7 @@ impl VideoSource {
 
 pub struct PreparedText {
     content: String,
+    marks: Marks,
     font_version: ContentVersion,
     font: Arc<[u8]>,
     face_index: u32,
@@ -227,6 +322,9 @@ pub struct PreparedText {
 impl PreparedText {
     pub fn content(&self) -> &str {
         &self.content
+    }
+    pub fn marks(&self) -> &Marks {
+        &self.marks
     }
     pub fn font(&self) -> &[u8] {
         &self.font
@@ -286,6 +384,7 @@ fn prepare_text(text: OwnedText, bytes: &mut usize) -> Result<PreparedText, Prep
         || text.font_size == 0
         || text.font_size > 512
         || !text.style.is_valid()
+        || !text.marks.is_valid(&text.content)
     {
         return Err(PrepareError::InvalidScene);
     }
@@ -297,6 +396,7 @@ fn prepare_text(text: OwnedText, bytes: &mut usize) -> Result<PreparedText, Prep
     *bytes += text.content.len() + text.font.len();
     Ok(PreparedText {
         content: text.content,
+        marks: text.marks,
         font_version: text.font_version,
         font: text.font,
         face_index: text.face_index,
@@ -675,6 +775,7 @@ pub(crate) fn prepare(
             let font = read_resource(&text.font, cancel)?;
             ttf_parser::Face::parse(&font, 0).map_err(|_| PrepareError::InvalidFont)?;
             Ok(OwnedText {
+                marks: Default::default(),
                 content: text.content,
                 font_version: text.font.version,
                 font: font.into(),

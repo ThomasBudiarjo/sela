@@ -259,6 +259,7 @@ fn actual_child_owned_font_text_asymmetric_image() {
             rgba: (1..=24).collect::<Vec<u8>>().into(),
         },
         Some(OwnedText {
+            marks: Default::default(),
             content: "Signal café\nBeacon".into(),
             font_version: resource_version,
             font: include_bytes!("fixtures/DejaVuSans.ttf").as_slice().into(),

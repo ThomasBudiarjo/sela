@@ -9,12 +9,13 @@ use crate::{
     fonts::Resolved,
     format::{Align, Size, SlideFormat, VAlign},
     scene::{
-        ContentVersion, Extent, Insets, OutlineStyle, OwnedText, PrepareError, PreparedBackground,
-        PreparedCue, RendererCapabilities, ShadowStyle, TextStyle,
+        ContentVersion, Extent, Insets, Marks, OutlineStyle, OwnedText, Part, PrepareError,
+        PreparedBackground, PreparedCue, RendererCapabilities, ShadowStyle, TextStyle,
     },
     storage::{Section, Song, Version},
     timing::Advance,
 };
+use std::{borrow::Cow, ops::Range};
 
 /// Reference canvas for point-valued formats (fixed size, outline size, shadow
 /// offset and blur): values are defined at 1080 lines and scale with the
@@ -33,6 +34,84 @@ pub struct Slide {
     /// Resolved background: the section's own, else the song master; `None`
     /// is black.
     pub background: Option<Background>,
+    /// What a slide of Bible verses shows besides its words.
+    pub verse: Option<Verse>,
+}
+
+/// A slide of Bible verses (M4-04a). The reference is not part of the slide's
+/// text, so lists, the stage and a screen reader have the words alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Verse {
+    /// The verse numbers in the slide's text, as byte ranges.
+    pub numbers: Vec<Range<usize>>,
+    pub reference: Option<Reference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    pub text: String,
+    /// Above the words instead of below them.
+    pub before: bool,
+    pub indent: bool,
+    /// An empty line between it and the words.
+    pub spaced: bool,
+    /// The words are hidden.
+    pub only: bool,
+    /// The slide's theme shows it.
+    pub shown: bool,
+}
+
+/// Size of a verse number and of the reference beside the words' (measured in
+/// the picture of EasyWorship's manual, Main Scripture).
+pub const NUMBER_SCALE: f32 = 0.6;
+pub const REFERENCE_SCALE: f32 = 0.6;
+/// How far a verse number is raised, in the words' size.
+pub const NUMBER_RAISE: f32 = 0.32;
+
+/// How far an indented reference stays off the right edge of a text box.
+pub fn reference_indent(width: u32) -> u32 {
+    width / 16
+}
+
+/// The text of a slide as the audience gets it, with its marks.
+fn composed(slide: &Slide) -> (Cow<'_, str>, Marks) {
+    let Some(verse) = &slide.verse else {
+        return (Cow::Borrowed(&slide.text), Marks::default());
+    };
+    let mut marks = Marks {
+        numbers: verse.numbers.clone(),
+        ..Marks::default()
+    };
+    let shown = verse
+        .reference
+        .as_ref()
+        .filter(|r| r.shown && !r.text.is_empty());
+    let Some(reference) = shown else {
+        return (Cow::Borrowed(&slide.text), marks);
+    };
+    marks.indent = reference.indent;
+    if reference.only || slide.text.is_empty() {
+        marks.numbers.clear();
+        marks.reference = Some(0..reference.text.len());
+        return (Cow::Borrowed(&reference.text), marks);
+    }
+    // The empty line has the reference's height: it belongs to its range.
+    let gap = if reference.spaced { "\n" } else { "" };
+    let content = if reference.before {
+        let line = format!("{}{gap}", reference.text);
+        let moved = line.len() + 1;
+        for number in &mut marks.numbers {
+            *number = number.start + moved..number.end + moved;
+        }
+        marks.reference = Some(0..line.len());
+        format!("{line}\n{}", slide.text)
+    } else {
+        let start = slide.text.len() + 1;
+        let content = format!("{}\n{gap}{}", slide.text, reference.text);
+        marks.reference = Some(start..content.len());
+        content
+    };
+    (Cow::Owned(content), marks)
 }
 
 /// Text sizing across one item's slides. Auto slides are always resized to fit
@@ -201,6 +280,7 @@ pub fn section_slide(section: &Section, master: Option<&Background>) -> Slide {
     }
     Slide {
         background,
+        verse: None,
         label: section.label.clone(),
         text: section
             .lyrics
@@ -240,10 +320,12 @@ pub fn size_cap_with_footer(
         Sizing::Normalized => slides
             .iter()
             .zip(resolved)
-            .filter(|(s, _)| !s.text.is_empty() && !matches!(s.format.size, Some(Size::Fixed(_))))
+            .filter(|(s, _)| !matches!(s.format.size, Some(Size::Fixed(_))))
             .filter_map(|(s, r)| {
+                let (text, marks) = composed(s);
                 let strip = footer.and_then(|f| footer_plan(f, r, extent));
-                fit_in(&s.text, r, slide_box(&s.format, extent, strip.as_ref())?)
+                let room = slide_box(&s.format, extent, strip.as_ref())?;
+                (!text.is_empty()).then(|| fit_in(&text, &marks, r, room))?
             })
             .min(),
     }
@@ -492,6 +574,27 @@ fn slide_box(
     )
 }
 
+/// The box a slide of Bible verses is laid out in, counted at 1080 lines as the
+/// sizes of words are.
+pub fn verse_room(format: &SlideFormat, output: Extent) -> crate::scripture::passage::Room {
+    let counted = |side: u32| side * REFERENCE_HEIGHT / output.height;
+    let room = slide_box(format, output, None);
+    let (width, height) = room.map_or((1856, 1016), |room| {
+        (counted(room.width), counted(room.height))
+    });
+    let fixed = match format.size {
+        Some(Size::Fixed(size)) => Some(size),
+        _ => None,
+    };
+    crate::scripture::passage::Room {
+        width,
+        height,
+        fixed,
+        bold: format.bold == Some(true),
+        italic: format.italic == Some(true),
+    }
+}
+
 /// Identity of slide `index` of one immutable song revision.
 pub fn slide_version(song: Version, index: usize) -> Option<ContentVersion> {
     let revision = u64::try_from(song.revision).ok().filter(|r| *r > 0)?;
@@ -550,7 +653,8 @@ pub fn cue_with_footer(
         return Err(PrepareError::InvalidImage);
     }
     let mut strip = footer.and_then(|f| footer_plan(f, resolved, extent));
-    let text = if slide.text.is_empty() {
+    let (content, marks) = composed(slide);
+    let text = if content.is_empty() {
         None
     } else {
         // A Fixed size that would not fit is refused like other unshowable
@@ -562,26 +666,31 @@ pub fn cue_with_footer(
                     .max(1.) as u16;
                 let fits = |strip: Option<&(u16, u32, String)>| {
                     slide_box(&slide.format, extent, strip)
-                        .and_then(|room| fit_in(&slide.text, resolved, room))
+                        .and_then(|room| fit_in(&content, &marks, resolved, room))
                         .is_some_and(|fits| scaled <= fits)
                 };
                 if !fits(strip.as_ref()) {
                     strip = None;
-                    if !fits(None) {
-                        return Err(PrepareError::InvalidScene);
-                    }
                 }
-                scaled
+                let most = slide_box(&slide.format, extent, strip.as_ref())
+                    .and_then(|room| fit_in(&content, &marks, resolved, room))
+                    .ok_or(PrepareError::InvalidScene)?;
+                // The lines of verses are Sela's, not the operator's.
+                if scaled > most && slide.verse.is_none() {
+                    return Err(PrepareError::InvalidScene);
+                }
+                scaled.min(most)
             }
             _ => {
                 let size = slide_box(&slide.format, extent, strip.as_ref())
-                    .and_then(|room| fit_in(&slide.text, resolved, room))
+                    .and_then(|room| fit_in(&content, &marks, resolved, room))
                     .ok_or(PrepareError::InvalidScene)?;
                 cap.map_or(size, |cap| size.min(cap.max(1)))
             }
         };
         Some(OwnedText {
-            content: slide.text.clone(),
+            content: content.into_owned(),
+            marks,
             font_version: resolved.face().version(),
             font: resolved.face().bytes_arc(),
             face_index: resolved.face().index(),
@@ -596,6 +705,7 @@ pub fn cue_with_footer(
     match strip {
         Some((size, _, content)) => cue.with_footer(OwnedText {
             content,
+            marks: Marks::default(),
             font_version: resolved.face().version(),
             font: resolved.face().bytes_arc(),
             face_index: resolved.face().index(),
@@ -644,25 +754,30 @@ fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
 // Audience text preparer bounds (`audience::text`); a cue outside them would
 // only be rejected after delivery.
 const MAX_FONT_SIZE: u16 = 288;
-const MAX_LINES: usize = 32;
-const MAX_TEXT_BYTES: usize = 4096;
+pub(crate) const MAX_LINES: usize = 32;
+pub(crate) const MAX_TEXT_BYTES: usize = 4096;
 const MAX_TEXT_AREA: u32 = 4096;
-const LINE_HEIGHT: f32 = 1.3;
+pub const LINE_HEIGHT: f32 = 1.3;
 /// Margins for effects the advances do not cover: synthetic bold dilation
 /// (size/48 per side) and the fake-italic shear (tan 14 degrees of ascent).
 const SYNTH_BOLD_EM: f32 = 1. / 48. * 2.;
-const SYNTH_ITALIC_EM: f32 = 0.25;
+pub(crate) const SYNTH_ITALIC_EM: f32 = 0.25;
 
 /// Fits from the resolved face's unshaped advances with a 5% margin for
 /// shaping differences plus synthetic-style margins; `None` when the renderer
 /// would reject the text, including a glyph the font lacks.
 #[cfg(test)]
 fn fit_size(text: &str, resolved: &Resolved, extent: Extent) -> Option<u16> {
-    fit_in(text, resolved, lyrics_box(extent, None, 0)?)
+    fit_in(
+        text,
+        &Marks::default(),
+        resolved,
+        lyrics_box(extent, None, 0)?,
+    )
 }
 
 /// `fit_size` inside an explicit lyrics box.
-fn fit_in(text: &str, resolved: &Resolved, room: TextBox) -> Option<u16> {
+fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Option<u16> {
     if text.len() > MAX_TEXT_BYTES || text.split('\n').count() > MAX_LINES {
         return None;
     }
@@ -671,13 +786,29 @@ fn fit_in(text: &str, resolved: &Resolved, room: TextBox) -> Option<u16> {
     let face = ttf_parser::Face::parse(resolved.face().bytes(), resolved.face().index()).ok()?;
     let em = f32::from(face.units_per_em());
     let mut widest: f32 = 0.;
-    for line in text.lines() {
-        let mut advance = 0u32;
-        for c in line.chars() {
+    let mut lines: f32 = 0.;
+    let mut start = 0;
+    for line in text.split('\n') {
+        let mut advance = 0.;
+        for (at, c) in line.char_indices() {
             let glyph = face.glyph_index(c)?;
-            advance += u32::from(face.glyph_hor_advance(glyph).unwrap_or(0));
+            let scale = match marks.part(start + at) {
+                Part::Words => 1.,
+                Part::Number => NUMBER_SCALE,
+                Part::Reference => REFERENCE_SCALE,
+            };
+            advance += f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale;
         }
-        widest = widest.max(advance as f32 / em);
+        if marks.is_reference_line(start) {
+            lines += REFERENCE_SCALE;
+            if marks.indent {
+                advance *= width / (width - reference_indent(room.width) as f32);
+            }
+        } else {
+            lines += 1.;
+        }
+        widest = widest.max(advance / em);
+        start += line.len() + 1;
     }
     let synth = if resolved.synth_bold() {
         SYNTH_BOLD_EM
@@ -689,7 +820,6 @@ fn fit_in(text: &str, resolved: &Resolved, room: TextBox) -> Option<u16> {
         0.
     };
     let width_em = widest * 1.05 + synth;
-    let lines = text.lines().count().max(1) as f32;
     let size = (height / (lines * LINE_HEIGHT))
         .min(width / width_em.max(f32::EPSILON))
         .min(height / 6.)
@@ -704,7 +834,7 @@ mod tests {
     use crate::{
         arrangement::SectionId,
         fonts,
-        format::{Shadow, Size},
+        format::{Margins, Shadow, Size},
         storage::{Id, Section},
     };
 
@@ -753,6 +883,7 @@ mod tests {
         use crate::format::Margins;
         let line = "A line wide enough to fill the width";
         let plain = Slide {
+            verse: None,
             label: String::new(),
             text: line.into(),
             format: SlideFormat::default(),
@@ -919,12 +1050,14 @@ mod tests {
             slides,
             [
                 Slide {
+                    verse: None,
                     label: "Verse 1".into(),
                     text: "Line one\nLine two".into(),
                     format: Default::default(),
                     background: None,
                 },
                 Slide {
+                    verse: None,
                     label: "Chorus".into(),
                     text: String::new(),
                     format: Default::default(),
@@ -1038,6 +1171,7 @@ mod tests {
     #[test]
     fn a_three_line_strip_is_drawn_taller_than_two_lines() {
         let slide = Slide {
+            verse: None,
             label: String::new(),
             text: "one\ntwo".into(),
             format: Default::default(),
@@ -1073,6 +1207,7 @@ mod tests {
     #[test]
     fn a_long_license_line_is_cut_and_never_shrinks_the_copyright() {
         let slide = Slide {
+            verse: None,
             label: String::new(),
             text: "one\ntwo".into(),
             format: Default::default(),
@@ -1122,6 +1257,7 @@ mod tests {
     #[test]
     fn cue_with_footer_carries_the_strip_and_reserves_room_for_it() {
         let slide = Slide {
+            verse: None,
             label: String::new(),
             text: "one\ntwo\nthree\nfour\nfive\nsix".into(),
             format: Default::default(),
@@ -1171,6 +1307,7 @@ mod tests {
     fn a_fixed_size_keeps_the_strip_only_when_it_fits_above_it() {
         let lines: Vec<String> = (1..=12).map(|n| format!("line {n}")).collect();
         let fixed = |size| Slide {
+            verse: None,
             label: String::new(),
             text: lines.join("\n"),
             format: SlideFormat {
@@ -1247,6 +1384,7 @@ mod tests {
     #[test]
     fn cue_carries_text_font_style_and_extent() {
         let slide = Slide {
+            verse: None,
             label: "Verse".into(),
             text: "Original test line\nSecond line".into(),
             format: Default::default(),
@@ -1331,10 +1469,245 @@ mod tests {
         ));
     }
 
+    /// Verses laid out in the box of `format`, as cues for `output`.
+    fn verse_cues(
+        list: &[(crate::scripture::VerseId, String)],
+        options: crate::scripture::passage::Options,
+        format: &SlideFormat,
+        output: Extent,
+    ) -> Vec<PreparedCue> {
+        use crate::scripture::passage::{self, Place, Source};
+        let mut inventory = crate::scripture::Inventory::default();
+        list.iter().for_each(|(id, _)| inventory.add(*id));
+        let source = Source {
+            inventory: &inventory,
+            language: crate::i18n::Language::English,
+            id: "TST",
+        };
+        let pages = passage::paginate(list, options, verse_room(format, output), source);
+        let words = |text: &str| text.split_whitespace().collect::<String>();
+        let all: String = pages.iter().map(|page| words(&page.text)).collect();
+        let numbers: usize = pages.iter().flat_map(|p| &p.numbers).map(|n| n.len()).sum();
+        let given: usize = list.iter().map(|(_, text)| words(text).len()).sum();
+        assert_eq!(all.len(), given + numbers, "nothing lost or twice");
+        let resolved = Resolved::bundled(format);
+        let version = ContentVersion { id: 9, revision: 1 };
+        let cues = pages.into_iter().map(|page| {
+            let reference = page.reference.map(|text| Reference {
+                text,
+                before: options.place == Place::Before,
+                indent: options.indent,
+                spaced: options.spaced,
+                only: options.only,
+                shown: true,
+            });
+            let slide = Slide {
+                label: String::new(),
+                text: page.text,
+                format: format.clone(),
+                background: None,
+                verse: Some(Verse {
+                    numbers: page.numbers,
+                    reference,
+                }),
+            };
+            cue(version, &slide, &resolved, output, CAPS, None, black())
+                .unwrap_or_else(|e| panic!("{e:?} {options:?} {format:?} {output:?} {slide:?}"))
+        });
+        cues.collect()
+    }
+
+    fn psalm(verse: u16, chapter: u16) -> crate::scripture::VerseId {
+        let book = crate::scripture::Book::from_number(19).unwrap();
+        crate::scripture::VerseId::new(book, chapter, verse).unwrap()
+    }
+
+    /// What the layout counts with is what the renderer fits: words are never
+    /// smaller than the operator allowed, whatever stands beside them, in the
+    /// theme's weight, slant and margins, on outputs of any size and shape.
+    #[test]
+    fn verses_are_never_smaller_than_the_smallest_size() {
+        use crate::scripture::passage::{Options, Place};
+        let words = "Tetapi barangsiapa mempertanggungjawabkannya di hadapan mereka";
+        let list: Vec<_> = (1..=30)
+            .map(|n| (psalm(n, 1), vec![words; 1 + usize::from(n) % 7].join(" ")))
+            .collect();
+        let sides = Margins {
+            left: 300,
+            right: 40,
+            top: 200,
+            bottom: 90,
+        };
+        let plain = SlideFormat::default();
+        let formats = [
+            plain.clone(),
+            SlideFormat {
+                bold: Some(true),
+                ..plain.clone()
+            },
+            SlideFormat {
+                bold: Some(true),
+                italic: Some(true),
+                margins: Some(sides),
+                ..plain.clone()
+            },
+            SlideFormat {
+                size: Some(Size::Fixed(90)),
+                bold: Some(true),
+                ..plain
+            },
+        ];
+        let base = Options::default();
+        let options = [
+            base,
+            Options {
+                min_size: 96,
+                spaced: true,
+                ..base
+            },
+            Options {
+                min_size: 72,
+                spaced: true,
+                whole: true,
+                place: Place::Before,
+                ..base
+            },
+        ];
+        for (width, height) in [(1920, 1080), (1280, 720), (1024, 768), (1080, 1920)] {
+            let output = Extent { width, height };
+            for (format, options) in formats.iter().flat_map(|f| options.map(|o| (f, o))) {
+                let least = match format.size {
+                    Some(Size::Fixed(size)) => size,
+                    _ => options.min_size,
+                };
+                let least = u32::from(least) * height / REFERENCE_HEIGHT;
+                for cue in verse_cues(&list, options, format, output) {
+                    let text = cue.text().unwrap();
+                    let size = u32::from(text.font_size());
+                    // The renderer rounds down.
+                    assert!(
+                        size + 1 >= least,
+                        "{size} for {least}: {format:?} {options:?} {output:?} {:?}",
+                        text.content()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Lines, bytes and numbers have limits in the renderer. No passage makes a
+    /// slide that it refuses (`verse_cues` unwraps).
+    #[test]
+    fn verses_make_no_slide_that_the_renderer_refuses() {
+        use crate::scripture::passage::Options;
+        let one = Options {
+            flow: false,
+            ..Options::default()
+        };
+        let next = |text: &str| -> Vec<_> {
+            (0..700u16)
+                .map(|n| (psalm(1 + n % 70, 1 + n / 70), text.to_owned()))
+                .collect()
+        };
+        let apart: Vec<_> = (0..700u16)
+            .map(|n| (psalm(1 + 2 * (n % 70), 1 + n / 70), "a".to_owned()))
+            .collect();
+        let long = "word ".repeat(819);
+        let output = EXTENT;
+        let plain = SlideFormat::default();
+        let count = |list: &[_], options| verse_cues(list, options, &plain, output).len();
+        // Too many numbers, bytes or lines for one slide, though nothing else
+        // makes another begin.
+        assert!(count(&next("a"), one) > 1);
+        assert!(count(&next(&"word ".repeat(9)), one) > 1);
+        assert_eq!(count(&next("a")[..40], one), 1);
+        for whole in [false, true] {
+            assert!(count(&apart, Options { whole, ..one }) > 1);
+            let spaced = Options {
+                whole,
+                spaced: true,
+                min_size: 24,
+                ..Options::default()
+            };
+            // The last verse of a chapter and the first of the next go together.
+            assert_eq!(count(&apart, spaced), apart.len() - 9);
+        }
+        for (text, options) in [(&long, one), (&"w".repeat(4096), one)] {
+            count(&[(psalm(1, 1), text.clone())], options);
+            count(&[(psalm(1, 1), text.clone())], Options::default());
+        }
+        let tall = Extent {
+            width: 1080,
+            height: 1920,
+        };
+        let lines = verse_cues(&[(psalm(1, 1), long)], one, &plain, tall);
+        assert!(lines.len() > 1);
+        // A reference of more lines than there may be, also beside a verse
+        // without words.
+        let large = SlideFormat {
+            size: Some(Size::Fixed(288)),
+            margins: Some(Margins {
+                left: 400,
+                right: 400,
+                top: 400,
+                bottom: 400,
+            }),
+            ..SlideFormat::default()
+        };
+        let mut blank = apart.clone();
+        for (_, text) in &mut blank[3..6] {
+            *text = " ".into();
+        }
+        for (numbers, spaced) in [(false, false), (false, true), (true, true)] {
+            let whole = Options {
+                numbers,
+                spaced,
+                whole: true,
+                ..Options::default()
+            };
+            let small = Extent {
+                width: 1024,
+                height: 768,
+            };
+            // Margins so wide leave an upright output no box at all.
+            let wide = SlideFormat {
+                margins: None,
+                ..large.clone()
+            };
+            for (format, output) in [(&large, small), (&wide, tall), (&large, EXTENT)] {
+                let cues = verse_cues(&blank, whole, format, output);
+                assert_eq!(cues.len(), blank.len());
+            }
+        }
+        // Where not even the reference has room, verses are still not one line
+        // a slide.
+        let narrow = SlideFormat {
+            size: Some(Size::Fixed(120)),
+            margins: Some(Margins {
+                left: 700,
+                right: 700,
+                top: 300,
+                bottom: 300,
+            }),
+            ..SlideFormat::default()
+        };
+        let whole = Options {
+            whole: true,
+            ..Options::default()
+        };
+        let mut far = apart.clone();
+        far[0].1 = "one two three four".into();
+        let cues = verse_cues(&far, whole, &narrow, output);
+        let first = cues[0].text().unwrap();
+        let reference = first.marks().reference.clone().unwrap();
+        assert!(first.content()[..reference.start].trim().contains('\n'));
+    }
+
     #[test]
     fn styled_cue_resolves_the_whole_format() {
         let format = crate::format::tests::full();
         let slide = Slide {
+            verse: None,
             label: "Verse".into(),
             text: "Original refrain".into(),
             format: format.clone(),
@@ -1403,6 +1776,7 @@ mod tests {
             ..Default::default()
         };
         let slide = Slide {
+            verse: None,
             label: "Verse".into(),
             text: "A much longer line of original lyrics\nand a second one".into(),
             format: format.clone(),
@@ -1524,6 +1898,7 @@ mod tests {
     #[test]
     fn empty_slide_is_background_only_and_tiny_surface_is_rejected() {
         let blank = Slide {
+            verse: None,
             label: "Blank".into(),
             text: String::new(),
             format: Default::default(),
@@ -1545,6 +1920,7 @@ mod tests {
             .is_none()
         );
         let words = Slide {
+            verse: None,
             label: "Verse".into(),
             text: "words".into(),
             format: Default::default(),
@@ -1661,6 +2037,7 @@ mod tests {
         // Slides the renderer would reject never shrink the others to nothing.
         let mut with_bad = slides.clone();
         with_bad.push(Slide {
+            verse: None,
             label: "Bad".into(),
             text: "\u{4e2d}".into(),
             format: Default::default(),

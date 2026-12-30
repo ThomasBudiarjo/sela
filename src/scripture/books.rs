@@ -80,7 +80,7 @@ const BOOKS: [Entry; 66] = [
     book("Mark", "Mark", "Markus", 16, &["Mark", "Mk", "Mrk", "Mar"], &["Mrk", "Mr"]),
     book("Luke", "Luke", "Lukas", 24, &["Luke", "Lk", "Luk"], &["Luk"]),
     book("John", "John", "Yohanes", 21, &["John", "Jn", "Jhn", "Joh"], &["Yoh"]),
-    book("Acts", "Acts", "Kisah Para Rasul", 28, &["Acts", "Ac", "Act"], &["Kis", "Kisah"]),
+    book("Acts", "Acts", "Kisah Para Rasul", 28, &["Acts", "Ac", "Act"], &["Kis", "Kisah", "KPR"]),
     book("Rom", "Romans", "Roma", 16, &["Rom", "Ro", "Rm"], &["Rm", "Rom"]),
     book("1Cor", "1 Corinthians", "1 Korintus", 16, &["1 Cor", "1 Co"], &["1 Kor"]),
     book("2Cor", "2 Corinthians", "2 Korintus", 13, &["2 Cor", "2 Co"], &["2 Kor"]),

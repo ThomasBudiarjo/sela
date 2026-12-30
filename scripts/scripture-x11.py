@@ -17,8 +17,10 @@ focus:
    selected and Preview shows them.
 2. Turn Live output on, then Go Live: the captured audience output changes
    and shows text. On the `dual` display (a real 1920x1080 audience) the
-   per-slide reference strip is also checked: ink in the strip's band at
-   the bottom of the output, where slide text never goes.
+   reference is also checked: the last line has ink at the right only.
+   Options › Main Output › Scripture › Break on new verse then gives Preview
+   a slide for each verse; the output keeps its slide, and so does OK again
+   without it.
 3. Type "b", "." and Page Down into the box (Black and Go Live outside text
    fields): the audience output does not change.
 4. Type the malformed "John 3:99": the note says "John 3 has 36 verses in
@@ -43,10 +45,9 @@ focus:
 X11 differences: on the default xvfb display the audience is the 624x351
 development window beside the operator, not a monitor-covering window; the
 fonts are DejaVu (no Arial). Text in the audience capture is checked as
-present (ink box) and changed (digest), not read back. The 351-px-high
-development window is below the 360 px the reference strip needs
-(`slides::FOOTER_MIN_HEIGHT`), so on xvfb the strip is not drawn and not
-checked; run `--kind dual` for the native strip check. File dialogs are the
+present (ink box) and changed (digest), not read back. The reference is too
+small to tell from the words on the 351-px-high development window; run
+`--kind dual` for that check. File dialogs are the
 GTK chooser of xdg-desktop-portal-gtk (docs/e2e-linux.md).
 """
 
@@ -61,11 +62,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_x11 as nx
 
 APPLICATION_ID = 0x53424942  # "SBIB", src/scripture/store.rs
-# The reference strip's band at the bottom of the output: two lines at
-# 3.2 % of the height with line height 1.3 (src/slides.rs FOOTER_EM,
-# LINE_HEIGHT), so about 8.6 % of a 1080-px output. Slide text is fitted
-# above it, so ink in this band is the strip.
-STRIP_BAND = 0.085
 SCHEDULE = "Scripture service"
 SYNTHETIC_ZEFANIA = """<XMLBIBLE biblename="Synthetic Zefania"><INFORMATION>
 <identifier>SZEF</identifier><language>IND</language>
@@ -77,9 +73,18 @@ SYNTHETIC_ZEFANIA = """<XMLBIBLE biblename="Synthetic Zefania"><INFORMATION>
 """
 
 
-def strip_box(image: nx.Image) -> tuple[int, int, int, int] | None:
-    top = int(image.height * (1 - STRIP_BAND))
-    return image.ink_box(region=(0, top, image.width, image.height))
+def reference_box(image: nx.Image) -> tuple[int, int, int, int]:
+    """The last line of the slide: ink at the right and none at the left."""
+    ink = image.ink_box()
+    if ink is None:
+        raise nx.Failure("the slide shows no text")
+    # Half the height of the reference's letters.
+    top = ink[3] - image.height // 90
+    left = image.ink_box(region=(0, top, image.width // 2, image.height))
+    right = image.ink_box(region=(image.width // 2, top, image.width, image.height))
+    if left is not None or right is None:
+        raise nx.Failure(f"no reference under the words: {ink} {left} {right}")
+    return right
 
 
 def saved_schedule(path: Path) -> dict | None:
@@ -167,14 +172,30 @@ def body(session: nx.Session) -> str:
     if session.display.kind == "dual":
         # A real-size output draws the per-slide reference under the text.
         image = nx.capture_stable(screen)
-        strip = strip_box(image)
-        summary["reference_strip_box"] = strip
-        if strip is None:
-            raise nx.Failure(
-                f"no reference strip in the bottom {STRIP_BAND:.1%} of the "
-                f"{image.width}x{image.height} audience output"
-            )
+        summary["reference_box"] = reference_box(image)
         live = image.digest()
+
+    def slides_with_a_break(count: int) -> None:
+        nx.press(operator, "alt+e")
+        time.sleep(0.4)
+        nx.press(operator, "Up", "Return")
+        click("options-tab-scripture")
+        click("options-verse-apart")
+        session.save(operator, f"operator-options-scripture-{count}")
+        click("dialog-confirm")
+
+        def shown() -> bool:
+            controls = app.controls(operator)
+            slides = [aid for aid in controls if aid.startswith("preview-slide-")]
+            return len(slides) == count
+
+        nx.wait_until(shown, 10, f"{count} slides in Preview")
+        time.sleep(0.5)
+        if nx.digest(screen) != live:
+            raise nx.Failure("Options changed the slide on the output")
+
+    slides_with_a_break(3)
+    slides_with_a_break(1)
 
     # Typing never triggers live shortcuts: B, period, Page Down in the box.
     click("scripture-reference")
@@ -382,8 +403,8 @@ def body(session: nx.Session) -> str:
         "keyword 'only begotten' found and went live by double-click; "
         "Import Bible… through the portal dialog added SZEF; "
         + (
-            "reference strip drawn on the 1080p output; "
-            if "reference_strip_box" in summary
+            "reference drawn on the 1080p output; "
+            if "reference_box" in summary
             else ""
         )
         + "Add to Schedule made the schedule unsaved (guarded quit); Ctrl+S saved it as "

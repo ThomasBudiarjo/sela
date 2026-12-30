@@ -16,7 +16,7 @@ use gpui::{ListAlignment, ListState, WeakEntity, list};
 use sela::scripture::{
     self, Book, ParseError, Reference, Snapshot, VerseId,
     bundled::{self, Bundle},
-    passage::{self, Located, Missing},
+    passage::{self, Located, Missing, Place},
     worker::{self, CatalogNote, Command, Damage, Entry, ImportError, Reply, State},
 };
 use std::collections::BTreeSet;
@@ -447,24 +447,84 @@ fn import_error(error: &ImportError) -> String {
 }
 
 impl Operator {
-    /// The slides of a scripture schedule entry: its pinned verses, labelled
-    /// with the installed translation's chapter ends when it is installed.
-    pub(crate) fn snapshot_item(&self, entry: EntryId, snapshot: &Snapshot) -> Item {
-        let inventory = self
-            .scripture
-            .inventory_of(&snapshot.translation)
-            .map(|inventory| (*inventory).clone())
-            .unwrap_or_else(|| snapshot.inventory());
-        let mut item = passage_item(&snapshot.info(), &inventory, &snapshot.verses);
-        item.entry = Some(entry);
-        self.dress(&mut item);
-        item
+    /// Verses as slides: of an entry of the Schedule, or as the Scriptures tab
+    /// has them selected. They are labelled with the installed translation's
+    /// chapter ends when it is installed.
+    pub(crate) fn verse_item(&self, snapshot: Arc<Snapshot>, entry: Option<EntryId>) -> Item {
+        let info = snapshot.info();
+        let installed = self.scripture.inventory_of(&snapshot.translation);
+        let inventory = installed.unwrap_or_else(|| Arc::new(snapshot.inventory()));
+        let version = snapshot.version();
+        let (look, theme_unloaded) = self.verse_look(version, entry);
+        let laid = self.wanted_layout();
+        let (options, output) = laid;
+        let language = info.book_language();
+        let source = passage::Source {
+            inventory: &inventory,
+            language,
+            id: &info.id,
+        };
+        let room = slides::verse_room(&look.theme.format, output);
+        let pages = passage::paginate(&snapshot.verses, options, room, source);
+        let verses = slide_parts(pages.iter().filter_map(|p| p.verses.first().copied()));
+        let slides: Vec<Slide> = pages
+            .into_iter()
+            .zip(verses.iter())
+            .map(|(page, verse)| {
+                let theme = look.of(*verse);
+                Slide {
+                    label: passage::label(&page.verses, &inventory, language),
+                    text: page.text,
+                    format: theme.format.clone(),
+                    background: theme.background.clone(),
+                    verse: Some(slides::Verse {
+                        numbers: page.numbers,
+                        reference: page.reference.map(|text| slides::Reference {
+                            text,
+                            before: options.place == Place::Before,
+                            indent: options.indent,
+                            spaced: options.spaced,
+                            only: options.only,
+                            shown: theme.show_copyright,
+                        }),
+                    }),
+                }
+            })
+            .collect();
+        let ids: Vec<VerseId> = snapshot.verses.iter().map(|(id, _)| *id).collect();
+        Item {
+            version,
+            entry,
+            title: format!(
+                "{} ({})",
+                passage::label(&ids, &inventory, language),
+                info.id
+            ),
+            pages: slides.iter().map(|_| None).collect(),
+            sections: Default::default(),
+            slides: slides.into(),
+            arrangements: Arc::default(),
+            chosen: None,
+            copyright: None,
+            resolved: None,
+            theme_key: look.key(),
+            theme_stamp: look.stamp(),
+            tried: entry.is_none() && self.themes.composed_for(version).is_some(),
+            theme_name: theme_name(&look.theme),
+            theme_missing: false,
+            theme_unloaded,
+            wish: VERSES,
+            passage: Some(Passage { snapshot, laid }),
+            verses,
+            foreign: false,
+            looping: false,
+        }
     }
 
-    pub(crate) fn preview_snapshot(&mut self, entry: EntryId, snapshot: &Snapshot) {
+    pub(crate) fn preview_snapshot(&mut self, entry: EntryId, snapshot: Arc<Snapshot>) {
         // It keeps this look from now on, as a song does.
         self.capture_verses(|id| id == entry);
-        let item = self.snapshot_item(entry, snapshot);
+        let item = self.verse_item(snapshot, Some(entry));
         if self
             .preview
             .as_ref()
@@ -1146,22 +1206,15 @@ impl Operator {
         self.resolve_fonts(cx);
     }
 
-    /// The selected verses as a Preview/Live item: slides of at most
-    /// `passage::LAYOUT` lines, each with its own reference and the
-    /// translation id as its footer.
+    /// The selected verses as a Preview/Live item.
     pub(crate) fn scripture_item(&self) -> Option<Item> {
         let tab = &self.scripture;
         let entry = tab.current_entry()?;
-        let State::Ready { inventory, .. } = &entry.state else {
-            return None;
-        };
         let verses = tab.selected_verses();
-        if verses.is_empty() {
+        if verses.is_empty() || !matches!(entry.state, State::Ready { .. }) {
             return None;
         }
-        let mut item = passage_item(&entry.info, inventory, &verses);
-        self.dress(&mut item);
-        Some(item)
+        Some(self.verse_item(Arc::new(Snapshot::new(&entry.info, &verses)), None))
     }
 
     /// `true` when the typed text could still become the first suggestion
@@ -1771,66 +1824,6 @@ const SUGGESTION_IDS: [&str; SUGGESTIONS] = [
     "scripture-suggestion-4",
     "scripture-suggestion-5",
 ];
-
-/// Builds the Preview/Live item for verses of one translation, without a look
-/// (`Operator::dress`).
-pub(crate) fn passage_item(
-    info: &sela::scripture::TranslationInfo,
-    inventory: &sela::scripture::Inventory,
-    verses: &[(VerseId, String)],
-) -> Item {
-    let language = info.book_language();
-    let ids: Vec<VerseId> = verses.iter().map(|(id, _)| *id).collect();
-    let pages = passage::paginate(verses, passage::LAYOUT, true);
-    let title = format!(
-        "{} ({})",
-        passage::label(&ids, inventory, language),
-        info.id
-    );
-    let slides: Vec<Slide> = pages
-        .iter()
-        .map(|page| Slide {
-            label: passage::label(&page.verses, inventory, language),
-            text: page.text.clone(),
-            format: Default::default(),
-            background: None,
-        })
-        .collect();
-    // The strip is two lines (`slides::copyright_strip` shape): this
-    // slide's own reference over the translation's name.
-    let name = if info.name.trim().is_empty() {
-        info.id.clone()
-    } else {
-        format!("{} ({})", info.name, info.id)
-    };
-    let footers = slides
-        .iter()
-        .map(|slide| (Arc::from(format!("{}\n{name}", slide.label)), true))
-        .collect();
-    Item {
-        version: Snapshot::new(info, verses).version(),
-        entry: None,
-        title,
-        pages: slides.iter().map(|_| None).collect(),
-        sections: Default::default(),
-        slides: slides.into(),
-        arrangements: Arc::default(),
-        chosen: None,
-        copyright: None,
-        resolved: None,
-        theme_key: 0,
-        theme_stamp: 0,
-        tried: false,
-        theme_name: String::new(),
-        theme_missing: false,
-        theme_unloaded: false,
-        wish: VERSES,
-        footers: Some(footers),
-        verses: slide_parts(pages.iter().filter_map(|p| p.verses.first().copied())),
-        foreign: false,
-        looping: false,
-    }
-}
 
 /// The slides that begin with these verses.
 fn slide_parts(first: impl Iterator<Item = VerseId>) -> Arc<[VersePart]> {

@@ -30,6 +30,7 @@ fn psalm(cx: &mut TestAppContext) -> Open {
     drop(repository);
     operator.update(&mut cx, |o, _| {
         o.scripture.bundles = bundles();
+        o.settings.current.scripture.min_size = 120;
         o.themes.stale = true;
     });
     tab(&mut cx, "Scriptures");
@@ -109,11 +110,11 @@ fn verses_follow_their_own_default_and_a_scheduled_item_keeps_its_look(cx: &mut 
     settle(&mut cx, &operator, "dressed", |o| all(&behind(o), "navy"));
     let item = operator.read_with(&cx, |o, _| o.preview.clone().unwrap());
     assert_eq!(item.theme_name, "Night Verses");
-    let hidden = |(_, shown): &(std::sync::Arc<str>, bool)| !shown;
-    assert!(
-        item.footers.unwrap().iter().all(hidden),
-        "as the theme says"
-    );
+    let hidden = |slide: &sela::slides::Slide| {
+        let verse = slide.verse.as_ref().unwrap();
+        !verse.reference.as_ref().unwrap().shown
+    };
+    assert!(item.slides.iter().all(hidden), "as the theme says");
     click(&mut cx, "live-output");
     settle(&mut cx, &operator, "output", connected);
     cx.simulate_keystrokes("pagedown");

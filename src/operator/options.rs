@@ -1,7 +1,7 @@
 //! Options dialog and the operator's view of the settings store. The sections
 //! follow the observed EW Options inventory (EW8-OBS-054); Main Output ›
 //! General (language, output monitor), Main Output › Song (Copyright Info,
-//! `song.rs`), Transitions (`transitions.rs`) and Alerts (`alerts.rs`), Foldback › General (stage output, M3-01/02, drawn by
+//! `song.rs`), Scripture (`scripture.rs`), Transitions (`transitions.rs`) and Alerts (`alerts.rs`), Foldback › General (stage output, M3-01/02, drawn by
 //! `stage::foldback_page`) and Alerts and Clocks (`foldback.rs`), Service Intervals (`services.rs`) and Advanced
 //! (Schedule advance) exist so far, the rest are marked unavailable.
 
@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 mod alerts;
 mod foldback;
+mod scripture;
 mod services;
 mod song;
 mod transitions;
@@ -129,6 +130,8 @@ pub(crate) struct SettingsState {
     pub(crate) song: song::SongOptions,
     /// The Alerts tab's drafts (M3-04).
     pub(crate) alerts: alerts::AlertOptions,
+    /// The Scripture tab's drafts (M4-04a).
+    pub(crate) scripture: scripture::ScriptureOptions,
     /// The Transitions tab's drafts (M0-07e).
     pub(crate) transitions: transitions::TransitionOptions,
     /// The Service Intervals being edited (M3-05).
@@ -188,6 +191,7 @@ impl SettingsState {
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
+            scripture: scripture::ScriptureOptions::new(cx),
             transitions: transitions::TransitionOptions::new(cx),
             services: services::ServiceOptions::new(cx),
             clocks: foldback::ClockOptions::new(cx),
@@ -248,7 +252,7 @@ const SECTIONS: [(Msg, &str, bool); 6] = [
 const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
     (Msg::OptionsTabGeneral, "general", true),
     (Msg::OptionsTabSong, "song", true),
-    (Msg::OptionsTabScripture, "scripture", false),
+    (Msg::OptionsTabScripture, "scripture", true),
     (Msg::TabPresentations, "presentations", false),
     (Msg::OptionsTabTransitions, "transitions", true),
     (Msg::ToolbarAlerts, "alerts", true),
@@ -305,6 +309,7 @@ impl Operator {
                             self.stage.draft = Some(self.settings.current.stage.clone());
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
                             self.begin_transitions();
+                            self.begin_scripture_options();
                             self.begin_services(cx);
                             self.begin_clocks(cx);
                         }
@@ -461,6 +466,7 @@ impl Operator {
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
         self.settings.alerts.draft = Some(self.settings.current.alerts);
         self.begin_transitions();
+        self.begin_scripture_options();
         self.begin_services(cx);
         self.begin_clocks(cx);
         self.begin_song_options(cx);
@@ -481,6 +487,8 @@ impl Operator {
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();
         let transitions = self.settings.transitions.draft.take();
+        // Reaches Preview and the Schedule at once, Live with the next cue.
+        let scripture = self.settings.scripture.draft.take();
         if !self.settings.loaded {
             self.settings.language_draft = None;
             self.settings.hold_draft = None;
@@ -509,6 +517,8 @@ impl Operator {
         let alerts_changed = alerts != self.settings.current.alerts;
         let transitions = transitions.unwrap_or(self.settings.current.transitions);
         let transitions_changed = transitions != self.settings.current.transitions;
+        let scripture = scripture.unwrap_or(self.settings.current.scripture);
+        let scripture_changed = scripture != self.settings.current.scripture;
         // Reach the next message with a countdown to a service.
         let services = services.unwrap_or_else(|| self.settings.current.services.clone());
         let services_changed = services != self.settings.current.services;
@@ -519,6 +529,7 @@ impl Operator {
             && !stage_changed
             && !alerts_changed
             && !transitions_changed
+            && !scripture_changed
             && !services_changed
         {
             return;
@@ -530,6 +541,7 @@ impl Operator {
         self.settings.current.hold_schedule = hold;
         self.settings.current.alerts = alerts;
         self.settings.current.transitions = transitions;
+        self.settings.current.scripture = scripture;
         self.settings.current.services = services;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
@@ -987,6 +999,8 @@ impl Operator {
         let song_page = song_tab.then(|| self.song_options_page(cx));
         let alerts_tab = main_output && self.settings.song.tab == OptionsTab::Alerts;
         let alerts_page = alerts_tab.then(|| self.alert_options_page(cx));
+        let scripture_tab = main_output && self.settings.song.tab == OptionsTab::Scripture;
+        let scripture_page = scripture_tab.then(|| self.scripture_options_page(cx));
         let transitions_tab = main_output && self.settings.song.tab == OptionsTab::Transitions;
         let transitions_page = transitions_tab.then(|| self.transitions_page(cx));
         let general_tab = main_output && self.settings.song.tab == OptionsTab::General;
@@ -1067,6 +1081,15 @@ impl Operator {
                                 .children(song_page.map(|page| {
                                     div()
                                         .id("options-song")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
+                                .children(scripture_page.map(|page| {
+                                    div()
+                                        .id("options-scripture")
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()

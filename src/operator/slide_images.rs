@@ -6,7 +6,7 @@
 //!
 //! One slide at a time is drawn off the UI thread, those in view first. Until
 //! one lands, or when its text cannot be drawn, the tile keeps plain text.
-use super::preview_live::{copyright_footer, cue_footer, tile_picture};
+use super::preview_live::{copyright_footer, tile_picture};
 use super::*;
 use crate::audience::{compositor, text};
 use sela::preparation::cue::CapCache;
@@ -23,7 +23,6 @@ pub(crate) struct Look {
     item: Version,
     slides: Arc<[Slide]>,
     resolved: Arc<[fonts::Resolved]>,
-    footers: Option<Footers>,
     strip: Option<Arc<str>>,
     options: slides::CopyrightOptions,
     sizing: Sizing,
@@ -38,7 +37,6 @@ impl PartialEq for Look {
         // Holding the `Arc`s keeps their addresses from being reused.
         Arc::ptr_eq(&self.slides, &other.slides)
             && Arc::ptr_eq(&self.resolved, &other.resolved)
-            && self.footers.as_ref().map(Arc::as_ptr) == other.footers.as_ref().map(Arc::as_ptr)
             && (self.item, self.sizing, self.output, self.size)
                 == (other.item, other.sizing, other.output, other.size)
             && self.strip == other.strip
@@ -48,12 +46,6 @@ impl PartialEq for Look {
 
 impl Look {
     fn job(&self, index: usize) -> Option<CueJob> {
-        let (footer, footer_shown) = cue_footer(
-            self.footers.as_ref(),
-            self.strip.clone(),
-            &self.options,
-            index,
-        );
         Some(CueJob {
             item: self.item,
             index,
@@ -67,8 +59,8 @@ impl Look {
             sizing: self.sizing,
             // The tile draws the background itself, under this picture.
             background: slides::color_background(background::BLACK),
-            footer,
-            footer_shown,
+            footer: self.strip.clone(),
+            footer_shown: self.options.shown_on(index),
         })
     }
 }
@@ -255,7 +247,6 @@ impl Operator {
             item: item.version,
             slides: item.slides.clone(),
             resolved: item.resolved.clone()?,
-            footers: item.footers.clone(),
             strip: copyright_footer(item, options),
             options: options.clone(),
             sizing,
@@ -333,6 +324,7 @@ mod tests {
 
     fn job(lines: usize, output: Extent) -> CueJob {
         let slide = Slide {
+            verse: None,
             label: "Verse 1".into(),
             text: vec!["A heavy lyric line to draw"; lines].join("\n"),
             format: Default::default(),

@@ -3832,6 +3832,7 @@ mod tests {
 
     fn slide(text: &str) -> sela::slides::Slide {
         sela::slides::Slide {
+            verse: None,
             label: String::new(),
             text: text.into(),
             format: Default::default(),

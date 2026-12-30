@@ -333,7 +333,7 @@ impl Operator {
     /// tab is open. A song comes with the theme it wears there.
     pub(crate) fn add_previewed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.preview.as_ref().filter(|item| item.entry.is_none());
-        let verses = shown.is_some_and(|item| item.footers.is_some());
+        let verses = shown.is_some_and(|item| item.passage.is_some());
         let song = shown.and_then(|item| {
             let mut songs = self.catalog.iter();
             songs.find(|(version, _)| *version == item.version).cloned()
@@ -606,11 +606,7 @@ impl Operator {
         let shown = self.preview.as_ref();
         let current = shown.is_some_and(|p| p.entry == id && p.version == item.version);
         let current = current.then_some(self.preview_slide);
-        let confirmed = self.output.as_ref().and_then(|o| match o.live() {
-            LiveState::Confirmed(version) => Some(version),
-            LiveState::Unknown => None,
-        });
-        let confirmed = self.live_index(confirmed).filter(|_| live);
+        let confirmed = self.confirmed_index().filter(|_| live);
         let drawn = part
             .rows
             .drawn(part.count, height, down - part.top - part.head);

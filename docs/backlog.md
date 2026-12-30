@@ -222,7 +222,8 @@ which replaces the limits of the October plan.
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Go Back | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-KEY-13) |
 | M1-03c | Live output on a computer with one monitor, and Ctrl+Space between it and the operator window | planned |
 | M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TH-09) |
-| M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; more free Bibles | planned |
+| M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; references with spaces | implemented-unqualified (2026-12-30, Linux only). Compare with EW (PP-BIB-05) |
+| M4-04b | Fonts of the words, the verse number and the reference in Options › Scripture; Enable Scripture Support; more free Bibles; a short name of the translation that can be changed | planned |
 | M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | planned |
 | M4-01a | Slides made of elements: text boxes, pictures, videos, shapes, scripture; order, size, rotation, fill, border, shadow, reflection, opacity | planned |
 | M4-01b | Presentation Editor with Words, Slides and Masters; New Presentation; Title, Title and Content, Content Only, Blank and Scripture slides | planned |
@@ -1909,7 +1910,7 @@ Depends on: M4-03, M1-04, M1-08, M1-10. Tests: U, I, R, N.
 - [ ] Add translation selection, verse/reference labels, theme/pagination and
   schedule snapshots respecting content permissions. Progress (scripture
   stream 2026-10-22): translation picker, per-slide reference footer,
-  readable pagination (44-character lines, 6 lines a slide), pinned schedule
+  readable pagination (by the options of M4-04a since 2026-12-30), pinned schedule
   snapshots with the redistribution flag (`.selaschedule` version 5,
   renumbered from 4 at integration) and in autosave revisions (recovery
   version 3) are

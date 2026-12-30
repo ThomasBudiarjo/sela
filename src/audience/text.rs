@@ -3,13 +3,13 @@
 //! fill (glyphs, underline, synthetic bold), outline and shadow. Colors and
 //! opacities are applied where the masks are blended, not here.
 use cosmic_text::{
-    Align, Attrs, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, Shaping, Style,
-    SwashCache, UnderlineStyle, Wrap,
+    Align, Attrs, AttrsList, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, Shaping,
+    Style, SwashCache, UnderlineStyle, Wrap,
 };
 use sela::{
     fonts,
     format::{Align as HAlign, VAlign},
-    scene::{PreparedCue, ShadowStyle, TextStyle},
+    scene::{Marks, Part, PreparedCue, ShadowStyle, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 
@@ -30,6 +30,9 @@ const SEED: u8 = 128;
 const INF: u16 = u16::MAX;
 const ORTHO: u16 = 12;
 const DIAG: u16 = 16;
+/// Tags of the marked parts of a text (`Marks`), never shown.
+const NUMBER: Color = Color::rgb(1, 0, 0);
+const REFERENCE: Color = Color::rgb(2, 0, 0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
@@ -99,7 +102,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         let mut area = glyph_coverage(
             text.font(),
             text.face_index(),
-            text.content(),
+            (text.content(), text.marks()),
             lyrics.width,
             lyrics.height,
             size,
@@ -125,7 +128,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         let area = glyph_coverage(
             strip.font(),
             strip.face_index(),
-            strip.content(),
+            (strip.content(), strip.marks()),
             area_width,
             area_height,
             f32::from(strip.font_size()),
@@ -177,7 +180,7 @@ pub fn fill(
     glyph_coverage(
         font,
         face_index,
-        text,
+        (text, &Marks::default()),
         width,
         height,
         font_size,
@@ -409,7 +412,7 @@ fn attributes<'a>(
 pub fn glyph_coverage(
     font: &[u8],
     face_index: u32,
-    text: &str,
+    (text, marks): (&str, &Marks),
     width: u32,
     height: u32,
     font_size: f32,
@@ -442,13 +445,54 @@ pub fn glyph_coverage(
     buffer.set_size(Some(width as f32), Some(height as f32));
     buffer.set_wrap(Wrap::None);
     let attrs = attributes(&family, weight, style);
-    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    if marks.is_empty() {
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    } else {
+        // cosmic-text neither raises a span nor insets one line. The color,
+        // which a coverage mask does not need, tells the parts apart below.
+        let pieces = marks.pieces(text).into_iter().map(|(piece, part)| {
+            let mut own = attrs.clone();
+            match part {
+                Part::Words => {}
+                Part::Number => {
+                    own.text_decoration.underline = UnderlineStyle::None;
+                    let size = font_size * slides::NUMBER_SCALE;
+                    own = own.metrics(Metrics::new(size, line_height)).color(NUMBER);
+                }
+                Part::Reference => {
+                    let scale = slides::REFERENCE_SCALE;
+                    let small = Metrics::new(font_size * scale, line_height * scale);
+                    own = own.metrics(small).color(REFERENCE);
+                }
+            }
+            (piece, own)
+        });
+        buffer.set_rich_text(pieces, &attrs, Shaping::Advanced, None);
+    }
     if buffer.lines.len() > MAX_LINES {
         return Err(TextError::Bounds);
     }
-    for line in &mut buffer.lines {
-        line.set_align(Some(alignment(style.align)));
+    let mut start = 0;
+    for (line, content) in buffer.lines.iter_mut().zip(text.split('\n')) {
+        let of_reference = marks.is_reference_line(start);
+        if of_reference && content.is_empty() {
+            // It has no glyph to take its height from.
+            let scale = slides::REFERENCE_SCALE;
+            let small = Metrics::new(font_size * scale, line_height * scale);
+            line.set_attrs_list(AttrsList::new(&attrs.clone().metrics(small)));
+        }
+        line.set_align(Some(match of_reference {
+            true => Align::Right,
+            false => alignment(style.align),
+        }));
+        start += content.len() + 1;
     }
+    let raise = (font_size * slides::NUMBER_RAISE).round() as i32;
+    let indent = if marks.indent {
+        slides::reference_indent(width) as i32
+    } else {
+        0
+    };
     buffer.shape_until_scroll(&mut fonts, false);
     // layout_runs is viewport-filtered; validate every logical line first.
     let mut top = 0.0;
@@ -489,6 +533,11 @@ pub fn glyph_coverage(
             if a == 0 {
                 return;
             }
+            let (x, y) = match color.r() {
+                r if r == NUMBER.r() => (x, y - raise),
+                r if r == REFERENCE.r() => (x - indent, y),
+                _ => (x, y),
+            };
             // The line box above is the overflow authority; the fake-italic
             // shear and antialias fringe may cross the area edge, and clip
             // there like any effect clips at the canvas edge.
@@ -752,6 +801,7 @@ mod tests {
             extent,
             PreparedBackground::Color([0, 0, 0, 255]),
             Some(OwnedText {
+                marks: Default::default(),
                 content: text.into(),
                 font_version: ContentVersion { id: 0, revision: 0 },
                 font: std::sync::Arc::<[u8]>::from(FONT),
@@ -829,6 +879,7 @@ mod tests {
         };
         let without = styled("Lyric", top, extent, 40);
         let strip = OwnedText {
+            marks: Default::default(),
             content: "Title - Author\nCopyright text".into(),
             font_version: ContentVersion { id: 0, revision: 0 },
             font: std::sync::Arc::<[u8]>::from(FONT),
@@ -861,6 +912,124 @@ mod tests {
             .collect()
     }
 
+    /// Whatever stands around the words, the size chosen for them is one the
+    /// raster takes, numbers are small and high, and the reference is at the
+    /// right on lines of its own.
+    #[test]
+    fn verses_have_raised_numbers_and_their_reference_beside_the_words() {
+        let extent = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let width = extent.width as usize;
+        let ink = |text: &str, numbers: Vec<std::ops::Range<usize>>, reference| {
+            let format = SlideFormat {
+                align: Some(HAlign::Left),
+                valign: Some(VAlign::Top),
+                ..Default::default()
+            };
+            let slide = sela::slides::Slide {
+                verse: Some(slides::Verse { numbers, reference }),
+                label: String::new(),
+                text: text.into(),
+                format: format.clone(),
+                background: None,
+            };
+            let cue = sela::slides::cue(
+                ContentVersion { id: 9, revision: 1 },
+                &slide,
+                &sela::fonts::Resolved::bundled(&format),
+                extent,
+                CAPS,
+                None,
+                sela::slides::color_background([0, 0, 0]),
+            )
+            .unwrap();
+            let size = usize::from(cue.text().unwrap().font_size());
+            let drawn = layers(&cue);
+            let marks = cue.text().unwrap().marks().clone();
+            let drawn = drawn.unwrap_or_else(|e| panic!("{e:?} {size} {marks:?} {text:?}"));
+            (drawn.fill, size)
+        };
+        let reference = |before, indent, spaced| slides::Reference {
+            text: "Matthew 11:1-3\n(TEST)".into(),
+            before,
+            indent,
+            spaced,
+            only: false,
+            shown: true,
+        };
+        let right = |mask: &[u8], rows: std::ops::Range<usize>| {
+            let inked = rows.filter_map(|y| {
+                mask[y * width..(y + 1) * width]
+                    .iter()
+                    .rposition(|a| *a != 0)
+            });
+            inked.max().unwrap()
+        };
+        for lines in 1..=12 {
+            let words = vec!["11 HH HH"; lines].join("\n");
+            let numbers: Vec<_> = (0..lines).map(|n| n * 9..n * 9 + 2).collect();
+            let (plain, _) = ink(&words, numbers.clone(), None);
+            for at in 0..8 {
+                let [before, indent, spaced] = [1, 2, 4].map(|bit| at & bit != 0);
+                let shown = reference(before, indent, spaced);
+                let (mask, size) = ink(&words, numbers.clone(), Some(shown));
+                let rows = ink_rows(&mask, width);
+                // The words are at the left, the reference is not.
+                let half =
+                    |y: &&usize| mask[**y * width..**y * width + 200].iter().any(|a| *a != 0);
+                let words: Vec<usize> = rows.iter().filter(half).copied().collect();
+                let (first, last) = (words[0], words[words.len() - 1]);
+                let apart = if before {
+                    first - rows.iter().rfind(|y| **y < first).unwrap()
+                } else {
+                    rows.iter().find(|y| **y > last).unwrap() - last
+                };
+                let near = apart as f32 / (size as f32 * slides::LINE_HEIGHT);
+                assert_eq!(near > 0.7, spaced, "{lines} {at}: {near}");
+                let side = if before {
+                    0..first
+                } else {
+                    last + 1..extent.height as usize
+                };
+                let edge = extent.width as usize - 32 - right(&mask, side);
+                let inset = if indent {
+                    slides::reference_indent(1216)
+                } else {
+                    0
+                };
+                assert!(
+                    edge.abs_diff(inset as usize) <= size / 4 + 2,
+                    "{lines} {at}: {edge}"
+                );
+            }
+            assert!(!plain.is_empty());
+        }
+
+        // One line: the number ends well above the words and starts near
+        // their top.
+        let (mask, size) = ink("11 HH", std::iter::once(0..2).collect(), None);
+        let column = |range: std::ops::Range<usize>| -> Vec<usize> {
+            (0..extent.height as usize)
+                .filter(|y| {
+                    mask[y * width + range.start..y * width + range.end]
+                        .iter()
+                        .any(|a| *a != 0)
+                })
+                .collect()
+        };
+        let number = column(32..32 + size * 7 / 10);
+        let word = column(32 + size * 11 / 10..width);
+        let (number_h, word_h) = (number.len() as f32, word.len() as f32);
+        assert!(
+            (0.5..0.7).contains(&(number_h / word_h)),
+            "{number_h} {word_h}"
+        );
+        assert!(number[0].abs_diff(word[0]) < size / 8);
+        assert!(word[word.len() - 1] - number[number.len() - 1] > size / 5);
+    }
+
     #[test]
     fn lyrics_and_the_copyright_strip_never_share_a_row() {
         let extent = Extent {
@@ -876,6 +1045,7 @@ mod tests {
         };
         let cue = |text: &str, format: &SlideFormat| {
             let slide = sela::slides::Slide {
+                verse: None,
                 label: "Verse".into(),
                 text: text.into(),
                 format: format.clone(),
@@ -960,7 +1130,16 @@ mod tests {
                 valign,
                 ..TextStyle::default()
             };
-            let coverage = glyph_coverage(FONT, 0, "Signal", 320, 100, 24.0, &style).unwrap();
+            let coverage = glyph_coverage(
+                FONT,
+                0,
+                ("Signal", &Marks::default()),
+                320,
+                100,
+                24.0,
+                &style,
+            )
+            .unwrap();
             let (width, height) = (320usize, 100usize);
             let (left, top, right, bottom) = bbox(&coverage, width).unwrap();
             match (align, valign) {
@@ -986,15 +1165,33 @@ mod tests {
         // No placement hides overflow, and centering still gives "j" its
         // negative left bearing room.
         let centered = TextStyle::default();
-        assert!(glyph_coverage(FONT, 0, "j", 320, 100, 48.0, &centered).is_ok());
+        assert!(
+            glyph_coverage(FONT, 0, ("j", &Marks::default()), 320, 100, 48.0, &centered).is_ok()
+        );
         let mut overflow = centered;
         overflow.valign = VAlign::Top;
         assert_eq!(
-            glyph_coverage(FONT, 0, "Signal\nBeacon", 320, 40, 24.0, &overflow),
+            glyph_coverage(
+                FONT,
+                0,
+                ("Signal\nBeacon", &Marks::default()),
+                320,
+                40,
+                24.0,
+                &overflow
+            ),
             Err(TextError::Overflow)
         );
         assert_eq!(
-            glyph_coverage(FONT, 0, "Signal", 10, 100, 24.0, &overflow),
+            glyph_coverage(
+                FONT,
+                0,
+                ("Signal", &Marks::default()),
+                10,
+                100,
+                24.0,
+                &overflow
+            ),
             Err(TextError::Overflow)
         );
     }
@@ -1370,6 +1567,7 @@ mod tests {
             ..Default::default()
         };
         let slide = sela::slides::Slide {
+            verse: None,
             label: "Verse".into(),
             text: "Original refrain".into(),
             format: format.clone(),

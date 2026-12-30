@@ -1080,8 +1080,27 @@ impl<'a> Reader<'a> {
                     .map_err(|_| invalid())?
                     .to_owned();
                 let font = self.blob(crate::scene::MAX_SOURCE_BYTES)?.into();
+                let count = self.u32()? as usize;
+                if count > crate::scene::MAX_MARKED_NUMBERS {
+                    return Err(invalid());
+                }
+                let mut marks = crate::scene::Marks::default();
+                for _ in 0..count {
+                    marks
+                        .numbers
+                        .push(self.u32()? as usize..self.u32()? as usize);
+                }
+                match self.byte()? {
+                    0 => {}
+                    kind @ (1 | 2) => {
+                        marks.reference = Some(self.u32()? as usize..self.u32()? as usize);
+                        marks.indent = kind == 2;
+                    }
+                    _ => return Err(invalid()),
+                }
                 Ok(Some(crate::scene::OwnedText {
                     content,
+                    marks,
                     font_version: version,
                     font,
                     face_index,
@@ -1218,6 +1237,23 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
     put_style(bytes, &text.style());
     put_blob(bytes, text.content().as_bytes());
     put_blob(bytes, text.font());
+    // Numbers, then the reference (0 absent, 1 at the edge, 2 indented).
+    let marks = text.marks();
+    let range = |bytes: &mut Vec<u8>, range: &std::ops::Range<usize>| {
+        bytes.extend_from_slice(&(range.start as u32).to_le_bytes());
+        bytes.extend_from_slice(&(range.end as u32).to_le_bytes());
+    };
+    bytes.extend_from_slice(&(marks.numbers.len() as u32).to_le_bytes());
+    for number in &marks.numbers {
+        range(bytes, number);
+    }
+    match &marks.reference {
+        Some(reference) => {
+            bytes.push(1 + u8::from(marks.indent));
+            range(bytes, reference);
+        }
+        None => bytes.push(0),
+    }
 }
 fn put_style(bytes: &mut Vec<u8>, style: &crate::scene::TextStyle) {
     bytes.extend_from_slice(&style.color);
@@ -1858,6 +1894,7 @@ mod tests {
         };
         let text = |content: String, font: Vec<u8>, style: TextStyle| {
             Some(OwnedText {
+                marks: Default::default(),
                 content,
                 font_version: version,
                 font: font.into(),
@@ -1897,6 +1934,7 @@ mod tests {
         let font = include_bytes!("../tests/fixtures/DejaVuSans.ttf");
         // A face index the font does not have is refused, not wrapped around.
         let bad_index = OwnedText {
+            marks: Default::default(),
             content: "Signal".into(),
             font_version: version,
             font: font.as_slice().into(),
@@ -1912,6 +1950,33 @@ mod tests {
             .err(),
             Some(PrepareError::InvalidFont)
         );
+        // Marks outside the text, inside a letter or over each other.
+        let mark = |numbers: &[(usize, usize)], reference| crate::scene::Marks {
+            numbers: numbers.iter().map(|(from, to)| *from..*to).collect(),
+            reference,
+            indent: false,
+        };
+        for (marks, valid) in [
+            (mark(&[(0, 1), (2, 3)], Some(8..11)), true),
+            (mark(&[(0, 1), (0, 1)], None), false),
+            (mark(&[(2, 3), (0, 1)], None), false),
+            (mark(&[(0, 12)], None), false),
+            (mark(&[(5, 6)], None), false),
+            (mark(&[(5, 9)], None), false),
+            (mark(&[], Some(9..11)), false),
+            (mark(&[], Some(8..10)), false),
+            (mark(&[(9, 10)], Some(8..11)), false),
+        ] {
+            let mut text = text(
+                "1 2 l\u{fc}\nRef".into(),
+                font.to_vec(),
+                TextStyle::default(),
+            );
+            text.as_mut().unwrap().marks = marks.clone();
+            let made = construct(PreparedBackground::Color([17, 53, 99, 255]), text);
+            let refused = (!valid).then_some(PrepareError::InvalidScene);
+            assert_eq!(made.err(), refused, "{marks:?}");
+        }
         // Out-of-range style values are refused even though the face is fine.
         for style in [
             TextStyle {
@@ -2137,6 +2202,7 @@ mod tests {
             ..Default::default()
         };
         let slide = crate::slides::Slide {
+            verse: None,
             label: String::new(),
             text: "Margin wire refrain".into(),
             format: format.clone(),
@@ -2213,6 +2279,7 @@ mod tests {
         let format = crate::format::tests::full();
         let resolved = crate::fonts::Resolved::bundled(&format);
         let slide = crate::slides::Slide {
+            verse: None,
             label: String::new(),
             text: "Styled wire refrain".into(),
             format,
@@ -2331,6 +2398,45 @@ mod tests {
         }
         for cut in [HEADER, text, text + 40, wire.len() - 1] {
             assert!(Frame::read(&wire[..cut]).is_err(), "cut at {cut}");
+        }
+        // Verse numbers and the reference arrive where they were.
+        for indent in [false, true] {
+            let mut verses = slide.clone();
+            verses.text = "7 Styled 8 wire".into();
+            verses.verse = Some(crate::slides::Verse {
+                numbers: vec![0..1, 9..10],
+                reference: Some(crate::slides::Reference {
+                    text: "Ps 1:7-8 (TST)".into(),
+                    before: false,
+                    indent,
+                    spaced: true,
+                    only: false,
+                    shown: true,
+                }),
+            });
+            let black = crate::slides::color_background([0, 0, 0]);
+            let cue =
+                crate::slides::cue(version, &verses, &resolved, extent, caps, None, black).unwrap();
+            let sent = Command::from_wire(
+                Stamp {
+                    epoch: Epoch(42),
+                    sequence: 3,
+                },
+                Lane::Cue,
+                Payload::Scene(Arc::new(cue)),
+                now + Duration::from_secs(2),
+            );
+            let mut wire = Vec::new();
+            let frame = Frame::command(&sent, now).unwrap();
+            frame.write(&mut wire).unwrap();
+            let read = Frame::read(wire.as_slice()).unwrap();
+            let got = read.into_command(now, caps).unwrap();
+            let marks = got.cue().unwrap().text().unwrap().marks();
+            assert_eq!(marks.numbers, [0..1, 9..10]);
+            assert_eq!(
+                (marks.reference.clone(), marks.indent),
+                (Some(16..31), indent)
+            );
         }
     }
 

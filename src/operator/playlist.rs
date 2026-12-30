@@ -176,7 +176,7 @@ impl Item {
     /// Only images and videos, so its slides can be ordered and timed.
     pub(crate) fn is_deck(&self) -> bool {
         self.arrangements.is_empty()
-            && self.footers.is_none()
+            && self.passage.is_none()
             && !self.foreign
             && !self.slides.is_empty()
             && self.slides.iter().all(|slide| {

@@ -2078,6 +2078,7 @@ mod tests {
             for text in &texts {
                 for format in &formats {
                     let slide = sela::slides::Slide {
+                        verse: None,
                         label: String::new(),
                         text: text.clone(),
                         format: format.clone(),
@@ -2119,6 +2120,7 @@ mod tests {
             let extent = Extent { width, height };
             for text in texts {
                 let slide = sela::slides::Slide {
+                    verse: None,
                     label: String::new(),
                     text: text.into(),
                     format: sela::format::SlideFormat::default(),

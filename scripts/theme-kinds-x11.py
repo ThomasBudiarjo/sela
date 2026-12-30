@@ -44,6 +44,8 @@ def body(session: nx.Session) -> str:
     (profile / "settings.txt").write_text(
         "sela-settings 1\ntransition_slide=none,500,50,left-down,0,0,0\n"
         "transition_background=none,500,50,left-down,0,0,0\n"
+        # A psalm of several slides.
+        "scripture_min_size=120\n"
     )
     images = profile / "Resources" / "Images"
     images.mkdir(parents=True, exist_ok=True)

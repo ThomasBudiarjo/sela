@@ -488,7 +488,7 @@ impl Operator {
             // at once, with no library read.
             if let Some(snapshot) = scripture {
                 self.selected_song = None;
-                self.preview_snapshot(id, &snapshot);
+                self.preview_snapshot(id, snapshot);
                 self.name_preview();
             }
         }
@@ -648,15 +648,9 @@ impl Operator {
                     .tab_stop(true),
             );
         }
-        let confirmed = self.output.as_ref().and_then(|o| match o.live() {
-            LiveState::Confirmed(version) => Some(version),
-            LiveState::Unknown => None,
-        });
         // Marked only once the renderer acknowledged a slide of this entry.
-        let on_screen = self
-            .live_index(confirmed)
-            .and(self.live.as_ref())
-            .and_then(|item| item.entry);
+        let confirmed = self.confirmed_index();
+        let on_screen = self.confirmed_place().and_then(|(item, _)| item.entry);
         let header = match self.schedule.name() {
             Some(name) => t!(Msg::ScheduleTitled, title = name),
             None => t!(Msg::PaneSchedule).into(),

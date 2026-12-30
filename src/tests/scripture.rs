@@ -129,12 +129,9 @@ fn typing_a_reference_previews_it_and_go_live_shows_it_with_its_reference(cx: &m
         assert_eq!(item.slides.len(), 1);
         assert_eq!(
             item.slides[0].text,
-            "16 Alpha verse 16 light 17 Alpha verse 17\nlight 18 Alpha verse 18 light"
+            "16 Alpha verse 16\nlight 17 Alpha verse\n17 light 18 Alpha\nverse 18 light"
         );
-        assert_eq!(
-            item.footers.as_ref().unwrap()[0].0.as_ref(),
-            "John 3:16-18\nSynthetic SYA (SYA)"
-        );
+        assert_eq!(reference(&item.slides[0]), Some("John 3:16-18 (SYA)"));
         assert!(o.live.is_none(), "selection never reaches Live");
     });
     assert!(cx.debug_bounds("verse-1").is_some());
@@ -146,6 +143,12 @@ fn typing_a_reference_previews_it_and_go_live_shows_it_with_its_reference(cx: &m
         o.on_screen() == Some("John 3:16-18 (SYA) · John 3:16-18")
     });
     assert!(operator.read_with(&cx, |o, _| submitted(o)) >= 1);
+}
+
+/// The reference the audience sees with this slide.
+fn reference(slide: &sela::slides::Slide) -> Option<&str> {
+    let reference = slide.verse.as_ref()?.reference.as_ref()?;
+    reference.shown.then_some(reference.text.as_str())
 }
 
 fn cx_has_rows(o: &Operator, count: usize) -> bool {
@@ -304,8 +307,11 @@ fn cross_chapter_ranges_and_nonconsecutive_selection(cx: &mut TestAppContext) {
             [43_003_016, 43_003_036, 43_004_001, 43_004_002]
         );
         assert_eq!(preview_title(o), Some("John 3:16, 36-4:2 (SYA)"));
-        let slide = &o.preview.as_ref().unwrap().slides[0];
-        assert!(slide.text.starts_with("16 Alpha verse 16 light 36 Alpha"));
+        // Verses apart from each other have slides of their own.
+        let slides = &o.preview.as_ref().unwrap().slides;
+        assert_eq!(slides.len(), 2);
+        assert_eq!(slides[0].label, "John 3:16");
+        assert_eq!(slides[1].label, "John 3:36-4:2");
     });
     // Ctrl-click again removes it; a plain click selects one verse; Shift
     // extends from it (consecutive).
@@ -439,17 +445,13 @@ fn keyword_search_starts_at_two_characters_and_handles_empty_results(cx: &mut Te
 #[gpui::test]
 fn long_passages_split_into_readable_slides_in_order(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = open_tab(cx, |_| {});
+    operator.update(&mut cx, |o, _| o.settings.current.scripture.min_size = 72);
     type_box(&mut cx, &operator, "Psalm 119:1-24");
     settle(&mut cx, &operator, "long passage", |o| {
         selected(o).len() == 24
     });
     let slides = operator.read_with(&cx, |o, _| o.preview.as_ref().unwrap().slides.clone());
-    assert!(slides.len() >= 8, "{} slides", slides.len());
-    assert!(
-        slides
-            .iter()
-            .all(|s| s.text.lines().count() <= sela::scripture::passage::LAYOUT.lines)
-    );
+    assert_eq!(slides.len(), 4);
     let joined: Vec<String> = slides.iter().map(|s| s.text.replace('\n', " ")).collect();
     let all = joined.join(" ");
     let mut at = 0;
@@ -458,17 +460,86 @@ fn long_passages_split_into_readable_slides_in_order(cx: &mut TestAppContext) {
         let found = all[at..].find(&needle).expect("verses in order") + at;
         at = found + needle.len();
     }
-    assert_eq!(slides[0].label, "Psalms 119:1-3");
+    assert_eq!(slides[0].label, "Psalms 119:1-6");
     // Live steps through the pages with their own reference footers.
     click(&mut cx, "live-output");
     settle(&mut cx, &operator, "output connection", connected);
     click(&mut cx, "go-live");
     settle(&mut cx, &operator, "first page", |o| {
-        o.on_screen() == Some("Psalms 119:1-24 (SYA) · Psalms 119:1-3")
+        o.on_screen() == Some("Psalms 119:1-24 (SYA) · Psalms 119:1-6")
     });
     click(&mut cx, "live-next");
     settle(&mut cx, &operator, "second page", |o| {
-        o.on_screen() == Some("Psalms 119:1-24 (SYA) · Psalms 119:4-6")
+        o.on_screen() == Some("Psalms 119:1-24 (SYA) · Psalms 119:7-12")
+    });
+}
+
+/// Options › Main Output › Scripture reaches Preview and open items of the
+/// Schedule at once and Live with the next cue.
+#[gpui::test]
+fn scripture_options_lay_out_everything_but_the_slide_on_screen(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "Psalm 119:1-24");
+    settle(&mut cx, &operator, "long passage", |o| {
+        selected(o).len() == 24
+    });
+    click(&mut cx, "scripture-add");
+    let id = operator.update(&mut cx, |o, _| {
+        let id = o.schedule.entries().last().unwrap().id;
+        o.open_item(id, true);
+        id
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    let last = |o: &Operator| o.preview.as_ref().unwrap().slides.len() - 1;
+    let (before, verse) = operator.update(&mut cx, |o, _| {
+        o.preview_slide = last(o);
+        let verse = o.preview.as_ref().unwrap().verses[last(o)];
+        (o.live.as_ref().unwrap().slides.clone(), verse)
+    });
+
+    cx.simulate_keystrokes("alt-e up enter");
+    click(&mut cx, "options-tab-scripture");
+    for knob in [
+        "options-verse-apart",
+        "options-verse-abbreviate",
+        "options-verse-numbers",
+        "options-verse-place",
+        "options-verse-place-0",
+        // Off while the option it belongs to is off.
+        "options-verse-flow",
+        "options-verse-size",
+    ] {
+        click(&mut cx, knob);
+    }
+    assert!(cx.debug_bounds("options-verse-size-0").is_none());
+    click(&mut cx, "options-verse-flow");
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "laid out again", |o| {
+        o.preview.as_ref().is_some_and(|p| p.slides.len() == 24)
+    });
+    operator.read_with(&cx, |o, _| {
+        let item = o.preview.as_ref().unwrap();
+        assert!(item.slides[2].text.starts_with("Psalm line 3 "));
+        assert_eq!(reference(&item.slides[2]), Some("Ps 119:3 (SYA)"));
+        let shown = item.slides[2].verse.as_ref().unwrap();
+        assert!(shown.reference.as_ref().unwrap().before);
+        assert_eq!(item.verses[o.preview_slide], verse, "the same verse");
+        assert_eq!(o.item_slides.item(id).unwrap().slides.len(), 24);
+        assert!(Arc::ptr_eq(&o.live.as_ref().unwrap().slides, &before));
+    });
+    settle(&mut cx, &operator, "faces", |o| {
+        o.preview.as_ref().is_some_and(|p| p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the new slides", |o| {
+        o.live.as_ref().unwrap().slides.len() == 24 && o.on_screen().is_some()
+    });
+    let path = sela::settings::path_in(dir.path());
+    settle(&mut cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&path).is_ok_and(|text| text.contains("scripture_place=before"))
     });
 }
 
@@ -735,12 +806,12 @@ fn scripture_schedule_items_are_pinned_snapshots_that_survive_save_and_reopen(
         assert_eq!(item.title, "John 3:36; 4:2 (SYA)");
         assert_eq!(
             item.slides[0].text.replace('\n', " "),
-            "36 Alpha end of chapter 4:2 Alpha second"
+            "36 Alpha end of chapter"
         );
     });
     click(&mut cx, "go-live");
     settle(&mut cx, &operator, "reopened item live", |o| {
-        o.on_screen() == Some("John 3:36; 4:2 (SYA) · John 3:36; 4:2")
+        o.on_screen() == Some("John 3:36; 4:2 (SYA) · John 3:36")
     });
 }
 
@@ -876,7 +947,7 @@ fn a_switch_while_a_reply_is_in_flight_is_not_reverted_or_mislabelled(cx: &mut T
         assert_eq!(selected(o), [43_003_016]);
         assert_eq!(
             o.preview.as_ref().unwrap().slides[0].text,
-            "16 Beta verse 16 lamp"
+            "16 Beta verse 16\nlamp"
         );
     });
     // Keyword hits in SYB; switch to SYA and Add before the new search

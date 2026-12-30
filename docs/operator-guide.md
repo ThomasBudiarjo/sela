@@ -310,6 +310,11 @@ Song Theme**, **Copy to Scripture Theme** or **Copy to Presentation Theme**.
 
 ## Scriptures
 
+How verses look on the output is set in **Edit > Options > Main Output > Scripture**:
+verse numbers, the reference and its place, a slide for each verse, and the smallest
+letters before Sela begins another slide. Raise that size for fewer and larger lines.
+What is on the output stays until the next **Go Live**.
+
 The first time you open the tab it shows "Preparing Bibles…". KJV and WEB are
 included. Pick a translation in the left column.
 
@@ -325,8 +330,8 @@ included. Pick a translation in the left column.
 5. To keep it for later, press **Add to Schedule**.
 
 These forms work: `John 3`, `John 3-4`, `John 3:16`, `John 3:16-18`,
-`John 3:16-4:2`, `1 Cor 13:4`. These do not: `John 3 16`, `John 3:16,18`,
-`I Corinthians 13`. For a one-chapter book, write `Jude 1:5`.
+`John 3:16-4:2`, `John 3 16 18`, `1 Cor 13:4`. These do not: `John 3:16,18`,
+`I Corinthians 13`. In **Keyword**, words in quotes are searched as one phrase. For a one-chapter book, write `Jude 1:5`.
 
 Each slide shows its reference and translation at the bottom. A schedule item
 keeps its verses even if the translation file later changes. **Import Bible…**

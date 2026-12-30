@@ -91,6 +91,7 @@ mod tests {
     #[test]
     fn find_picks_the_first_matching_slide() {
         let slide = |label: &str| Slide {
+            verse: None,
             label: label.into(),
             text: String::new(),
             format: Default::default(),

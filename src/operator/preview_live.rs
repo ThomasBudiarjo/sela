@@ -17,6 +17,8 @@ pub(crate) struct Projected {
     /// `Theme::key` of the look the slides were built with (M1-08): a font
     /// job for another theme of the same revision never lands on them.
     theme: u64,
+    /// Verses have other slides with other options.
+    laid: Option<Laid>,
 }
 
 /// A revision's default projection: no stored choice, so the first
@@ -27,6 +29,7 @@ impl From<Version> for Projected {
             version,
             chosen: None,
             theme: 0,
+            laid: None,
         }
     }
 }
@@ -37,6 +40,7 @@ impl Item {
             version: self.version,
             chosen: self.chosen,
             theme: self.theme_key,
+            laid: self.passage.as_ref().map(|passage| passage.laid),
         }
     }
 }
@@ -257,21 +261,6 @@ pub(crate) fn copyright_footer(
         .as_ref()
         .filter(|_| options.display)
         .map(|strip| strip.text(options).into())
-}
-
-/// The strip text of slide `index`'s cue and whether the slide draws it. A
-/// scripture slide's own reference (EW8-OBS-056) shows unless its theme hides it; a
-/// song's copyright strip follows the copyright options.
-pub(crate) fn cue_footer(
-    footers: Option<&Footers>,
-    strip: Option<Arc<str>>,
-    options: &slides::CopyrightOptions,
-    index: usize,
-) -> (Option<Arc<str>>, bool) {
-    match footers.and_then(|footers| footers.get(index)) {
-        Some((own, shown)) => (Some(own.clone()), *shown),
-        None => (strip, footers.is_some() || options.shown_on(index)),
-    }
 }
 
 /// A tile out of view: its place only. The caller still adds the id, focus
@@ -1161,6 +1150,7 @@ impl Operator {
             let same = |live: &Item| {
                 (live.version, live.entry, live.chosen, live.foreign)
                     == (item.version, item.entry, item.chosen, item.foreign)
+                    && live.verses == item.verses
             };
             if !self.live.as_ref().is_some_and(same) {
                 self.keep_place(&item);
@@ -1300,8 +1290,8 @@ impl Operator {
         };
         let label = format!("{} · {}", item.title, slide_name(index, slide));
         let options = &self.settings.current.copyright;
-        let strip = copyright_footer(&item, options);
-        let (footer, footer_shown) = cue_footer(item.footers.as_ref(), strip, options, index);
+        let footer = copyright_footer(&item, options);
+        let footer_shown = options.shown_on(index);
         let job = CueJob {
             item: item.version,
             index,
@@ -1510,6 +1500,29 @@ impl Operator {
 
     pub(crate) fn live_index(&self, version: Option<ContentVersion>) -> Option<usize> {
         slides::slide_index(self.live.as_ref()?.version, version?)
+    }
+
+    /// The slide of the live item that the renderer has acknowledged.
+    pub(crate) fn confirmed_index(&self) -> Option<usize> {
+        let (item, index) = self.confirmed_place()?;
+        // Verses may be on other slides since, while the audience still has the
+        // one before: the same place in the item is then another slide.
+        let slide = |item: &Item| {
+            let words = item.slides.get(index).map(|slide| slide.text.clone());
+            (item.entry, item.verses.get(index).copied(), words)
+        };
+        (self.live.as_ref().map(slide) == Some(slide(item))).then_some(index)
+    }
+
+    /// The revision that is live as the audience has it, maybe laid out
+    /// otherwise than the live item, and its slide on screen.
+    pub(crate) fn confirmed_place(&self) -> Option<(&Item, usize)> {
+        let LiveState::Confirmed(version) = self.output.as_ref()?.live() else {
+            return None;
+        };
+        let index = self.live_index(Some(version))?;
+        let item = self.views.confirmed_item().or(self.live.as_ref())?;
+        Some((item, index))
     }
 
     pub(crate) fn output_line(&self) -> String {
@@ -1814,12 +1827,7 @@ impl Operator {
         let look = self.want_slide_images(look, drawn.clone(), self.requested_slide());
         // Preview was built before this pane, so both have asked by now.
         self.draw_slide_images(cx);
-        let output = self.output.as_ref();
-        let confirmed = output.and_then(|o| match o.live() {
-            LiveState::Confirmed(version) => Some(version),
-            LiveState::Unknown => None,
-        });
-        let confirmed = self.live_index(confirmed);
+        let confirmed = self.confirmed_index();
         let lines = self.live_lines();
         let footer = self.live_footer();
         let tiles = self.live.as_ref().map(|item| {
@@ -1895,6 +1903,7 @@ mod tests {
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let slide = Slide {
+                verse: None,
                 label: "Verse".into(),
                 text: self.0.clone(),
                 format: Default::default(),

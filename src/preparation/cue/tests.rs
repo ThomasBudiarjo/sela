@@ -16,6 +16,7 @@ const EXTENT: Extent = Extent {
 fn job(tag: u64) -> CueJob {
     let format = SlideFormat::default();
     let slides: Arc<[Slide]> = vec![Slide {
+        verse: None,
         label: "Verse 1".into(),
         text: "First original line\nSecond original line".into(),
         format: format.clone(),
@@ -48,6 +49,7 @@ fn a_hidden_strip_still_shapes_the_normalized_size_and_the_cap_follows_the_strip
     let format = SlideFormat::default();
     let slides: Arc<[Slide]> = (0..2)
         .map(|_| Slide {
+            verse: None,
             label: "Verse".into(),
             text: (1..=9)
                 .map(|n| format!("Original line {n}"))

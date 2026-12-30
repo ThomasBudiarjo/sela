@@ -9,6 +9,7 @@ use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::clocks::{self, Format};
 use crate::i18n::Language;
 use crate::pane_layout::{self, Layout};
+use crate::scripture::passage::{self, MIN_SIZES, Place};
 use crate::services::{MAX_SERVICES, Service};
 use crate::slides::CopyrightOptions;
 use crate::song_order::{SongOrder, SongSort};
@@ -123,6 +124,9 @@ pub struct Settings {
     /// Options › Main Output › Alerts (`alert_*`; written only when not the
     /// default).
     pub alerts: AlertSettings,
+    /// Options › Main Output › Scripture (`scripture_*`; written only when not
+    /// the default).
+    pub scripture: passage::Options,
     /// Options › Main Output › Transitions (`transition_slide`, `_black`,
     /// `_clear`, `_logo`; written only when not the default).
     pub transitions: Transitions,
@@ -480,6 +484,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.schedule_view = named.unwrap_or_default();
         } else if key.starts_with("alert_") {
             settings.alerts.accept(key, value);
+        } else if key.starts_with("scripture_") {
+            accept_scripture(&mut settings.scripture, key, value);
         } else if let Some(row) = key.strip_prefix("transition_") {
             if let Some(at) = TRANSITIONS.iter().position(|name| *name == row)
                 && let Some(transition) = Transition::parse(value)
@@ -572,6 +578,7 @@ pub fn render(settings: &Settings) -> String {
         ));
     }
     settings.alerts.render(&mut text);
+    render_scripture(settings.scripture, &mut text);
     for (name, row) in TRANSITIONS.iter().zip(settings.transitions.rows()) {
         if row != Transition::default() {
             text.push_str(&format!("transition_{name}={}\n", row.render()));
@@ -591,6 +598,61 @@ pub fn render(settings: &Settings) -> String {
         text.push_str(&layout.render());
     }
     text
+}
+
+const PLACES: [&str; 3] = ["before", "after", "passage"];
+
+/// The check boxes of the Scripture tab by their keys.
+fn scripture_checks(options: &mut passage::Options) -> [(&'static str, &mut bool); 9] {
+    [
+        ("scripture_numbers", &mut options.numbers),
+        ("scripture_reference", &mut options.reference),
+        ("scripture_whole", &mut options.whole),
+        ("scripture_indent", &mut options.indent),
+        ("scripture_abbreviate", &mut options.abbreviated),
+        ("scripture_spaced", &mut options.spaced),
+        ("scripture_reference_only", &mut options.only),
+        ("scripture_each_verse", &mut options.apart),
+        ("scripture_flow", &mut options.flow),
+    ]
+}
+
+/// Takes one `scripture_*` line; a value out of bounds keeps the default.
+fn accept_scripture(options: &mut passage::Options, key: &str, value: &str) {
+    if key == "scripture_place" {
+        if let Some(at) = PLACES.iter().position(|name| *name == value) {
+            options.place = Place::ALL[at];
+        }
+    } else if key == "scripture_min_size" {
+        let size = value.parse().ok();
+        options.min_size = size
+            .filter(|size| MIN_SIZES.contains(size))
+            .unwrap_or(options.min_size);
+    } else {
+        let mut checks = scripture_checks(options).into_iter();
+        if let Some((_, on)) = checks.find(|(name, _)| *name == key)
+            && matches!(value, "0" | "1")
+        {
+            *on = value == "1";
+        }
+    }
+}
+
+fn render_scripture(mut options: passage::Options, text: &mut String) {
+    let mut default = passage::Options::default();
+    if options.place != default.place {
+        let place = PLACES[options.place as usize];
+        text.push_str(&format!("scripture_place={place}\n"));
+    }
+    if options.min_size != default.min_size {
+        text.push_str(&format!("scripture_min_size={}\n", options.min_size));
+    }
+    let checks = scripture_checks(&mut options).into_iter();
+    for ((key, on), (_, was)) in checks.zip(scripture_checks(&mut default)) {
+        if on != was {
+            text.push_str(&format!("{key}={}\n", u8::from(*on)));
+        }
+    }
 }
 
 pub fn path_in(profile: &Path) -> PathBuf {
@@ -1443,6 +1505,28 @@ mod tests {
         let many = "service=Sun 10:00:00 12:00:00\n".repeat(MAX_SERVICES + 1);
         let settings = parse(&format!("sela-settings 1\n{many}")).unwrap();
         assert_eq!(settings.services.len(), MAX_SERVICES);
+    }
+
+    #[test]
+    fn scripture_options_round_trip_and_bad_values_keep_the_default() {
+        let mut settings = Settings::default();
+        assert!(!render(&settings).contains("scripture"));
+        // One at a time, so that no key stands for another.
+        for at in 0..9 {
+            let mut one = Settings::default();
+            let on = &mut *scripture_checks(&mut one.scripture)[at].1;
+            *on = !*on;
+            assert_eq!(parse(&render(&one)).unwrap().scripture, one.scripture);
+        }
+        settings.scripture = passage::Options {
+            place: Place::Passage,
+            min_size: 72,
+            ..Default::default()
+        };
+        assert_eq!(parse(&render(&settings)).unwrap(), settings);
+        let odd = "sela-settings 1\nscripture_place=left\nscripture_min_size=9\n\
+            scripture_flow=no\nscripture_numbers=\nscripture_new=1\n";
+        assert_eq!(parse(odd).unwrap(), Settings::default());
     }
 
     #[test]

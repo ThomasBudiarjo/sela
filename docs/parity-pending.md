@@ -511,7 +511,7 @@ Common Windows prerequisites are listed once in
 - [ ] **PP-BIB-01 Scripture reference entry** (VAL-BIBLE-010). Steps: type
   references in the Scriptures tab: completion order and accept key, "Jude 5",
   "John 3 16", "John 3:16-4:2". Sela now: the Scriptures tab parses as you
-  type; `John 3 16` is malformed, `Jude 5` is chapter 5 (missing); book
+  type; `John 3 16 18` is John 3:16-18, as EW's manual says, `Jude 5` is chapter 5 (missing); book
   suggestions in canonical order, Tab or a click takes one (best guess).
   Re-run: `scripture-windows.py`, `cargo test --bin sela tests::scripture`.
 
@@ -1375,8 +1375,8 @@ is a Sela best guess recorded in docs/reference-observations.md
   Re-run: `scripture-windows.py`, then compare captures.
 - [ ] **PP-BIB-03 Keyword search** (M4-04). Steps: search "only begotten" and
   "light"; record whether a separate mode is needed, the minimum length, the
-  match rule (all words, prefix, phrase), the hit order and the hit row
-  format. Sela now: Keyword mode, all words with the last as a prefix,
+  match rule (all words, prefix, phrase in quotes), the hit order and the hit row
+  format. Sela now: Keyword mode, all words with the last as a prefix, words in quotes as one phrase,
   canonical order, 200 hits, from two characters (owner decision).
   Re-run: `scripture-windows.py`.
 - [ ] **PP-BIB-04 Verse selection and Go Live** (M4-04). Steps: type "John
@@ -1389,9 +1389,12 @@ is a Sela best guess recorded in docs/reference-observations.md
   Steps: send Psalm 119:1-24 live with the default Options › Scripture
   settings; count the slides, note where each break falls, the font size, and
   where and how the reference appears ("After Each Slide": per slide or the
-  whole passage?). Sela now: 44-character lines, 6 lines per slide, breaks
-  between verses, each slide's own reference over the translation name as the
-  footer strip. Re-run: `cargo test --bin sela tests::scripture::long_passages_split_into_readable_slides_in_order`.
+  whole passage?). Also with Reference Location, Show Complete Passage,
+  Reference Indent, Additional Line Spacing, Show Reference Only, Break on new
+  verse and without Automatically Flow; is 48 the size on a 1080-line output?
+  Which range does the size have? Sela now (M4-04a): as many verses as fit at 48
+  pixels of 1080 lines, 24 to 120 to choose from, small raised numbers, the
+  reference with the translation's short name at the right, smaller. Re-run: `cargo test --bin sela tests::scripture::long_passages_split_into_readable_slides_in_order`.
 - [ ] **PP-BIB-06 Malformed or missing references** (VAL-BIBLE-009). Steps:
   type "John 3:99", "Hezekiah 1", "John 3:18-16"; record the message and
   whether the previous verses stay. Sela now: red note, previous list,

@@ -198,7 +198,7 @@ impl Operator {
         let entry = self.schedule.get(id);
         let verses = entry.and_then(|entry| entry.scripture.clone());
         if let Some(snapshot) = verses.filter(|_| !self.item_slides.read.contains_key(&id)) {
-            let item = self.snapshot_item(id, &snapshot);
+            let item = self.verse_item(snapshot, Some(id));
             self.item_slides.read.insert(id, item);
         }
     }
@@ -450,7 +450,7 @@ impl Operator {
     pub(crate) fn open_rows(
         &mut self,
         on_screen: Option<EntryId>,
-        confirmed: Option<ContentVersion>,
+        confirmed: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Vec<Vec<gpui::AnyElement>> {
         let span = self.begin_slide_rows();
@@ -469,7 +469,6 @@ impl Operator {
             }
             top += height;
             let live = confirmed.filter(|_| on_screen == Some(id));
-            let live = live.and_then(|version| self.live_index(Some(version)));
             let rows = self.item_slide_rows(index, id, top, &span, live, cx);
             top += self.slides_h(id);
             rows

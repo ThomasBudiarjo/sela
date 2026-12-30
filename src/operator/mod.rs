@@ -229,8 +229,6 @@ impl Render for StatusHint {
     }
 }
 
-pub(super) type Footers = Arc<[(Arc<str>, bool)]>;
-
 #[derive(Clone)]
 pub(super) struct Item {
     pub(super) version: Version,
@@ -267,10 +265,8 @@ pub(super) struct Item {
     pub(super) theme_unloaded: bool,
     /// What it asked of the library's themes when it was loaded.
     pub(super) wish: sela::theme::Wish,
-    /// Per-slide footer replacing `copyright` (a scripture slide's own
-    /// reference and translation, EW "Reference Location: After Each
-    /// Slide", EW8-OBS-056) and whether its theme shows it; `None` for songs.
-    pub(super) footers: Option<Footers>,
+    /// The Bible verses its slides were made from; `None` for songs.
+    pub(super) passage: Option<Passage>,
     /// The slides of Bible verses; empty for songs.
     pub(super) verses: Arc<[VersePart]>,
     /// From a profile opened earlier (M1-12b): `version` names another
@@ -279,6 +275,17 @@ pub(super) struct Item {
     /// Its first slide follows the last (Loop Presentation).
     pub(super) looping: bool,
 }
+
+/// Bible verses, and what decides how they are shared out over slides besides
+/// their theme.
+#[derive(Clone)]
+pub(super) struct Passage {
+    pub(super) snapshot: Arc<sela::scripture::Snapshot>,
+    pub(super) laid: Laid,
+}
+
+/// Options and output that verses were laid out for.
+pub(super) type Laid = (sela::scripture::passage::Options, Extent);
 
 impl Item {
     /// The theme state `Operator::wanted_theme` compares: stamp, notes, and
@@ -290,6 +297,13 @@ impl Item {
             self.theme_unloaded,
             self.tried,
         )
+    }
+
+    /// The slide with this verse, or the last one that begins before it: verses
+    /// may have moved to other slides.
+    pub(super) fn slide_of(&self, verse: Option<VersePart>) -> usize {
+        let before = |first: &VersePart| Some(*first) <= verse;
+        self.verses.iter().rposition(before).unwrap_or(0)
     }
 
     /// Position of the arrangement these slides follow: the stored choice

@@ -1255,6 +1255,7 @@ impl Operator {
             Control::DialogCancel
                 if self.close_service_list()
                     || self.close_clock_list()
+                    || self.close_scripture_list()
                     || self.close_transition_list() => {}
             Control::DialogCancel if self.dialog.is_some() => {
                 if self.dialog == Some(Dialog::UpdateItems) {

@@ -12,7 +12,7 @@ and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
 **Resume here:** M1-09d (Edit Item… for a scripture), M1-03c (one monitor and Ctrl+Space),
-M4-04a (Scripture options and phrase search), then M1-16a, in the order of
+then M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -56,6 +56,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    presentation, on Linux (record at the end). Next: PP-KEY-13 with EW, and a Windows script.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
+0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
+   out by Options › Main Output › Scripture, on Linux (record at the end). Next: PP-BIB-05 with
+   EW, then M4-04b.
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6170,3 +6173,23 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   together: fmt, clippy, 991 library and 678 program tests, the Windows cross-check, the build
   and all 27 X11 scripts.
 - Not run: Windows.
+
+### M4-04a — Scripture options and slides of verses (2026-12-30)
+
+- State: **implemented-unqualified** (EW8-OBS-056, EW8-OBS-115, THO-1003). The owner asked for
+  verses as EasyWorship formats them, tried with a complete Indonesian Bible (Terjemahan Baru).
+- References typed with spaces (`John 3 16 18`), phrases in quotes, small raised verse numbers, the
+  reference beside the words in place of the strip, and Options › Main Output › Scripture with all
+  its controls but the fonts and Enable Scripture Support (M4-04b).
+- Code: `src/scripture/passage.rs` (options, slides), `scene::Marks` (numbers and reference on their
+  way to the renderer), `slides::Verse`, `src/operator/options/scripture.rs`; settings `scripture_*`.
+- Decisions: 48 is taken as pixels at 1080 lines, as Sela's own font sizes are; a verse too long for
+  one slide is shared out evenly; the translation's long name is not on the slide any more, only its
+  short one, as in EW; the lines are measured with the bundled face.
+- Known gap: a look given to one slide is not seen while no slide begins with its verse.
+- Tried with the Terjemahan Baru in the real app: John 3:16-18, Psalm 23, Esther 8:9, John 11:35 and
+  Psalm 119:1-40, before and after a change of the options. Its text is under copyright and is in
+  neither the repository nor a fixture.
+- Checked: fmt, 997 library and 680 program tests, `scripture-x11.py --kind dual`. Captures inspected
+  in Indonesian at 1280x800 and 720x440.
+- Not run: Windows, comparison with EW.

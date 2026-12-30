@@ -459,7 +459,7 @@ impl Operator {
             theme_missing: missing,
             theme_unloaded: unloaded,
             wish,
-            footers: None,
+            passage: None,
             verses: Arc::default(),
             foreign: false,
             looping: song.looping,
@@ -469,45 +469,28 @@ impl Operator {
     /// What these Bible verses look like now: as their item has it, as a theme
     /// tried on them, or as the library's default for verses, which may not be
     /// known.
-    fn verse_look(&self, item: &Item) -> (ItemTheme, bool) {
-        let own = item
-            .entry
-            .and_then(|id| self.schedule.get(id)?.theme.clone());
-        let tried = self.themes.composed_for(item.version);
-        let tried = tried.filter(|_| item.entry.is_none());
+    pub(crate) fn verse_look(&self, version: Version, entry: Option<EntryId>) -> (ItemTheme, bool) {
+        let own = entry.and_then(|id| self.schedule.get(id)?.theme.clone());
+        let tried = self.themes.composed_for(version);
+        let tried = tried.filter(|_| entry.is_none());
         match own.or_else(|| Some(ItemTheme::new(tried?.clone(), true))) {
             Some(look) => (look, false),
             None => {
-                let (theme, _, unloaded) = self.library_view(item.wish);
+                let (theme, _, unloaded) = self.library_view(VERSES);
                 (ItemTheme::new(theme, false), unloaded)
             }
         }
     }
 
-    /// Gives Bible verses their look.
+    /// Gives Bible verses their look and their slides.
     pub(crate) fn dress(&self, item: &mut Item) {
-        let (look, unloaded) = self.verse_look(item);
-        let themes = || item.verses.iter().map(|verse| look.of(*verse));
-        item.slides = themes()
-            .zip(item.slides.iter())
-            .map(|(theme, slide)| Slide {
-                format: theme.format.clone(),
-                background: theme.background.clone(),
-                ..slide.clone()
-            })
-            .collect();
-        item.footers = item.footers.take().map(|footers| {
-            let footers = footers.iter().map(|(text, _)| text.clone());
-            footers
-                .zip(themes().map(|theme| theme.show_copyright))
-                .collect()
-        });
-        item.theme_key = look.key();
-        item.theme_stamp = look.stamp();
-        item.theme_name = theme_name(&look.theme);
-        item.tried = item.entry.is_none() && self.themes.composed_for(item.version).is_some();
-        item.theme_unloaded = unloaded;
-        item.resolved = None;
+        if let Some(passage) = &item.passage {
+            *item = self.verse_item(passage.snapshot.clone(), item.entry);
+        }
+    }
+
+    pub(crate) fn wanted_layout(&self) -> Laid {
+        (self.settings.current.scripture, self.slide_extent())
     }
 
     /// Verses in Preview and in the Schedule follow their item, the library's
@@ -521,7 +504,9 @@ impl Operator {
         }
         if let Some(mut item) = self.preview.take() {
             if !item.foreign && self.is_undressed(&item) {
+                let at = item.verses.get(self.preview_slide).copied();
                 self.dress(&mut item);
+                self.preview_slide = item.slide_of(at);
                 self.scripture.resolve_soon();
             }
             self.preview = Some(item);
@@ -530,7 +515,9 @@ impl Operator {
     }
 
     pub(crate) fn is_undressed(&self, item: &Item) -> bool {
-        !item.verses.is_empty() && item.theme_view() != self.wanted_theme(item)
+        item.passage.as_ref().is_some_and(|passage| {
+            passage.laid != self.wanted_layout() || item.theme_view() != self.wanted_theme(item)
+        })
     }
 
     /// Items with verses that have no look yet keep the default one from now on.
