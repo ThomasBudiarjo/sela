@@ -397,6 +397,16 @@ fn scripture_is_looked_up_shown_and_scheduled(cx: &mut TestAppContext) {
         );
     });
     assert!(results[2].contains("installed translations"));
+
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.no_scripture_tab = true;
+    });
+    script.calls(&[("show_scripture", json!({ "reference": "John 3:17" }))]);
+    script.says("ok");
+    say(&mut cx, "john three seventeen");
+    finished(&mut cx, &operator);
+    let results = script.results(3);
+    assert!(results[0].contains("turned off"), "{results:?}");
 }
 
 #[gpui::test]

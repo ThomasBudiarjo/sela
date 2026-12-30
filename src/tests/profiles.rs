@@ -197,17 +197,19 @@ fn a_switch_keeps_the_audience_and_swaps_library_and_schedule(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn the_window_takes_the_interface_color_of_the_new_profile(cx: &mut TestAppContext) {
+fn the_window_takes_the_color_and_the_tabs_of_the_new_profile(cx: &mut TestAppContext) {
     use sela::settings::{self, Settings};
     let profiles = two();
     save_song(&library_in(&profiles.youth), None, "Youth Song", "Words");
     let dark = Settings {
         dark: true,
+        no_scripture_tab: true,
         ..Settings::default()
     };
     settings::save(&settings::path_in(&profiles.youth), &dark).unwrap();
     let library = library_with_song(&profiles.default);
     let (mut cx, operator) = start(cx, &profiles, library);
+    click(&mut cx, "Scriptures");
     for (row, dark) in [("bar-profiles-1", true), ("bar-profiles-0", false)] {
         choose(&mut cx, row);
         finish_switch(&mut cx, &operator);
@@ -215,6 +217,8 @@ fn the_window_takes_the_interface_color_of_the_new_profile(cx: &mut TestAppConte
             o.settings.current.dark == dark && o.autosave_ready()
         });
         assert_eq!(crate::ui::theme::is_dark(), dark);
+        assert_eq!(cx.debug_bounds("Scriptures").is_none(), dark);
+        assert_eq!(operator.read_with(&cx, |o, _| o.tab), 0);
     }
 }
 

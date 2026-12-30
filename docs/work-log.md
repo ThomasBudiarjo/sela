@@ -57,8 +57,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
    out by Options › Main Output › Scripture, on Linux (record at the end). The short name of an
-   imported translation can be changed, and words, numbers and reference have fonts of their own.
-   Next: PP-BIB-05, PP-BIB-12 and PP-BIB-13 with EW, then the rest of M4-04b.
+   imported translation can be changed, words, numbers and reference have fonts of their own, and
+   the Scriptures tab can be turned off.
+   Next: PP-BIB-05 and PP-BIB-12 to PP-BIB-14 with EW, then more free Bibles (M4-04b).
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6264,3 +6265,19 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   test fail.
 - Not run: Windows, comparison with EW (PP-BIB-13).
 - Next: Enable Scripture Support.
+
+### M4-04b — Enable Scripture Support (2026-12-30)
+
+- State: **active**; this part is implemented-unqualified (THO-1133).
+- Options › Main Output › Scripture begins with "Enable support for displaying scriptures". Off, the
+  Scriptures tab is gone. Rules: `docs/scripture.md`.
+- Code: `Settings::no_scripture_tab`, `Operator::tab_available` and `leave_scriptures`.
+- Decisions: verses in the Schedule, in Preview and live stay, as the manual speaks of the tab only;
+  the rest of the page stays usable, since it lays out those verses; the assistant says that scripture
+  is off instead of looking verses up. The Options dialog is 52 pixels taller, so the page still
+  fits at 1280x800.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1005 library and 692
+  program tests, the Windows cross-check, the build and all 27 X11 scripts. Removing a rule made a
+  test fail. Captures inspected in both languages at 1280x800 and 720x440.
+- Not run: Windows, comparison with EW (PP-BIB-14).
+- Next: more free Bibles to choose from.

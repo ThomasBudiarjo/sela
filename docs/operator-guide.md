@@ -318,6 +318,9 @@ there; numbers and reference also have a size beside the words. A scripture them
 font or color of its own keeps it for the words.
 What is on the output stays until the next **Go Live**.
 
+If you never show verses, clear **Enable support for displaying scriptures** at the top of
+that page: the **Scriptures** tab goes away. Verses already in a schedule still work.
+
 The first time you open the tab it shows "Preparing Bibles…". KJV and WEB are
 included. Pick a translation in the left column.
 

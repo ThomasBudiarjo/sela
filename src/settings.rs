@@ -128,6 +128,9 @@ pub struct Settings {
     /// Options › Main Output › Scripture (`scripture_*`; written only when not
     /// the default).
     pub scripture: passage::Options,
+    /// "Enable support for displaying scriptures" on the same page is off: there
+    /// is no Scriptures tab (`scripture_support=0`, written only then).
+    pub no_scripture_tab: bool,
     /// Options › Main Output › Transitions (`transition_slide`, `_black`,
     /// `_clear`, `_logo`; written only when not the default).
     pub transitions: Transitions,
@@ -485,6 +488,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.schedule_view = named.unwrap_or_default();
         } else if key.starts_with("alert_") {
             settings.alerts.accept(key, value);
+        } else if key == "scripture_support" {
+            settings.no_scripture_tab = value == "0";
         } else if key.starts_with("scripture_") {
             accept_scripture(&mut settings.scripture, key, value);
         } else if let Some(row) = key.strip_prefix("transition_") {
@@ -579,6 +584,9 @@ pub fn render(settings: &Settings) -> String {
         ));
     }
     settings.alerts.render(&mut text);
+    if settings.no_scripture_tab {
+        text.push_str("scripture_support=0\n");
+    }
     render_scripture(settings.scripture.clone(), &mut text);
     for (name, row) in TRANSITIONS.iter().zip(settings.transitions.rows()) {
         if row != Transition::default() {
@@ -1553,6 +1561,18 @@ mod tests {
         assert_eq!(parse(&text), Ok(held));
         let odd = parse("sela-settings 1\nadvance_schedule=maybe\n").unwrap();
         assert!(!odd.hold_schedule);
+    }
+
+    #[test]
+    fn scripture_support_is_on_unless_the_file_says_0() {
+        assert!(!render(&Settings::default()).contains("scripture_support"));
+        let off = Settings {
+            no_scripture_tab: true,
+            ..Default::default()
+        };
+        assert_eq!(parse(&render(&off)), Ok(off));
+        let odd = parse("sela-settings 1\nscripture_support=\n").unwrap();
+        assert_eq!(odd, Settings::default());
     }
 
     #[test]

@@ -69,6 +69,11 @@ pub(crate) fn empty_detail(title: impl Into<SharedString>, text: &'static str) -
 }
 
 impl Operator {
+    /// Whether the tab at `index` of `TABS` is there.
+    pub(crate) fn tab_available(&self, index: usize) -> bool {
+        index != 1 || !self.settings.current.no_scripture_tab
+    }
+
     /// The detail area of the selected resource tab, `width` wide.
     pub(crate) fn resource_detail(
         &mut self,

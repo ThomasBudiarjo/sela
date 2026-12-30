@@ -1106,6 +1106,7 @@ impl Operator {
             }
             tab if tab.tab_number().is_some() && !self.collapsed => {
                 self.tab = tab.tab_number().unwrap_or_default();
+                self.leave_scriptures(cx);
             }
             Control::NewSongButton | Control::NewSongItem => {
                 self.new_menu = false;

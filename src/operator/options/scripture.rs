@@ -1,6 +1,5 @@
 //! Options › Main Output › Scripture (M4-04a, M4-04b, EW8-OBS-056).
-//! EasyWorship's three font menus are rows of lists here. "Enable Scripture
-//! Support" is not built (M4-04b).
+//! EasyWorship's three font menus are rows of lists here.
 
 use super::super::controls::{
     BUNDLED, DropDown, DropDownEvent, DropDowns, chosen_color, chosen_font, color_choice,
@@ -232,6 +231,9 @@ enum List {
 pub(crate) struct ScriptureOptions {
     /// Choices being edited (`None` while Options is closed).
     pub(crate) draft: Option<Options>,
+    /// The Scriptures tab is turned off.
+    pub(super) off_draft: Option<bool>,
+    off_focus: FocusHandle,
     focus: [FocusHandle; Knob::ALL.len()],
     /// By `Part` and `Trait`.
     font_focus: [[FocusHandle; 4]; 3],
@@ -241,9 +243,9 @@ pub(crate) struct ScriptureOptions {
 
 impl ScriptureOptions {
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
-        let stop = |at: usize| {
+        let stop = |at: isize| {
             cx.focus_handle()
-                .tab_index(SCRIPTURE_TAB + at as isize)
+                .tab_index(SCRIPTURE_TAB + at)
                 .tab_stop(true)
         };
         // As drawn: the font of the words, the numbers and their font, the
@@ -252,13 +254,15 @@ impl ScriptureOptions {
             stop(match at {
                 0 => 4,
                 1 => 9,
-                at => at + 12,
+                at => at as isize + 12,
             })
         });
         Self {
             draft: None,
+            off_draft: None,
+            off_focus: stop(-1),
             focus,
-            font_focus: [0, 5, 10].map(|row| std::array::from_fn(|at| stop(row + at))),
+            font_focus: [0, 5, 10].map(|row| std::array::from_fn(|at| stop(row + at as isize))),
             fonts: gpui::UniformListScrollHandle::new(),
             lists: DropDowns::default(),
         }
@@ -268,7 +272,32 @@ impl ScriptureOptions {
 impl Operator {
     pub(super) fn begin_scripture_options(&mut self) {
         self.settings.scripture.draft = Some(self.settings.current.scripture.clone());
+        self.settings.scripture.off_draft = Some(self.settings.current.no_scripture_tab);
         self.settings.scripture.lists = DropDowns::default();
+    }
+
+    /// The Scriptures tab is not there while Options turns it off: Songs is
+    /// shown instead, and has the focus that Options would give back to it.
+    pub(crate) fn leave_scriptures(&mut self, cx: &App) {
+        if !self.settings.current.no_scripture_tab {
+            return;
+        }
+        if !self.tab_available(self.tab) {
+            self.tab = 0;
+        }
+        let tab = &self.controls[Control::TabScriptures];
+        let gone = |origin: &FocusHandle| origin == tab || self.scripture.owns(origin, cx);
+        if self.dialog_return.as_ref().is_some_and(gone) {
+            self.dialog_return = Some(self.controls[Control::TabSongs].clone());
+        }
+    }
+
+    fn toggle_scripture_support(&mut self) {
+        if self.settings.loaded
+            && let Some(off) = &mut self.settings.scripture.off_draft
+        {
+            *off = !*off;
+        }
     }
 
     pub(crate) fn close_scripture_list(&mut self) -> bool {
@@ -494,6 +523,14 @@ impl Operator {
             self.option_check(id, t!(name), (on, enabled), focus, flip, cx)
         };
         let heading = |msg: Msg| div().font_weight(FontWeight::MEDIUM).child(t!(msg));
+        let hint = |msg: Msg| {
+            div()
+                .pl_2()
+                .text_size(px(TEXT_SMALL))
+                .text_color(rgb(MUTED))
+                .child(t!(msg))
+        };
+        let off = self.settings.scripture.off_draft.unwrap_or_default();
         let numbers = row(Knob::Numbers);
         let reference = row(Knob::Reference);
         let placing: Vec<_> = Knob::ALL[2..8].iter().map(|knob| row(*knob)).collect();
@@ -502,15 +539,18 @@ impl Operator {
             .debug_selector(|| "options-scripture-page".into())
             .flex()
             .flex_col()
-            .child(heading(Msg::OptionsVerseWords))
+            .child(self.option_check(
+                "options-scripture-support",
+                t!(Msg::OptionsScriptureSupport),
+                (!off, self.settings.loaded),
+                &self.settings.scripture.off_focus,
+                Self::toggle_scripture_support,
+                cx,
+            ))
+            .child(hint(Msg::OptionsScriptureSupportHint))
+            .child(heading(Msg::OptionsVerseWords).mt_1())
             .child(self.scripture_font_row(Part::Words, cx))
-            .child(
-                div()
-                    .pl_2()
-                    .text_size(px(TEXT_SMALL))
-                    .text_color(rgb(MUTED))
-                    .child(t!(Msg::OptionsVerseFontHint)),
-            )
+            .child(hint(Msg::OptionsVerseFontHint))
             .child(numbers)
             .child(self.scripture_font_row(Part::Number, cx))
             .child(heading(Msg::OptionsVerseReferences).mt_1())

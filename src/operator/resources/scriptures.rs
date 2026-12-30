@@ -181,6 +181,22 @@ impl ScriptureTab {
 }
 
 impl ScriptureTab {
+    /// Whether `focus` is of something on this tab.
+    pub(crate) fn owns(&self, focus: &FocusHandle, cx: &App) -> bool {
+        let single = [
+            &self.list_focus,
+            &self.clear_focus,
+            &self.import_focus,
+            &self.add_focus,
+        ];
+        let mut own = single
+            .into_iter()
+            .chain(&self.mode_focus)
+            .chain(&self.suggestion_focus)
+            .chain(&self.translation_focus);
+        *focus == self.input.focus_handle(cx) || own.any(|own| own == focus)
+    }
+
     /// Faces of new or restyled verses resolve off the UI thread on the next
     /// poll.
     pub(crate) fn resolve_soon(&mut self) {

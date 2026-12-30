@@ -20,7 +20,8 @@ focus:
    reference is also checked: the last line has ink at the right only.
    Options › Main Output › Scripture › Break on new verse then gives Preview
    a slide for each verse; the output keeps its slide, and so does OK again
-   without it.
+   without it. Without "Enable support for displaying scriptures" the tab is
+   gone until it is on again, and the output keeps its slide.
 3. Type "b", "." and Page Down into the box (Black and Go Live outside text
    fields): the audience output does not change.
 4. Type the malformed "John 3:99": the note says "John 3 has 36 verses in
@@ -230,6 +231,25 @@ def body(session: nx.Session) -> str:
     if not all(places.values()) or max(places["number"]) >= min(places["reference"]):
         raise nx.Failure(f"wrong colors on the output: {summary['verse_font_pixels']}")
     live = image.digest()
+
+    # Without scripture support there is no Scriptures tab; the output stays.
+    def support(there: bool) -> None:
+        nx.press(operator, "alt+e")
+        time.sleep(0.4)
+        nx.press(operator, "Up", "Return")
+        click("options-tab-scripture")
+        click("options-scripture-support")
+        session.save(operator, f"operator-options-scripture-support-{there}")
+        click("dialog-confirm")
+        shown = lambda: ("Scriptures" in app.controls(operator)) == there
+        nx.wait_until(shown, 10, f"Scriptures tab: {there}")
+        session.save(operator, f"operator-scripture-support-{there}")
+        if nx.digest(screen) != live:
+            raise nx.Failure("scripture support changed the slide on the output")
+
+    support(False)
+    support(True)
+    click("Scriptures")
 
     # Typing never triggers live shortcuts: B, period, Page Down in the box.
     click("scripture-reference")

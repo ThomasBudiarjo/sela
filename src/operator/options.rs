@@ -295,6 +295,7 @@ impl Operator {
                         crate::ui::theme::set_dark(loaded.settings.dark);
                         let before = self.settings.current.transitions;
                         self.settings.current = loaded.settings;
+                        self.leave_scriptures(cx);
                         self.settings.sync_slot();
                         if self.settings.current.transitions != before {
                             self.send_transitions();
@@ -489,6 +490,7 @@ impl Operator {
         let transitions = self.settings.transitions.draft.take();
         // Reaches Preview and the Schedule at once, Live with the next cue.
         let scripture = self.settings.scripture.draft.take();
+        let no_tab = self.settings.scripture.off_draft.take();
         if !self.settings.loaded {
             self.settings.language_draft = None;
             self.settings.hold_draft = None;
@@ -518,7 +520,9 @@ impl Operator {
         let transitions = transitions.unwrap_or(self.settings.current.transitions);
         let transitions_changed = transitions != self.settings.current.transitions;
         let scripture = scripture.unwrap_or_else(|| self.settings.current.scripture.clone());
-        let scripture_changed = scripture != self.settings.current.scripture;
+        let no_tab = no_tab.unwrap_or(self.settings.current.no_scripture_tab);
+        let scripture_changed = scripture != self.settings.current.scripture
+            || no_tab != self.settings.current.no_scripture_tab;
         // Reach the next message with a countdown to a service.
         let services = services.unwrap_or_else(|| self.settings.current.services.clone());
         let services_changed = services != self.settings.current.services;
@@ -542,6 +546,8 @@ impl Operator {
         self.settings.current.alerts = alerts;
         self.settings.current.transitions = transitions;
         self.settings.current.scripture = scripture;
+        self.settings.current.no_scripture_tab = no_tab;
+        self.leave_scriptures(cx);
         self.settings.current.services = services;
         self.settings.sync_slot();
         if let Some(worker) = &self.settings.worker {
@@ -1020,7 +1026,7 @@ impl Operator {
                 .aria_label(t!(Msg::OptionsTitle))
                 .accessibility_id("options-dialog")
                 .w(px(720.))
-                .h(px(660.))
+                .h(px(712.))
                 .child(
                     dialog_title(t!(Msg::OptionsTitle))
                         .h(px(44.))

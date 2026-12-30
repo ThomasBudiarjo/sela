@@ -1274,6 +1274,8 @@ pub enum Msg {
     AlertBottomRight,
     AlertTop,
     AlertBottom,
+    OptionsScriptureSupport,
+    OptionsScriptureSupportHint,
     OptionsVerseWords,
     OptionsVerseNumbers,
     OptionsVerseReferences,
@@ -2702,6 +2704,8 @@ impl Msg {
         Msg::AlertBottomRight,
         Msg::AlertTop,
         Msg::AlertBottom,
+        Msg::OptionsScriptureSupport,
+        Msg::OptionsScriptureSupportHint,
         Msg::OptionsVerseWords,
         Msg::OptionsVerseNumbers,
         Msg::OptionsVerseReferences,
@@ -4338,6 +4342,10 @@ impl Msg {
             Self::AlertBottomRight => "Bottom Right",
             Self::AlertTop => "Top",
             Self::AlertBottom => "Bottom",
+            Self::OptionsScriptureSupport => "Enable support for displaying scriptures",
+            Self::OptionsScriptureSupportHint => {
+                "Shows the Scriptures tab. Verses in the Schedule stay either way."
+            }
             Self::OptionsVerseWords => "Verses",
             Self::OptionsVerseNumbers => "Show verse numbers",
             Self::OptionsVerseReferences => "Reference",
@@ -6133,6 +6141,10 @@ impl Msg {
             Self::AlertBottomRight => "Kanan Bawah",
             Self::AlertTop => "Atas",
             Self::AlertBottom => "Bawah",
+            Self::OptionsScriptureSupport => "Aktifkan dukungan untuk menampilkan ayat",
+            Self::OptionsScriptureSupportHint => {
+                "Memunculkan tab Alkitab. Ayat di Jadwal tetap ada."
+            }
             Self::OptionsVerseWords => "Ayat",
             Self::OptionsVerseNumbers => "Tampilkan nomor ayat",
             Self::OptionsVerseReferences => "Referensi",
@@ -6580,7 +6592,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1423);
+        assert_eq!(Msg::ALL.len(), 1425);
     }
 
     #[test]

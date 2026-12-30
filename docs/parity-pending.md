@@ -1443,6 +1443,13 @@ is a Sela best guess recorded in docs/reference-observations.md
   two; a theme's font comes first for the words. On Windows also: verses and a song in Segoe UI
   and in Segoe UI Emoji (a color font).
   Re-run: `scripture-x11.py`, `cargo test --bin sela tests::scripture::scripture_fonts`.
+- [ ] **PP-BIB-14 Enable Scripture Support** (M4-04b, EW8-OBS-056). Steps: in EW, put John 3:16
+  in the Schedule and in Preview, clear Options › Main Output › Scripture › "Enable support for
+  displaying scriptures" and press OK. Record whether the item, Preview and Live stay, whether
+  the item still goes live, what a schedule with verses does on opening, whether the rest of the
+  page is grayed, and which tab comes in place of an open Scripture tab. Sela now: only the tab
+  goes; Songs takes its place; everything else stays. Re-run: `scripture-x11.py`,
+  `cargo test --bin sela tests::scripture::scripture_support`.
 - [ ] **PP-BIB-10 Bible import** (M4-03). Steps: in EW, import one
   public-domain OSIS/Zefania file if EW offers it; record the dialog and the
   rights wording, and whether the shown passage, selection or Preview change

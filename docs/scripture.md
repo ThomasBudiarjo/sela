@@ -271,6 +271,15 @@ order in EasyWorship is not known (PP-BIB-13).
 EasyWorship's font windows also have opacity, alignment, outline, shadow and
 margins for each of the three. Sela has none of these here.
 
+### Enable Scripture Support (M4-04b)
+
+"Enable support for displaying scriptures" (`scripture_support=0` when off) turns the
+Scriptures tab on or off, which is all the manual says about it. Songs takes the place of a
+tab that goes, and the focus with it. The assistant refuses `show_scripture` meanwhile.
+Verses that are in the Schedule, in Preview or live stay and are shown as before, so a
+schedule of another computer still plays, and the other options of the page still apply to
+them. What EasyWorship does with such items is not known (PP-BIB-14).
+
 New options lay out Preview and open items of the Schedule at once and keep the
 chosen verse. Live keeps its slides until the next Go Live. A look given to one
 slide belongs to the verse the slide begins with, so it is not seen while no

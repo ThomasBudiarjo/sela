@@ -433,6 +433,12 @@ impl Operator {
             return fail("reference is missing");
         };
         if !progress.started {
+            if self.settings.current.no_scripture_tab {
+                return fail(
+                    "scripture is turned off in Options > Main Output > Scripture, \
+                     \"Enable support for displaying scriptures\"",
+                );
+            }
             self.ensure_scripture_started();
             if let Some(failure) = &self.scripture.failure {
                 return fail(failure.clone());

@@ -560,6 +560,7 @@ impl Operator {
         // must not show a moment of default options.
         let transitions_differ = settings.transitions != old_settings.current.transitions;
         self.settings.current = settings;
+        self.leave_scriptures(cx);
         self.settings.sync_slot();
         if transitions_differ {
             self.send_transitions();

@@ -852,6 +852,8 @@ impl Operator {
                     .child(t!(Msg::ResourcesHeader))
                     .into_any_element()
             } else {
+                let tabs = TABS.iter().enumerate();
+                let tabs = tabs.filter(|(index, _)| self.tab_available(*index));
                 div()
                     .id("resources-tabs")
                     .role(Role::TabList)
@@ -860,7 +862,7 @@ impl Operator {
                     .h_full()
                     .flex_shrink_0()
                     .flex()
-                    .children(TABS.iter().enumerate().map(|(index, &msg)| {
+                    .children(tabs.map(|(index, &msg)| {
                         let selected = self.tab == index;
                         self.button(Control::TABS[index], TAB_IDS[index], t!(msg), cx)
                             .aria_selected(selected)

@@ -543,6 +543,57 @@ fn scripture_options_lay_out_everything_but_the_slide_on_screen(cx: &mut TestApp
     });
 }
 
+/// "Enable support for displaying scriptures" takes the Scriptures tab away and
+/// nothing else: verses of the Schedule are shown as before.
+#[gpui::test]
+fn scripture_support_off_takes_only_the_tab_away(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "John 3:16-18");
+    settle(&mut cx, &operator, "passage", |o| selected(o).len() == 3);
+    click(&mut cx, "scripture-add");
+    let input = operator.read_with(&cx, |o, _| o.scripture.input.clone());
+    cx.update(|window, cx| input.read(cx).focus_handle(cx).focus(window, cx));
+    let options = |cx: &mut VisualTestContext, last: &'static str| {
+        cx.simulate_keystrokes("alt-e up enter");
+        click(cx, "options-tab-scripture");
+        click(cx, "options-scripture-support");
+        click(cx, last);
+    };
+    options(&mut cx, "dialog-cancel");
+    assert!(cx.debug_bounds("Scriptures").is_some(), "canceled");
+    options(&mut cx, "dialog-confirm");
+    assert!(cx.debug_bounds("Scriptures").is_none());
+    assert!(cx.debug_bounds("Media").is_some());
+    assert_eq!(operator.read_with(&cx, |o, _| o.tab), 0);
+    // The box that had the focus is gone; the keys still work.
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(operator.read_with(&cx, |o, _| o.tab), 2, "Media is next");
+    click(&mut cx, "Songs");
+    operator.update_in(&mut cx, |o, window, cx| {
+        o.activate(Control::TabScriptures, window, cx);
+        assert_eq!(o.tab, 0);
+        let id = o.schedule.entries()[0].id;
+        o.select_entry(id);
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    settle(&mut cx, &operator, "faces", |o| {
+        o.preview.as_ref().is_some_and(|p| p.resolved.is_some())
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the verses", |o| {
+        o.on_screen()
+            .is_some_and(|shown| shown.starts_with("John 3:16-18"))
+    });
+    let path = sela::settings::path_in(dir.path());
+    settle(&mut cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&path).is_ok_and(|text| text.contains("scripture_support=0"))
+    });
+    options(&mut cx, "dialog-confirm");
+    click(&mut cx, "Scriptures");
+    assert_eq!(operator.read_with(&cx, |o, _| o.tab), 1);
+}
+
 /// Options › Scripture: the fonts reach Preview and the Schedule at once, a font
 /// that is not installed is named, and a theme's own font stays.
 #[gpui::test]
