@@ -11,6 +11,7 @@ use super::*;
 use crate::operator::controls::chrome_button;
 use sela::{
     look,
+    scene::Part,
     schedule::ItemTheme,
     theme::{self, Kind, Theme, ThemeId, ThemeSet, Wish},
 };
@@ -490,7 +491,7 @@ impl Operator {
     }
 
     pub(crate) fn wanted_layout(&self) -> Laid {
-        (self.settings.current.scripture, self.slide_extent())
+        (self.settings.current.scripture.clone(), self.slide_extent())
     }
 
     /// Verses in Preview and in the Schedule follow their item, the library's
@@ -516,7 +517,10 @@ impl Operator {
 
     pub(crate) fn is_undressed(&self, item: &Item) -> bool {
         item.passage.as_ref().is_some_and(|passage| {
-            passage.laid != self.wanted_layout() || item.theme_view() != self.wanted_theme(item)
+            let (options, output) = &passage.laid;
+            *options != self.settings.current.scripture
+                || *output != self.slide_extent()
+                || item.theme_view() != self.wanted_theme(item)
         })
     }
 
@@ -600,10 +604,21 @@ impl Operator {
                 .as_ref()
                 .and_then(|r| r.get(self.preview_slide)),
             item.slides.get(self.preview_slide),
-        ) && resolved.warning().is_some()
-            && let Some(name) = slide.format.font.as_deref()
-        {
-            notes.push(t!(Msg::ThemeWarnFont, name = name));
+        ) {
+            for part in Part::ALL {
+                let face = resolved.part(part);
+                let missing = face.warning().is_some();
+                let format = slide.part_format(part).filter(|_| missing);
+                if let Some(name) = format.and_then(|format| format.font) {
+                    let note = match face.lacks_letters() {
+                        true => t!(Msg::ThemeWarnLetters, name = name),
+                        false => t!(Msg::ThemeWarnFont, name = name),
+                    };
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+            }
         }
         notes
     }

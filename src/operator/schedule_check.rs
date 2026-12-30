@@ -654,14 +654,11 @@ impl Operator {
         for side in 0..2 {
             scroll[side].scroll_to_item(slide[side]);
         }
-        let formats = sides.each_ref().map(|item| {
-            let slides = item.slides.iter();
-            slides.map(|slide| slide.format.clone()).collect::<Vec<_>>()
-        });
+        let slides = sides.each_ref().map(|item| item.slides.clone());
         let resolving = cx.background_executor().spawn(async move {
             let fonts = fonts::shared();
-            formats.map(|formats| {
-                let faces = formats.iter().map(|format| fonts.resolve(format));
+            slides.map(|slides| {
+                let faces = slides.iter().map(|slide| slide.faces(|f| fonts.resolve(f)));
                 faces.collect::<Vec<_>>()
             })
         });

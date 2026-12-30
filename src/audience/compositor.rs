@@ -1,11 +1,14 @@
 //! Opt-in synchronous offscreen diagnostic, never a live-frame API.
 use sela::{
-    scene::{Extent, MAX_SCENE_BYTES, TextStyle},
+    scene::{Extent, MAX_SCENE_BYTES, Part, PreparedText, TextStyle},
     transition::{Direction, Kind, Transition},
 };
 use std::{error::Error, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+const NUMBER: u8 = Part::Number as u8;
+const REFERENCE: u8 = Part::Reference as u8;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Fit {
@@ -40,6 +43,9 @@ pub struct Blend {
     pub shadow: Layer,
     pub outline: Layer,
     pub fill: Layer,
+    /// Linear colors of the fill of verse numbers and of the reference.
+    pub number: [f32; 3],
+    pub reference: [f32; 3],
 }
 
 impl Blend {
@@ -49,6 +55,8 @@ impl Blend {
             shadow: Layer::OFF,
             outline: Layer::OFF,
             fill: Layer::WHITE,
+            number: Layer::WHITE.rgb,
+            reference: Layer::WHITE.rgb,
         }
     }
 
@@ -56,7 +64,7 @@ impl Blend {
     /// blend nothing even if a stale mask channel had coverage.
     pub fn from_style(style: &TextStyle) -> Self {
         let effect = |color: [u8; 3], opacity: u8| Layer {
-            rgb: [linear(color[0]), linear(color[1]), linear(color[2])],
+            rgb: color.map(linear),
             opacity: f32::from(opacity) / 100.,
         };
         Self {
@@ -67,7 +75,32 @@ impl Blend {
                 .outline
                 .map_or(Layer::OFF, |o| effect(o.color, o.opacity)),
             fill: effect(style.color, 100),
+            number: style.color.map(linear),
+            reference: style.color.map(linear),
         }
+    }
+
+    /// `from_style` of a cue's text, with the colors of its marked parts.
+    #[allow(dead_code)] // Cues; offscreen examples share this module.
+    pub fn of(text: &PreparedText) -> Self {
+        let plain = Self::from_style(&text.style());
+        let marks = text.marks();
+        let own = |color: Option<[u8; 3]>| color.map(|color| color.map(linear));
+        Self {
+            number: own(marks.number_look.color).unwrap_or(plain.number),
+            reference: own(marks.reference_look.color).unwrap_or(plain.reference),
+            ..plain
+        }
+    }
+
+    /// The fill for a pixel of this part (`text::Layers::parts`).
+    fn fill_of(&self, part: u8) -> Layer {
+        let rgb = match part {
+            NUMBER => self.number,
+            REFERENCE => self.reference,
+            _ => self.fill.rgb,
+        };
+        Layer { rgb, ..self.fill }
     }
 }
 
@@ -129,7 +162,7 @@ fn blend_with(coverage: &[u8], blend: &Blend, base: impl Fn(usize) -> [f32; 3]) 
         for (mask, layer) in [
             (pixel[2], &blend.shadow),
             (pixel[1], &blend.outline),
-            (pixel[0], &blend.fill),
+            (pixel[0], &blend.fill_of(pixel[3])),
         ] {
             let alpha = f32::from(mask) / 255. * layer.opacity;
             for (channel, color) in rgb.iter_mut().zip(layer.rgb) {
@@ -151,7 +184,7 @@ pub fn blend_clear(coverage: &[u8], blend: &Blend) -> Vec<u8> {
         for (mask, layer) in [
             (pixel[2], &blend.shadow),
             (pixel[1], &blend.outline),
-            (pixel[0], &blend.fill),
+            (pixel[0], &blend.fill_of(pixel[3])),
         ] {
             let alpha = f32::from(mask) / 255. * layer.opacity;
             for (channel, color) in rgb.iter_mut().zip(layer.rgb) {
@@ -290,7 +323,7 @@ fn validate(size: Extent, image: &Image<'_>, coverage: &[u8], cap: u32) -> Resul
         },
         cap,
     )?;
-    // Coverage is RGBA: r=fill, g=outline, b=shadow, a unused.
+    // Coverage is RGBA: r=fill, g=outline, b=shadow, a=part of the text.
     if image.rgba.len() != image_bytes || coverage.len() != bytes {
         return Err("image RGBA or text coverage length mismatch".into());
     }
@@ -318,8 +351,18 @@ fn rectangle(size: Extent, image: Extent, fit: Fit) -> [f32; 4] {
 const SHADER: &str = r#"
 @group(0) @binding(0) var background: texture_2d<f32>;
 @group(0) @binding(1) var mask: texture_2d<f32>;
-struct Placement { rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f }
+struct Placement {
+    rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f, number: vec4f, reference: vec4f
+}
 @group(0) @binding(2) var<uniform> placement: Placement;
+// The fill of a pixel by the part of the text it belongs to (`Blend::fill_of`).
+fn fill_of(part: f32) -> vec4f {
+    switch u32(round(part * 255)) {
+        case 1u: { return placement.number; }
+        case 2u: { return placement.reference; }
+        default: { return placement.fill; }
+    }
+}
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     var p = array<vec2f, 3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
     return vec4f(p[i], 0, 1);
@@ -335,12 +378,13 @@ struct Placement { rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f }
         let color = textureLoad(background, vec2i(at), 0);
         rgb = color.rgb * color.a;
     }
-    // Coverage mask: r=fill, g=outline, b=shadow. Shadow blends under
+    // Coverage mask: r=fill, g=outline, b=shadow, a=part. Shadow blends under
     // outline under fill; each layer's own color and opacity apply here.
     let m = textureLoad(mask, vec2i(p.xy), 0);
     rgb = mix(rgb, placement.shadow.rgb, m.b * placement.shadow.a);
     rgb = mix(rgb, placement.outline.rgb, m.g * placement.outline.a);
-    rgb = mix(rgb, placement.fill.rgb, m.r * placement.fill.a);
+    let fill = fill_of(m.a);
+    rgb = mix(rgb, fill.rgb, m.r * fill.a);
 
     return vec4f(rgb, 1);
 }
@@ -353,7 +397,7 @@ fn over(below: vec4f, layer: vec4f, covered: f32) -> vec4f {
     let m = textureLoad(mask, vec2i(p.xy), 0);
     var out = over(vec4f(0), placement.shadow, m.b);
     out = over(out, placement.outline, m.g);
-    return over(out, placement.fill, m.r);
+    return over(out, fill_of(m.a), m.r);
 }
 "#;
 
@@ -884,7 +928,7 @@ impl Compositor {
     ) -> wgpu::BindGroup {
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 64,
+            size: 96,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: true,
         });
@@ -897,10 +941,13 @@ impl Compositor {
             for (index, value) in rect.into_iter().enumerate() {
                 write(index, value);
             }
-            // rect (vec4), then fill, outline and shadow (rgb + opacity).
+            // rect (vec4), then fill, outline, shadow and the fill of the
+            // numbers and of the reference (rgb + opacity).
+            let parts = [NUMBER, REFERENCE].map(|part| blend.fill_of(part));
             for (layer, base) in [blend.fill, blend.outline, blend.shadow]
                 .into_iter()
-                .zip([4, 8, 12])
+                .chain(parts)
+                .zip((4..).step_by(4))
             {
                 for (offset, value) in layer
                     .rgb
@@ -1366,6 +1413,8 @@ impl Compositor {
                 rgb: [0., 1., 0.],
                 opacity: 0.5,
             },
+            number: [1., 1., 0.],
+            reference: [0., 0.5, 0.5],
         };
         let wide = Extent {
             width: 4,
@@ -1406,8 +1455,7 @@ impl Compositor {
             0, 250, 200, 10, 255,
         ];
         let coverage = [
-            0, 0, 0, 255, 128, 0, 0, 255, 0, 200, 0, 255, 0, 0, 90, 255, 64, 64, 64, 255, 255, 0,
-            0, 255,
+            0, 0, 0, 255, 128, 0, 0, 1, 0, 200, 0, 2, 0, 0, 90, 255, 64, 64, 64, 2, 255, 0, 0, 1,
         ];
         let gpu = self.render(
             size,
@@ -1427,6 +1475,9 @@ impl Compositor {
             if gpu.iter().zip(cpu).any(|(a, b)| a.abs_diff(b) > 1) {
                 return Err(format!("CPU blend over image {cpu:?} != GPU {gpu:?}").into());
             }
+        }
+        if gpu[20..] != [255, 255, 0, 255] {
+            return Err("a verse number has not its own color".into());
         }
         let white = [255, 255, 255, 128];
         let rgba = self.render(

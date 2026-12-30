@@ -199,6 +199,38 @@ def body(session: nx.Session) -> str:
     slides_with_a_break(3)
     slides_with_a_break(1)
 
+    # Verse numbers and the reference in a color of their own, from the next Go Live.
+    nx.press(operator, "alt+e")
+    time.sleep(0.4)
+    nx.press(operator, "Up", "Return")
+    click("options-tab-scripture")
+    colors = {}
+    for part, choice in (("number", 37), ("reference", 41)):
+        click(f"verse-{part}-color")
+        name = app.control(f"verse-{part}-color-{choice}", operator).name
+        colors[part] = tuple(bytes.fromhex(name.removeprefix("#")))
+        click(f"verse-{part}-color-{choice}")
+    click("verse-reference-style")
+    click("verse-reference-style-3")
+    session.save(operator, "operator-options-scripture-fonts")
+    click("dialog-confirm")
+    time.sleep(1.0)
+    if nx.digest(screen) != live:
+        raise nx.Failure("new fonts changed the slide on the output")
+    click("go-live")
+    nx.wait_for_change(screen, live, 5.0, "the new fonts live")
+    image = nx.capture_stable(screen)
+    session.save(image, "audience-verse-fonts")
+    seen = list(image.samples(1))
+    places = {
+        part: [y for _, y, rgb in seen if rgb == color]
+        for part, color in colors.items()
+    }
+    summary["verse_font_pixels"] = {part: len(ys) for part, ys in places.items()}
+    if not all(places.values()) or max(places["number"]) >= min(places["reference"]):
+        raise nx.Failure(f"wrong colors on the output: {summary['verse_font_pixels']}")
+    live = image.digest()
+
     # Typing never triggers live shortcuts: B, period, Page Down in the box.
     click("scripture-reference")
     nx.press(operator, "End")

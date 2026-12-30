@@ -662,7 +662,7 @@ fn pixels(
     let blend = cue
         .text()
         .map_or(crate::audience::compositor::Blend::plain(), |text| {
-            crate::audience::compositor::Blend::from_style(&text.style())
+            crate::audience::compositor::Blend::of(text)
         });
     let size = cue.text().map(|text| {
         (f32::from(text.font_size()) * sela::slides::REFERENCE_HEIGHT as f32

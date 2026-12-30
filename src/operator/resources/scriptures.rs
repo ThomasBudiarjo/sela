@@ -464,14 +464,16 @@ impl Operator {
         let version = snapshot.version();
         let (look, theme_unloaded) = self.verse_look(version, entry);
         let laid = self.wanted_layout();
-        let (options, output) = laid;
+        let (options, output) = &laid;
         let language = info.book_language();
         let source = passage::Source {
             inventory: &inventory,
             language,
             id: &info.id,
         };
-        let room = slides::verse_room(&look.theme.format, output);
+        // A theme's own font comes before the one of the options.
+        let words_font = options.words_font.format();
+        let room = slides::verse_room(&look.theme.format.over(&words_font), *output);
         let pages = passage::paginate(&snapshot.verses, options, room, source);
         let verses = slide_parts(pages.iter().filter_map(|p| p.verses.first().copied()));
         let slides: Vec<Slide> = pages
@@ -482,9 +484,11 @@ impl Operator {
                 Slide {
                     label: passage::label(&page.verses, &inventory, language),
                     text: page.text,
-                    format: theme.format.clone(),
+                    format: theme.format.over(&words_font),
                     background: theme.background.clone(),
                     verse: Some(slides::Verse {
+                        number_font: options.number_font.clone(),
+                        reference_font: options.reference_font.clone(),
                         numbers: page.numbers,
                         reference: page.reference.map(|text| slides::Reference {
                             text,

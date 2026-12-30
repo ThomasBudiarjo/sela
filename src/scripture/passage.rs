@@ -8,7 +8,7 @@ use super::model::{Inventory, VerseId};
 use super::reference::{Reference, Span};
 use crate::i18n::Language;
 use crate::scene::MAX_MARKED_NUMBERS;
-use crate::slides::{self, NUMBER_SCALE, REFERENCE_SCALE};
+use crate::slides::{self, VerseFont};
 use std::{borrow::Cow, ops::Range};
 
 /// Where a reference lands in one translation: the whole chapters it
@@ -115,8 +115,12 @@ impl Place {
 }
 
 /// Options › Main Output › Scripture, with the defaults of EW8-OBS-056.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
+    /// Scripture Font, Verse Font and Reference Font.
+    pub words_font: VerseFont,
+    pub number_font: VerseFont,
+    pub reference_font: VerseFont,
     pub numbers: bool,
     pub reference: bool,
     pub place: Place,
@@ -137,10 +141,15 @@ pub struct Options {
 }
 
 pub const MIN_SIZES: std::ops::RangeInclusive<u16> = 24..=120;
+/// Sizes of a number and of the reference in percent of the words'.
+pub const PART_SIZES: std::ops::RangeInclusive<u8> = 30..=100;
 
 impl Default for Options {
     fn default() -> Self {
         Self {
+            words_font: VerseFont::default(),
+            number_font: VerseFont::default(),
+            reference_font: VerseFont::default(),
             numbers: true,
             reference: true,
             place: Place::default(),
@@ -259,7 +268,7 @@ impl Ruler<'_> {
     }
 
     /// `line` is the longest line there can be, in ems.
-    fn words(&self, number: &str, text: &str, line: f32) -> Vec<Word> {
+    fn words(&self, (number, scale): (&str, f32), text: &str, line: f32) -> Vec<Word> {
         let mut words: Vec<Word> = Vec::new();
         let mut add = |text: &str, width, glued| {
             words.push(Word {
@@ -285,7 +294,7 @@ impl Ruler<'_> {
             return words;
         }
         // The number stays with the word after it.
-        let width = self.width(number) * NUMBER_SCALE;
+        let width = self.width(number) * scale;
         match words.first_mut() {
             Some(first) => {
                 first.text = format!("{number} {}", first.text);
@@ -349,7 +358,9 @@ fn joined(words: &[Word], lines: &[Range<usize>]) -> (String, Vec<Range<usize>>)
 /// Lays verses out on slides of one size.
 struct Setter<'a> {
     ruler: Ruler<'a>,
-    options: Options,
+    /// Of the reference.
+    small: Ruler<'a>,
+    options: &'a Options,
     room: Room,
 }
 
@@ -366,24 +377,31 @@ impl Setter<'_> {
     /// Lengths of a line of words and of one of the reference, in ems.
     fn widths(&self, size: u16) -> (f32, f32) {
         let room = self.room.width as f32;
-        let slant = match self.room.italic {
-            true => slides::SYNTH_ITALIC_EM,
-            false => 0.,
-        };
+        let style = self.options.reference_font.style;
+        let italic = style.map_or(self.room.italic, |(_, italic)| italic);
         // The renderer's own margin for shaping (`slides::fit_in`).
-        let of = |width: f32| ((width / f32::from(size) - slant) / 1.05).max(0.);
+        let of = |size: f32, italic| {
+            let slant = if italic { slides::SYNTH_ITALIC_EM } else { 0. };
+            ((room / size - slant) / 1.05).max(0.)
+        };
+        let size = f32::from(size);
         let indent = match self.options.indent {
             true => slides::reference_indent(self.room.width) as f32,
             false => 0.,
         };
-        (of(room), of(room) * (1. - indent / room) / REFERENCE_SCALE)
+        let small = of(size * self.reference_scale(), italic);
+        (of(size, self.room.italic), small * (1. - indent / room))
+    }
+
+    fn reference_scale(&self) -> f32 {
+        f32::from(self.options.reference_font.percent) / 100.
     }
 
     /// Words and their reference at this size.
     fn set(&self, words: &[Word], label: &[Word], size: u16) -> Set {
         let (width, small_width) = self.widths(size);
         let (lines, all) = self.ruler.wrap(words, width);
-        let (reference, _) = self.ruler.wrap(label, small_width);
+        let (reference, _) = self.small.wrap(label, small_width);
         let small = match reference.len() {
             0 => 0,
             lines => lines + usize::from(self.options.spaced),
@@ -391,7 +409,7 @@ impl Setter<'_> {
         // With the breaks between them, also the empty line.
         let bytes: usize = words.iter().chain(label).map(|w| w.text.len() + 1).sum();
         let numbers = words.iter().filter(|word| word.number > 0).count();
-        let height = lines.len() as f32 + small as f32 * REFERENCE_SCALE;
+        let height = lines.len() as f32 + small as f32 * self.reference_scale();
         let holds = height * f32::from(size) * slides::LINE_HEIGHT <= self.room.height as f32
             && lines.len() + small <= slides::MAX_LINES
             && bytes < slides::MAX_TEXT_BYTES
@@ -440,16 +458,23 @@ impl Setter<'_> {
 /// another chapter than the one before it gets `chapter:verse`.
 pub fn paginate(
     verses: &[(VerseId, String)],
-    options: Options,
+    options: &Options,
     room: Room,
     source: Source,
 ) -> Vec<PassageSlide> {
     let setter = Setter {
         ruler: Ruler::new(room.bold),
+        small: Ruler::new(
+            options
+                .reference_font
+                .style
+                .map_or(room.bold, |(bold, _)| bold),
+        ),
         options,
         room,
     };
     let ruler = &setter.ruler;
+    let number_scale = f32::from(options.number_font.percent) / 100.;
     let mut sorted: Vec<&(VerseId, String)> = verses.iter().collect();
     sorted.sort_by_key(|(id, _)| *id);
     sorted.dedup_by_key(|(id, _)| *id);
@@ -459,7 +484,7 @@ pub fn paginate(
     let refer = |ids: &[VerseId]| match options.reference {
         true => {
             let text = source.reference(ids, options.abbreviated);
-            ruler.words("", &text, small_line)
+            setter.small.words(("", 0.), &text, small_line)
         }
         false => Vec::new(),
     };
@@ -503,7 +528,7 @@ pub fn paginate(
             words.clear();
         }
         let before = words.len();
-        words.extend(ruler.words(&number, text, line));
+        words.extend(ruler.words((&number, number_scale), text, line));
         ids.push(*id);
         if setter.set(&words, &reference(&ids), least).fits {
             continue;
@@ -792,7 +817,7 @@ mod tests {
             language: Language::Indonesian,
             id: "TST",
         };
-        paginate(list, options, room, source)
+        paginate(list, &options, room, source)
     }
 
     /// The passage of John 3, each verse `words` words long.

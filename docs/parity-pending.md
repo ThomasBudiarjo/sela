@@ -1435,6 +1435,14 @@ is a Sela best guess recorded in docs/reference-observations.md
   changed. Sela now: right-click an imported translation, Short Name…; an import drops a
   language before the name (IndTB is TB). On Windows also: rename while its verses are in
   Preview, close and reopen Sela, and look in the profile's Scripture folder for one file.
+- [ ] **PP-BIB-13 Fonts of verses** (M4-04b, EW8-OBS-056). Steps: in EW, open Scripture Font,
+  Verse Font and Reference Font in Options › Main Output › Scripture; record every control and
+  its default, and the unit of the size. Give each another font, color and size, then use a
+  scripture theme with a font of its own: which one do the words, the numbers and the reference
+  have? Sela now: font, style and color for each, a size in percent of the words for the last
+  two; a theme's font comes first for the words. On Windows also: verses and a song in Segoe UI
+  and in Segoe UI Emoji (a color font).
+  Re-run: `scripture-x11.py`, `cargo test --bin sela tests::scripture::scripture_fonts`.
 - [ ] **PP-BIB-10 Bible import** (M4-03). Steps: in EW, import one
   public-domain OSIS/Zefania file if EW offers it; record the dialog and the
   rights wording, and whether the shown passage, selection or Preview change

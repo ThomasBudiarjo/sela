@@ -517,7 +517,7 @@ impl Operator {
         let alerts_changed = alerts != self.settings.current.alerts;
         let transitions = transitions.unwrap_or(self.settings.current.transitions);
         let transitions_changed = transitions != self.settings.current.transitions;
-        let scripture = scripture.unwrap_or(self.settings.current.scripture);
+        let scripture = scripture.unwrap_or_else(|| self.settings.current.scripture.clone());
         let scripture_changed = scripture != self.settings.current.scripture;
         // Reach the next message with a countdown to a service.
         let services = services.unwrap_or_else(|| self.settings.current.services.clone());
@@ -1020,7 +1020,7 @@ impl Operator {
                 .aria_label(t!(Msg::OptionsTitle))
                 .accessibility_id("options-dialog")
                 .w(px(720.))
-                .h(px(560.))
+                .h(px(660.))
                 .child(
                     dialog_title(t!(Msg::OptionsTitle))
                         .h(px(44.))

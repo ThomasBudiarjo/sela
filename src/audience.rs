@@ -454,7 +454,7 @@ fn prepare_frame(
         .map_err(|_| PreparationFailure::Resource)?
         .coverage();
     let blend = cue.text().map_or(compositor::Blend::plain(), |text| {
-        compositor::Blend::from_style(&text.style())
+        compositor::Blend::of(text)
     });
     if let PreparedBackground::Video { version, source } = cue.background() {
         // The first frame must be on the texture before the cue can be

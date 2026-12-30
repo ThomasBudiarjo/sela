@@ -9,8 +9,9 @@ use crate::{
     fonts::Resolved,
     format::{Align, Size, SlideFormat, VAlign},
     scene::{
-        ContentVersion, Extent, Insets, Marks, OutlineStyle, OwnedText, Part, PrepareError,
-        PreparedBackground, PreparedCue, RendererCapabilities, ShadowStyle, TextStyle,
+        ContentVersion, Extent, Insets, Marks, OutlineStyle, OwnedText, Part, PartFace, PartFaces,
+        PartLook, PrepareError, PreparedBackground, PreparedCue, RendererCapabilities, ShadowStyle,
+        TextStyle,
     },
     storage::{Section, Song, Version},
     timing::Advance,
@@ -45,6 +46,100 @@ pub struct Verse {
     /// The verse numbers in the slide's text, as byte ranges.
     pub numbers: Vec<Range<usize>>,
     pub reference: Option<Reference>,
+    pub number_font: VerseFont,
+    pub reference_font: VerseFont,
+}
+
+impl Verse {
+    /// The reference, when the slide has one to show.
+    fn shown(&self) -> Option<&Reference> {
+        let reference = self.reference.as_ref();
+        reference.filter(|r| r.shown && !r.text.is_empty())
+    }
+}
+
+/// A font of Options › Scripture. What is not set follows the words of the
+/// slide; for the words themselves their theme comes first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerseFont {
+    pub name: Option<String>,
+    /// Bold, and italic.
+    pub style: Option<(bool, bool)>,
+    pub color: Option<[u8; 3]>,
+    /// Of the words' size. The words have their size from the theme or the box.
+    pub percent: u8,
+}
+
+impl Default for VerseFont {
+    fn default() -> Self {
+        Self {
+            name: None,
+            style: None,
+            color: None,
+            percent: PartLook::PERCENT,
+        }
+    }
+}
+
+impl VerseFont {
+    pub fn format(&self) -> SlideFormat {
+        SlideFormat {
+            font: self.name.clone(),
+            bold: self.style.map(|(bold, _)| bold),
+            italic: self.style.map(|(_, italic)| italic),
+            color: self.color,
+            ..SlideFormat::default()
+        }
+    }
+
+    fn look(&self) -> PartLook {
+        PartLook {
+            percent: self.percent,
+            color: self.color,
+        }
+    }
+}
+
+impl Slide {
+    /// How `part` is written; `None` when the slide does not show it.
+    pub fn part_format(&self, part: Part) -> Option<SlideFormat> {
+        let own = match (part, self.verse.as_ref()) {
+            (Part::Words, _) => return Some(self.format.clone()),
+            (Part::Number, Some(verse)) if !verse.numbers.is_empty() => &verse.number_font,
+            (Part::Reference, Some(verse)) if verse.shown().is_some() => &verse.reference_font,
+            _ => return None,
+        };
+        Some(own.format().over(&self.format))
+    }
+
+    /// The faces of the slide, each looked for with `resolve`. A font for the
+    /// numbers or the reference that cannot write them is not used: it would
+    /// keep the whole slide off the screen.
+    pub fn faces(&self, resolve: impl Fn(&SlideFormat) -> Resolved) -> Resolved {
+        let face = |f: &SlideFormat| (f.font.clone(), f.bold, f.italic);
+        let words = resolve(&self.format);
+        let own = |part| {
+            let format = self.part_format(part)?;
+            let verse = self.verse.as_ref()?;
+            let text = match part {
+                Part::Reference => verse.shown()?.text.clone(),
+                _ => {
+                    let numbers = verse.numbers.iter();
+                    numbers.filter_map(|n| self.text.get(n.clone())).collect()
+                }
+            };
+            let same = face(&format) == face(&self.format);
+            let found = if same {
+                words.clone()
+            } else {
+                resolve(&format)
+            };
+            let found = found.covering(&text, &format);
+            (!same || found.lacks_letters()).then_some(found)
+        };
+        let (number, reference) = (own(Part::Number), own(Part::Reference));
+        words.with_parts(number, reference)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,12 +156,11 @@ pub struct Reference {
     pub shown: bool,
 }
 
-/// Size of a verse number and of the reference beside the words' (measured in
-/// the picture of EasyWorship's manual, Main Scripture).
-pub const NUMBER_SCALE: f32 = 0.6;
-pub const REFERENCE_SCALE: f32 = 0.6;
-/// How far a verse number is raised, in the words' size.
-pub const NUMBER_RAISE: f32 = 0.32;
+/// How far a verse number is raised, in the words' size: its top stays level
+/// with the capitals, so one as large as the words is not raised.
+pub fn number_raise(scale: f32) -> f32 {
+    (1. - scale) * 0.8
+}
 
 /// How far an indented reference stays off the right edge of a text box.
 pub fn reference_indent(width: u32) -> u32 {
@@ -80,13 +174,11 @@ fn composed(slide: &Slide) -> (Cow<'_, str>, Marks) {
     };
     let mut marks = Marks {
         numbers: verse.numbers.clone(),
+        number_look: verse.number_font.look(),
+        reference_look: verse.reference_font.look(),
         ..Marks::default()
     };
-    let shown = verse
-        .reference
-        .as_ref()
-        .filter(|r| r.shown && !r.text.is_empty());
-    let Some(reference) = shown else {
+    let Some(reference) = verse.shown() else {
         return (Cow::Borrowed(&slide.text), marks);
     };
     marks.indent = reference.indent;
@@ -691,6 +783,10 @@ pub fn cue_with_footer(
         Some(OwnedText {
             content: content.into_owned(),
             marks,
+            faces: PartFaces {
+                number: part_face(slide, resolved, Part::Number),
+                reference: part_face(slide, resolved, Part::Reference),
+            },
             font_version: resolved.face().version(),
             font: resolved.face().bytes_arc(),
             face_index: resolved.face().index(),
@@ -706,6 +802,7 @@ pub fn cue_with_footer(
         Some((size, _, content)) => cue.with_footer(OwnedText {
             content,
             marks: Marks::default(),
+            faces: PartFaces::default(),
             font_version: resolved.face().version(),
             font: resolved.face().bytes_arc(),
             face_index: resolved.face().index(),
@@ -723,6 +820,21 @@ pub fn cue_with_footer(
 /// image worker.
 pub fn color_background(rgb: [u8; 3]) -> PreparedBackground {
     PreparedBackground::Color([rgb[0], rgb[1], rgb[2], 255])
+}
+
+/// The face of a part, when it is not the words'.
+fn part_face(slide: &Slide, resolved: &Resolved, part: Part) -> Option<PartFace> {
+    let own = resolved.part(part);
+    if std::ptr::eq(own, resolved) {
+        return None;
+    }
+    Some(PartFace {
+        version: own.face().version(),
+        font: own.face().bytes_arc(),
+        index: own.face().index(),
+        italic: slide.part_format(part)?.italic == Some(true),
+        synth_bold: own.synth_bold(),
+    })
 }
 
 /// Format plus resolution folded into the cue's style. `None` format fields
@@ -783,45 +895,53 @@ fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opti
     }
     let width = room.width as f32;
     let height = room.height as f32;
-    let face = ttf_parser::Face::parse(resolved.face().bytes(), resolved.face().index()).ok()?;
-    let em = f32::from(face.units_per_em());
+    // Of each part: the face, the size of a font unit and the margin for a
+    // synthetic style, both in the words' size.
+    let measure = |part| {
+        let own = resolved.part(part);
+        let face = ttf_parser::Face::parse(own.face().bytes(), own.face().index()).ok()?;
+        let bold = if own.synth_bold() { SYNTH_BOLD_EM } else { 0. };
+        let italic = if own.synth_italic() {
+            SYNTH_ITALIC_EM
+        } else {
+            0.
+        };
+        let scale = marks.scale(part);
+        let unit = scale / f32::from(face.units_per_em());
+        Some((face, unit, (bold + italic) * scale))
+    };
+    let words = measure(Part::Words)?;
+    let (number, reference) = (measure(Part::Number)?, measure(Part::Reference)?);
+    let small = marks.scale(Part::Reference);
     let mut widest: f32 = 0.;
     let mut lines: f32 = 0.;
     let mut start = 0;
     for line in text.split('\n') {
-        let mut advance = 0.;
+        let (mut advance, mut synth) = (0., words.2);
         for (at, c) in line.char_indices() {
-            let glyph = face.glyph_index(c)?;
-            let scale = match marks.part(start + at) {
-                Part::Words => 1.,
-                Part::Number => NUMBER_SCALE,
-                Part::Reference => REFERENCE_SCALE,
+            let (face, unit, margin) = match marks.part(start + at) {
+                Part::Words => &words,
+                Part::Number => &number,
+                Part::Reference => &reference,
             };
-            advance += f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale;
+            let glyph = face.glyph_index(c)?;
+            advance += f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * unit;
+            // What a slanted letter needs, it needs at the end of the line.
+            synth = *margin;
         }
         if marks.is_reference_line(start) {
-            lines += REFERENCE_SCALE;
+            lines += small;
             if marks.indent {
                 advance *= width / (width - reference_indent(room.width) as f32);
             }
         } else {
             lines += 1.;
         }
-        widest = widest.max(advance / em);
+        widest = widest.max(advance * 1.05 + synth);
         start += line.len() + 1;
     }
-    let synth = if resolved.synth_bold() {
-        SYNTH_BOLD_EM
-    } else {
-        0.
-    } + if resolved.synth_italic() {
-        SYNTH_ITALIC_EM
-    } else {
-        0.
-    };
-    let width_em = widest * 1.05 + synth;
     let size = (height / (lines * LINE_HEIGHT))
-        .min(width / width_em.max(f32::EPSILON))
+        .min(width / widest.max(f32::EPSILON))
         .min(height / 6.)
         .min(f32::from(MAX_FONT_SIZE))
         .floor();
@@ -1469,10 +1589,94 @@ mod tests {
         ));
     }
 
+    /// Only what a slide shows is looked for, and only where it is not the
+    /// words' own face.
+    #[test]
+    fn verse_parts_follow_the_words_until_they_have_a_font() {
+        let words = SlideFormat {
+            font: Some("Words".into()),
+            bold: Some(true),
+            color: Some([9, 9, 9]),
+            ..SlideFormat::default()
+        };
+        let mut slide = Slide {
+            label: String::new(),
+            text: "1 a 2".into(),
+            format: words.clone(),
+            background: None,
+            verse: Some(Verse {
+                numbers: vec![0..1, 4..5],
+                reference: Some(Reference {
+                    text: "Ps 1:1".into(),
+                    before: false,
+                    indent: false,
+                    spaced: false,
+                    only: false,
+                    shown: true,
+                }),
+                number_font: VerseFont {
+                    color: Some([1, 2, 3]),
+                    ..VerseFont::default()
+                },
+                reference_font: VerseFont {
+                    name: Some("Small".into()),
+                    style: Some((false, true)),
+                    ..VerseFont::default()
+                },
+            }),
+        };
+        let looked_for = |slide: &Slide| {
+            let names = std::cell::RefCell::new(Vec::new());
+            slide.faces(|format| {
+                let style = (format.bold == Some(true), format.italic == Some(true));
+                names
+                    .borrow_mut()
+                    .push((format.font.clone().unwrap(), style));
+                Resolved::bundled(format)
+            });
+            names.into_inner()
+        };
+        let own = |name: &str, bold, italic| (name.to_owned(), (bold, italic));
+        let both = [own("Words", true, false), own("Small", false, true)];
+        assert_eq!(looked_for(&slide), both);
+        let number = slide.part_format(Part::Number).unwrap();
+        assert_eq!(number.color, Some([1, 2, 3]));
+        let reference = slide.part_format(Part::Reference).unwrap();
+        assert_eq!(reference.color, Some([9, 9, 9]));
+        slide
+            .verse
+            .as_mut()
+            .unwrap()
+            .reference
+            .as_mut()
+            .unwrap()
+            .shown = false;
+        assert_eq!(looked_for(&slide), both[..1]);
+        slide.verse.as_mut().unwrap().numbers.clear();
+        assert_eq!(slide.part_format(Part::Number), None);
+        // A font that cannot write the reference is not used for it.
+        slide.format.font = None;
+        let verse = slide.verse.as_mut().unwrap();
+        verse.reference_font.name = None;
+        let reference = verse.reference.as_mut().unwrap();
+        reference.shown = true;
+        let lacks = |slide: &Slide| {
+            let faces = slide.faces(Resolved::bundled);
+            Part::ALL.map(|part| faces.part(part).lacks_letters())
+        };
+        assert_eq!(lacks(&slide), [false; 3]);
+        let verse = slide.verse.as_mut().unwrap();
+        verse.reference.as_mut().unwrap().text = "Ps 1:1 \u{4e2d}".into();
+        assert_eq!(lacks(&slide), [false, false, true]);
+        // Nor is the words' own font.
+        slide.verse.as_mut().unwrap().reference_font.style = None;
+        assert_eq!(lacks(&slide), [false, false, true]);
+    }
+
     /// Verses laid out in the box of `format`, as cues for `output`.
     fn verse_cues(
         list: &[(crate::scripture::VerseId, String)],
-        options: crate::scripture::passage::Options,
+        options: &crate::scripture::passage::Options,
         format: &SlideFormat,
         output: Extent,
     ) -> Vec<PreparedCue> {
@@ -1490,7 +1694,6 @@ mod tests {
         let numbers: usize = pages.iter().flat_map(|p| &p.numbers).map(|n| n.len()).sum();
         let given: usize = list.iter().map(|(_, text)| words(text).len()).sum();
         assert_eq!(all.len(), given + numbers, "nothing lost or twice");
-        let resolved = Resolved::bundled(format);
         let version = ContentVersion { id: 9, revision: 1 };
         let cues = pages.into_iter().map(|page| {
             let reference = page.reference.map(|text| Reference {
@@ -1509,8 +1712,11 @@ mod tests {
                 verse: Some(Verse {
                     numbers: page.numbers,
                     reference,
+                    number_font: options.number_font.clone(),
+                    reference_font: options.reference_font.clone(),
                 }),
             };
+            let resolved = slide.faces(Resolved::bundled);
             cue(version, &slide, &resolved, output, CAPS, None, black())
                 .unwrap_or_else(|e| panic!("{e:?} {options:?} {format:?} {output:?} {slide:?}"))
         });
@@ -1557,25 +1763,38 @@ mod tests {
                 ..plain
             },
         ];
-        let base = Options::default();
         let options = [
-            base,
+            Options::default(),
             Options {
                 min_size: 96,
                 spaced: true,
-                ..base
+                ..Options::default()
             },
+            // Fonts of their own, wider and larger than the words'.
             Options {
                 min_size: 72,
                 spaced: true,
                 whole: true,
                 place: Place::Before,
-                ..base
+                number_font: VerseFont {
+                    style: Some((true, false)),
+                    percent: 100,
+                    ..VerseFont::default()
+                },
+                reference_font: VerseFont {
+                    style: Some((true, true)),
+                    percent: 100,
+                    ..VerseFont::default()
+                },
+                ..Options::default()
             },
         ];
         for (width, height) in [(1920, 1080), (1280, 720), (1024, 768), (1080, 1920)] {
             let output = Extent { width, height };
-            for (format, options) in formats.iter().flat_map(|f| options.map(|o| (f, o))) {
+            for (format, options) in formats
+                .iter()
+                .flat_map(|f| options.iter().map(move |o| (f, o)))
+            {
                 let least = match format.size {
                     Some(Size::Fixed(size)) => size,
                     _ => options.min_size,
@@ -1615,14 +1834,22 @@ mod tests {
         let long = "word ".repeat(819);
         let output = EXTENT;
         let plain = SlideFormat::default();
-        let count = |list: &[_], options| verse_cues(list, options, &plain, output).len();
+        let count = |list: &[_], options: &Options| verse_cues(list, options, &plain, output).len();
         // Too many numbers, bytes or lines for one slide, though nothing else
         // makes another begin.
-        assert!(count(&next("a"), one) > 1);
-        assert!(count(&next(&"word ".repeat(9)), one) > 1);
-        assert_eq!(count(&next("a")[..40], one), 1);
+        assert!(count(&next("a"), &one) > 1);
+        assert!(count(&next(&"word ".repeat(9)), &one) > 1);
+        assert_eq!(count(&next("a")[..40], &one), 1);
         for whole in [false, true] {
-            assert!(count(&apart, Options { whole, ..one }) > 1);
+            assert!(
+                count(
+                    &apart,
+                    &Options {
+                        whole,
+                        ..one.clone()
+                    }
+                ) > 1
+            );
             let spaced = Options {
                 whole,
                 spaced: true,
@@ -1630,17 +1857,17 @@ mod tests {
                 ..Options::default()
             };
             // The last verse of a chapter and the first of the next go together.
-            assert_eq!(count(&apart, spaced), apart.len() - 9);
+            assert_eq!(count(&apart, &spaced), apart.len() - 9);
         }
-        for (text, options) in [(&long, one), (&"w".repeat(4096), one)] {
+        for (text, options) in [(&long, &one), (&"w".repeat(4096), &one)] {
             count(&[(psalm(1, 1), text.clone())], options);
-            count(&[(psalm(1, 1), text.clone())], Options::default());
+            count(&[(psalm(1, 1), text.clone())], &Options::default());
         }
         let tall = Extent {
             width: 1080,
             height: 1920,
         };
-        let lines = verse_cues(&[(psalm(1, 1), long)], one, &plain, tall);
+        let lines = verse_cues(&[(psalm(1, 1), long)], &one, &plain, tall);
         assert!(lines.len() > 1);
         // A reference of more lines than there may be, also beside a verse
         // without words.
@@ -1675,7 +1902,7 @@ mod tests {
                 ..large.clone()
             };
             for (format, output) in [(&large, small), (&wide, tall), (&large, EXTENT)] {
-                let cues = verse_cues(&blank, whole, format, output);
+                let cues = verse_cues(&blank, &whole, format, output);
                 assert_eq!(cues.len(), blank.len());
             }
         }
@@ -1697,7 +1924,7 @@ mod tests {
         };
         let mut far = apart.clone();
         far[0].1 = "one two three four".into();
-        let cues = verse_cues(&far, whole, &narrow, output);
+        let cues = verse_cues(&far, &whole, &narrow, output);
         let first = cues[0].text().unwrap();
         let reference = first.marks().reference.clone().unwrap();
         assert!(first.content()[..reference.start].trim().contains('\n'));
@@ -1884,6 +2111,20 @@ mod tests {
         let styled_fit = fit_size(&text, &styled, EXTENT).unwrap();
         assert!(styled_fit < plain_fit, "{text}");
         assert!(styled_fit > 0);
+        // So does the reference in a style of its own.
+        let label = "W".repeat(20);
+        let marks = Marks {
+            reference: Some(0..label.len()),
+            ..Marks::default()
+        };
+        let room = lyrics_box(EXTENT, None, 0).unwrap();
+        let fit = |own| fit_in(&label, &marks, &plain.clone().with_parts(None, own), room);
+        // The same letters, slanted.
+        let slanted = Resolved::bundled(&SlideFormat {
+            italic: Some(true),
+            ..Default::default()
+        });
+        assert!(fit(Some(slanted)) < fit(None));
         // A bold face fits at the plain size: the margin is for synthesis.
         let bold_face = Resolved::bundled(&SlideFormat {
             bold: Some(true),

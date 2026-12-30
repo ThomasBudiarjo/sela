@@ -3,13 +3,13 @@
 //! fill (glyphs, underline, synthetic bold), outline and shadow. Colors and
 //! opacities are applied where the masks are blended, not here.
 use cosmic_text::{
-    Align, Attrs, AttrsList, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, Shaping,
-    Style, SwashCache, UnderlineStyle, Wrap,
+    Align, Attrs, AttrsList, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, PhysicalGlyph,
+    Renderer, Shaping, Style, SwashCache, UnderlineStyle, Wrap, render_decoration,
 };
 use sela::{
     fonts,
     format::{Align as HAlign, VAlign},
-    scene::{Marks, Part, PreparedCue, ShadowStyle, TextStyle},
+    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 
@@ -30,9 +30,10 @@ const SEED: u8 = 128;
 const INF: u16 = u16::MAX;
 const ORTHO: u16 = 12;
 const DIAG: u16 = 16;
-/// Tags of the marked parts of a text (`Marks`), never shown.
-const NUMBER: Color = Color::rgb(1, 0, 0);
-const REFERENCE: Color = Color::rgb(2, 0, 0);
+/// A `Part` as the red of its color, which a coverage mask does not need, while
+/// a text is laid out.
+const NUMBER: u8 = Part::Number as u8;
+const REFERENCE: u8 = Part::Reference as u8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
@@ -47,10 +48,13 @@ pub struct Layers {
     pub fill: Vec<u8>,
     pub outline: Vec<u8>,
     pub shadow: Vec<u8>,
+    /// The `Part` each pixel of the fill belongs to; empty without marks.
+    pub parts: Vec<u8>,
 }
 
 impl Layers {
-    /// Interleave into one RGBA coverage texture (r=fill, g=outline, b=shadow).
+    /// Interleave into one RGBA coverage texture (r=fill, g=outline, b=shadow,
+    /// a=the part the fill belongs to).
     pub fn coverage(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.fill.len() * 4);
         for index in 0..self.fill.len() {
@@ -58,7 +62,7 @@ impl Layers {
                 self.fill[index],
                 self.outline[index],
                 self.shadow[index],
-                255,
+                self.parts.get(index).copied().unwrap_or(255),
             ]);
         }
         out
@@ -78,6 +82,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         .ok_or(TextError::Bounds)?;
     let empty = || vec![0u8; len];
     let mut fill = empty();
+    let mut parts = Vec::new();
     let mut outline = empty();
     let mut shadow = empty();
     let (area_width, area_height) = (
@@ -99,27 +104,48 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         let lyrics = slides::lyrics_box(extent, cue.insets(), footer).ok_or(TextError::Bounds)?;
         let style = text.style();
         let size = f32::from(text.font_size());
-        let mut area = glyph_coverage(
-            text.font(),
-            text.face_index(),
+        let (x, y0, w) = (lyrics.x as usize, lyrics.y as usize, lyrics.width as usize);
+        let words = FaceRef {
+            font: text.font(),
+            index: text.face_index(),
+            italic: style.italic,
+        };
+        let faces = text.faces();
+        let of = |face| Option::as_ref(face).map(FaceRef::of);
+        let areas = part_coverage(
+            [Some(words), of(&faces.number), of(&faces.reference)],
             (text.content(), text.marks()),
-            lyrics.width,
-            lyrics.height,
+            (lyrics.width, lyrics.height),
             size,
             &style,
         )?;
-        if style.synth_bold {
-            dilate(
-                &mut area,
-                lyrics.width as usize,
-                lyrics.height as usize,
-                size / 48.,
-            );
+        if !text.marks().is_empty() {
+            parts = empty();
         }
-        let (x, y0, w) = (lyrics.x as usize, lyrics.y as usize, lyrics.width as usize);
-        for y in 0..lyrics.height as usize {
-            let start = (y + y0) * width + x;
-            fill[start..start + w].copy_from_slice(&area[y * w..(y + 1) * w]);
+        for (mut area, part) in areas.into_iter().zip(Part::ALL) {
+            if area.is_empty() {
+                continue;
+            }
+            let own = match part {
+                Part::Words => None,
+                Part::Number => faces.number.as_ref(),
+                Part::Reference => faces.reference.as_ref(),
+            };
+            if own.map_or(style.synth_bold, |face| face.synth_bold) {
+                let radius = size * text.marks().scale(part) / 48.;
+                dilate(&mut area, w, lyrics.height as usize, radius);
+            }
+            for y in 0..lyrics.height as usize {
+                let start = (y + y0) * width + x;
+                for (at, ink) in (start..).zip(&area[y * w..(y + 1) * w]) {
+                    if *ink > fill[at] {
+                        fill[at] = *ink;
+                        if let Some(owner) = parts.get_mut(at) {
+                            *owner = part as u8;
+                        }
+                    }
+                }
+            }
         }
     }
     if let Some(strip) = cue.footer() {
@@ -128,7 +154,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         let area = glyph_coverage(
             strip.font(),
             strip.face_index(),
-            (strip.content(), strip.marks()),
+            strip.content(),
             area_width,
             area_height,
             f32::from(strip.font_size()),
@@ -164,6 +190,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         fill,
         outline,
         shadow,
+        parts,
     })
 }
 
@@ -180,7 +207,7 @@ pub fn fill(
     glyph_coverage(
         font,
         face_index,
-        (text, &Marks::default()),
+        text,
         width,
         height,
         font_size,
@@ -192,49 +219,66 @@ pub fn fill(
     )
 }
 
-/// A font system that holds exactly the requested face.
-struct OneFace {
-    fonts: FontSystem,
+/// One face of a font file.
+#[derive(Clone, Copy)]
+struct FaceRef<'a> {
+    font: &'a [u8],
+    index: u32,
+    italic: bool,
+}
+
+impl<'a> FaceRef<'a> {
+    fn of(face: &'a PartFace) -> Self {
+        Self {
+            font: &face.font,
+            index: face.index,
+            italic: face.italic,
+        }
+    }
+}
+
+/// A face as the font system knows it.
+struct Loaded {
     id: cosmic_text::fontdb::ID,
     family: String,
     weight: cosmic_text::fontdb::Weight,
 }
 
-fn one_face(font: &[u8], face_index: u32) -> Result<OneFace, TextError> {
-    // Reject oversized collections BEFORE fontdb's per-face allocation.
-    if font.get(..4) == Some(b"ttcf") && fonts::collection_faces(font).is_none() {
-        return Err(TextError::InvalidFont);
-    }
-    if ttf_parser::Face::parse(font, face_index).is_err() {
-        return Err(TextError::InvalidFont);
-    }
-    // Load the whole file once, then keep only the requested face so family
-    // matching in a collection with duplicate names stays unambiguous.
-    let mut loaded = cosmic_text::fontdb::Database::new();
-    loaded.load_font_data(font.to_vec());
-    let info = loaded
-        .faces()
-        .find(|face| face.index == face_index)
-        .ok_or(TextError::InvalidFont)?
-        .clone();
-    drop(loaded);
+/// A font system that holds exactly the requested faces.
+fn font_system(faces: &[FaceRef]) -> Result<(FontSystem, Vec<Loaded>), TextError> {
     let mut db = cosmic_text::fontdb::Database::new();
-    let id = db.push_face_info(info.clone());
-    let family = info
-        .families
-        .first()
-        .ok_or(TextError::InvalidFont)?
-        .0
-        .clone();
-    let weight = info.weight;
+    let mut known = Vec::new();
+    for (at, FaceRef { font, index, .. }) in faces.iter().copied().enumerate() {
+        // Reject oversized collections BEFORE fontdb's per-face allocation.
+        if font.get(..4) == Some(b"ttcf") && fonts::collection_faces(font).is_none() {
+            return Err(TextError::InvalidFont);
+        }
+        if ttf_parser::Face::parse(font, index).is_err() {
+            return Err(TextError::InvalidFont);
+        }
+        // Load the whole file once, then keep only the requested face.
+        let mut loaded = cosmic_text::fontdb::Database::new();
+        loaded.load_font_data(font.to_vec());
+        let mut info = loaded
+            .faces()
+            .find(|face| face.index == index)
+            .ok_or(TextError::InvalidFont)?
+            .clone();
+        // A name of its own: two faces of one family would be told apart by
+        // their weight only.
+        let family = format!("face {at}");
+        info.families.truncate(1);
+        info.families.first_mut().ok_or(TextError::InvalidFont)?.0 = family.clone();
+        let weight = info.weight;
+        let id = db.push_face_info(info);
+        known.push(Loaded { id, family, weight });
+    }
     let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
-    fonts.get_font(id, weight).ok_or(TextError::InvalidFont)?;
-    Ok(OneFace {
-        fonts,
-        id,
-        family,
-        weight,
-    })
+    for face in &known {
+        let found = fonts.get_font(face.id, face.weight);
+        found.ok_or(TextError::InvalidFont)?;
+    }
+    Ok((fonts, known))
 }
 
 /// Alert text at its natural size: one coverage byte per pixel and layer.
@@ -268,16 +312,15 @@ pub struct StripSpec<'a> {
 #[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
 pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
     let (size, style) = (spec.font_size, spec.style);
-    let OneFace {
-        mut fonts,
-        id: _,
-        family,
-        weight,
-    } = one_face(spec.font, spec.face_index)?;
+    let (mut fonts, faces) = font_system(&[FaceRef {
+        font: spec.font,
+        index: spec.face_index,
+        italic: style.italic,
+    }])?;
     let line_height = (size * LINE_HEIGHT).ceil();
     let text =
         sela::stage::covered(text, spec.font, spec.face_index).ok_or(TextError::InvalidFont)?;
-    let mut attrs = attributes(&family, weight, style);
+    let mut attrs = attributes(&faces[0], style.italic, style);
     if spec.tabular {
         attrs.font_features.enable(FeatureTag::new(b"tnum"));
     }
@@ -341,6 +384,7 @@ pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
     let mut layers = Layers {
         outline: vec![0; len],
         shadow: vec![0; len],
+        parts: Vec::new(),
         fill,
     };
     if let Some(radius) = outline {
@@ -383,19 +427,11 @@ fn alignment(align: HAlign) -> Align {
     }
 }
 
-fn attributes<'a>(
-    family: &'a str,
-    weight: cosmic_text::fontdb::Weight,
-    style: &TextStyle,
-) -> Attrs<'a> {
+fn attributes<'a>(face: &'a Loaded, italic: bool, style: &TextStyle) -> Attrs<'a> {
     let mut attrs = Attrs::new();
-    attrs.family = Family::Name(family);
-    attrs.weight = weight;
-    attrs.style = if style.italic {
-        Style::Italic
-    } else {
-        Style::Normal
-    };
+    attrs.family = Family::Name(&face.family);
+    attrs.weight = face.weight;
+    attrs.style = if italic { Style::Italic } else { Style::Normal };
     // An italic request on a non-italic face makes cosmic-text synthesize the
     // slant; underline spans come from the face's own metrics.
     attrs.text_decoration.underline = if style.underline {
@@ -412,13 +448,62 @@ fn attributes<'a>(
 pub fn glyph_coverage(
     font: &[u8],
     face_index: u32,
-    (text, marks): (&str, &Marks),
+    text: &str,
     width: u32,
     height: u32,
     font_size: f32,
     style: &TextStyle,
 ) -> Result<Vec<u8>, TextError> {
-    if font.len() > MAX_FONT_FILE
+    let words = FaceRef {
+        font,
+        index: face_index,
+        italic: style.italic,
+    };
+    let text = (text, &Marks::default());
+    let [words, ..] = part_coverage(
+        [Some(words), None, None],
+        text,
+        (width, height),
+        font_size,
+        style,
+    )?;
+    Ok(words)
+}
+
+/// Hands on ink with the red of the color its text was laid out in, which names
+/// its `Part`. `Buffer::draw` gives a glyph of a color font in its own colors.
+struct Ink<'a, F> {
+    fonts: &'a mut FontSystem,
+    cache: SwashCache,
+    /// Part, place, size and alpha.
+    put: F,
+}
+
+impl<F: FnMut(u8, (i32, i32), (u32, u32), u8)> Renderer for Ink<'_, F> {
+    fn rectangle(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color) {
+        (self.put)(color.r(), (x, y), (w, h), color.a());
+    }
+
+    fn glyph(&mut self, glyph: PhysicalGlyph, color: Color) {
+        let put = &mut self.put;
+        self.cache
+            .with_pixels(self.fonts, glyph.cache_key, color, |x, y, pixel| {
+                put(color.r(), (glyph.x + x, glyph.y + y), (1, 1), pixel.a());
+            });
+    }
+}
+
+/// `glyph_coverage` of the words, the numbers and the reference each, empty
+/// where the text has none. A part without a face has the words'.
+fn part_coverage(
+    faces: [Option<FaceRef>; 3],
+    (text, marks): (&str, &Marks),
+    (width, height): (u32, u32),
+    font_size: f32,
+    style: &TextStyle,
+) -> Result<[Vec<u8>; 3], TextError> {
+    let given: Vec<FaceRef> = faces.into_iter().flatten().collect();
+    if given.iter().any(|face| face.font.len() > MAX_FONT_FILE)
         || text.len() > MAX_TEXT_BYTES
         || text.split('\n').count() > MAX_LINES
         || !font_size.is_finite()
@@ -434,38 +519,40 @@ pub fn glyph_coverage(
         .checked_mul(height as usize)
         .filter(|len| *len <= MAX_AREA)
         .ok_or(TextError::Bounds)?;
-    let OneFace {
-        mut fonts,
-        id,
-        family,
-        weight,
-    } = one_face(font, face_index)?;
+    let (mut fonts, loaded) = font_system(&given)?;
+    // The face of each part, and whether it is slanted.
+    let mut own = loaded.iter().zip(&given);
+    let faces = faces.map(|face| face.and_then(|_| own.next()));
+    let words = faces[0].ok_or(TextError::InvalidFont)?;
+    let faces = faces.map(|face| face.unwrap_or(words));
+    let of = |part: Part| {
+        let (face, given) = faces[part as usize];
+        attributes(face, given.italic, style)
+    };
     let line_height = font_size * LINE_HEIGHT;
     let mut buffer = Buffer::new_empty(Metrics::new(font_size, line_height));
     buffer.set_size(Some(width as f32), Some(height as f32));
     buffer.set_wrap(Wrap::None);
-    let attrs = attributes(&family, weight, style);
+    let attrs = of(Part::Words);
+    let scale = marks.scale(Part::Reference);
+    let small = Metrics::new(font_size * scale, line_height * scale);
     if marks.is_empty() {
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
     } else {
         // cosmic-text neither raises a span nor insets one line. The color,
         // which a coverage mask does not need, tells the parts apart below.
         let pieces = marks.pieces(text).into_iter().map(|(piece, part)| {
-            let mut own = attrs.clone();
+            let mut own = of(part);
+            let scale = marks.scale(part);
             match part {
                 Part::Words => {}
                 Part::Number => {
                     own.text_decoration.underline = UnderlineStyle::None;
-                    let size = font_size * slides::NUMBER_SCALE;
-                    own = own.metrics(Metrics::new(size, line_height)).color(NUMBER);
+                    own = own.metrics(Metrics::new(font_size * scale, line_height));
                 }
-                Part::Reference => {
-                    let scale = slides::REFERENCE_SCALE;
-                    let small = Metrics::new(font_size * scale, line_height * scale);
-                    own = own.metrics(small).color(REFERENCE);
-                }
+                Part::Reference => own = own.metrics(small),
             }
-            (piece, own)
+            (piece, own.color(Color::rgb(part as u8, 0, 0)))
         });
         buffer.set_rich_text(pieces, &attrs, Shaping::Advanced, None);
     }
@@ -477,9 +564,7 @@ pub fn glyph_coverage(
         let of_reference = marks.is_reference_line(start);
         if of_reference && content.is_empty() {
             // It has no glyph to take its height from.
-            let scale = slides::REFERENCE_SCALE;
-            let small = Metrics::new(font_size * scale, line_height * scale);
-            line.set_attrs_list(AttrsList::new(&attrs.clone().metrics(small)));
+            line.set_attrs_list(AttrsList::new(&of(Part::Reference).metrics(small)));
         }
         line.set_align(Some(match of_reference {
             true => Align::Right,
@@ -487,7 +572,7 @@ pub fn glyph_coverage(
         }));
         start += content.len() + 1;
     }
-    let raise = (font_size * slides::NUMBER_RAISE).round() as i32;
+    let raise = (font_size * slides::number_raise(marks.scale(Part::Number))).round() as i32;
     let indent = if marks.indent {
         slides::reference_indent(width) as i32
     } else {
@@ -502,17 +587,15 @@ pub fn glyph_coverage(
             .ok_or(TextError::InvalidFont)?
         {
             for glyph in &line.glyphs {
-                if glyph.glyph_id == 0 || glyph.font_id != id {
+                let part = glyph.color_opt.map_or(0, |color| usize::from(color.r()));
+                if glyph.glyph_id == 0 || glyph.font_id != faces[part].0.id {
                     return Err(TextError::MissingGlyph);
                 }
             }
             let line_h = line.line_height_opt.unwrap_or(line_height);
-            let ink_height = line.max_ascent + line.max_descent;
-            if !line.w.is_finite()
-                || line.w > width as f32
-                || top + line_h > height as f32
-                || ink_height > line_h
-            {
+            // A face may be taller than the line (Segoe UI is, and two faces on
+            // one line can be): its lines are close, which hides no letter.
+            if !line.w.is_finite() || line.w > width as f32 || top + line_h > height as f32 {
                 return Err(TextError::Overflow);
             }
             top += line_h;
@@ -523,37 +606,46 @@ pub fn glyph_coverage(
         VAlign::Middle => ((height as f32 - top) / 2.).floor().max(0.),
         VAlign::Bottom => (height as f32 - top).floor().max(0.),
     } as i32;
-    let mut alpha = vec![0; len];
-    buffer.draw(
-        &mut fonts,
-        &mut SwashCache::new(),
-        Color::rgb(255, 255, 255),
-        |x, y, w, h, color| {
-            let a = u32::from(color.a());
+    let mut areas = Part::ALL.map(|part| match marks.has(part) {
+        true => vec![0; len],
+        false => Vec::new(),
+    });
+    let words = Color::rgb(Part::Words as u8, 0, 0);
+    let mut ink = Ink {
+        fonts: &mut fonts,
+        cache: SwashCache::new(),
+        put: |part: u8, (x, y): (i32, i32), (w, h): (u32, u32), a: u8| {
             if a == 0 {
                 return;
             }
-            let (x, y) = match color.r() {
-                r if r == NUMBER.r() => (x, y - raise),
-                r if r == REFERENCE.r() => (x - indent, y),
+            let a = u32::from(a);
+            let (x, y) = match part {
+                NUMBER => (x, y - raise),
+                REFERENCE => (x - indent, y),
                 _ => (x, y),
             };
+            let alpha = &mut areas[usize::from(part)];
             // The line box above is the overflow authority; the fake-italic
             // shear and antialias fringe may cross the area edge, and clip
             // there like any effect clips at the canvas edge.
-            let x = x.max(0) as usize;
-            let y = (y + offset).max(0) as usize;
-            let right = x.saturating_add(w as usize).min(width as usize);
-            let bottom = y.saturating_add(h as usize).min(height as usize);
-            for row in y..bottom {
-                for col in x..right {
-                    let dst = &mut alpha[row * width as usize + col];
+            let y = y + offset;
+            let (right, bottom) = (x + w as i32, y + h as i32);
+            for row in y.max(0)..bottom.min(height as i32) {
+                for col in x.max(0)..right.min(width as i32) {
+                    let dst = &mut alpha[row as usize * width as usize + col as usize];
                     *dst = (a + (u32::from(*dst) * (255 - a) + 127) / 255) as u8;
                 }
             }
         },
-    );
-    Ok(alpha)
+    };
+    for run in buffer.layout_runs() {
+        for glyph in run.glyphs {
+            let place = glyph.physical((0., run.line_y), 1.);
+            ink.glyph(place, glyph.color_opt.unwrap_or(words));
+        }
+        render_decoration(&mut ink, &run, words);
+    }
+    Ok(areas)
 }
 
 /// Box of ink at or above the seed threshold, as exclusive bounds.
@@ -802,6 +894,7 @@ mod tests {
             PreparedBackground::Color([0, 0, 0, 255]),
             Some(OwnedText {
                 marks: Default::default(),
+                faces: Default::default(),
                 content: text.into(),
                 font_version: ContentVersion { id: 0, revision: 0 },
                 font: std::sync::Arc::<[u8]>::from(FONT),
@@ -880,6 +973,7 @@ mod tests {
         let without = styled("Lyric", top, extent, 40);
         let strip = OwnedText {
             marks: Default::default(),
+            faces: Default::default(),
             content: "Title - Author\nCopyright text".into(),
             font_version: ContentVersion { id: 0, revision: 0 },
             font: std::sync::Arc::<[u8]>::from(FONT),
@@ -929,7 +1023,11 @@ mod tests {
                 ..Default::default()
             };
             let slide = sela::slides::Slide {
-                verse: Some(slides::Verse { numbers, reference }),
+                verse: Some(slides::Verse {
+                    numbers,
+                    reference,
+                    ..Default::default()
+                }),
                 label: String::new(),
                 text: text.into(),
                 format: format.clone(),
@@ -1117,6 +1215,262 @@ mod tests {
         assert_eq!(lines.len(), 32000);
     }
 
+    /// `font` with other values in its tables: table, offset and value.
+    fn patched(font: &[u8], values: &[(&[u8; 4], usize, u16)]) -> Vec<u8> {
+        let mut font = font.to_vec();
+        for (table, offset, value) in values {
+            let mut records = (12..).step_by(16);
+            let record = records.find(|at| font[*at..at + 4] == **table).unwrap();
+            let start = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap());
+            let at = start as usize + offset;
+            font[at..at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+        font
+    }
+
+    /// `font` with `letters` in one color: a COLR and a CPAL table.
+    fn colored(font: &[u8], letters: &str, [r, g, b]: [u8; 3]) -> Vec<u8> {
+        let face = ttf_parser::Face::parse(font, 0).unwrap();
+        let mut glyphs: Vec<u16> = letters
+            .chars()
+            .map(|c| face.glyph_index(c).unwrap().0)
+            .collect();
+        glyphs.sort_unstable();
+        let count = glyphs.len() as u16;
+        let mut colr = [0, count, 0, 14, 0, 14 + 6 * count, count].map(u16::to_be_bytes);
+        let bases = glyphs.iter().zip(0..).map(|(glyph, at)| [*glyph, at, 1]);
+        let bases = bases.flatten().flat_map(u16::to_be_bytes);
+        let layers = glyphs.iter().flat_map(|glyph| [*glyph, 0]);
+        let mut table = colr.as_flattened_mut().to_vec();
+        table.extend(bases);
+        table.extend(layers.flat_map(u16::to_be_bytes));
+        let mut palette = [0u16, 1, 1, 1, 0, 14, 0]
+            .map(u16::to_be_bytes)
+            .as_flattened()
+            .to_vec();
+        palette.extend([b, g, r, 255]);
+
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let (records, body) = font[12..].split_at(tables * 16);
+        let mut records: Vec<[u8; 16]> = records.as_chunks::<16>().0.to_vec();
+        for record in &mut records {
+            let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) + 32;
+            record[8..12].copy_from_slice(&offset.to_be_bytes());
+        }
+        let mut body = body.to_vec();
+        for (tag, table) in [(b"COLR", table), (b"CPAL", palette)] {
+            body.resize(body.len().next_multiple_of(4), 0);
+            let mut record = [0; 16];
+            record[..4].copy_from_slice(tag);
+            let offset = 12 + 16 * (tables + 2) + body.len();
+            record[8..12].copy_from_slice(&(offset as u32).to_be_bytes());
+            record[12..].copy_from_slice(&(table.len() as u32).to_be_bytes());
+            records.push(record);
+            body.extend(table);
+        }
+        records.sort_unstable();
+        let mut out = font[..4].to_vec();
+        out.extend((tables as u16 + 2).to_be_bytes());
+        out.extend(&font[6..12]);
+        out.extend(records.as_flattened());
+        out.extend(body);
+        out
+    }
+
+    /// Letters of a color font are silhouettes in the part they belong to,
+    /// whatever their own color is.
+    #[test]
+    fn letters_of_a_color_font_stay_in_their_part() {
+        let marks = Marks {
+            numbers: std::iter::once(0..1).collect(),
+            reference: Some(4..5),
+            ..Default::default()
+        };
+        let drawn = |font: &[u8], text: &str, marks: &Marks| {
+            let face = FaceRef {
+                font,
+                index: 0,
+                italic: false,
+            };
+            let text = (text, marks);
+            let style = TextStyle::default();
+            part_coverage([Some(face), None, None], text, (320, 160), 48., &style).unwrap()
+        };
+        for red in [0, 1, 2, 115] {
+            let font = colored(FONT, "8HR", [red, 0, 0]);
+            let shapes = ttf_parser::Face::parse(&font, 0).unwrap();
+            assert!(shapes.is_color_glyph(shapes.glyph_index('H').unwrap()));
+            for (text, marks) in [("8 H\nR", &marks), ("8 HR", &Marks::default())] {
+                let plain = drawn(FONT, text, marks);
+                let color = drawn(&font, text, marks);
+                for (color, plain) in color.iter().zip(&plain) {
+                    assert_eq!(color.is_empty(), plain.is_empty());
+                    let [color, plain] = [color, plain]
+                        .map(|area| bbox(area, 320).map_or([0; 4], |(l, t, r, b)| [l, t, r, b]));
+                    // Color glyphs are drawn on whole pixels.
+                    let near = color.iter().zip(plain).all(|(c, p)| c.abs_diff(p) <= 1);
+                    assert!(near, "{red} {text:?} {color:?} {plain:?}");
+                }
+            }
+        }
+    }
+
+    /// The size a slide is fitted to is one the raster takes, however large the
+    /// numbers and the reference are beside the words.
+    #[test]
+    fn parts_of_any_size_fit_the_slide() {
+        let format = SlideFormat::default();
+        let font = |percent| slides::VerseFont {
+            percent,
+            ..Default::default()
+        };
+        for (percent, lines) in [30, 60, 100]
+            .into_iter()
+            .flat_map(|p| [(p, 1), (p, 6), (p, 12)])
+        {
+            let slide = slides::Slide {
+                verse: Some(slides::Verse {
+                    numbers: (0..lines).map(|n| n * 4..n * 4 + 1).collect(),
+                    number_font: font(percent),
+                    reference: Some(slides::Reference {
+                        text: "Matthew 11:1-3\n(TEST)".into(),
+                        before: false,
+                        indent: true,
+                        spaced: true,
+                        only: false,
+                        shown: true,
+                    }),
+                    reference_font: font(percent),
+                }),
+                label: String::new(),
+                text: vec!["8 H"; lines].join("\n"),
+                format: format.clone(),
+                background: None,
+            };
+            let cue = slides::cue(
+                ContentVersion { id: 9, revision: 1 },
+                &slide,
+                &sela::fonts::Resolved::bundled(&format),
+                Extent {
+                    width: 1280,
+                    height: 720,
+                },
+                CAPS,
+                None,
+                slides::color_background([0, 0, 0]),
+            );
+            let drawn = layers(&cue.unwrap());
+            assert!(drawn.is_ok(), "{percent} {lines} {:?}", drawn.err());
+        }
+    }
+
+    /// Segoe UI is taller than the line; so are some faces beside another one.
+    #[test]
+    fn a_face_taller_than_the_line_is_drawn() {
+        let ascent = 2400;
+        let tall = [
+            (b"hhea", 4, ascent),
+            (b"OS/2", 68, ascent),
+            (b"OS/2", 74, ascent),
+        ];
+        let tall = patched(FONT, &tall);
+        let drawn = |font: &[u8]| {
+            let mask = fill(font, 0, "Signal\nBeacon", 320, 100, 24.).unwrap();
+            let (left, top, right, bottom) = bbox(&mask, 320).unwrap();
+            (right - left, bottom - top)
+        };
+        assert_eq!(drawn(&tall), drawn(FONT));
+    }
+
+    /// Numbers and the reference are in their own face and size, also when it has
+    /// the name and weight of the words'.
+    #[test]
+    fn parts_of_verses_are_drawn_in_their_own_face_and_size() {
+        // The bold face, which calls itself regular.
+        let bold = patched(sela::fonts::BUNDLED_BOLD, &[(b"OS/2", 4, 400)]);
+        let extent = Extent {
+            width: 640,
+            height: 360,
+        };
+        let (width, size) = (extent.width as usize, 60);
+        let draw = |percent, synth_bold| {
+            let version = ContentVersion { id: 1, revision: 1 };
+            let own = |font: &[u8], italic| {
+                Some(PartFace {
+                    version,
+                    font: font.into(),
+                    index: 0,
+                    italic,
+                    synth_bold,
+                })
+            };
+            let look = |percent| sela::scene::PartLook {
+                percent,
+                color: None,
+            };
+            let text = OwnedText {
+                content: "88 HH\nHHH".into(),
+                marks: Marks {
+                    numbers: std::iter::once(0..2).collect(),
+                    reference: Some(6..9),
+                    number_look: look(percent),
+                    reference_look: look(100),
+                    ..Default::default()
+                },
+                faces: sela::scene::PartFaces {
+                    number: own(&bold, false),
+                    reference: own(FONT, true),
+                },
+                font_version: version,
+                font: FONT.into(),
+                face_index: 0,
+                font_size: size,
+                style: TextStyle {
+                    align: HAlign::Left,
+                    valign: VAlign::Top,
+                    ..TextStyle::default()
+                },
+            };
+            let black = PreparedBackground::Color([0, 0, 0, 255]);
+            let cue = PreparedCue::from_owned(version, extent, black, Some(text), CAPS).unwrap();
+            layers(&cue).unwrap()
+        };
+        let only = |drawn: &Layers, part: Part| -> Vec<u8> {
+            let ink = drawn.fill.iter().zip(&drawn.parts);
+            ink.map(|(ink, of)| if *of == part as u8 { *ink } else { 0 })
+                .collect()
+        };
+        let alone = |font: &[u8], text: &str| {
+            let area = fill(font, 0, text, 576, 296, f32::from(size)).unwrap();
+            let mut whole = vec![0; width * extent.height as usize];
+            for (y, row) in area.chunks(576).enumerate() {
+                whole[(y + 32) * width + 32..][..576].copy_from_slice(row);
+            }
+            whole
+        };
+        let large = draw(100, false);
+        assert!(only(&large, Part::Number) == alone(&bold, "88"));
+        assert!(only(&large, Part::Number) != alone(FONT, "88"));
+        // A slanted face is wider than the upright one.
+        let across = |mask: &[u8]| {
+            let (left, _, right, _) = bbox(mask, width).unwrap();
+            right - left
+        };
+        let upright = across(&alone(FONT, "HHH"));
+        assert!(across(&only(&large, Part::Reference)) > upright + 4);
+        // Small ones are as high as the capitals.
+        let (small, words) = (draw(40, false), only(&large, Part::Words));
+        // Only the parts are made bold, not the words.
+        let bolder = draw(100, true);
+        assert!(only(&bolder, Part::Words) == words);
+        assert!(across(&only(&bolder, Part::Number)) > across(&only(&large, Part::Number)));
+        let (_, top, _, bottom) = bbox(&only(&small, Part::Number), width).unwrap();
+        let (_, high, _, low) = bbox(&words, width).unwrap();
+        assert!(top.abs_diff(high) <= 4, "{top} {high}");
+        let share = (bottom - top) as f32 / (low - high) as f32;
+        assert!((0.36..0.46).contains(&share), "{share}");
+    }
+
     #[test]
     fn placement_follows_alignment_without_relaxing_overflow() {
         let cases = [
@@ -1130,16 +1484,7 @@ mod tests {
                 valign,
                 ..TextStyle::default()
             };
-            let coverage = glyph_coverage(
-                FONT,
-                0,
-                ("Signal", &Marks::default()),
-                320,
-                100,
-                24.0,
-                &style,
-            )
-            .unwrap();
+            let coverage = glyph_coverage(FONT, 0, "Signal", 320, 100, 24.0, &style).unwrap();
             let (width, height) = (320usize, 100usize);
             let (left, top, right, bottom) = bbox(&coverage, width).unwrap();
             match (align, valign) {
@@ -1165,33 +1510,15 @@ mod tests {
         // No placement hides overflow, and centering still gives "j" its
         // negative left bearing room.
         let centered = TextStyle::default();
-        assert!(
-            glyph_coverage(FONT, 0, ("j", &Marks::default()), 320, 100, 48.0, &centered).is_ok()
-        );
+        assert!(glyph_coverage(FONT, 0, "j", 320, 100, 48.0, &centered).is_ok());
         let mut overflow = centered;
         overflow.valign = VAlign::Top;
         assert_eq!(
-            glyph_coverage(
-                FONT,
-                0,
-                ("Signal\nBeacon", &Marks::default()),
-                320,
-                40,
-                24.0,
-                &overflow
-            ),
+            glyph_coverage(FONT, 0, "Signal\nBeacon", 320, 40, 24.0, &overflow),
             Err(TextError::Overflow)
         );
         assert_eq!(
-            glyph_coverage(
-                FONT,
-                0,
-                ("Signal", &Marks::default()),
-                10,
-                100,
-                24.0,
-                &overflow
-            ),
+            glyph_coverage(FONT, 0, "Signal", 10, 100, 24.0, &overflow),
             Err(TextError::Overflow)
         );
     }

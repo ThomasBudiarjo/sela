@@ -158,6 +158,31 @@ pub struct Marks {
     pub reference: Option<Range<usize>>,
     /// The reference keeps away from the right edge.
     pub indent: bool,
+    pub number_look: PartLook,
+    pub reference_look: PartLook,
+}
+
+/// Size and color of the numbers or the reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartLook {
+    /// Of the words' size, up to 100.
+    pub percent: u8,
+    /// `None` is the words' color.
+    pub color: Option<[u8; 3]>,
+}
+
+impl PartLook {
+    /// Measured in the picture of EasyWorship's manual, Main Scripture.
+    pub const PERCENT: u8 = 60;
+}
+
+impl Default for PartLook {
+    fn default() -> Self {
+        Self {
+            percent: Self::PERCENT,
+            color: None,
+        }
+    }
 }
 
 /// How a piece of a marked text is drawn.
@@ -166,6 +191,10 @@ pub enum Part {
     Words,
     Number,
     Reference,
+}
+
+impl Part {
+    pub const ALL: [Self; 3] = [Self::Words, Self::Number, Self::Reference];
 }
 
 pub const MAX_MARKED_NUMBERS: usize = 512;
@@ -198,7 +227,27 @@ impl Marks {
             let clear = |n: &Range<usize>| n.end <= range.start || n.start >= range.end;
             whole && self.numbers.iter().all(clear)
         });
-        apart && lines && self.numbers.len() <= MAX_MARKED_NUMBERS
+        let sizes = [self.number_look, self.reference_look];
+        let sized = sizes.iter().all(|look| (1..=100).contains(&look.percent));
+        apart && lines && sized && self.numbers.len() <= MAX_MARKED_NUMBERS
+    }
+
+    /// Whether a text with these marks may have `part`.
+    pub fn has(&self, part: Part) -> bool {
+        match part {
+            Part::Words => true,
+            Part::Number => !self.numbers.is_empty(),
+            Part::Reference => self.reference.is_some(),
+        }
+    }
+
+    /// Size of a part beside the words'.
+    pub fn scale(&self, part: Part) -> f32 {
+        f32::from(match part {
+            Part::Words => 100,
+            Part::Number => self.number_look.percent,
+            Part::Reference => self.reference_look.percent,
+        }) / 100.
     }
 
     pub fn part(&self, at: usize) -> Part {
@@ -240,11 +289,28 @@ impl Marks {
     }
 }
 
+/// The face of the numbers or the reference, when it is not the words'.
+#[derive(Clone)]
+pub struct PartFace {
+    pub version: ContentVersion,
+    pub font: Arc<[u8]>,
+    pub index: u32,
+    pub italic: bool,
+    pub synth_bold: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct PartFaces {
+    pub number: Option<PartFace>,
+    pub reference: Option<PartFace>,
+}
+
 /// Owned text as the cue carries it: content, face, pixel size and style.
 #[derive(Clone)]
 pub struct OwnedText {
     pub content: String,
     pub marks: Marks,
+    pub faces: PartFaces,
     pub font_version: ContentVersion,
     pub font: Arc<[u8]>,
     /// Face within a collection; validated by parsing, not a wire range.
@@ -312,6 +378,7 @@ impl VideoSource {
 pub struct PreparedText {
     content: String,
     marks: Marks,
+    faces: PartFaces,
     font_version: ContentVersion,
     font: Arc<[u8]>,
     face_index: u32,
@@ -325,6 +392,9 @@ impl PreparedText {
     }
     pub fn marks(&self) -> &Marks {
         &self.marks
+    }
+    pub fn faces(&self) -> &PartFaces {
+        &self.faces
     }
     pub fn font(&self) -> &[u8] {
         &self.font
@@ -394,9 +464,20 @@ fn prepare_text(text: OwnedText, bytes: &mut usize) -> Result<PreparedText, Prep
     // Also validates the face index against the collection.
     ttf_parser::Face::parse(&text.font, text.face_index).map_err(|_| PrepareError::InvalidFont)?;
     *bytes += text.content.len() + text.font.len();
+    for face in [&text.faces.number, &text.faces.reference]
+        .into_iter()
+        .flatten()
+    {
+        if face.font.len() > MAX_SOURCE_BYTES {
+            return Err(PrepareError::TooLarge);
+        }
+        ttf_parser::Face::parse(&face.font, face.index).map_err(|_| PrepareError::InvalidFont)?;
+        *bytes += face.font.len();
+    }
     Ok(PreparedText {
         content: text.content,
         marks: text.marks,
+        faces: text.faces,
         font_version: text.font_version,
         font: text.font,
         face_index: text.face_index,
@@ -776,6 +857,7 @@ pub(crate) fn prepare(
             ttf_parser::Face::parse(&font, 0).map_err(|_| PrepareError::InvalidFont)?;
             Ok(OwnedText {
                 marks: Default::default(),
+                faces: Default::default(),
                 content: text.content,
                 font_version: text.font.version,
                 font: font.into(),

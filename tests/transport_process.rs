@@ -260,6 +260,7 @@ fn actual_child_owned_font_text_asymmetric_image() {
         },
         Some(OwnedText {
             marks: Default::default(),
+            faces: Default::default(),
             content: "Signal café\nBeacon".into(),
             font_version: resource_version,
             font: include_bytes!("fixtures/DejaVuSans.ttf").as_slice().into(),

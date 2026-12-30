@@ -8,11 +8,12 @@ use super::*;
 use crate::{
     audience::{compositor, text},
     operator::controls::{
-        DropDown, DropDownEvent, DropDowns, drop_down, drop_down_row, mark_disabled, push_button,
+        BUNDLED, DropDown, DropDownEvent, DropDowns, chosen_color, chosen_font, color_choice,
+        color_face, color_list, drop_down, drop_down_row, font_choice, font_list, mark_disabled,
+        push_button,
     },
-    song_library::palette,
 };
-use gpui::{UniformListScrollHandle, uniform_list};
+use gpui::UniformListScrollHandle;
 use sela::{
     alerts::{
         Display,
@@ -33,7 +34,6 @@ const LIST_W: f32 = 200.;
 const LIST_H: f32 = 250.;
 const MENU_W: f32 = 240.;
 const FONT_W: f32 = 160.;
-const FONT_ROW_H: f32 = 28.;
 const PICK_W: f32 = 170.;
 const TOKENS_W: f32 = 88.;
 /// The preview is as wide as the screen in small, so a line that fits here
@@ -43,7 +43,6 @@ const PREVIEW_H: Range<f32> = 48.0..116.;
 const PREVIEW_SCALE: f32 = 2.;
 /// First tab stop of a page; its fields and buttons follow in drawn order.
 const TEMPLATE_TAB: isize = DIALOG_TAB_INDEX - 100;
-const BUNDLED: &str = "DejaVu Sans";
 
 const ALIGNS: [(Align, Msg); 3] = [
     (Align::Left, Msg::MarginLeft),
@@ -195,19 +194,8 @@ impl EditPage {
     fn choice(&self, pick: Pick) -> (usize, usize) {
         let draft = &self.draft;
         match pick {
-            Pick::Font => {
-                let catalog = fonts::shared().catalog();
-                let families = catalog.as_ref().map_or(&[][..], |c| c.families());
-                let at = draft.style.font.as_ref();
-                let at = at.and_then(|font| families.iter().position(|f| f == font));
-                (families.len() + 1, at.map_or(0, |at| at + 1))
-            }
-            Pick::Color => {
-                let colors: Vec<[u8; 3]> = palette().into_iter().flatten().collect();
-                let at = draft.style.color;
-                let at = at.and_then(|color| colors.iter().position(|c| *c == color));
-                (colors.len() + 1, at.map_or(0, |at| at + 1))
-            }
+            Pick::Font => font_choice(draft.style.font.as_deref()),
+            Pick::Color => color_choice(draft.style.color),
             Pick::Method => (Display::ALL.len(), draft.display as usize),
             Pick::Count => {
                 let at = draft.passes.map_or(ENDLESS, |passes| passes as usize - 1);
@@ -232,17 +220,8 @@ impl EditPage {
     fn choose(&mut self, pick: Pick, choice: usize) {
         let draft = &mut self.draft;
         match pick {
-            Pick::Font => {
-                let catalog = fonts::shared().catalog();
-                draft.style.font = choice
-                    .checked_sub(1)
-                    .and_then(|at| catalog?.families().get(at).cloned());
-            }
-            Pick::Color => {
-                draft.style.color = choice
-                    .checked_sub(1)
-                    .and_then(|at| palette().into_iter().flatten().nth(at));
-            }
+            Pick::Font => draft.style.font = chosen_font(choice),
+            Pick::Color => draft.style.color = chosen_color(choice),
             Pick::Method => draft.display = Display::ALL[choice],
             Pick::Count => {
                 self.timed = choice == UNTIL;
@@ -1343,8 +1322,19 @@ impl Operator {
     ) -> gpui::AnyElement {
         let (count, at) = page.choice(pick);
         let list = (page.lists.open == Some(pick)).then(|| match pick {
-            Pick::Font => self.font_list(page, count, at, cx),
-            Pick::Color => self.color_list(at, cx),
+            Pick::Font => {
+                let first = t!(Msg::BundledFont, name = BUNDLED).into();
+                let choose = move |this: &mut Self, choice, cx: &mut Context<Self>| {
+                    this.choose_pick(pick, choice, true, cx);
+                };
+                font_list(id, first, (count, at), &page.fonts, choose, cx)
+            }
+            Pick::Color => {
+                let choose = move |this: &mut Self, choice, cx: &mut Context<Self>| {
+                    this.choose_pick(pick, choice, true, cx);
+                };
+                color_list(id, t!(Msg::TemplateAutomatic), at, choose, cx)
+            }
             Pick::Tokens => self.token_list(page, cx),
             _ => {
                 let label = |choice: usize| -> SharedString {
@@ -1371,17 +1361,8 @@ impl Operator {
             }
         });
         let automatic = self.settings.current.alerts.look.message.text_color();
-        let face = (pick == Pick::Color).then(|| {
-            let [r, g, b] = page.draft.style.color.unwrap_or(automatic).map(u32::from);
-            div()
-                .w(px(26.))
-                .h(px(14.))
-                .rounded(px(RADIUS_SMALL))
-                .border_1()
-                .border_color(rgb(FIELD_BORDER))
-                .bg(rgb(r << 16 | g << 8 | b))
-                .into_any_element()
-        });
+        let face =
+            (pick == Pick::Color).then(|| color_face(page.draft.style.color.unwrap_or(automatic)));
         let spec = DropDown {
             id: id.into(),
             name: t!(name),
@@ -1401,120 +1382,6 @@ impl Operator {
             this.pick_event(pick, event, window, cx);
         };
         drop_down(spec, on, cx)
-    }
-
-    /// The installed families, each with a sample in itself. Only the rows in
-    /// view are drawn, so only their fonts are loaded.
-    fn font_list(
-        &self,
-        page: &EditPage,
-        count: usize,
-        at: usize,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        div()
-            .w(px(340.))
-            .h(px(FONT_ROW_H * count.min(9) as f32))
-            .child(
-                uniform_list(
-                    "template-fonts",
-                    count,
-                    cx.processor(move |_, range: Range<usize>, _, cx| {
-                        let catalog = fonts::shared().catalog();
-                        let families = catalog.as_ref().map_or(&[][..], |c| c.families());
-                        range
-                            .filter_map(|choice| {
-                                let (name, family) = match choice.checked_sub(1) {
-                                    None => {
-                                        (t!(Msg::BundledFont, name = BUNDLED), BUNDLED.to_owned())
-                                    }
-                                    Some(at) => {
-                                        let family = families.get(at)?.clone();
-                                        (family.clone(), family)
-                                    }
-                                };
-                                let choose =
-                                    move |this: &mut Self,
-                                          _: &mut Window,
-                                          cx: &mut Context<Self>| {
-                                        this.choose_pick(Pick::Font, choice, true, cx);
-                                    };
-                                let sample = div()
-                                    .flex_shrink_0()
-                                    .w(px(120.))
-                                    .truncate()
-                                    .text_size(px(15.))
-                                    .font_family(SharedString::from(family.clone()))
-                                    .child(family);
-                                Some(
-                                    drop_down_row(
-                                        format!("template-font-{choice}"),
-                                        name,
-                                        choice == at,
-                                        choose,
-                                        cx,
-                                    )
-                                    .w_full()
-                                    .h(px(FONT_ROW_H))
-                                    .child(sample),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&page.fonts)
-                .size_full(),
-            )
-            .into_any_element()
-    }
-
-    /// Automatic, then the swatches of the song editor.
-    fn color_list(&self, at: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let rows = palette();
-        let columns = rows[0].len();
-        let swatches = rows.into_iter().enumerate().map(|(row, colors)| {
-            let cells = colors.into_iter().enumerate().map(|(column, color)| {
-                let choice = 1 + row * columns + column;
-                let [r, g, b] = color;
-                let name = format!("#{r:02X}{g:02X}{b:02X}");
-                let [r, g, b] = color.map(u32::from);
-                div()
-                    .id(("template-color", choice))
-                    .debug_selector(move || format!("template-color-{choice}"))
-                    .role(Role::MenuItem)
-                    .aria_label(name)
-                    .accessibility_id(format!("template-color-{choice}"))
-                    .size(px(18.))
-                    .rounded(px(RADIUS_SMALL))
-                    .border_1()
-                    .border_color(rgb(if choice == at { ACCENT } else { FIELD_BORDER }))
-                    .when(choice == at, |d| d.border_2())
-                    .bg(rgb(r << 16 | g << 8 | b))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.choose_pick(Pick::Color, choice, true, cx);
-                        cx.notify();
-                    }))
-            });
-            div().flex().gap(px(2.)).children(cells.collect::<Vec<_>>())
-        });
-        let swatches = swatches.collect::<Vec<_>>();
-        let choose = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            this.choose_pick(Pick::Color, 0, true, cx);
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(drop_down_row(
-                "template-color-0".into(),
-                t!(Msg::TemplateAutomatic),
-                at == 0,
-                choose,
-                cx,
-            ))
-            .child(div().p_1().flex().flex_col().gap(px(2.)).children(swatches))
-            .into_any_element()
     }
 
     /// The Edit Alert page.

@@ -129,9 +129,14 @@ Every logical line's advance and accumulated line height are validated
 before drawing, not only viewport-filtered runs. Fake-italic shear and
 negative left bearings clip at the area edge like other fringe ink (EW
 parity unobserved; recorded as a Sela decision); oversized logical lines
-still fail with `Overflow`. Fixed sizes that do not fit are refused like
+still fail with `Overflow`. The ascent and descent of a face are not checked
+against the line: some faces are taller than 1.3 of their size, alone or beside
+another face, and their lines only stand closer. Fixed sizes that do not fit are refused like
 other unshowable text, and a failed preparation never replaces the live
 scene.
+
+A letter of a color font (COLR, as in emoji fonts) is drawn as its silhouette in
+the color of the text. The raster never reads the letter's own color.
 
 ### Measured preparation (ignored test `large_text_preparation_time`)
 

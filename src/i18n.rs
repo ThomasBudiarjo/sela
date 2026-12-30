@@ -1004,6 +1004,7 @@ pub enum Msg {
     MarginTopField,
     MarginBottomField,
     ThemeWarnFont,
+    ThemeWarnLetters,
     ThemeWarnContrast,
     ThemeWarnStretch,
     ThemeWarnBars,
@@ -1290,6 +1291,17 @@ pub enum Msg {
     OptionsVerseApart,
     OptionsVerseFlow,
     OptionsVerseSize,
+    OptionsVerseWordsFont,
+    OptionsVerseNumberFont,
+    OptionsVerseReferenceFont,
+    OptionsVerseFontHint,
+    OptionsFontName,
+    OptionsFontStyle,
+    OptionsFontColor,
+    OptionsFontSize,
+    OptionsFontAsWords,
+    FontRegular,
+    FontBoldItalic,
     OptionsLess,
     OptionsMore,
     ColorBlack,
@@ -2422,6 +2434,7 @@ impl Msg {
         Msg::MarginTopField,
         Msg::MarginBottomField,
         Msg::ThemeWarnFont,
+        Msg::ThemeWarnLetters,
         Msg::ThemeWarnContrast,
         Msg::ThemeWarnStretch,
         Msg::ThemeWarnBars,
@@ -2706,6 +2719,17 @@ impl Msg {
         Msg::OptionsVerseApart,
         Msg::OptionsVerseFlow,
         Msg::OptionsVerseSize,
+        Msg::OptionsVerseWordsFont,
+        Msg::OptionsVerseNumberFont,
+        Msg::OptionsVerseReferenceFont,
+        Msg::OptionsVerseFontHint,
+        Msg::OptionsFontName,
+        Msg::OptionsFontStyle,
+        Msg::OptionsFontColor,
+        Msg::OptionsFontSize,
+        Msg::OptionsFontAsWords,
+        Msg::FontRegular,
+        Msg::FontBoldItalic,
         Msg::OptionsLess,
         Msg::OptionsMore,
         Msg::ColorBlack,
@@ -4019,6 +4043,7 @@ impl Msg {
             Self::MarginTopField => "Top margin",
             Self::MarginBottomField => "Bottom margin",
             Self::ThemeWarnFont => "Font “{name}” is not installed · showing DejaVu Sans",
+            Self::ThemeWarnLetters => "Font “{name}” lacks some characters · showing DejaVu Sans",
             Self::ThemeWarnContrast => "Low contrast {ratio}:1 · text may be hard to read",
             Self::ThemeWarnStretch => {
                 "Image aspect differs from the output by {percent}% · Stretch distorts it"
@@ -4330,6 +4355,17 @@ impl Msg {
             Self::OptionsVerseApart => "Break on new verse",
             Self::OptionsVerseFlow => "Automatically flow scripture on multiple slides",
             Self::OptionsVerseSize => "Minimum font size before breaking slide",
+            Self::OptionsVerseWordsFont => "Scripture font",
+            Self::OptionsVerseNumberFont => "Number font",
+            Self::OptionsVerseReferenceFont => "Reference font",
+            Self::OptionsVerseFontHint => "A theme's own font comes first.",
+            Self::OptionsFontName => "Font",
+            Self::OptionsFontStyle => "Style",
+            Self::OptionsFontColor => "Color",
+            Self::OptionsFontSize => "Size beside the words",
+            Self::OptionsFontAsWords => "As words",
+            Self::FontRegular => "Regular",
+            Self::FontBoldItalic => "Bold italic",
             Self::OptionsLess => "{name}: less",
             Self::OptionsMore => "{name}: more",
             Self::ColorBlack => "Black",
@@ -5784,6 +5820,9 @@ impl Msg {
             Self::MarginTopField => "Margin atas",
             Self::MarginBottomField => "Margin bawah",
             Self::ThemeWarnFont => "Fon “{name}” tidak terpasang · menampilkan DejaVu Sans",
+            Self::ThemeWarnLetters => {
+                "Fon “{name}” tidak punya semua karakter · menampilkan DejaVu Sans"
+            }
             Self::ThemeWarnContrast => "Kontras rendah {ratio}:1 · teks mungkin sulit dibaca",
             Self::ThemeWarnStretch => {
                 "Rasio gambar berbeda {percent}% dari output · Regangkan membuatnya terdistorsi"
@@ -6111,6 +6150,17 @@ impl Msg {
             Self::OptionsVerseApart => "Slide baru untuk tiap ayat",
             Self::OptionsVerseFlow => "Bagi ayat ke beberapa slide secara otomatis",
             Self::OptionsVerseSize => "Ukuran terkecil sebelum ganti slide",
+            Self::OptionsVerseWordsFont => "Font ayat",
+            Self::OptionsVerseNumberFont => "Font nomor",
+            Self::OptionsVerseReferenceFont => "Font referensi",
+            Self::OptionsVerseFontHint => "Font dari tema tetap didahulukan.",
+            Self::OptionsFontName => "Font",
+            Self::OptionsFontStyle => "Gaya",
+            Self::OptionsFontColor => "Warna",
+            Self::OptionsFontSize => "Ukuran dibanding ayat",
+            Self::OptionsFontAsWords => "Ikut ayat",
+            Self::FontRegular => "Biasa",
+            Self::FontBoldItalic => "Tebal miring",
             Self::OptionsLess => "{name}: kurangi",
             Self::OptionsMore => "{name}: tambah",
             Self::ColorBlack => "Hitam",
@@ -6530,7 +6580,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1411);
+        assert_eq!(Msg::ALL.len(), 1423);
     }
 
     #[test]

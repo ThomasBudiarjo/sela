@@ -2,7 +2,7 @@
 //! focus handles and activation all key off `Control`, never bare integers.
 
 use super::*;
-use crate::ui::icons;
+use crate::{song_library::palette, ui::icons};
 use std::ops::Index;
 
 /// Every focusable operator control. Declaration order is the keyboard order
@@ -933,6 +933,147 @@ pub(crate) fn drop_down_row(
         }))
         .child(div().min_w_0().truncate().child(label))
         .when(on, |d| d.child("\u{2713}"))
+}
+
+/// The family of `fonts::BUNDLED`.
+pub(crate) const BUNDLED: &str = "DejaVu Sans";
+const FONT_ROW_H: f32 = 28.;
+
+/// How many choices the list of a font has, and the current one: no font of its
+/// own, then the installed families.
+pub(crate) fn font_choice(name: Option<&str>) -> (usize, usize) {
+    let catalog = fonts::shared().catalog();
+    let families = catalog.as_ref().map_or(&[][..], |c| c.families());
+    let at = name.and_then(|name| families.iter().position(|family| family == name));
+    (families.len() + 1, at.map_or(0, |at| at + 1))
+}
+
+pub(crate) fn chosen_font(choice: usize) -> Option<String> {
+    let catalog = fonts::shared().catalog()?;
+    catalog.families().get(choice.checked_sub(1)?).cloned()
+}
+
+/// `font_choice` of a color: none of its own, then the swatches of the Song
+/// Editor.
+pub(crate) fn color_choice(color: Option<[u8; 3]>) -> (usize, usize) {
+    let colors: Vec<[u8; 3]> = palette().into_iter().flatten().collect();
+    let at = color.and_then(|color| colors.iter().position(|c| *c == color));
+    (colors.len() + 1, at.map_or(0, |at| at + 1))
+}
+
+pub(crate) fn chosen_color(choice: usize) -> Option<[u8; 3]> {
+    palette().into_iter().flatten().nth(choice.checked_sub(1)?)
+}
+
+/// The installed families, each with a sample in itself, under `first`. Only
+/// the rows in view are drawn, so only their fonts are loaded.
+pub(crate) fn font_list(
+    id: &'static str,
+    first: SharedString,
+    (count, at): (usize, usize),
+    scroll: &gpui::UniformListScrollHandle,
+    choose: impl Fn(&mut Operator, usize, &mut Context<Operator>) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::AnyElement {
+    let rows = move |_: &mut Operator, range: Range<usize>, _: &mut Window, cx: &mut Context<_>| {
+        let catalog = fonts::shared().catalog();
+        let families = catalog.as_ref().map_or(&[][..], |c| c.families());
+        let row = |choice: usize| {
+            let family = match choice.checked_sub(1) {
+                None => BUNDLED.to_owned(),
+                Some(at) => families.get(at)?.clone(),
+            };
+            let name = match choice {
+                0 => first.clone(),
+                _ => family.clone().into(),
+            };
+            let sample = div()
+                .flex_shrink_0()
+                .w(px(120.))
+                .truncate()
+                .text_size(px(15.))
+                .font_family(SharedString::from(family.clone()))
+                .child(family);
+            let pick = move |this: &mut Operator, _: &mut Window, cx: &mut Context<Operator>| {
+                choose(this, choice, cx);
+            };
+            let row = drop_down_row(format!("{id}-{choice}"), name, choice == at, pick, cx);
+            Some(row.w_full().h(px(FONT_ROW_H)).child(sample))
+        };
+        range.filter_map(row).collect::<Vec<_>>()
+    };
+    let list = gpui::uniform_list(
+        SharedString::from(format!("{id}s")),
+        count,
+        cx.processor(rows),
+    );
+    div()
+        .w(px(340.))
+        .h(px(FONT_ROW_H * count.min(9) as f32))
+        .child(list.track_scroll(scroll).size_full())
+        .into_any_element()
+}
+
+/// `first`, then the swatches of the Song Editor.
+pub(crate) fn color_list(
+    id: &'static str,
+    first: &'static str,
+    at: usize,
+    choose: impl Fn(&mut Operator, usize, &mut Context<Operator>) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::AnyElement {
+    let rows = palette();
+    let columns = rows[0].len();
+    let swatches = rows.into_iter().enumerate().map(|(row, colors)| {
+        let cells = colors.into_iter().enumerate().map(|(column, color)| {
+            let choice = 1 + row * columns + column;
+            let [r, g, b] = color;
+            let name = format!("#{r:02X}{g:02X}{b:02X}");
+            let [r, g, b] = color.map(u32::from);
+            div()
+                .id((id, choice))
+                .debug_selector(move || format!("{id}-{choice}"))
+                .role(Role::MenuItem)
+                .aria_label(name)
+                .accessibility_id(format!("{id}-{choice}"))
+                .size(px(18.))
+                .rounded(px(RADIUS_SMALL))
+                .border_1()
+                .border_color(rgb(if choice == at { ACCENT } else { FIELD_BORDER }))
+                .when(choice == at, |d| d.border_2())
+                .bg(rgb(r << 16 | g << 8 | b))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    choose(this, choice, cx);
+                    cx.notify();
+                }))
+        });
+        div().flex().gap(px(2.)).children(cells.collect::<Vec<_>>())
+    });
+    let swatches = swatches.collect::<Vec<_>>();
+    let none = move |this: &mut Operator, _: &mut Window, cx: &mut Context<Operator>| {
+        choose(this, 0, cx);
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(drop_down_row(format!("{id}-0"), first, at == 0, none, cx))
+        .child(div().p_1().flex().flex_col().gap(px(2.)).children(swatches))
+        .into_any_element()
+}
+
+/// The chosen color on the button of its `drop_down`.
+pub(crate) fn color_face(color: [u8; 3]) -> gpui::AnyElement {
+    let [r, g, b] = color.map(u32::from);
+    div()
+        .w(px(26.))
+        .h(px(14.))
+        .rounded(px(RADIUS_SMALL))
+        .border_1()
+        .border_color(rgb(FIELD_BORDER))
+        .bg(rgb(r << 16 | g << 8 | b))
+        .into_any_element()
 }
 
 impl Operator {

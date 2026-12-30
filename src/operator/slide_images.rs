@@ -156,7 +156,9 @@ impl SlideImages {
     }
 }
 
-/// Average of each `to` pixel's area; `coverage` holds four bytes per pixel.
+/// Average of each `to` pixel's area; `coverage` holds four bytes per pixel. The
+/// last names the part of the text (`text::Layers::parts`), which has no average:
+/// the one with the most ink has the pixel.
 fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
     // Source pixels and weights of each target pixel along one axis.
     let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
@@ -176,20 +178,29 @@ fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
     let columns = spans(from.width, to.width);
     let row_bytes = from.width as usize * 4;
     let mut out = Vec::with_capacity(to.width as usize * to.height as usize * 4);
-    let mut sums = vec![[0f32; 4]; to.width as usize];
+    // Three layers, then the most ink of one source pixel and its part.
+    let mut sums = vec![([0f32; 3], 0f32, 255u8); to.width as usize];
     for rows in spans(from.height, to.height) {
-        sums.fill([0.; 4]);
+        sums.fill(([0.; 3], 0., 255));
         for (y, weight) in rows {
             let row = coverage[y * row_bytes..][..row_bytes].as_chunks::<4>().0;
             for (sum, column) in sums.iter_mut().zip(&columns) {
                 for &(x, part) in column {
-                    for (sum, value) in sum.iter_mut().zip(row[x]) {
+                    let [fill, outline, shadow, tag] = row[x];
+                    for (sum, value) in sum.0.iter_mut().zip([fill, outline, shadow]) {
                         *sum += f32::from(value) * part * weight;
+                    }
+                    let ink = f32::from(fill) * part * weight;
+                    if ink > sum.1 {
+                        (sum.1, sum.2) = (ink, tag);
                     }
                 }
             }
         }
-        out.extend(sums.iter().flatten().map(|value| value.round() as u8));
+        for (layers, _, tag) in &sums {
+            let [fill, outline, shadow] = layers.map(|value| value.round() as u8);
+            out.extend([fill, outline, shadow, *tag]);
+        }
     }
     out
 }
@@ -203,7 +214,7 @@ fn picture(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Picture {
     };
     let coverage = shrink(&text::layers(&cue).ok()?.coverage(), output, size);
     let blend = cue.text().map_or(compositor::Blend::plain(), |text| {
-        compositor::Blend::from_style(&text.style())
+        compositor::Blend::of(text)
     });
     let pixels = compositor::blend_clear(&coverage, &blend);
     let buffer = image::RgbaImage::from_raw(size.width, size.height, pixels)?;
@@ -310,16 +321,71 @@ mod tests {
     #[test]
     fn shrinking_averages_areas() {
         let extent = |width, height| Extent { width, height };
-        let row = [[0u8; 4], [200; 4], [100; 4], [100; 4], [40; 4], [0; 4]];
+        // The last byte names a part: the most ink has the pixel.
+        let ink = |ink: u8, part| [ink, ink, ink, part];
+        let row = [
+            ink(0, 9),
+            ink(200, 1),
+            ink(120, 1),
+            ink(80, 2),
+            ink(40, 2),
+            ink(0, 9),
+        ];
         let two: Vec<u8> = row.iter().chain(&row).flatten().copied().collect();
         assert_eq!(
             shrink(&two, extent(6, 2), extent(3, 1)),
-            [[100u8; 4], [100; 4], [20; 4]].as_flattened()
+            [ink(100, 1), ink(100, 1), ink(20, 2)].as_flattened()
         );
         // A step of 1.5 pixels splits the middle ones.
         let four = shrink(&two, extent(6, 2), extent(4, 1));
         assert_eq!(four[0], 67);
         assert_eq!(four.len(), 16);
+    }
+
+    /// The pictures of slides have the colors of the output.
+    #[test]
+    fn numbers_and_the_reference_have_their_own_color() {
+        let output = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let mut job = job(1, output);
+        let font = |color| slides::VerseFont {
+            color: Some(color),
+            percent: 100,
+            ..Default::default()
+        };
+        let slide = Slide {
+            text: "888 HHH".into(),
+            verse: Some(slides::Verse {
+                numbers: std::iter::once(0..3).collect(),
+                number_font: font([255, 0, 0]),
+                reference: Some(slides::Reference {
+                    text: "HHH 8:8".into(),
+                    before: false,
+                    indent: true,
+                    spaced: false,
+                    only: false,
+                    shown: true,
+                }),
+                reference_font: font([0, 255, 0]),
+            }),
+            ..job.slides[0].clone()
+        };
+        job.slides = [slide].into();
+        let size = Extent {
+            width: 640,
+            height: 360,
+        };
+        let drawn = picture(job, &Mutex::default(), size).unwrap();
+        // BGRA: the most of each color that is not hidden.
+        let pixels = drawn.as_bytes(0).unwrap().as_chunks::<4>().0;
+        let count = |color: [u8; 4]| pixels.iter().filter(|p| **p == color).count();
+        let [red, green, white] = [[0, 0, 255, 255], [0, 255, 0, 255], [255; 4]].map(count);
+        assert!(
+            red > 200 && green > 200 && white > 200,
+            "{red} {green} {white}"
+        );
     }
 
     fn job(lines: usize, output: Extent) -> CueJob {

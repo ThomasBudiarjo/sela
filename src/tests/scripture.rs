@@ -543,6 +543,119 @@ fn scripture_options_lay_out_everything_but_the_slide_on_screen(cx: &mut TestApp
     });
 }
 
+/// Options › Scripture: the fonts reach Preview and the Schedule at once, a font
+/// that is not installed is named, and a theme's own font stays.
+#[gpui::test]
+fn scripture_fonts_reach_verses_and_a_theme_keeps_its_own(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open_tab(cx, |_| {});
+    type_box(&mut cx, &operator, "John 3:16-18");
+    settle(&mut cx, &operator, "passage", |o| selected(o).len() == 3);
+    click(&mut cx, "scripture-add");
+    let id = operator.update(&mut cx, |o, _| {
+        let id = o.schedule.entries()[0].id;
+        o.open_item(id, true);
+        id
+    });
+    cx.simulate_keystrokes("alt-e up enter");
+    click(&mut cx, "options-tab-scripture");
+    for knob in [
+        "verse-font-style",
+        "verse-font-style-2",
+        "verse-number-color",
+        "verse-number-color-3",
+        "verse-number-size",
+        "verse-number-size-7",
+        "verse-reference-style",
+    ] {
+        click(&mut cx, knob);
+    }
+    // The arrows choose in place, as in every list.
+    cx.simulate_keystrokes("escape down down down");
+    // A size from the settings file goes to the next one of the list.
+    operator.update(&mut cx, |o, _| {
+        let draft = o.settings.scripture.draft.as_mut().unwrap();
+        draft.reference_font.percent = 35;
+    });
+    click(&mut cx, "verse-reference-size");
+    cx.simulate_keystrokes("escape down");
+    operator.read_with(&cx, |o, _| {
+        let draft = o.settings.scripture.draft.as_ref().unwrap();
+        assert_eq!(draft.reference_font.percent, 40);
+    });
+    // It has nothing to choose while the slides have no numbers.
+    click(&mut cx, "options-verse-numbers");
+    click(&mut cx, "verse-number-style");
+    assert!(cx.debug_bounds("verse-number-style-1").is_none());
+    click(&mut cx, "options-verse-numbers");
+    click(&mut cx, "dialog-confirm");
+    let ready = |o: &Operator| {
+        let shown = o.preview.as_ref().filter(|p| p.resolved.is_some());
+        shown.is_some_and(|p| p.slides[0].format.bold == Some(true))
+    };
+    settle(&mut cx, &operator, "dressed", ready);
+    let color = Some(crate::song_library::palette()[0][2]);
+    operator.read_with(&cx, |o, _| {
+        for item in [o.preview.as_ref(), o.item_slides.item(id)] {
+            let slide = &item.unwrap().slides[0];
+            let verse = slide.verse.as_ref().unwrap();
+            assert_eq!(verse.number_font.color, color);
+            assert_eq!(verse.number_font.percent, 100);
+            assert_eq!(verse.reference_font.style, Some((false, true)));
+        }
+        let faces = &o.preview.as_ref().unwrap().resolved.as_ref().unwrap()[0];
+        let reference = faces.part(sela::scene::Part::Reference);
+        assert_eq!(reference.face().bytes(), sela::fonts::BUNDLED);
+        assert_eq!(faces.face().bytes(), sela::fonts::BUNDLED_BOLD);
+        assert!(o.theme_notes().is_empty());
+    });
+    let path = sela::settings::path_in(dir.path());
+    settle(&mut cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&path).is_ok_and(|text| {
+            text.contains("scripture_reference_font_style=italic")
+                && text.contains("scripture_number_font_size=100")
+        })
+    });
+
+    operator.update(&mut cx, |o, _| {
+        let options = &mut o.settings.current.scripture;
+        options.words_font.name = Some("Sela Missing Words".into());
+        options.reference_font.name = Some("Sela Missing Reference".into());
+    });
+    let notes = ["Words", "Reference"]
+        .map(|part| format!("Font “Sela Missing {part}” is not installed · showing DejaVu Sans"));
+    settle(&mut cx, &operator, "both are named", |o| {
+        o.theme_notes() == notes
+    });
+    // Installed after all: they are looked for again.
+    operator.update(&mut cx, |o, cx| {
+        let words = |o: &Operator| o.preview.as_ref().unwrap().slides[0].format.font.clone();
+        assert_eq!(words(o).as_deref(), Some("Sela Missing Words"));
+        let preview = o.preview.as_mut().unwrap();
+        let mut slides = preview.slides.to_vec();
+        slides.iter_mut().for_each(|slide| slide.format.font = None);
+        preview.slides = slides.into();
+        let before = preview.resolved.clone().unwrap();
+        o.fonts_scanned(cx);
+        let after = o.preview.as_ref().unwrap().resolved.as_ref();
+        assert!(after.is_none_or(|after| !Arc::ptr_eq(after, &before)));
+    });
+    // A theme with a font of its own.
+    operator.update(&mut cx, |o, _| {
+        let mut theme = sela::theme::Theme::new("Own");
+        theme.format.font = Some("Sela Theme Face".into());
+        theme.format.bold = Some(false);
+        o.schedule.set_theme(&[id], Some(&theme));
+        o.select_entry(id);
+    });
+    settle(&mut cx, &operator, "the theme's font", |o| {
+        let shown = o.preview.as_ref().filter(|p| p.entry == Some(id));
+        shown.is_some_and(|p| {
+            let format = &p.slides[0].format;
+            format.font.as_deref() == Some("Sela Theme Face") && format.bold == Some(false)
+        })
+    });
+}
+
 #[gpui::test]
 fn corrupt_translation_files_are_rebuilt_or_listed_unusable(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = open_tab(cx, |profile| {

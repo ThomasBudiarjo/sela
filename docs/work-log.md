@@ -57,8 +57,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
    out by Options › Main Output › Scripture, on Linux (record at the end). The short name of an
-   imported translation can be changed. Next: PP-BIB-05 and PP-BIB-12 with EW, then the rest of
-   M4-04b.
+   imported translation can be changed, and words, numbers and reference have fonts of their own.
+   Next: PP-BIB-05, PP-BIB-12 and PP-BIB-13 with EW, then the rest of M4-04b.
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6232,4 +6232,35 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   program tests, the Windows cross-check, the build and all 27 X11 scripts. Removing a rule made a
   test fail.
 - Not run: Windows, comparison with EW (PP-BIB-12).
-- Next: the fonts in Options › Scripture and Enable Scripture Support.
+- Next: the fonts in Options › Scripture (below) and Enable Scripture Support.
+
+### M4-04b — Fonts of verses (2026-12-30)
+
+- State: **active**; this part is implemented-unqualified (THO-1133).
+- Options › Main Output › Scripture has a font, style and color for the words, the verse numbers
+  and the reference, and a size beside the words for the last two. Rules: `docs/scripture.md`.
+- Code: `slides::VerseFont` and `Slide::faces`, `scene::PartFaces` and `PartLook`, `put_part` in
+  `src/transport.rs`, `part_coverage` in `src/audience/text.rs`, `Blend::of` in
+  `src/audience/compositor.rs`, `src/operator/options/scripture.rs`; settings `scripture_font*`,
+  `scripture_number_font*` and `scripture_reference_font*`. The lists of fonts and colors moved
+  from the alert templates to `src/operator/controls.rs`.
+- Decisions: lists on the page instead of EW's font windows; sizes in percent, since the words are
+  fitted to the box; a theme's own font comes first for the words; numbers and reference follow the
+  words until they are changed. The Options dialog is 100 pixels taller, so the page fits.
+- Fixed on the way: the renderer refused a text whose face is taller than the line (1.3 of the
+  size), also in songs. Every installed font in the orb was tried for each of the three parts.
+- An independent review of the first version found that a letter of a color font ended the output
+  process, also in songs: the tag of a part was read from the letter's own color. Fixed before any
+  commit, with a test on a font that has a COLR table. Also from two reviews: a font without the
+  digits, or the letters of the reference, makes way for the bundled one with a note in Preview,
+  also when it is the words' own; the frame limit has room for the largest marks; a size typed in
+  the settings file is shown as it is.
+- Text that begins left of its box, or above it, is now cut at the edge. Before, that ink was
+  pushed into the first column: at most 35 pixels of a slide, seen in 69 of 649 random songs.
+- Tried with the Terjemahan Baru in the real app, also with a color font for the words and one
+  without digits for the numbers. Captures inspected in both languages at 1280x800 and 720x440.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1004 library and 691
+  program tests, the Windows cross-check, the build and all 27 X11 scripts. Removing a rule made a
+  test fail.
+- Not run: Windows, comparison with EW (PP-BIB-13).
+- Next: Enable Scripture Support.

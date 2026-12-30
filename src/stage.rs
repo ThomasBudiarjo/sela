@@ -416,7 +416,7 @@ pub fn covered<'a>(
 }
 
 /// The face has a real (non-`.notdef`) glyph for `c`.
-fn draws(face: &ttf_parser::Face, c: char) -> bool {
+pub(crate) fn draws(face: &ttf_parser::Face, c: char) -> bool {
     face.glyph_index(c).is_some_and(|glyph| glyph.0 != 0)
 }
 

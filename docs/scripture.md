@@ -245,6 +245,32 @@ alone, for lists, the stage and a screen reader.
 The layout is made on the UI thread. 2,000 verses, the most a passage may have,
 take about 50 ms in an unoptimized build.
 
+### Fonts of the words, the numbers and the reference (M4-04b)
+
+`slides::VerseFont` holds one font of the options: family, style (regular, bold,
+italic, both) and color, and for the numbers and the reference a size of 30 to
+100 percent of the words'. What is not set follows the words. For the words a
+theme's own font, style or color comes before the option, field by field; the
+order in EasyWorship is not known (PP-BIB-13).
+
+- `Slide::faces` looks for the face of each part the slide shows, so a font that
+  is not installed is named in Preview for every part, and a late scan of the
+  fonts looks again.
+- `scene::PartFaces` takes the extra faces to the renderer and `Marks` the sizes
+  and colors. A cue carries a face again only when it is not the words'.
+- A font that cannot write the numbers, or the reference, makes way for the
+  bundled one for that part, and Preview says so. The slide would be refused
+  otherwise. The words have no such stand-in: their font may lack a letter in one
+  slide only.
+- The renderer lays all parts out together, each in its own face, and notes for
+  every pixel which part its ink belongs to (the fourth byte of the coverage
+  mask). The shader and its two CPU twins color the fill by it. Outline, shadow,
+  underline and place are those of the words.
+- The top of a smaller number stays level with the capitals.
+
+EasyWorship's font windows also have opacity, alignment, outline, shadow and
+margins for each of the three. Sela has none of these here.
+
 New options lay out Preview and open items of the Schedule at once and keep the
 chosen verse. Live keeps its slides until the next Go Live. A look given to one
 slide belongs to the verse the slide begins with, so it is not seen while no

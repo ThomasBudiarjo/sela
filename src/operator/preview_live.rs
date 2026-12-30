@@ -1,7 +1,7 @@
 use super::controls::chrome_button;
 use super::*;
 use crate::song_library::kind;
-use sela::{preparation::cue::LIVE_DEPTH, transition::Transitions};
+use sela::{preparation::cue::LIVE_DEPTH, scene::Part, transition::Transitions};
 
 /// Thumbnails kept for tiles at once: every slide of the largest item.
 const MAX_THUMBNAILS: usize = sela::arrangement::MAX_SECTIONS;
@@ -10,7 +10,7 @@ const MAX_THUMBNAILS: usize = sela::arrangement::MAX_SECTIONS;
 /// stored arrangement choice. Items with the same key show the same slides,
 /// so only they can share a face resolution; Preview and Live may hold two
 /// arrangements of one revision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Projected {
     version: Version,
     chosen: Option<VariantId>,
@@ -40,7 +40,7 @@ impl Item {
             version: self.version,
             chosen: self.chosen,
             theme: self.theme_key,
-            laid: self.passage.as_ref().map(|passage| passage.laid),
+            laid: self.passage.as_ref().map(|passage| passage.laid.clone()),
         }
     }
 }
@@ -931,31 +931,25 @@ impl Operator {
         if self.font_job.is_some() {
             return;
         }
-        let formats: Vec<_> = self
+        let slides = self
             .preview
             .iter()
             .chain(self.live.iter())
             .chain(self.contiguous_items())
             .find(|item| item.projected() == projected)
-            .map(|item| {
-                item.slides
-                    .iter()
-                    .map(|slide| slide.format.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if formats.is_empty() {
+            .map(|item| item.slides.clone());
+        let Some(slides) = slides.filter(|slides| !slides.is_empty()) else {
             return;
-        }
+        };
         self.font_job = Some(projected.version);
         let executor = cx.background_executor().clone();
         self.font_task = Some(cx.spawn(async move |this, cx| {
             let resolved = executor
                 .spawn(async move {
                     let fonts = fonts::shared();
-                    formats
+                    slides
                         .iter()
-                        .map(|format| fonts.resolve(format))
+                        .map(|slide| slide.faces(|format| fonts.resolve(format)))
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -1017,12 +1011,11 @@ impl Operator {
     /// back to bundled before the catalog existed, so resolve them again.
     pub(crate) fn fonts_scanned(&mut self, cx: &mut Context<Self>) {
         let named = |item: &Item| {
-            item.slides.iter().any(|slide| {
-                slide
-                    .format
-                    .font
-                    .as_deref()
-                    .is_some_and(|name| !name.trim().is_empty())
+            let mut slides = item.slides.iter();
+            slides.any(|slide| {
+                let formats = Part::ALL.map(|part| slide.part_format(part));
+                let mut names = formats.iter().flatten().filter_map(|f| f.font.as_deref());
+                names.any(|name| !name.trim().is_empty())
             })
         };
         let shown = [&mut self.live, &mut self.preview].into_iter().flatten();

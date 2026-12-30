@@ -62,7 +62,9 @@ const TRANSITIONS: u8 = 12;
 /// with the styles, timers and fonts of the messages.
 const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
 const MAX_BODY: usize = 65;
-pub const MAX_RESOURCE_BODY: usize = crate::scene::MAX_SCENE_BYTES + 160;
+/// The fields beside the resources: the marks of a text take the most.
+pub const MAX_RESOURCE_BODY: usize =
+    crate::scene::MAX_SCENE_BYTES + 512 + 8 * crate::scene::MAX_MARKED_NUMBERS;
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid cue protocol frame")
@@ -1065,6 +1067,30 @@ impl<'a> Reader<'a> {
             shadow,
         })
     }
+    /// Look and own face of the numbers or the reference; see `put_part`.
+    fn part(&mut self) -> io::Result<(crate::scene::PartLook, Option<crate::scene::PartFace>)> {
+        let look = crate::scene::PartLook {
+            percent: self.byte()?,
+            color: match self.byte()? {
+                0 => None,
+                1 => Some(self.take(3)?.try_into().unwrap()),
+                _ => return Err(invalid()),
+            },
+        };
+        let flags = self.byte()?;
+        let face = match flags {
+            0 => None,
+            1 | 3 | 5 | 7 => Some(crate::scene::PartFace {
+                version: self.version()?,
+                index: self.u32()?,
+                font: self.blob(crate::scene::MAX_SOURCE_BYTES)?.into(),
+                italic: flags & 2 != 0,
+                synth_bold: flags & 4 != 0,
+            }),
+            _ => return Err(invalid()),
+        };
+        Ok((look, face))
+    }
     /// One optional styled text; see `put_text`.
     fn text(&mut self) -> io::Result<Option<crate::scene::OwnedText>> {
         match self.byte()? {
@@ -1098,9 +1124,14 @@ impl<'a> Reader<'a> {
                     }
                     _ => return Err(invalid()),
                 }
+                let (number_look, number) = self.part()?;
+                let (reference_look, reference) = self.part()?;
+                marks.number_look = number_look;
+                marks.reference_look = reference_look;
                 Ok(Some(crate::scene::OwnedText {
                     content,
                     marks,
+                    faces: crate::scene::PartFaces { number, reference },
                     font_version: version,
                     font,
                     face_index,
@@ -1254,6 +1285,30 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
         }
         None => bytes.push(0),
     }
+    put_part(bytes, &marks.number_look, text.faces().number.as_ref());
+    put_part(
+        bytes,
+        &marks.reference_look,
+        text.faces().reference.as_ref(),
+    );
+}
+/// Size, color (0 absent) and face of the numbers or the reference: flags with
+/// bit 0 for a face of its own, bit 1 italic and bit 2 synthetic bold.
+fn put_part(
+    bytes: &mut Vec<u8>,
+    look: &crate::scene::PartLook,
+    face: Option<&crate::scene::PartFace>,
+) {
+    bytes.extend([look.percent, u8::from(look.color.is_some())]);
+    bytes.extend(look.color.iter().flatten());
+    let Some(face) = face else {
+        bytes.push(0);
+        return;
+    };
+    bytes.push(1 | u8::from(face.italic) << 1 | u8::from(face.synth_bold) << 2);
+    put_version(bytes, face.version);
+    bytes.extend_from_slice(&face.index.to_le_bytes());
+    put_blob(bytes, &face.font);
 }
 fn put_style(bytes: &mut Vec<u8>, style: &crate::scene::TextStyle) {
     bytes.extend_from_slice(&style.color);
@@ -1876,6 +1931,31 @@ mod tests {
         }
     }
 
+    /// Each flag of a part's face is its own, and unknown ones are refused.
+    #[test]
+    fn faces_of_verse_parts_keep_their_flags() {
+        let look = crate::scene::PartLook::default();
+        for (italic, synth_bold) in [(false, false), (true, false), (false, true), (true, true)] {
+            let face = crate::scene::PartFace {
+                version: ContentVersion { id: 1, revision: 2 },
+                font: crate::fonts::BUNDLED.into(),
+                index: 3,
+                italic,
+                synth_bold,
+            };
+            let mut bytes = Vec::new();
+            put_part(&mut bytes, &look, Some(&face));
+            let (_, got) = Reader(&bytes).part().unwrap();
+            let got = got.unwrap();
+            assert_eq!((got.italic, got.synth_bold), (italic, synth_bold));
+            assert_eq!((got.version, got.index), (face.version, 3));
+            bytes[2] |= 8;
+            assert!(Reader(&bytes).part().is_err());
+        }
+        assert!(Reader(&[60, 0, 0]).part().is_ok());
+        assert!(Reader(&[60, 2, 0]).part().is_err());
+    }
+
     #[test]
     fn owned_resource_validation_and_aggregate_budget() {
         use crate::scene::{
@@ -1895,6 +1975,7 @@ mod tests {
         let text = |content: String, font: Vec<u8>, style: TextStyle| {
             Some(OwnedText {
                 marks: Default::default(),
+                faces: Default::default(),
                 content,
                 font_version: version,
                 font: font.into(),
@@ -1935,6 +2016,7 @@ mod tests {
         // A face index the font does not have is refused, not wrapped around.
         let bad_index = OwnedText {
             marks: Default::default(),
+            faces: Default::default(),
             content: "Signal".into(),
             font_version: version,
             font: font.as_slice().into(),
@@ -1955,6 +2037,7 @@ mod tests {
             numbers: numbers.iter().map(|(from, to)| *from..*to).collect(),
             reference,
             indent: false,
+            ..Default::default()
         };
         for (marks, valid) in [
             (mark(&[(0, 1), (2, 3)], Some(8..11)), true),
@@ -1976,6 +2059,35 @@ mod tests {
             let made = construct(PreparedBackground::Color([17, 53, 99, 255]), text);
             let refused = (!valid).then_some(PrepareError::InvalidScene);
             assert_eq!(made.err(), refused, "{marks:?}");
+        }
+        // Sizes and faces of the numbers and the reference.
+        let part = |font: Vec<u8>, index| {
+            Some(crate::scene::PartFace {
+                version,
+                font: font.into(),
+                index,
+                italic: false,
+                synth_bold: false,
+            })
+        };
+        for (percent, face, refused) in [
+            (100, part(font.to_vec(), 0), None),
+            (0, None, Some(PrepareError::InvalidScene)),
+            (101, None, Some(PrepareError::InvalidScene)),
+            (60, part(font.to_vec(), 1), Some(PrepareError::InvalidFont)),
+            (
+                60,
+                part(vec![0; MAX_SOURCE_BYTES + 1], 0),
+                Some(PrepareError::TooLarge),
+            ),
+        ] {
+            let mut text = text("1 a".into(), font.to_vec(), TextStyle::default());
+            let own = text.as_mut().unwrap();
+            own.marks = mark(&[(0, 1)], None);
+            own.marks.number_look.percent = percent;
+            own.faces.number = face;
+            let made = construct(PreparedBackground::Color([17, 53, 99, 255]), text);
+            assert_eq!(made.err(), refused, "{percent}");
         }
         // Out-of-range style values are refused even though the face is fine.
         for style in [
@@ -2405,6 +2517,13 @@ mod tests {
             verses.text = "7 Styled 8 wire".into();
             verses.verse = Some(crate::slides::Verse {
                 numbers: vec![0..1, 9..10],
+                number_font: crate::slides::VerseFont {
+                    style: Some((false, true)),
+                    color: Some([1, 2, 3]),
+                    percent: 85,
+                    ..Default::default()
+                },
+                reference_font: Default::default(),
                 reference: Some(crate::slides::Reference {
                     text: "Ps 1:7-8 (TST)".into(),
                     before: false,
@@ -2415,8 +2534,9 @@ mod tests {
                 }),
             });
             let black = crate::slides::color_background([0, 0, 0]);
+            let faces = verses.faces(crate::fonts::Resolved::bundled);
             let cue =
-                crate::slides::cue(version, &verses, &resolved, extent, caps, None, black).unwrap();
+                crate::slides::cue(version, &verses, &faces, extent, caps, None, black).unwrap();
             let sent = Command::from_wire(
                 Stamp {
                     epoch: Epoch(42),
@@ -2433,6 +2553,15 @@ mod tests {
             let got = read.into_command(now, caps).unwrap();
             let marks = got.cue().unwrap().text().unwrap().marks();
             assert_eq!(marks.numbers, [0..1, 9..10]);
+            // The numbers have their own look and face, the reference has not.
+            assert_eq!(marks.number_look.percent, 85);
+            assert_eq!(marks.number_look.color, Some([1, 2, 3]));
+            assert_eq!(marks.reference_look, Default::default());
+            let faces = got.cue().unwrap().text().unwrap().faces();
+            let number = faces.number.as_ref().unwrap();
+            assert_eq!(&number.font[..], crate::fonts::BUNDLED);
+            assert!(number.italic && !number.synth_bold);
+            assert!(faces.reference.is_none());
             assert_eq!(
                 (marks.reference.clone(), marks.indent),
                 (Some(16..31), indent)

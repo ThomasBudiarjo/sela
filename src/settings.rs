@@ -7,11 +7,12 @@
 
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::clocks::{self, Format};
+use crate::format::SlideFormat;
 use crate::i18n::Language;
 use crate::pane_layout::{self, Layout};
-use crate::scripture::passage::{self, MIN_SIZES, Place};
+use crate::scripture::passage::{self, MIN_SIZES, PART_SIZES, Place};
 use crate::services::{MAX_SERVICES, Service};
-use crate::slides::CopyrightOptions;
+use crate::slides::{CopyrightOptions, VerseFont};
 use crate::song_order::{SongOrder, SongSort};
 use crate::transition::{Transition, Transitions};
 use std::{
@@ -161,6 +162,13 @@ impl Default for AlertSettings {
     }
 }
 
+/// "ffcc00".
+fn parse_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text.len() == 6 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let [_, r, g, b] = u32::from_str_radix(text, 16).ok()?.to_be_bytes();
+    digits.then_some([r, g, b])
+}
+
 impl AlertSettings {
     /// Takes one `alert_*` line; a value out of bounds keeps the default.
     fn accept(&mut self, key: &str, value: &str) {
@@ -168,16 +176,9 @@ impl AlertSettings {
             let Some((color, opacity)) = value.split_once(',') else {
                 return;
             };
-            let number = u32::from_str_radix(color, 16)
-                .ok()
-                .filter(|_| color.len() == 6);
             let opacity = opacity.parse().ok().filter(|o: &u8| *o <= 100);
-            if let (Some(number), Some(opacity)) = (number, opacity) {
-                let [_, r, g, b] = number.to_be_bytes();
-                *backing = Backing {
-                    color: [r, g, b],
-                    opacity,
-                };
+            if let (Some(color), Some(opacity)) = (parse_color(color), opacity) {
+                *backing = Backing { color, opacity };
             }
         };
         match key {
@@ -578,7 +579,7 @@ pub fn render(settings: &Settings) -> String {
         ));
     }
     settings.alerts.render(&mut text);
-    render_scripture(settings.scripture, &mut text);
+    render_scripture(settings.scripture.clone(), &mut text);
     for (name, row) in TRANSITIONS.iter().zip(settings.transitions.rows()) {
         if row != Transition::default() {
             text.push_str(&format!("transition_{name}={}\n", row.render()));
@@ -598,6 +599,63 @@ pub fn render(settings: &Settings) -> String {
         text.push_str(&layout.render());
     }
     text
+}
+
+const STYLES: [(&str, (bool, bool)); 4] = [
+    ("regular", (false, false)),
+    ("bold", (true, false)),
+    ("italic", (false, true)),
+    ("bold-italic", (true, true)),
+];
+
+/// The fonts of the Scripture tab by what their keys begin with.
+fn scripture_fonts(options: &mut passage::Options) -> [(&'static str, &mut VerseFont); 3] {
+    [
+        ("scripture_font", &mut options.words_font),
+        ("scripture_number_font", &mut options.number_font),
+        ("scripture_reference_font", &mut options.reference_font),
+    ]
+}
+
+fn is_font_name(name: &str) -> bool {
+    let format = SlideFormat {
+        font: Some(name.to_owned()),
+        ..SlideFormat::default()
+    };
+    format.is_valid()
+}
+
+/// Takes the line of a font: its name, or one ending in `_style`, `_color` or
+/// `_size`.
+fn accept_scripture_font(font: &mut VerseFont, what: &str, value: &str) {
+    match what {
+        "" if is_font_name(value) => font.name = Some(value.to_owned()),
+        "_style" => {
+            let style = STYLES.iter().find(|(name, _)| *name == value);
+            font.style = style.map(|(_, style)| *style).or(font.style);
+        }
+        "_color" => font.color = parse_color(value).or(font.color),
+        "_size" => {
+            let percent = value.parse().ok().filter(|p| PART_SIZES.contains(p));
+            font.percent = percent.unwrap_or(font.percent);
+        }
+        _ => {}
+    }
+}
+
+fn render_scripture_font(key: &str, font: &VerseFont, text: &mut String) {
+    if let Some(name) = font.name.as_ref().filter(|name| is_font_name(name)) {
+        text.push_str(&format!("{key}={name}\n"));
+    }
+    if let Some((name, _)) = STYLES.iter().find(|(_, style)| Some(*style) == font.style) {
+        text.push_str(&format!("{key}_style={name}\n"));
+    }
+    if let Some([r, g, b]) = font.color {
+        text.push_str(&format!("{key}_color={r:02x}{g:02x}{b:02x}\n"));
+    }
+    if font.percent != VerseFont::default().percent {
+        text.push_str(&format!("{key}_size={}\n", font.percent));
+    }
 }
 
 const PLACES: [&str; 3] = ["before", "after", "passage"];
@@ -628,6 +686,11 @@ fn accept_scripture(options: &mut passage::Options, key: &str, value: &str) {
         options.min_size = size
             .filter(|size| MIN_SIZES.contains(size))
             .unwrap_or(options.min_size);
+    } else if let Some((font, what)) = scripture_fonts(options)
+        .into_iter()
+        .find_map(|(name, font)| Some((font, key.strip_prefix(name)?)))
+    {
+        accept_scripture_font(font, what, value);
     } else {
         let mut checks = scripture_checks(options).into_iter();
         if let Some((_, on)) = checks.find(|(name, _)| *name == key)
@@ -646,6 +709,9 @@ fn render_scripture(mut options: passage::Options, text: &mut String) {
     }
     if options.min_size != default.min_size {
         text.push_str(&format!("scripture_min_size={}\n", options.min_size));
+    }
+    for (key, font) in scripture_fonts(&mut options) {
+        render_scripture_font(key, font, text);
     }
     let checks = scripture_checks(&mut options).into_iter();
     for ((key, on), (_, was)) in checks.zip(scripture_checks(&mut default)) {
@@ -1518,6 +1584,20 @@ mod tests {
             *on = !*on;
             assert_eq!(parse(&render(&one)).unwrap().scripture, one.scripture);
         }
+        for (at, (_, style)) in STYLES.iter().enumerate().take(3) {
+            let mut one = Settings::default();
+            *scripture_fonts(&mut one.scripture)[at].1 = VerseFont {
+                name: Some("Nimbus Roman".into()),
+                style: Some(*style),
+                color: Some([1, 0, 254]),
+                percent: 80,
+            };
+            assert_eq!(parse(&render(&one)).unwrap().scripture, one.scripture);
+        }
+        // A name that would end its line is not written.
+        let mut broken = Settings::default();
+        broken.scripture.words_font.name = Some("A\nscripture_flow=0".into());
+        assert_eq!(render(&broken), render(&Settings::default()));
         settings.scripture = passage::Options {
             place: Place::Passage,
             min_size: 72,
@@ -1525,7 +1605,9 @@ mod tests {
         };
         assert_eq!(parse(&render(&settings)).unwrap(), settings);
         let odd = "sela-settings 1\nscripture_place=left\nscripture_min_size=9\n\
-            scripture_flow=no\nscripture_numbers=\nscripture_new=1\n";
+            scripture_flow=no\nscripture_numbers=\nscripture_new=1\n\
+            scripture_font= \nscripture_font_style=thin\nscripture_font_color=+12345\n\
+            scripture_number_font_size=29\nscripture_reference_font_size=101\n";
         assert_eq!(parse(odd).unwrap(), Settings::default());
     }
 

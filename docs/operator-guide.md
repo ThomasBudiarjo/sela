@@ -313,6 +313,9 @@ Song Theme**, **Copy to Scripture Theme** or **Copy to Presentation Theme**.
 How verses look on the output is set in **Edit > Options > Main Output > Scripture**:
 verse numbers, the reference and its place, a slide for each verse, and the smallest
 letters before Sela begins another slide. Raise that size for fewer and larger lines.
+The words, the verse numbers and the reference each have a font, a style and a color
+there; numbers and reference also have a size beside the words. A scripture theme with a
+font or color of its own keeps it for the words.
 What is on the output stays until the next **Go Live**.
 
 The first time you open the tab it shows "Preparing Bibles…". KJV and WEB are

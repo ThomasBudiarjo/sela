@@ -7,7 +7,7 @@
 //! faces and a 32 MiB loaded-face cache.
 use crate::{
     format::{MAX_FONT_NAME, SlideFormat},
-    scene::ContentVersion,
+    scene::{ContentVersion, Part},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -112,6 +112,9 @@ pub struct Resolved {
     synth_bold: bool,
     synth_italic: bool,
     warning: Option<String>,
+    lacks_letters: bool,
+    /// Of a verse number and of the reference, when they have their own.
+    parts: [Option<Box<Resolved>>; 2],
 }
 
 impl Resolved {
@@ -124,10 +127,46 @@ impl Resolved {
     pub fn synth_italic(&self) -> bool {
         self.synth_italic
     }
+    /// The face `part` of a slide of Bible verses is drawn in.
+    pub fn part(&self, part: Part) -> &Self {
+        let own = match part {
+            Part::Words => None,
+            Part::Number => self.parts[0].as_deref(),
+            Part::Reference => self.parts[1].as_deref(),
+        };
+        own.unwrap_or(self)
+    }
+    pub fn with_parts(self, number: Option<Self>, reference: Option<Self>) -> Self {
+        Self {
+            parts: [number, reference].map(|own| own.map(Box::new)),
+            ..self
+        }
+    }
     /// Set when the requested family could not be resolved and the bundled
     /// default is shown instead.
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
+    }
+
+    /// The face, or the bundled one when this lacks a character of `text`.
+    pub(crate) fn covering(self, text: &str, format: &SlideFormat) -> Self {
+        let face = ttf_parser::Face::parse(self.face.bytes(), self.face.index());
+        let covers = face.is_ok_and(|face| {
+            let mut letters = text.chars().filter(|c| *c != '\n');
+            letters.all(|c| crate::stage::draws(&face, c))
+        });
+        match covers {
+            true => self,
+            false => Self {
+                lacks_letters: self.warning.is_none(),
+                ..Self::bundled(format)
+            },
+        }
+    }
+    /// The font is installed, but the bundled one stands in for it because it
+    /// lacks a character. `warning` is set too.
+    pub fn lacks_letters(&self) -> bool {
+        self.lacks_letters
     }
 
     /// Resolve against the bundled faces only: the default look, or the same
@@ -146,6 +185,8 @@ impl Resolved {
             warning: format.font.as_deref().map(|name| {
                 format!("Font \u{201c}{name}\u{201d} unavailable \u{b7} showing DejaVu Sans")
             }),
+            lacks_letters: false,
+            parts: [None, None],
         }
     }
 }
@@ -531,6 +572,8 @@ impl Fonts {
                 synth_bold,
                 synth_italic,
                 warning: None,
+                lacks_letters: false,
+                parts: [None, None],
             };
         }
         // Re-check the size bound: the file may have changed since the scan.
@@ -551,6 +594,8 @@ impl Fonts {
                     synth_bold,
                     synth_italic,
                     warning: None,
+                    lacks_letters: false,
+                    parts: [None, None],
                 }
             }
             // The file vanished or stopped parsing since the scan: the
@@ -625,6 +670,22 @@ mod tests {
         });
         assert_eq!(bold.face().bytes(), BUNDLED_BOLD);
         assert!(!bold.synth_bold() && !bold.synth_italic());
+
+        // An installed font that lacks a character makes way for the bundled one.
+        let symbols = SlideFormat {
+            font: Some("Symbols".into()),
+            ..Default::default()
+        };
+        let installed = Resolved {
+            warning: None,
+            ..bold.clone()
+        };
+        let kept = installed.clone().covering("Ps 1\n2", &symbols);
+        assert_eq!(kept.face().bytes(), BUNDLED_BOLD);
+        assert!(!kept.lacks_letters() && kept.warning().is_none());
+        let replaced = installed.covering("1\u{4e2d}", &symbols);
+        assert_eq!(replaced.face().bytes(), BUNDLED);
+        assert!(replaced.lacks_letters() && replaced.warning().is_some());
 
         let italic = Resolved::bundled(&SlideFormat {
             italic: Some(true),
