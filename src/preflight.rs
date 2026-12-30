@@ -318,8 +318,11 @@ pub fn check(
             }
         }
         if report.fonts_checked {
-            for (slide, section) in song.sections.iter().enumerate() {
-                let Some(family) = section.format.font.as_deref().map(str::trim) else {
+            let slides = song.sections.iter().enumerate();
+            let texts =
+                slides.flat_map(|(slide, section)| section.formats().map(move |f| (slide, f)));
+            for (slide, format) in texts {
+                let Some(family) = format.font.as_deref().map(str::trim) else {
                     continue;
                 };
                 if family.is_empty() {
@@ -349,6 +352,7 @@ pub fn check(
                     .iter_mut()
                     .find(|f| f.family.to_lowercase() == key)
                 {
+                    Some(issue) if issue.slides.last() == Some(&slide) => {}
                     Some(issue) => issue.slides.push(slide),
                     None => item.fonts.push(FontIssue {
                         family: family.to_owned(),
@@ -608,6 +612,7 @@ mod tests {
 
     fn slide(background: Option<&ImageRef>, font: Option<&str>) -> Section {
         Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: String::new(),
             lyrics: "Line".into(),
@@ -761,6 +766,31 @@ mod tests {
         let clean = check(&f.profile, &f.songs[..1], &f.fonts, &|| false).unwrap();
         assert!(clean.is_clean(), "{clean:?}");
         assert_eq!(check(&f.profile, &f.songs, &f.fonts, &|| true), None);
+    }
+
+    #[test]
+    fn preflight_reports_the_font_of_an_element_once_per_slide() {
+        use crate::element::{Element, tests::FRAME};
+        let f = fixture();
+        let boxed = |words: &str, font: &str| Element {
+            words: words.into(),
+            format: SlideFormat {
+                font: Some(font.into()),
+                ..SlideFormat::default()
+            },
+            ..Element::text(FRAME)
+        };
+        let mut plain = slide(None, Some("Lost Font"));
+        plain.elements.list = vec![
+            boxed("One", "Lost Font"),
+            boxed("Two", "Gone Font"),
+            boxed(" ", "Unused Font"),
+        ];
+        let songs = [song("Boxes", None, vec![slide(None, None), plain])];
+        let report = check(&f.profile, &songs, &f.fonts, &|| false).unwrap();
+        let fonts = report.items[0].fonts.iter();
+        let fonts: Vec<_> = fonts.map(|f| (&f.family[..], &f.slides[..])).collect();
+        assert_eq!(fonts, [("Lost Font", &[1][..]), ("Gone Font", &[1][..])]);
     }
 
     #[test]

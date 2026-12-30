@@ -130,6 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut repository = Repository::open(path).map_err(|e| format!("{e:?}"))?;
     let section = |label: &str, lyrics: &str| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: lyrics.into(),
@@ -137,6 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         background: None,
     };
     let formatted_section = |label: &str, lyrics: &str, format: SlideFormat| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: lyrics.into(),

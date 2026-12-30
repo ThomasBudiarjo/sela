@@ -185,6 +185,7 @@ pub(super) fn sample(theme: &Theme) -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: String::new(),
             lyrics: layout_sample().to_owned(),
@@ -715,6 +716,7 @@ pub(crate) fn theme_preview(
         warnings.push(t!(Msg::ThemeWarnContrast, ratio = format!("{ratio:.1}")));
     }
     let slide = sela::slides::Slide {
+        elements: Default::default(),
         verse: None,
         label: String::new(),
         text: layout_sample().to_owned(),

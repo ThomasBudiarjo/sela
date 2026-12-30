@@ -128,6 +128,7 @@ mod tests {
 
     fn song() -> Song {
         let section = |label: &str, lyrics: &str, n: u8| Section {
+            elements: Default::default(),
             id: SectionId(Id([n; 16])),
             label: label.into(),
             lyrics: lyrics.into(),

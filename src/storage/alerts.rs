@@ -368,6 +368,7 @@ mod tests {
             song_number: String::new(),
             variants: Vec::new(),
             sections: vec![Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: "Verse 1".into(),
                 lyrics: "x".into(),
@@ -382,7 +383,7 @@ mod tests {
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
+                "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
             )
             .unwrap();
         v
@@ -481,7 +482,7 @@ mod tests {
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
+                "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
             )
             .unwrap();
     }

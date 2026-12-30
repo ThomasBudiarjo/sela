@@ -40,6 +40,7 @@ pub(super) fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, Vide
     std::fs::write(videos.join("motion.mp4"), b"original motion clip bytes").unwrap();
     let video = sela::videos::video_ref(dir.path(), "motion.mp4").unwrap();
     let section = |label: &str, background| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: format!("{label} original line"),

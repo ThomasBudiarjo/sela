@@ -181,6 +181,7 @@ impl Item {
             && !self.slides.is_empty()
             && self.slides.iter().all(|slide| {
                 slide.text.is_empty()
+                    && slide.elements.is_empty()
                     && !matches!(background::plan(slide.background.as_ref()), Plan::Color(_))
             })
     }

@@ -1,0 +1,1459 @@
+//! The slide of the Song Editor as a place to work: text boxes and shapes are
+//! added, chosen, moved, resized, turned, reshaped and written in here (M4-01a,
+//! EW8-OBS-116). Every change is one undo step of the document, a whole drag or a
+//! run of arrow keys included. The slide itself is the preview the audience's
+//! renderer draws; what this adds is only the marks around the elements.
+use super::format_pane::{Drag, Menu};
+use super::*;
+use crate::text_input::{Copy, Cut, Paste};
+use crate::ui::theme::{self, ACCENT};
+use sela::element::{CANVAS, Element, Elements, Frame, MAX_ELEMENTS, Order, Place, Shape, Side};
+use std::{cell::Cell, rc::Rc};
+
+/// Toolbar buttons.
+pub(super) const TEXT: usize = 33;
+pub(super) const SHAPE: usize = 34;
+/// Between the slides and arrangement rows and the Format pane.
+const TAB: isize = 990;
+/// Handles, in pixels of the window.
+const HANDLE: f32 = 8.;
+/// How near a handle counts as on it.
+const REACH: f32 = 9.;
+/// The turn handle is this far above the element.
+const TURN: f32 = 24.;
+/// Shorter pointer moves are a click.
+const STILL: f32 = 3.;
+/// Arrow keys, in canvas pixels, and with Shift.
+const NUDGE: f32 = 10.;
+const SMALL_NUDGE: f32 = 1.;
+/// Between an element and a copy of it.
+const APART: f32 = 40.;
+const SIDES: [Side; 8] = [
+    (-1, -1),
+    (1, -1),
+    (1, 1),
+    (-1, 1),
+    (0, -1),
+    (1, 0),
+    (0, 1),
+    (-1, 0),
+];
+
+actions!(canvas, [RemoveElement, WriteElement, LeaveElement]);
+
+/// An arrow key.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = canvas, no_json)]
+struct Nudge {
+    by: (f32, f32),
+}
+
+pub(super) fn bind_keys(cx: &mut App) {
+    const KEYS: Option<&str> = Some("SelaCanvas");
+    cx.bind_keys([
+        KeyBinding::new("delete", RemoveElement, KEYS),
+        KeyBinding::new("backspace", RemoveElement, KEYS),
+        KeyBinding::new("enter", WriteElement, KEYS),
+        KeyBinding::new("escape", LeaveElement, KEYS),
+        KeyBinding::new("escape", LeaveElement, Some("SelaElementWords")),
+    ]);
+    for (key, x, y) in [
+        ("left", -1., 0.),
+        ("right", 1., 0.),
+        ("up", 0., -1.),
+        ("down", 0., 1.),
+    ] {
+        for (prefix, step) in [("", NUDGE), ("shift-", SMALL_NUDGE)] {
+            let by = (x * step, y * step);
+            cx.bind_keys([KeyBinding::new(
+                &format!("{prefix}{key}"),
+                Nudge { by },
+                KEYS,
+            )]);
+        }
+    }
+    for modifier in ["ctrl", "cmd"] {
+        cx.bind_keys([
+            KeyBinding::new(&format!("{modifier}-c"), Copy, KEYS),
+            KeyBinding::new(&format!("{modifier}-x"), Cut, KEYS),
+            KeyBinding::new(&format!("{modifier}-v"), Paste, KEYS),
+        ]);
+    }
+}
+
+/// The element last copied or cut, in any editor window.
+struct Copied(Element);
+
+impl Global for Copied {}
+
+/// What the pointer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Hold {
+    Turn,
+    Reshape,
+    Side(Side),
+    Element(usize),
+}
+
+/// A drag of the chosen element, from where and what it started with.
+pub(super) struct Grip {
+    /// Which element it is; the drag ends when another is chosen.
+    of: Option<(SectionId, usize)>,
+    hold: Hold,
+    from: Point<Pixels>,
+    start: Element,
+}
+
+pub(super) struct Canvas {
+    pub(super) focus: FocusHandle,
+    /// By the slide's ID: it is of that slide alone.
+    chosen: Option<(SectionId, usize)>,
+    under: Option<Hold>,
+    /// Constrain Proportions, for this window.
+    pub(super) keep: bool,
+    /// The field for the words of the chosen element is open.
+    writing: bool,
+    pub(super) words: Entity<TextInput>,
+    /// Of the Shape list.
+    pub(super) search: Entity<TextInput>,
+    pub(super) shapes: ScrollHandle,
+    /// Where the slide was painted last.
+    slide: Rc<Cell<Bounds<Pixels>>>,
+    /// The last record of the history when it is of an arrow key.
+    pub(super) nudged: Option<(u64, (SectionId, usize))>,
+    subscriptions: Vec<Subscription>,
+}
+
+impl Canvas {
+    pub(super) fn new(cx: &mut Context<Library>) -> Self {
+        let owner = cx.weak_entity();
+        let words = cx.new(|cx| {
+            let most = sela::element::MAX_WORDS;
+            let mut input =
+                TextInput::new("", true, most, TAB + 1, cx).expect("empty text is valid");
+            input.set_flow(false);
+            input.set_placeholder(t!(Msg::ElementWordsHint));
+            input.set_accessible("element-words", t!(Msg::ElementWords));
+            input.use_document_history(move |text, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.change_element(cx, |element| element.words = text.into())
+                });
+            });
+            input
+        });
+        let search = cx.new(|cx| {
+            let mut input = TextInput::new("", false, 64, 36, cx).expect("empty text is valid");
+            input.set_flow(false);
+            input.set_placeholder(t!(Msg::ShapeSearch));
+            input.set_accessible("shape-search", t!(Msg::ShapeSearch));
+            input.use_document_history(|_, _| {});
+            input
+        });
+        Self {
+            focus: cx.focus_handle(),
+            chosen: None,
+            under: None,
+            keep: false,
+            writing: false,
+            words,
+            search,
+            shapes: ScrollHandle::new(),
+            slide: Rc::default(),
+            nudged: None,
+            subscriptions: Vec::new(),
+        }
+    }
+
+    /// Window pixels in a canvas pixel.
+    fn scale(&self) -> f32 {
+        f32::from(self.slide.get().size.width) / CANVAS.0 as f32
+    }
+
+    fn place(&self, position: Point<Pixels>) -> Place {
+        let from = position - self.slide.get().origin;
+        let scale = self.scale().max(f32::EPSILON);
+        (f32::from(from.x) / scale, f32::from(from.y) / scale)
+    }
+}
+
+/// The corners of an element, as a line around it.
+fn corners(element: &Element) -> [Place; 4] {
+    [SIDES[0], SIDES[1], SIDES[2], SIDES[3]].map(|side| element.side(side))
+}
+
+/// Nothing of it is seen on the slide.
+fn unseen(element: &Element) -> bool {
+    let filled = element.fill.as_ref().is_some_and(|fill| fill.opacity > 0);
+    let drawn = filled || element.border.is_some() || !element.words.trim().is_empty();
+    !drawn || element.opacity == 0
+}
+
+fn middle(width: u32, height: u32) -> Frame {
+    Frame {
+        left: (CANVAS.0 as i32 - width as i32) / 2,
+        top: (CANVAS.1 as i32 - height as i32) / 2,
+        width,
+        height,
+    }
+}
+
+impl Library {
+    fn elements(&self) -> Option<&Elements> {
+        if self.layouts || self.theme.is_some() {
+            return None;
+        }
+        let section = self.draft.sections.get(self.section)?;
+        Some(&section.elements)
+    }
+
+    /// Which element of the slide shown is chosen.
+    pub(super) fn chosen(&self) -> Option<usize> {
+        let (section, at) = self.canvas.chosen?;
+        let shown = self.draft.sections.get(self.section)?;
+        (!self.all && section == shown.id && at < self.elements()?.list.len()).then_some(at)
+    }
+
+    pub(super) fn element(&self) -> Option<&Element> {
+        self.elements()?.list.get(self.chosen()?)
+    }
+
+    /// Another choice of the operator: a number still being typed is of the old one.
+    pub(super) fn choose_element(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        if at != self.chosen() {
+            // Of a handle or of a slider.
+            self.drag_end(cx);
+            self.commit_typed(cx);
+        }
+        self.set_chosen(at);
+    }
+
+    pub(super) fn set_chosen(&mut self, at: Option<usize>) {
+        let section = self.draft.sections.get(self.section).map(|s| s.id);
+        let chosen = section.zip(at);
+        if chosen != self.canvas.chosen {
+            self.canvas.chosen = chosen;
+            self.canvas.writing = false;
+            self.pane.menu = None;
+            self.pane.reload();
+        }
+    }
+
+    /// The same element after an undo, which can move it in the list.
+    pub(super) fn choose_again(&mut self, element: Option<Element>) {
+        let list = self.elements().map(|elements| &elements.list);
+        let same = element.and_then(|old| list?.iter().position(|new| *new == old));
+        if same.is_some() {
+            self.canvas.chosen = self.canvas.chosen.and_then(|(id, _)| Some((id, same?)));
+        }
+    }
+
+    /// Changes the chosen element of `song` and nothing else.
+    pub(super) fn put_element(&self, song: &mut Song, change: impl FnOnce(&mut Element)) {
+        if let Some(at) = self.chosen()
+            && let Some(section) = song.sections.get_mut(self.section)
+            && let Some(element) = section.elements.list.get_mut(at)
+        {
+            change(element);
+        }
+    }
+
+    /// One change of the slide's elements as one undo step; `change` says which
+    /// one is chosen afterwards. What cannot be stored is refused.
+    fn change_elements(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Elements) -> Option<usize>,
+    ) -> bool {
+        if self.locked() || self.elements().is_none() {
+            return false;
+        }
+        self.drag_end(cx);
+        let mut song = self.current(cx);
+        let elements = &mut song.sections[self.section].elements;
+        let chosen = change(elements);
+        let refused = if !elements.is_valid() {
+            Some(t!(Msg::ElementRefused))
+        } else if !valid_draft(&song) {
+            Some(t!(Msg::SongWouldExceed))
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            self.reject_status(why);
+            cx.notify();
+            return false;
+        }
+        self.clear_rejection();
+        self.record(song);
+        if chosen != self.chosen() {
+            self.set_chosen(chosen);
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn change_element(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Element),
+    ) -> bool {
+        let Some(at) = self.chosen() else {
+            return false;
+        };
+        if self.refuse_locked(cx) {
+            return false;
+        }
+        self.change_elements(cx, |elements| {
+            change(&mut elements.list[at]);
+            Some(at)
+        })
+    }
+
+    /// A locked element is only unlocked.
+    fn refuse_locked(&mut self, cx: &mut Context<Self>) -> bool {
+        let locked = self.element().is_some_and(|element| element.locked);
+        if locked {
+            self.reject_status(t!(Msg::ElementLocked));
+            cx.notify();
+        }
+        locked
+    }
+
+    pub(super) fn lock_element(&mut self, locked: bool, cx: &mut Context<Self>) {
+        let Some(at) = self.chosen() else {
+            return;
+        };
+        self.change_elements(cx, |elements| {
+            elements.list[at].locked = locked;
+            Some(at)
+        });
+    }
+
+    pub(super) fn order_element(&mut self, order: Order, cx: &mut Context<Self>) {
+        let Some(at) = self.chosen() else {
+            return;
+        };
+        if self.refuse_locked(cx) {
+            return;
+        }
+        let words = self.cells.get(self.section);
+        let words = words.is_some_and(|cell| !cell[LYRICS].read(cx).text().trim().is_empty());
+        self.change_elements(cx, |elements| Some(elements.reorder(at, order, words)));
+    }
+
+    /// Puts `element` on the slide in front of all others, a bit beside one that
+    /// has its place, and chooses it.
+    fn add_element(
+        &mut self,
+        mut element: Element,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.exit_all(cx);
+        self.commit_typed(cx);
+        let Some(elements) = self.elements() else {
+            return false;
+        };
+        if elements.list.len() >= MAX_ELEMENTS {
+            self.reject_status(t!(Msg::ElementsFull, max = MAX_ELEMENTS));
+            cx.notify();
+            return false;
+        }
+        while elements.list.iter().any(|e| e.frame == element.frame) {
+            let moved = element.frame.moved((APART, APART));
+            if moved == element.frame {
+                break;
+            }
+            element.frame = moved;
+        }
+        let added = self.change_elements(cx, |elements| Some(elements.add(element)));
+        if added {
+            self.canvas.focus.focus(window, cx);
+        }
+        added
+    }
+
+    /// The Text button: an empty text box, ready to be written in.
+    pub(super) fn add_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add_element(Element::text(middle(960, 200)), window, cx) {
+            self.write_element(window, cx);
+        }
+    }
+
+    pub(super) fn add_shape(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_element(Element::shape(shape, middle(400, 400)), window, cx);
+    }
+
+    /// The chosen element, for a key that means it. While its words are written
+    /// the field passes on keys it has no use for, such as Up in the first line.
+    fn meant(&self) -> Option<usize> {
+        self.chosen().filter(|_| !self.canvas.writing)
+    }
+
+    fn remove_element(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.meant() else {
+            return;
+        };
+        if self.refuse_locked(cx) {
+            return;
+        }
+        self.change_elements(cx, |elements| {
+            elements.remove(at);
+            None
+        });
+    }
+
+    /// Opens the field for the words of the chosen element.
+    fn write_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(words) = self.element().map(|element| element.words.clone()) else {
+            return;
+        };
+        if self.refuse_locked(cx) {
+            return;
+        }
+        self.canvas.writing = true;
+        self.canvas.words.update(cx, |field, cx| {
+            let _ = field.set_text(&words, cx);
+            field.set_cursor(usize::MAX, cx);
+        });
+        let field = self.canvas.words.read(cx).focus_handle(cx);
+        field.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Escape: from the words to the element, from the element to the slide.
+    fn leave_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.canvas.writing {
+            true => {
+                self.canvas.writing = false;
+                self.canvas.focus.focus(window, cx);
+            }
+            false => self.choose_element(None, cx),
+        }
+        cx.notify();
+    }
+
+    /// An arrow key. A run of them is one undo step.
+    fn nudge(&mut self, by: Place, cx: &mut Context<Self>) {
+        let Some(chosen) = self.canvas.chosen.filter(|_| self.meant().is_some()) else {
+            return;
+        };
+        let last = Some((self.history.records, chosen));
+        if self.canvas.nudged == last && self.history.redo.is_empty() && !self.locked() {
+            let mut song = self.current(cx);
+            self.put_element(&mut song, |e| e.frame = e.frame.moved(by));
+            self.draft = song;
+            cx.notify();
+        } else if self.change_element(cx, |e| e.frame = e.frame.moved(by)) {
+            self.canvas.nudged = Some((self.history.records, chosen));
+        }
+    }
+
+    fn copy_element(&mut self, cut: bool, cx: &mut Context<Self>) {
+        let Some(element) = self.element().filter(|_| self.meant().is_some()) else {
+            return;
+        };
+        let element = element.clone();
+        cx.set_global(Copied(element));
+        if cut {
+            self.remove_element(cx);
+        }
+    }
+
+    fn paste_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.canvas.writing
+            && let Some(Copied(element)) = cx.try_global::<Copied>()
+        {
+            let element = Element {
+                locked: false,
+                ..element.clone()
+            };
+            self.add_element(element, window, cx);
+        }
+    }
+
+    /// Tab goes through the elements, from the hindmost, and then on.
+    fn next_element(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.elements().map_or(0, |elements| elements.list.len());
+        let next = match (self.chosen(), forward) {
+            (None, true) => Some(0),
+            (None, false) => count.checked_sub(1),
+            (Some(at), true) => Some(at + 1),
+            (Some(at), false) => at.checked_sub(1),
+        };
+        match next.filter(|at| *at < count) {
+            Some(at) => {
+                self.choose_element(Some(at), cx);
+                cx.notify();
+            }
+            None => cx.propagate(),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The pointer
+
+    fn hold_at(&self, position: Point<Pixels>) -> Option<Hold> {
+        let (at, scale) = (self.canvas.place(position), self.canvas.scale());
+        let far = |to: Place| (at.0 - to.0).hypot(at.1 - to.1) * scale;
+        if let Some(element) = self.element().filter(|element| !element.locked) {
+            if far(element.above(TURN / scale)) <= REACH {
+                return Some(Hold::Turn);
+            }
+            // The middle of a small one is within reach of its handles.
+            let (left, top) = (element.frame.left as f32, element.frame.top as f32);
+            let (width, height) = (element.frame.width as f32, element.frame.height as f32);
+            let middle = far((left + width / 2., top + height / 2.));
+            let point = element.point().map(far);
+            if point.is_some_and(|far| far <= REACH && far <= middle) {
+                return Some(Hold::Reshape);
+            }
+            let near = SIDES.map(|side| (side, far(element.side(side))));
+            let near = near.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((side, _)) = near.filter(|(_, far)| *far <= REACH && *far < middle) {
+                return Some(Hold::Side(side));
+            }
+        }
+        self.elements()?.at(at).map(Hold::Element)
+    }
+
+    fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked() {
+            return;
+        }
+        let Some(hold) = self.hold_at(event.position) else {
+            // The words of the slide are under the pointer, or nothing is.
+            let on_slide = self.canvas.slide.get().contains(&event.position);
+            if self.elements().is_some() {
+                // The slide takes the keys: an element can be pasted here.
+                self.exit_all(cx);
+                self.choose_element(None, cx);
+                cx.notify();
+            } else {
+                window.prevent_default();
+            }
+            if event.click_count == 2 && on_slide {
+                window.prevent_default();
+                self.exit_all(cx);
+                self.slides = false;
+                self.focus_cell(self.section, LYRICS, usize::MAX, window, cx);
+            }
+            return;
+        };
+        if let Hold::Element(at) = hold {
+            self.exit_all(cx);
+            self.choose_element(Some(at), cx);
+            if event.click_count == 2 {
+                window.prevent_default();
+                return self.write_element(window, cx);
+            }
+        }
+        self.canvas.writing = false;
+        cx.notify();
+        if let Some(start) = self.element().filter(|element| !element.locked) {
+            let grip = Grip {
+                of: self.canvas.chosen,
+                hold,
+                from: event.position,
+                start: start.clone(),
+            };
+            self.drag_begin(Drag::Element(Box::new(grip)), cx);
+        }
+    }
+
+    pub(super) fn holds(&self, grip: &Grip) -> bool {
+        grip.of == self.canvas.chosen
+    }
+
+    /// The chosen element as `grip` has it with the pointer at `position`.
+    pub(super) fn dragged(
+        &self,
+        grip: &Grip,
+        position: Point<Pixels>,
+        shift: bool,
+    ) -> Option<Element> {
+        let mut new = grip.start.clone();
+        let (from, to) = (self.canvas.place(grip.from), self.canvas.place(position));
+        let mut by = (to.0 - from.0, to.1 - from.1);
+        let still = by.0.hypot(by.1) * self.canvas.scale() < STILL;
+        if still && self.element() == Some(&grip.start) {
+            return None;
+        }
+        match grip.hold {
+            Hold::Element(_) => {
+                if shift {
+                    // Straight along the way it goes most.
+                    match by.0.abs() > by.1.abs() {
+                        true => by.1 = 0.,
+                        false => by.0 = 0.,
+                    }
+                }
+                new.frame = new.frame.moved(by);
+            }
+            Hold::Side(side) => {
+                let held = new.side(side);
+                let to = (held.0 + by.0, held.1 + by.1);
+                new.frame = new.resized(side, to, shift || self.canvas.keep);
+            }
+            Hold::Turn => new.rotate = new.faced(to, shift),
+            Hold::Reshape => new.adjust = new.reshaped(to),
+        }
+        Some(new)
+    }
+
+    fn cursor(&self) -> CursorStyle {
+        let hold = match &self.pane.drag {
+            Some((Drag::Element(grip), _)) => Some(grip.hold),
+            _ => self.canvas.under,
+        };
+        let dragging = matches!(self.pane.drag, Some((Drag::Element(_), _)));
+        match hold {
+            None => CursorStyle::Arrow,
+            Some(Hold::Element(at)) => {
+                let list = self.elements().map(|elements| &elements.list);
+                match list.and_then(|list| list.get(at)) {
+                    Some(element) if element.locked => CursorStyle::Arrow,
+                    _ if dragging => CursorStyle::ClosedHand,
+                    _ => CursorStyle::OpenHand,
+                }
+            }
+            Some(Hold::Turn) if dragging => CursorStyle::ClosedHand,
+            Some(Hold::Turn) => CursorStyle::OpenHand,
+            Some(Hold::Reshape) => CursorStyle::PointingHand,
+            Some(Hold::Side((x, y))) => {
+                let rotate = self.element().map_or(0., |e| f32::from(e.rotate));
+                let angle = f32::from(y).atan2(f32::from(x)).to_degrees() + rotate;
+                match (angle / 45.).round().rem_euclid(4.) as u8 {
+                    0 => CursorStyle::ResizeLeftRight,
+                    1 => CursorStyle::ResizeUpLeftDownRight,
+                    2 => CursorStyle::ResizeUpDown,
+                    _ => CursorStyle::ResizeUpRightDownLeft,
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // What is seen
+
+    /// Follows the focus out of the fields and the draft into them.
+    pub(super) fn sync_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.canvas.subscriptions.is_empty() {
+            let words = self.canvas.words.read(cx).focus_handle(cx);
+            let field = words.clone();
+            let left = cx.on_focus_out(&words, window, move |s, _, w, cx| {
+                // Another window in front does not end the writing.
+                s.canvas.writing &= field.is_focused(w);
+                cx.notify();
+            });
+            self.canvas.subscriptions.push(left);
+            let search = self.canvas.search.read(cx).focus_handle(cx);
+            for handle in [search, self.pane.menu_focus.clone()] {
+                let left = cx.on_focus_out(&handle, window, |s, _, w, cx| {
+                    let search = s.canvas.search.read(cx).focus_handle(cx);
+                    let open = s.pane.menu.as_ref().map(|open| open.menu);
+                    let gone = !search.is_focused(w) && !s.pane.menu_focus.is_focused(w);
+                    if open == Some(Menu::Shapes) && gone {
+                        s.pane.menu = None;
+                        cx.notify();
+                    }
+                });
+                self.canvas.subscriptions.push(left);
+            }
+        }
+        let locked = self.locked();
+        let words = self.element().map(|element| element.words.clone());
+        self.canvas.writing &= words.is_some();
+        let field = self.canvas.words.clone();
+        // It closes without a key of its own after an undo, or on another element.
+        if !self.canvas.writing && field.read(cx).focus_handle(cx).is_focused(window) {
+            self.canvas.focus.focus(window, cx);
+        }
+        field.update(cx, |field, cx| {
+            field.set_read_only(locked);
+            // After an undo, or when the words were refused.
+            if let Some(words) = words.filter(|words| words != field.text()) {
+                let caret = field.selection().end;
+                let _ = field.set_text(&words, cx);
+                field.set_cursor(caret, cx);
+            }
+        });
+    }
+
+    /// The place around the slide: it takes the pointer and the keys.
+    pub(super) fn stage(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let some = self.elements().is_some_and(|elements| !elements.is_empty());
+        let focus = self.canvas.focus.clone();
+        div()
+            .id("slide-canvas")
+            .debug_selector(|| "slide-canvas".into())
+            .role(Role::Group)
+            .aria_label(t!(Msg::ElementCanvas))
+            .accessibility_id("slide-canvas")
+            .key_context("SelaCanvas")
+            .track_focus(&focus.tab_stop(some).tab_index(TAB))
+            .relative()
+            .overflow_hidden()
+            .cursor(self.cursor())
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                let under = match e.pressed_button {
+                    None => s.hold_at(e.position),
+                    Some(_) => return,
+                };
+                if under != s.canvas.under {
+                    s.canvas.under = under;
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|s, over: &bool, _, cx| {
+                if !over && s.canvas.under.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|s, _: &RemoveElement, _, cx| s.remove_element(cx)))
+            .on_action(cx.listener(|s, _: &WriteElement, w, cx| s.write_element(w, cx)))
+            .on_action(cx.listener(|s, _: &LeaveElement, w, cx| s.leave_element(w, cx)))
+            .on_action(cx.listener(|s, nudge: &Nudge, _, cx| s.nudge(nudge.by, cx)))
+            .on_action(cx.listener(|s, _: &Copy, _, cx| s.copy_element(false, cx)))
+            .on_action(cx.listener(|s, _: &Cut, _, cx| s.copy_element(true, cx)))
+            .on_action(cx.listener(|s, _: &Paste, w, cx| s.paste_element(w, cx)))
+            .on_action(cx.listener(|s, _: &FocusNext, _, cx| s.next_element(true, cx)))
+            .on_action(cx.listener(|s, _: &FocusPrevious, _, cx| s.next_element(false, cx)))
+    }
+
+    /// Finds out where the slide is.
+    pub(super) fn slide_place(&self) -> impl IntoElement {
+        let slide = self.canvas.slide.clone();
+        canvas(move |bounds, _, _| slide.set(bounds), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+            .size_full()
+    }
+
+    /// The marks: a line around the chosen element with its handles, around the
+    /// one under the pointer, and around what would not be seen otherwise.
+    pub(super) fn outlines(&self) -> impl IntoElement {
+        let list = self.elements().map_or(&[][..], |elements| &elements.list);
+        let chosen = self.element().cloned();
+        let under = match self.canvas.under {
+            Some(Hold::Element(at)) if Some(at) != self.chosen() => list.get(at),
+            _ => None,
+        };
+        let under = under.map(corners);
+        let unseen: Vec<_> = list.iter().filter(|e| unseen(e)).map(corners).collect();
+        let slide = self.canvas.slide.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let slide = slide.get();
+                let scale = f32::from(slide.size.width) / CANVAS.0 as f32;
+                let at = |(x, y): Place| slide.origin + point(px(x * scale), px(y * scale));
+                let mut marks = Marks { window };
+                for corners in unseen {
+                    marks.line(&corners.map(at), Some(4.), rgba(theme::MARK_UNSEEN));
+                }
+                if let Some(corners) = under {
+                    marks.line(&corners.map(at), None, rgb(ACCENT));
+                }
+                let Some(element) = chosen else {
+                    return;
+                };
+                let around = corners(&element).map(at);
+                if element.locked {
+                    return marks.line(&around, Some(6.), rgb(ACCENT));
+                }
+                let turn = at(element.above(TURN / scale));
+                marks.line(&[at(element.side((0, -1))), turn], None, rgb(ACCENT));
+                marks.line(&around, None, rgb(ACCENT));
+                let angle = f32::from(element.rotate);
+                for side in SIDES {
+                    marks.handle(at(element.side(side)), angle, rgb(theme::ON_FILL));
+                }
+                if let Some(point) = element.point() {
+                    marks.handle(at(point), angle, rgb(theme::MARK_RESHAPE));
+                }
+                marks.turn(turn);
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+
+    /// The field for the words of the chosen element, below it or, where that is
+    /// off the slide, above it: the slide shows them as they are typed.
+    pub(super) fn words_field(&self, slide_width: f32) -> Option<impl IntoElement + use<>> {
+        const HEIGHT: f32 = 96.;
+        /// Of one line, with the distance to the element.
+        const LINE: f32 = 38.;
+        let element = self.element().filter(|_| self.canvas.writing)?;
+        let scale = slide_width / CANVAS.0 as f32;
+        let slide_height = CANVAS.1 as f32 * scale;
+        let corners = corners(element).map(|(x, y)| (x * scale, y * scale));
+        let left = corners.iter().fold(f32::MAX, |a, c| a.min(c.0));
+        let right = corners.iter().fold(f32::MIN, |a, c| a.max(c.0));
+        let top = corners.iter().fold(f32::MAX, |a, c| a.min(c.1));
+        let bottom = corners.iter().fold(f32::MIN, |a, c| a.max(c.1));
+        let width = (right - left).clamp(220_f32.min(slide_width), slide_width);
+        let left = ((left + right - width) / 2.).clamp(0., slide_width - width);
+        let below = bottom + LINE <= slide_height;
+        Some(
+            div()
+                .id("element-words")
+                .debug_selector(|| "element-words".into())
+                .key_context("SelaElementWords")
+                .occlude()
+                .absolute()
+                .left(px(left))
+                .map(|d| match below || top < TURN + LINE {
+                    true => d.top(px((bottom + 8.).clamp(0., (slide_height - 30.).max(0.)))),
+                    false => d.bottom(px(slide_height - top + TURN + 12.)),
+                })
+                .w(px(width))
+                .max_h(px(HEIGHT))
+                .overflow_y_scroll()
+                .px_2()
+                .py_1()
+                .rounded(px(theme::RADIUS))
+                .border_1()
+                .border_color(rgb(ACCENT))
+                .bg(rgb(theme::FIELD))
+                .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.canvas.words.clone()),
+        )
+    }
+
+    /// The toolbar's Shape button with its list.
+    pub(super) fn shape_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let open = self.pane.menu.as_ref().map(|open| open.menu) == Some(Menu::Shapes);
+        let button = self.control(SHAPE, t!(Msg::EditorShape), enabled, false, cx);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .when(open, |d| {
+                let list = self.shape_popover(cx);
+                d.child(self.popover(list, cx))
+            })
+    }
+}
+
+/// Draws the marks. Each has a light rim, so it is seen on any slide.
+struct Marks<'a> {
+    window: &'a mut Window,
+}
+
+impl Marks<'_> {
+    fn draw(&mut self, path: PathBuilder, color: Rgba) {
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
+    /// Two points are joined, more are a line around.
+    fn line(&mut self, points: &[Point<Pixels>], dashes: Option<f32>, color: Rgba) {
+        for (width, color) in [(3., rgba(theme::MARK_RIM)), (1.5, color)] {
+            let mut path = PathBuilder::stroke(px(width));
+            if let Some(dash) = dashes {
+                path = path.dash_array(&[px(dash)]);
+            }
+            path.add_polygon(points, points.len() > 2);
+            self.draw(path, color);
+        }
+    }
+
+    fn handle(&mut self, middle: Point<Pixels>, angle: f32, color: Rgba) {
+        for (size, color) in [(HANDLE + 2., rgb(ACCENT)), (HANDLE, color)] {
+            let half = px(size / 2.);
+            let mut path = PathBuilder::fill();
+            path.add_polygon(
+                &[
+                    point(-half, -half),
+                    point(half, -half),
+                    point(half, half),
+                    point(-half, half),
+                ],
+                true,
+            );
+            path.rotate(angle);
+            path.translate(middle);
+            self.draw(path, color);
+        }
+    }
+
+    /// A round arrow on a disc.
+    fn turn(&mut self, middle: Point<Pixels>) {
+        let disc = |radius: f32| {
+            let radii = point(px(radius), px(radius));
+            let (left, right) = (point(px(-radius), px(0.)), point(px(radius), px(0.)));
+            let mut path = PathBuilder::fill();
+            path.move_to(middle + left);
+            path.arc_to(radii, px(0.), false, true, middle + right);
+            path.arc_to(radii, px(0.), false, true, middle + left);
+            path.close();
+            path
+        };
+        self.draw(disc(9.), rgb(ACCENT));
+        self.draw(disc(8.), rgb(theme::ON_FILL));
+        let at = |x: f32, y: f32| middle + point(px(x), px(y));
+        let mut arc = PathBuilder::stroke(px(1.5));
+        arc.move_to(at(2.8, -2.8));
+        arc.arc_to(point(px(4.), px(4.)), px(0.), true, false, at(4., 0.5));
+        self.draw(arc, rgb(ACCENT));
+        let mut tip = PathBuilder::fill();
+        tip.add_polygon(&[at(0.6, -3.6), at(5., -5.4), at(4.6, -0.8)], true);
+        self.draw(tip, rgb(ACCENT));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{action, caret, fixture, focused, wait};
+    use super::*;
+    use core::prelude::v1::test;
+    use sela::storage::Repository;
+
+    type Fixture = (
+        tempfile::TempDir,
+        PathBuf,
+        VisualTestContext,
+        Entity<Library>,
+    );
+
+    fn editor(cx: &mut TestAppContext) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        let (mut cx, view) = fixture(cx, path.clone());
+        cx.simulate_resize(size(px(1180.), px(740.)));
+        caret(&mut cx, &view, 0, LYRICS, 0);
+        cx.simulate_input("Amazing grace");
+        cx.run_until_parked();
+        (dir, path, cx, view)
+    }
+
+    fn at(cx: &VisualTestContext, view: &Entity<Library>, place: Place) -> Point<Pixels> {
+        view.read_with(cx, |v, _| {
+            let scale = v.canvas.scale();
+            assert!(scale > 0.1, "the slide was not painted");
+            v.canvas.slide.get().origin + point(px(place.0 * scale), px(place.1 * scale))
+        })
+    }
+
+    fn press(
+        cx: &mut VisualTestContext,
+        view: &Entity<Library>,
+        from: Place,
+        to: Place,
+        shift: bool,
+    ) {
+        let (from, to) = (at(cx, view, from), at(cx, view, to));
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+    }
+
+    fn double_click(cx: &mut VisualTestContext, view: &Entity<Library>, place: Place) {
+        let position = at(cx, view, place);
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                button: MouseButton::Left,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                button: MouseButton::Left,
+                ..Default::default()
+            });
+        }
+        cx.run_until_parked();
+    }
+
+    fn elements(cx: &VisualTestContext, view: &Entity<Library>) -> Elements {
+        view.read_with(cx, |v, _| v.draft.sections[v.section].elements.clone())
+    }
+
+    fn chosen(cx: &VisualTestContext, view: &Entity<Library>) -> Option<Element> {
+        view.read_with(cx, |v, _| v.element().cloned())
+    }
+
+    fn place(element: &Element) -> [i32; 4] {
+        let frame = element.frame;
+        let (width, height) = (frame.width as i32, frame.height as i32);
+        [frame.left, frame.top, width, height]
+    }
+
+    /// The pointer works in window pixels, more than one of the canvas each.
+    fn near(element: &Element, wanted: [i32; 4]) {
+        let is = place(element);
+        let near = is.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 3);
+        assert!(near, "{is:?} is not {wanted:?}");
+    }
+
+    fn undone(cx: &mut VisualTestContext, view: &Entity<Library>) -> Elements {
+        cx.simulate_keystrokes("ctrl-z");
+        cx.run_until_parked();
+        elements(cx, view)
+    }
+
+    #[gpui::test]
+    fn a_shape_from_the_list_is_moved_resized_turned_and_stored(cx: &mut TestAppContext) {
+        let (_dir, path, mut cx, view) = editor(cx);
+        action(&mut cx, &view, SHAPE);
+        cx.run_until_parked();
+        cx.simulate_input("5-point");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let star = chosen(&cx, &view).unwrap();
+        assert_eq!(
+            (star.shape, place(&star)),
+            (Shape::Star5, [760, 340, 400, 400])
+        );
+
+        // A press that does not move is no change.
+        let steps = view.read_with(&cx, |v, _| v.history.undo.len());
+        press(&mut cx, &view, (960., 540.), (960., 540.), false);
+        assert_eq!(view.read_with(&cx, |v, _| v.history.undo.len()), steps);
+
+        press(&mut cx, &view, (960., 540.), (500., 400.), false);
+        let moved = chosen(&cx, &view).unwrap();
+        near(&moved, [300, 200, 400, 400]);
+        // With Shift straight, here to the right.
+        press(&mut cx, &view, (500., 400.), (800., 460.), true);
+        near(&chosen(&cx, &view).unwrap(), [600, 200, 400, 400]);
+        assert_eq!(undone(&mut cx, &view).list, std::slice::from_ref(&moved));
+
+        // By the corner at the right bottom, and with Shift in proportion.
+        press(&mut cx, &view, (700., 600.), (900., 700.), false);
+        near(&chosen(&cx, &view).unwrap(), [300, 200, 600, 500]);
+        undone(&mut cx, &view);
+        press(&mut cx, &view, (700., 600.), (900., 700.), true);
+        near(&chosen(&cx, &view).unwrap(), [300, 200, 600, 600]);
+        assert_eq!(undone(&mut cx, &view).list, std::slice::from_ref(&moved));
+
+        // By the round handle above it to the right: a quarter turn.
+        let above = view.read_with(&cx, |v, _| moved.above(TURN / v.canvas.scale()));
+        press(&mut cx, &view, above, (900., 400.), false);
+        let turned = chosen(&cx, &view).unwrap();
+        assert_eq!((turned.rotate, place(&turned)), (90, place(&moved)));
+        // The yellow point makes it a plumper star.
+        let inner = turned.point().unwrap();
+        press(&mut cx, &view, inner, (1200., 0.), false);
+        let plump = chosen(&cx, &view).unwrap();
+        assert!(plump.adjust > turned.adjust + 20, "{}", plump.adjust);
+        assert_eq!(undone(&mut cx, &view).list, std::slice::from_ref(&turned));
+
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title.update(cx, |f, cx| f.set_text("Star", cx)).unwrap();
+        });
+        action(&mut cx, &view, 1);
+        wait(&mut cx, &view);
+        let version = view.read_with(&cx, |v, _| v.version.unwrap());
+        let stored = Repository::open(&path).unwrap().song(version).unwrap();
+        assert_eq!(stored.sections[0].elements.list, [turned]);
+        assert_eq!(stored.sections[0].lyrics, "Amazing grace");
+    }
+
+    #[gpui::test]
+    fn words_are_written_into_an_element_and_not_into_the_song(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        action(&mut cx, &view, TEXT);
+        cx.run_until_parked();
+        cx.simulate_input("Selamat datang");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("semua");
+        cx.run_until_parked();
+        let text = chosen(&cx, &view).unwrap();
+        assert_eq!(
+            (text.words.as_str(), text.fill.as_ref()),
+            ("Selamat datang\nsemua", None)
+        );
+        view.read_with(&cx, |v, cx| {
+            assert_eq!(v.current(cx).sections[0].lyrics, "Amazing grace");
+            assert_eq!(
+                v.audience_pages(cx)[0].elements.list,
+                std::slice::from_ref(&text)
+            );
+        });
+        assert_eq!(undone(&mut cx, &view).list[0].words, "Selamat datang\nsemu");
+        // More lines than an element holds: refused, and the field shows so.
+        let lines = "\n".repeat(sela::element::MAX_LINES);
+        cx.simulate_input(&lines);
+        cx.run_until_parked();
+        view.read_with(&cx, |v, cx| {
+            let words = &v.element().unwrap().words;
+            assert_eq!(words.split('\n').count(), sela::element::MAX_LINES);
+            assert_eq!(v.canvas.words.read(cx).text(), words);
+            assert_eq!(v.status, t!(Msg::ElementRefused));
+        });
+
+        // Escape goes to the box and then to the slide; the words of the song
+        // are written in their list, as before.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!view.read_with(&cx, |v, _| v.canvas.writing) && chosen(&cx, &view).is_some());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(chosen(&cx, &view), None);
+        double_click(&mut cx, &view, (200., 200.));
+        assert_eq!(focused(&mut cx, &view), Some((0, LYRICS)));
+        double_click(&mut cx, &view, (960., 540.));
+        assert!(view.read_with(&cx, |v, _| v.canvas.writing));
+        // The caret in the song's words lets go of the element.
+        caret(&mut cx, &view, 0, LYRICS, 0);
+        assert_eq!(chosen(&cx, &view), None);
+    }
+
+    #[gpui::test]
+    fn a_locked_element_stays_as_it_is_until_it_is_unlocked(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.add_shape(Shape::Heart, w, cx)));
+        cx.update(|_, cx| view.update(cx, |v, cx| v.lock_element(true, cx)));
+        cx.run_until_parked();
+        let locked = elements(&cx, &view);
+        press(&mut cx, &view, (960., 540.), (500., 400.), false);
+        press(&mut cx, &view, (1160., 740.), (1400., 900.), false);
+        assert_eq!(chosen(&cx, &view), None, "the corner is not on it");
+        press(&mut cx, &view, (960., 540.), (960., 540.), false);
+        for keys in ["delete", "left", "ctrl-x", "enter"] {
+            cx.simulate_keystrokes(keys);
+        }
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.order_element(Order::Back, cx);
+                v.apply_format(cx, |f| f.bold = Some(true));
+                assert_eq!(v.status, t!(Msg::ElementLocked));
+            })
+        });
+        assert_eq!(elements(&cx, &view), locked);
+        cx.update(|_, cx| view.update(cx, |v, cx| v.lock_element(false, cx)));
+        cx.simulate_keystrokes("delete");
+        assert!(elements(&cx, &view).is_empty());
+    }
+
+    #[gpui::test]
+    fn keys_choose_move_copy_and_remove_elements(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        for shape in [Shape::Sun, Shape::Moon] {
+            cx.update(|w, cx| view.update(cx, |v, cx| v.add_shape(shape, w, cx)));
+        }
+        cx.run_until_parked();
+        // The second is a bit beside the first.
+        let both = elements(&cx, &view);
+        assert_eq!(place(&both.list[1]), [800, 380, 400, 400]);
+
+        // A run of arrow keys is one step back.
+        cx.simulate_keystrokes("right right shift-up");
+        assert_eq!(place(&chosen(&cx, &view).unwrap()), [820, 379, 400, 400]);
+        assert_eq!(undone(&mut cx, &view), both);
+        // After it another run is another step.
+        cx.simulate_keystrokes("left");
+        assert_eq!(undone(&mut cx, &view), both);
+
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(chosen(&cx, &view).unwrap().shape, Shape::Sun);
+        cx.simulate_keystrokes("ctrl-x ctrl-v ctrl-v");
+        cx.run_until_parked();
+        let shapes: Vec<_> = elements(&cx, &view).list.iter().map(|e| e.shape).collect();
+        assert_eq!(shapes, [Shape::Moon, Shape::Sun, Shape::Sun]);
+        cx.simulate_keystrokes("tab");
+        let focus = view.read_with(&cx, |v, _| v.canvas.focus.clone());
+        assert!(
+            !cx.update(|w, _| focus.is_focused(w)),
+            "on to the next control"
+        );
+    }
+
+    #[gpui::test]
+    fn an_element_goes_behind_the_words_and_stays_chosen_when_undone(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        for shape in [Shape::Sun, Shape::Moon] {
+            cx.update(|w, cx| view.update(cx, |v, cx| v.add_shape(shape, w, cx)));
+        }
+        let order = |cx: &mut VisualTestContext, order| {
+            cx.update(|_, cx| view.update(cx, |v, cx| v.order_element(order, cx)));
+            cx.run_until_parked();
+            let elements = elements(cx, &view);
+            let shapes: Vec<_> = elements.list.iter().map(|e| e.shape).collect();
+            let chosen = view.read_with(cx, |v, _| v.element().unwrap().shape);
+            assert_eq!(chosen, Shape::Moon);
+            (shapes, elements.behind)
+        };
+        let (sun, moon) = (Shape::Sun, Shape::Moon);
+        assert_eq!(order(&mut cx, Order::Backward), (vec![moon, sun], 0));
+        assert_eq!(order(&mut cx, Order::Backward), (vec![moon, sun], 1));
+        assert_eq!(order(&mut cx, Order::Front), (vec![sun, moon], 0));
+        let back = undone(&mut cx, &view);
+        assert_eq!((back.list[0].shape, back.behind), (moon, 1));
+        assert_eq!(chosen(&cx, &view).unwrap().shape, moon);
+    }
+
+    fn add(cx: &mut VisualTestContext, view: &Entity<Library>, shapes: &[Shape]) {
+        cx.update(|w, _| w.activate_window());
+        for shape in shapes {
+            cx.update(|w, cx| view.update(cx, |v, cx| v.add_shape(*shape, w, cx)));
+        }
+        cx.run_until_parked();
+    }
+
+    fn keys(cx: &mut VisualTestContext, keys: &str) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn keys_without_use_in_the_words_leave_the_element_alone(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[]);
+        action(&mut cx, &view, TEXT);
+        cx.run_until_parked();
+        cx.simulate_input("Selamat");
+        cx.run_until_parked();
+        let before = elements(&cx, &view);
+        keys(&mut cx, "home backspace up down down end delete right");
+        assert_eq!(elements(&cx, &view), before);
+        keys(&mut cx, "a");
+        assert_eq!(chosen(&cx, &view).unwrap().words, "Selamata");
+    }
+
+    #[gpui::test]
+    fn the_slide_has_the_keys_after_the_words_close_by_themselves(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        action(&mut cx, &view, TEXT);
+        cx.run_until_parked();
+        assert_eq!(undone(&mut cx, &view).list.len(), 1);
+        keys(&mut cx, "ctrl-shift-z");
+        assert_eq!(elements(&cx, &view).list.len(), 2);
+        // From the words back to the element before.
+        double_click(&mut cx, &view, (960., 540.));
+        assert!(view.read_with(&cx, |v, _| v.canvas.writing));
+        keys(&mut cx, "shift-tab right");
+        let sun = chosen(&cx, &view).unwrap();
+        assert_eq!((sun.shape, sun.frame.left), (Shape::Sun, 770));
+    }
+
+    #[gpui::test]
+    fn an_element_is_pasted_on_a_slide_that_has_none(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        cx.update(|_, cx| view.update(cx, |v, cx| v.lock_element(true, cx)));
+        keys(&mut cx, "ctrl-c");
+        action(&mut cx, &view, 7);
+        cx.run_until_parked();
+        press(&mut cx, &view, (300., 300.), (300., 300.), false);
+        keys(&mut cx, "ctrl-v");
+        assert_eq!(view.read_with(&cx, |v, _| v.section), 1);
+        let copy = chosen(&cx, &view).unwrap();
+        assert_eq!((copy.shape, copy.locked), (Shape::Sun, false));
+    }
+
+    #[gpui::test]
+    fn a_typed_number_is_of_the_element_it_was_typed_for(cx: &mut TestAppContext) {
+        use super::super::format_pane::{Num, Tab};
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Rectangle, Shape::Rectangle]);
+        // The other element, an empty place, a new element, the words of the song.
+        for (n, typed) in [333, 444, 555, 666].into_iter().enumerate() {
+            cx.update(|_, cx| {
+                view.update(cx, |v, cx| {
+                    v.format = true;
+                    v.pane.element_tab = Tab::Arrange;
+                    v.choose_element(Some(1), cx);
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            let field = view.read_with(&cx, |v, _| v.pane.nums[Num::Width as usize].clone());
+            cx.update(|w, cx| field.read(cx).focus_handle(cx).focus(w, cx));
+            cx.update(|_, cx| field.update(cx, |f, cx| f.select_all(cx)));
+            cx.simulate_input(&typed.to_string());
+            cx.run_until_parked();
+            match n {
+                0 => press(&mut cx, &view, (766., 610.), (766., 610.), false),
+                1 => press(&mut cx, &view, (100., 100.), (100., 100.), false),
+                2 => action(&mut cx, &view, TEXT),
+                _ => caret(&mut cx, &view, 0, LYRICS, 0),
+            }
+            let widths = elements(&cx, &view).list.into_iter().map(|e| e.frame.width);
+            assert_eq!(widths.take(2).collect::<Vec<_>>(), [400, typed], "{n}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_another_element_is_chosen(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun, Shape::Moon]);
+        let [from, half, to] =
+            [(1100., 700.), (1150., 700.), (1300., 800.)].map(|place| at(&cx, &view, place));
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(half, MouseButton::Left, none);
+        keys(&mut cx, "shift-tab");
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.run_until_parked();
+        let list = elements(&cx, &view).list;
+        assert_eq!((list[0].shape, list[1].shape), (Shape::Sun, Shape::Moon));
+        near(&list[0], [760, 340, 400, 400]);
+        near(&list[1], [850, 380, 400, 400]);
+    }
+
+    #[gpui::test]
+    fn a_slider_stays_with_the_element_it_was_pressed_for(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun, Shape::Moon]);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.format = true;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        press(&mut cx, &view, (1100., 700.), (1100., 700.), false);
+        let track = cx.debug_bounds("format-slider-Opacity").unwrap();
+        let end = point(track.left() + px(20.), track.center().y);
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(track.center(), MouseButton::Left, none);
+        keys(&mut cx, "shift-tab");
+        assert_eq!(chosen(&cx, &view).unwrap().shape, Shape::Sun);
+        cx.simulate_mouse_move(end, MouseButton::Left, none);
+        cx.simulate_mouse_up(end, MouseButton::Left, none);
+        cx.run_until_parked();
+        let list = elements(&cx, &view).list;
+        let opacity: Vec<_> = list.iter().map(|e| e.opacity).collect();
+        assert_eq!(opacity, [100, 50]);
+    }
+
+    #[gpui::test]
+    fn arrows_on_two_slides_are_two_undo_steps(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        action(&mut cx, &view, 7);
+        add(&mut cx, &view, &[Shape::Moon]);
+        keys(&mut cx, "right right");
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.slides = true;
+                v.select_section(0, w, cx);
+            })
+        });
+        cx.run_until_parked();
+        press(&mut cx, &view, (960., 540.), (960., 540.), false);
+        keys(&mut cx, "right");
+        let lefts = |cx: &VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let left = |s: &Section| s.elements.list[0].frame.left;
+                v.draft.sections.iter().map(left).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(lefts(&cx), [770, 780]);
+        keys(&mut cx, "ctrl-z");
+        assert_eq!(lefts(&cx), [760, 780]);
+        keys(&mut cx, "ctrl-z");
+        assert_eq!(lefts(&cx), [760, 760], "a run is one step");
+    }
+
+    #[gpui::test]
+    fn a_small_element_is_moved_by_its_middle(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Ellipse]);
+        let small = |frame| {
+            move |v: &mut Library, cx: &mut Context<Library>| {
+                v.change_element(cx, |e| e.frame = frame);
+            }
+        };
+        let frame = Frame {
+            left: 940,
+            top: 520,
+            width: 40,
+            height: 40,
+        };
+        cx.update(|_, cx| view.update(cx, small(frame)));
+        cx.run_until_parked();
+        press(&mut cx, &view, (960., 540.), (1200., 540.), false);
+        near(&chosen(&cx, &view).unwrap(), [1180, 520, 40, 40]);
+        press(&mut cx, &view, (1220., 560.), (1320., 660.), false);
+        near(&chosen(&cx, &view).unwrap(), [1180, 520, 140, 140]);
+    }
+
+    #[gpui::test]
+    fn elements_follow_the_slides_that_are_joined_split_and_replaced(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        let shapes = |cx: &VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let of = |s: &Section| s.elements.list.iter().map(|e| e.shape).collect::<Vec<_>>();
+                v.draft.sections.iter().map(of).collect::<Vec<_>>()
+            })
+        };
+        caret(&mut cx, &view, 0, LYRICS, 7);
+        keys(&mut cx, "ctrl-enter");
+        assert_eq!(shapes(&cx), [vec![Shape::Sun], vec![]]);
+        add(&mut cx, &view, &[Shape::Moon]);
+        caret(&mut cx, &view, 1, LYRICS, 0);
+        keys(&mut cx, "backspace");
+        assert_eq!(shapes(&cx), [[Shape::Sun, Shape::Moon]]);
+        keys(&mut cx, "ctrl-z ctrl-a");
+        cx.simulate_input("New");
+        cx.run_until_parked();
+        assert_eq!(shapes(&cx), [[Shape::Sun]]);
+    }
+
+    #[gpui::test]
+    fn the_preview_shows_a_changed_element(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Rectangle]);
+        let red = |cx: &VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let image = v.preview.as_ref().unwrap().image.clone().unwrap();
+                let width = image.size(0).width.0 as usize;
+                let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+                // The middle of the slide, as blue, green, red.
+                pixels[width * pixels.len() / width / 2 + width / 2 - width * 100][2]
+            })
+        };
+        let before = red(&cx);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.change_element(cx, |e| {
+                    e.fill.as_mut().unwrap().with =
+                        sela::background::Background::color([255, 0, 0]);
+                });
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!((before, red(&cx)), (68, 255));
+    }
+
+    #[gpui::test]
+    fn nothing_is_added_or_changed_while_saving_or_on_the_layouts(cx: &mut TestAppContext) {
+        let (_dir, _, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        let before = elements(&cx, &view);
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title.update(cx, |f, cx| f.set_text("Sun", cx)).unwrap();
+        });
+        action(&mut cx, &view, 1);
+        assert!(view.read_with(&cx, |v, _| v.locked()));
+        add(&mut cx, &view, &[Shape::Moon]);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| assert!(!v.change_element(cx, |e| e.rotate = 9)));
+        });
+        assert_eq!(elements(&cx, &view), before);
+        wait(&mut cx, &view);
+        view.update(&mut cx, |v, _| v.layouts = true);
+        add(&mut cx, &view, &[Shape::Moon]);
+        assert_eq!(elements(&cx, &view), before);
+    }
+}

@@ -21,6 +21,7 @@ fn song(title: &str) -> Song {
         }],
         sections: vec![
             Section {
+                elements: Default::default(),
                 id: SectionId(Id([1; 16])),
                 label: "Verse".into(),
                 lyrics: "one\r\n\n二\n".into(),
@@ -28,6 +29,7 @@ fn song(title: &str) -> Song {
                 background: None,
             },
             Section {
+                elements: Default::default(),
                 id: SectionId(Id([2; 16])),
                 label: String::new(),
                 lyrics: String::new(),
@@ -126,6 +128,24 @@ fn background_and_master_round_trip() {
         remarks: None,
     }]);
     assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+}
+
+#[test]
+fn elements_round_trip_as_version_11_and_only_they_raise_it() {
+    let mut boxed = item(1, "Boxed");
+    boxed.song.sections[0].elements = crate::element::tests::rich();
+    let original = file(vec![boxed, item(2, "Plain")]);
+    let mut v = value(&original);
+    assert_eq!(v["version"], 11);
+    assert!(
+        v["items"][1]["song"]["sections"][0]
+            .get("elements")
+            .is_none()
+    );
+    assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    v["items"][0]["song"]["sections"][0]["elements"] = "0100".into();
+    let damaged = decode(v.to_string().as_bytes());
+    assert_eq!(damaged, Err(ReadError::Corrupt));
 }
 
 #[test]

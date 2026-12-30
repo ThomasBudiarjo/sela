@@ -8,9 +8,11 @@
 //! one lands, or when its text cannot be drawn, the tile keeps plain text.
 use super::preview_live::{copyright_footer, tile_picture};
 use super::*;
-use crate::audience::{compositor, text};
+use crate::audience::compositor;
+use sela::light::{linear, srgb};
 use sela::preparation::cue::CapCache;
 use sela::scene::RendererCapabilities;
+use sela::text;
 use std::sync::{Mutex, atomic::AtomicBool};
 
 /// Pictures kept per item: far more than any pane shows at once.
@@ -156,25 +158,49 @@ impl SlideImages {
     }
 }
 
+/// Source pixels and weights of each target pixel along one axis.
+fn spans(from: u32, to: u32) -> Vec<Vec<(usize, f32)>> {
+    let step = from as f32 / to as f32;
+    let span = |n: u32| {
+        let (start, end) = (n as f32 * step, ((n + 1) as f32 * step).min(from as f32));
+        let pixels = start as u32..end.ceil() as u32;
+        let share = |p: u32| (end.min((p + 1) as f32) - start.max(p as f32)).max(0.);
+        pixels
+            .map(|p| (p as usize, share(p) / (end - start)))
+            .collect()
+    };
+    (0..to).map(span).collect()
+}
+
+/// The same average of straight colors, in linear light.
+fn shrink_colors(pixels: &[u8], from: Extent, to: Extent) -> Vec<u8> {
+    let columns = spans(from.width, to.width);
+    let mut out = Vec::with_capacity(to.width as usize * to.height as usize * 4);
+    for rows in spans(from.height, to.height) {
+        for column in &columns {
+            let mut sum = [0f32; 4];
+            for &(y, tall) in &rows {
+                for &(x, wide) in column {
+                    let at = (y * from.width as usize + x) * 4;
+                    let alpha = f32::from(pixels[at + 3]) / 255. * tall * wide;
+                    for (sum, value) in sum.iter_mut().zip(&pixels[at..at + 3]) {
+                        *sum += linear(*value) * alpha;
+                    }
+                    sum[3] += alpha;
+                }
+            }
+            let [a, b, c, alpha] = sum;
+            out.extend([a, b, c].map(|value| srgb(value / alpha.max(f32::EPSILON))));
+            out.push((alpha * 255.).round() as u8);
+        }
+    }
+    out
+}
+
 /// Average of each `to` pixel's area; `coverage` holds four bytes per pixel. The
 /// last names the part of the text (`text::Layers::parts`), which has no average:
 /// the one with the most ink has the pixel.
 fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
-    // Source pixels and weights of each target pixel along one axis.
-    let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
-        let step = from as f32 / to as f32;
-        (0..to)
-            .map(|n| {
-                let (start, end) = (n as f32 * step, ((n + 1) as f32 * step).min(from as f32));
-                (start as u32..end.ceil() as u32)
-                    .map(|p| {
-                        let part = (end.min((p + 1) as f32) - start.max(p as f32)).max(0.);
-                        (p as usize, part / (end - start))
-                    })
-                    .collect()
-            })
-            .collect()
-    };
     let columns = spans(from.width, to.width);
     let row_bytes = from.width as usize * 4;
     let mut out = Vec::with_capacity(to.width as usize * to.height as usize * 4);
@@ -205,18 +231,22 @@ fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
     out
 }
 
-/// A slide's text as it goes to the output, `size` large on nothing.
+/// A slide's text and elements as they go to the output, `size` large on nothing.
 fn picture(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Picture {
     let output = job.extent;
     let cue = {
         let mut cap = cap.lock().unwrap_or_else(|e| e.into_inner());
         job.build(&mut cap, &AtomicBool::new(false)).ok()?.cue
     };
-    let coverage = shrink(&text::layers(&cue).ok()?.coverage(), output, size);
-    let blend = cue.text().map_or(compositor::Blend::plain(), |text| {
-        compositor::Blend::of(text)
-    });
-    let pixels = compositor::blend_clear(&coverage, &blend);
+    let coverage = text::layers(&cue).ok()?.coverage();
+    let blend = compositor::Blend::of(&cue);
+    let pixels = if cue.sheets().iter().any(Option::is_some) {
+        let whole = compositor::blend_clear(&coverage, &blend, output.width);
+        shrink_colors(&whole, output, size)
+    } else {
+        let coverage = shrink(&coverage, output, size);
+        compositor::blend_clear(&coverage, &blend, size.width)
+    };
     let buffer = image::RgbaImage::from_raw(size.width, size.height, pixels)?;
     Some(Arc::new(gpui::RenderImage::new([image::Frame::new(
         buffer,
@@ -388,8 +418,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn elements_have_their_own_color() {
+        use sela::element::{Element, Frame, Shape};
+        let output = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let frame = Frame {
+            left: 0,
+            top: 0,
+            width: 960,
+            height: 540,
+        };
+        let mut job = job(1, output);
+        let mut slide = job.slides[0].clone();
+        let shape = Element::shape(Shape::Rectangle, frame);
+        slide.elements.list.push(shape);
+        job.slides = [slide].into();
+        let size = Extent {
+            width: 320,
+            height: 180,
+        };
+        let drawn = picture(job, &Mutex::default(), size).unwrap();
+        let pixels = drawn.as_bytes(0).unwrap().as_chunks::<4>().0;
+        // Blue, green, red: a quarter of the slide.
+        assert_eq!(pixels[20 * 320 + 20], [196, 114, 68, 255]);
+        assert_eq!(pixels[20 * 320 + 200][3], 0);
+    }
+
     fn job(lines: usize, output: Extent) -> CueJob {
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse 1".into(),
             text: vec!["A heavy lyric line to draw"; lines].join("\n"),

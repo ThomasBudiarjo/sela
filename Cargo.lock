@@ -5488,6 +5488,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tiny-skia",
  "ttf-parser",
  "unicode-segmentation",
  "ureq",

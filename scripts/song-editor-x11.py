@@ -80,24 +80,6 @@ def thumbnail_ink(image: nx.Image, scale: float) -> tuple[int, int]:
     return black, white
 
 
-def format_button(image: nx.Image, scale: float) -> tuple[int, int] | None:
-    """Center of the toolbar's Format toggle: the only dark (enabled) label
-    between the insert groups and Library/Inspector; Animate and
-    Presentation beside it are grey."""
-    region = (
-        int(320 * scale),
-        int(24 * scale),
-        image.width - int(200 * scale),
-        int(46 * scale),
-    )
-    points = [(x, y) for x, y, p in image.samples(1, region) if max(p) < 0x70]
-    if not points:
-        return None
-    return sum(x for x, _ in points) // len(points), sum(y for _, y in points) // len(
-        points
-    )
-
-
 def preview_region(
     image: nx.Image, scale: float, thumbnails: bool = False
 ) -> tuple[int, int, int, int]:
@@ -220,10 +202,8 @@ def body(session: nx.Session) -> str:
     # slide 1's thumbnail: Tab past slide 2 and the Slide and Text tabs
     # reaches the Font trigger, four more the text Color trigger; Enter opens
     # it with the hex field focused. Red, then Tab Space toggles Bold.
-    image = capture("08-before-format")
-    button = format_button(image, scale)
-    assert button, "no Format toggle in the toolbar"
-    click(*button)
+    capture("08-before-format")
+    click(*app.control("editor-button-18", hwnd).center)
     time.sleep(0.5)
     click(140 * scale, 210 * scale)
     capture("09-format-pane")

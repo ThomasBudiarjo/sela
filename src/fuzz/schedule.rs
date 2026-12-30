@@ -111,6 +111,7 @@ pub(crate) fn songs() -> impl Strategy<Value = Song> {
                     .into_iter()
                     .enumerate()
                     .map(|(i, (label, lyrics, format, background))| Section {
+                        elements: Default::default(),
                         id: SectionId(id(1, i, random)),
                         label: label.unwrap_or_default(),
                         lyrics,

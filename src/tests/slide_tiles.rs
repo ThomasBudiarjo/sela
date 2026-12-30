@@ -17,6 +17,7 @@ fn long_song(sections: usize, lines: usize) -> Song {
         variants: Vec::new(),
         sections: (0..sections)
             .map(|n| Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: format!("Verse {}", n + 1),
                 lyrics: (0..lines)

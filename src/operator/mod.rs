@@ -77,7 +77,7 @@ mod waiting;
 
 use assets::{Assets, PREFLIGHT_DIALOG_W};
 pub(super) use autosave::{AutosaveRefused, AutosaveSetup};
-pub(super) use controls::Control;
+pub(super) use controls::{Control, check_box};
 use controls::{
     ControlSet, DIALOG_TAB_INDEX, IMAGE_TAB_INDEX, SCHEDULE_TAB_INDEX, SLIDE_TAB_INDEX,
     SONG_TAB_INDEX, mark_disabled,

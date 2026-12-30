@@ -6,17 +6,22 @@
 use crate::{
     arrangement::{SectionId, Variant, VariantId},
     background::{self, Background, Fill},
+    element::{Elements, paint},
     fonts::Resolved,
-    format::{Align, Size, SlideFormat, VAlign},
+    format::{Align, Shadow, Size, SlideFormat, VAlign},
     scene::{
-        ContentVersion, Extent, Insets, Marks, OutlineStyle, OwnedText, Part, PartFace, PartFaces,
-        PartLook, PrepareError, PreparedBackground, PreparedCue, RendererCapabilities, ShadowStyle,
-        TextStyle,
+        ContentVersion, Extent, Insets, MAX_SCENE_BYTES, Marks, OutlineStyle, OwnedText, Part,
+        PartFace, PartFaces, PartLook, PrepareError, PreparedBackground, PreparedCue,
+        RendererCapabilities, ShadowStyle, TextStyle,
     },
     storage::{Section, Song, Version},
     timing::Advance,
 };
-use std::{borrow::Cow, ops::Range};
+use std::{
+    borrow::Cow,
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 /// Reference canvas for point-valued formats (fixed size, outline size, shadow
 /// offset and blur): values are defined at 1080 lines and scale with the
@@ -37,6 +42,7 @@ pub struct Slide {
     pub background: Option<Background>,
     /// What a slide of Bible verses shows besides its words.
     pub verse: Option<Verse>,
+    pub elements: Elements,
 }
 
 /// A slide of Bible verses (M4-04a). The reference is not part of the slide's
@@ -138,7 +144,12 @@ impl Slide {
             (!same || found.lacks_letters()).then_some(found)
         };
         let (number, reference) = (own(Part::Number), own(Part::Reference));
-        words.with_parts(number, reference)
+        let boxes = self.elements.list.iter().map(|element| {
+            let own = resolve(&element.format);
+            own.covering(&element.words, &element.format)
+        });
+        let boxes = boxes.collect();
+        words.with_parts(number, reference).with_boxes(boxes)
     }
 }
 
@@ -373,6 +384,7 @@ pub fn section_slide(section: &Section, master: Option<&Background>) -> Slide {
     Slide {
         background,
         verse: None,
+        elements: section.elements.clone(),
         label: section.label.clone(),
         text: section
             .lyrics
@@ -718,12 +730,31 @@ pub fn cue(
     cap: Option<u16>,
     background: PreparedBackground,
 ) -> Result<PreparedCue, PrepareError> {
-    cue_with_footer(
+    let cue = cue_with_footer(
         version, slide, None, resolved, extent, caps, cap, background,
-    )
+    )?;
+    with_elements(cue, slide, resolved, &AtomicBool::new(false))
 }
 
-/// `cue` plus the copyright strip `footer` (`copyright_strip`) drawn centred
+/// `cue` with the elements of its slide, drawn here unless `cancel` is set.
+pub fn with_elements(
+    cue: PreparedCue,
+    slide: &Slide,
+    resolved: &Resolved,
+    cancel: &AtomicBool,
+) -> Result<PreparedCue, PrepareError> {
+    if slide.elements.is_empty() {
+        return Ok(cue);
+    }
+    let room = MAX_SCENE_BYTES - cue.resource_bytes();
+    let sheets = paint::sheets(&slide.elements, resolved, cue.extent(), room, cancel);
+    if cancel.load(Ordering::Acquire) {
+        return Err(PrepareError::Cancelled);
+    }
+    cue.with_sheets(sheets)
+}
+
+/// The words of `cue`, still without elements, plus the copyright strip `footer` (`copyright_strip`) drawn centred
 /// at the bottom of the text area. The lyrics are fitted above the strip and
 /// never reach it: a Fixed size that fits only without the strip drops the
 /// strip, like a strip that cannot be drawn at all (see `footer_plan`),
@@ -839,7 +870,7 @@ fn part_face(slide: &Slide, resolved: &Resolved, part: Part) -> Option<PartFace>
 
 /// Format plus resolution folded into the cue's style. `None` format fields
 /// keep today's look: white, centered both ways, no underline or effects.
-fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
+pub(crate) fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
     TextStyle {
         color: format.color.unwrap_or([255, 255, 255]),
         align: format.align.unwrap_or(Align::Center),
@@ -853,13 +884,20 @@ fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
             size: o.size,
             opacity: o.opacity,
         }),
-        shadow: format.shadow.filter(|s| s.enabled).map(|s| ShadowStyle {
-            color: s.color,
-            angle: s.angle,
-            offset: s.offset,
-            blur: s.blur,
-            opacity: s.opacity,
-        }),
+        shadow: format
+            .shadow
+            .filter(|s| s.enabled)
+            .map(|s| shadow_style(&s)),
+    }
+}
+
+pub(crate) fn shadow_style(shadow: &Shadow) -> ShadowStyle {
+    ShadowStyle {
+        color: shadow.color,
+        angle: shadow.angle,
+        offset: shadow.offset,
+        blur: shadow.blur,
+        opacity: shadow.opacity,
     }
 }
 
@@ -888,8 +926,37 @@ fn fit_size(text: &str, resolved: &Resolved, extent: Extent) -> Option<u16> {
     )
 }
 
-/// `fit_size` inside an explicit lyrics box.
+/// `fit_size` inside an explicit lyrics box. A short text stays a sixth of it.
 fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Option<u16> {
+    let size = fill_in(text, marks, resolved, room)?.min(room.height as f32 / 6.);
+    (size >= 1.).then_some(size.floor() as u16)
+}
+
+/// The size of an element's words in output pixels: its own, or as large as fits,
+/// and never more than that.
+pub(crate) fn box_size(
+    text: &str,
+    resolved: &Resolved,
+    format: &SlideFormat,
+    (width, height): (u32, u32),
+    scale: f32,
+) -> Option<u16> {
+    let room = TextBox {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let most = fill_in(text, &Marks::default(), resolved, room)?;
+    let size = match format.size {
+        Some(Size::Fixed(size)) => most.min((f32::from(size) * scale).round().max(1.)),
+        _ => most,
+    };
+    (size >= 1.).then_some(size.floor() as u16)
+}
+
+/// The largest size at which `text` fills `room`.
+fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Option<f32> {
     if text.len() > MAX_TEXT_BYTES || text.split('\n').count() > MAX_LINES {
         return None;
     }
@@ -940,12 +1007,8 @@ fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opti
         widest = widest.max(advance * 1.05 + synth);
         start += line.len() + 1;
     }
-    let size = (height / (lines * LINE_HEIGHT))
-        .min(width / widest.max(f32::EPSILON))
-        .min(height / 6.)
-        .min(f32::from(MAX_FONT_SIZE))
-        .floor();
-    (size >= 1.).then_some(size as u16)
+    let size = (height / (lines * LINE_HEIGHT)).min(width / widest.max(f32::EPSILON));
+    Some(size.min(f32::from(MAX_FONT_SIZE)))
 }
 
 #[cfg(test)]
@@ -970,6 +1033,7 @@ mod tests {
             sections: sections
                 .iter()
                 .map(|(label, lyrics)| Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: (*label).into(),
                     lyrics: (*lyrics).into(),
@@ -1003,6 +1067,7 @@ mod tests {
         use crate::format::Margins;
         let line = "A line wide enough to fill the width";
         let plain = Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: line.into(),
@@ -1170,6 +1235,7 @@ mod tests {
             slides,
             [
                 Slide {
+                    elements: Default::default(),
                     verse: None,
                     label: "Verse 1".into(),
                     text: "Line one\nLine two".into(),
@@ -1177,6 +1243,7 @@ mod tests {
                     background: None,
                 },
                 Slide {
+                    elements: Default::default(),
                     verse: None,
                     label: "Chorus".into(),
                     text: String::new(),
@@ -1291,6 +1358,7 @@ mod tests {
     #[test]
     fn a_three_line_strip_is_drawn_taller_than_two_lines() {
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: "one\ntwo".into(),
@@ -1327,6 +1395,7 @@ mod tests {
     #[test]
     fn a_long_license_line_is_cut_and_never_shrinks_the_copyright() {
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: "one\ntwo".into(),
@@ -1377,6 +1446,7 @@ mod tests {
     #[test]
     fn cue_with_footer_carries_the_strip_and_reserves_room_for_it() {
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: "one\ntwo\nthree\nfour\nfive\nsix".into(),
@@ -1427,6 +1497,7 @@ mod tests {
     fn a_fixed_size_keeps_the_strip_only_when_it_fits_above_it() {
         let lines: Vec<String> = (1..=12).map(|n| format!("line {n}")).collect();
         let fixed = |size| Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: lines.join("\n"),
@@ -1479,6 +1550,7 @@ mod tests {
             )
         };
         let section = |lyrics: String| Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: "Verse".into(),
             lyrics,
@@ -1504,6 +1576,7 @@ mod tests {
     #[test]
     fn cue_carries_text_font_style_and_extent() {
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse".into(),
             text: "Original test line\nSecond line".into(),
@@ -1600,6 +1673,7 @@ mod tests {
             ..SlideFormat::default()
         };
         let mut slide = Slide {
+            elements: Default::default(),
             label: String::new(),
             text: "1 a 2".into(),
             format: words.clone(),
@@ -1705,6 +1779,7 @@ mod tests {
                 shown: true,
             });
             let slide = Slide {
+                elements: Default::default(),
                 label: String::new(),
                 text: page.text,
                 format: format.clone(),
@@ -1934,6 +2009,7 @@ mod tests {
     fn styled_cue_resolves_the_whole_format() {
         let format = crate::format::tests::full();
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse".into(),
             text: "Original refrain".into(),
@@ -2003,6 +2079,7 @@ mod tests {
             ..Default::default()
         };
         let slide = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse".into(),
             text: "A much longer line of original lyrics\nand a second one".into(),
@@ -2139,6 +2216,7 @@ mod tests {
     #[test]
     fn empty_slide_is_background_only_and_tiny_surface_is_rejected() {
         let blank = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Blank".into(),
             text: String::new(),
@@ -2161,6 +2239,7 @@ mod tests {
             .is_none()
         );
         let words = Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse".into(),
             text: "words".into(),
@@ -2278,6 +2357,7 @@ mod tests {
         // Slides the renderer would reject never shrink the others to nothing.
         let mut with_bad = slides.clone();
         with_bad.push(Slide {
+            elements: Default::default(),
             verse: None,
             label: "Bad".into(),
             text: "\u{4e2d}".into(),

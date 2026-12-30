@@ -5,6 +5,7 @@ use super::{Tool, http::Transport, web};
 use crate::{
     arrangement::SectionId,
     background::{Background, Fill},
+    element::Element,
     format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
     song_order::SongOrder,
     storage::{Error, Id, Repository, Section, Song, Version},
@@ -61,7 +62,9 @@ pub fn tools() -> Vec<Tool> {
             "Creates a song, or changes the one named by song_id. When changing, fields left \
              out stay as they are, and `slides`, if given, replaces every slide. Each entry of \
              `slides` is one slide on the screen; a label such as \"Verse 1\" or \"Chorus\" \
-             starts a group and following slides of that group have an empty label.",
+             starts a group and following slides of that group have an empty label. Text boxes \
+             and shapes, `elements` in get_song, cannot be changed here; they stay on the slide \
+             with the same lyrics, or else on the one in the same place.",
             object(
                 json!({
                     "song_id": { "type": "string" },
@@ -362,23 +365,59 @@ fn show_format(format: &SlideFormat) -> Value {
     out.into()
 }
 
+/// Which old slide each new one is made from: the one with the same words, or
+/// else the one in the same place.
+fn sources(new: &[String], old: &[Section]) -> Vec<Option<usize>> {
+    let mut from = vec![None; new.len()];
+    let old: Vec<_> = old.iter().map(|s| tidy(&s.lyrics)).collect();
+    let same = |lyrics: &String, at: usize| old[at] == *lyrics;
+    // In its place first, so that slides with equal words keep their own.
+    type Fits<'a> = &'a dyn Fn(usize, &String, usize) -> bool;
+    let rules: [Fits; 3] = [
+        &|i, lyrics, at| i == at && same(lyrics, at),
+        &|_, lyrics, at| same(lyrics, at),
+        &|i, _, at| i == at,
+    ];
+    for fits in rules {
+        for (i, lyrics) in new.iter().enumerate() {
+            if from[i].is_none() {
+                from[i] =
+                    (0..old.len()).find(|at| !from.contains(&Some(*at)) && fits(i, lyrics, *at));
+            }
+        }
+    }
+    from
+}
+
+fn tidy(lyrics: &str) -> String {
+    let lyrics = lyrics.replace("\r\n", "\n");
+    lyrics.trim_matches('\n').to_owned()
+}
+
 fn slides(input: &Value, old: &[Section]) -> Result<Vec<Section>, String> {
     let list = input.as_array().ok_or("slides must be a list")?;
+    let mut words = Vec::new();
+    for slide in list {
+        let lyrics = slide["lyrics"].as_str();
+        words.push(tidy(lyrics.ok_or("every slide needs lyrics")?));
+    }
+    let sources = sources(&words, old);
     let mut out = Vec::new();
-    for (i, slide) in list.iter().enumerate() {
-        let lyrics = slide["lyrics"]
-            .as_str()
-            .ok_or("every slide needs lyrics")?
-            .replace("\r\n", "\n");
+    for (i, (slide, lyrics)) in list.iter().zip(words).enumerate() {
         // Slides keep their identity by position, so arrangements that name
         // them still do.
         let kept = old.get(i);
+        // The look goes with the elements. A slide that is new here looks like
+        // the one that was in its place, without the elements that moved on.
+        let source = sources[i].map(|at| &old[at]);
+        let look = source.or(kept);
         let mut section = Section {
+            elements: source.map(|s| s.elements.clone()).unwrap_or_default(),
             id: kept.map_or_else(SectionId::allocate, |s| s.id),
             label: slide["label"].as_str().unwrap_or("").trim().to_owned(),
-            lyrics: lyrics.trim_matches('\n').to_owned(),
-            format: kept.map(|s| s.format.clone()).unwrap_or_default(),
-            background: kept.and_then(|s| s.background.clone()),
+            lyrics,
+            format: look.map(|s| s.format.clone()).unwrap_or_default(),
+            background: look.and_then(|s| s.background.clone()),
         };
         if let Some(format) = slide.get("format") {
             apply_format(&mut section.format, format)?;
@@ -555,6 +594,10 @@ impl Library {
                 if let Some(background) = &s.background {
                     slide["background"] = show_background(background);
                 }
+                if !s.elements.is_empty() {
+                    let shown = |e: &Element| json!({ "shape": format!("{:?}", e.shape), "words": e.words });
+                    slide["elements"] = s.elements.list.iter().map(shown).collect();
+                }
                 slide
             })
             .collect();
@@ -627,6 +670,7 @@ impl Library {
         song.sections = split_lyrics(&lyrics.text, lines)
             .into_iter()
             .map(|(label, lyrics)| Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label,
                 lyrics,
@@ -814,6 +858,7 @@ fn blank() -> Song {
 mod tests {
     use super::*;
     use crate::assistant::http::{Request, Response};
+    use crate::element::Elements;
 
     struct Lyrics;
     impl Transport for Lyrics {
@@ -889,6 +934,51 @@ mod tests {
 
         run(&mut library, "delete_songs", json!({ "song_ids": [id] })).unwrap();
         assert!(run(&mut library, "get_song", json!({ "song_id": id })).is_err());
+    }
+
+    #[test]
+    fn elements_stay_with_the_words_they_were_put_beside() {
+        // Stored with the line ends of Windows; the assistant writes others.
+        let old: Vec<_> = ["one\r\nI", "two", "three", "two"]
+            .into_iter()
+            .enumerate()
+            .map(|(n, words)| {
+                let mut element = Element::text(crate::element::tests::FRAME);
+                element.words = format!("beside {n}");
+                Section {
+                    elements: Elements {
+                        list: vec![element],
+                        behind: 0,
+                    },
+                    id: SectionId::allocate(),
+                    label: String::new(),
+                    lyrics: words.into(),
+                    format: Default::default(),
+                    background: Some(Background::color([n as u8; 3])),
+                }
+            })
+            .collect();
+        // The old slide whose elements each has, and the one whose background.
+        let after = |words: &[&str]| {
+            let input: Vec<_> = words.iter().map(|w| json!({ "lyrics": w })).collect();
+            let new = slides(&input.into(), &old).unwrap();
+            let from = |s: &Section| {
+                let beside = |at: &usize| s.elements == old[*at].elements;
+                let behind = |at: &usize| s.background == old[*at].background;
+                ((0..4).find(beside), (0..4).find(behind))
+            };
+            new.iter().map(from).collect::<Vec<_>>()
+        };
+        let both = |at| (Some(at), Some(at));
+        // One taken out, one changed, and one put in front.
+        assert_eq!(after(&["one\nI", "three"]), [both(0), both(2)]);
+        assert_eq!(after(&["one\nI", "2"]), [both(0), both(1)]);
+        assert_eq!(
+            after(&["zero", "one\nI", "two"]),
+            [(None, Some(0)), both(0), both(1)]
+        );
+        // Equal words each keep their own.
+        assert_eq!(after(&["zero", "", "", "two"])[3], both(3));
     }
 
     #[test]

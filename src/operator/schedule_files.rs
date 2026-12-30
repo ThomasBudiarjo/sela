@@ -72,6 +72,7 @@ fn opened_verses(item: schedule_file::ScriptureItem) -> StoredItem {
 /// their files and fonts.
 pub(crate) fn looks_to_check(title: &str, look: Option<&ItemTheme>) -> Option<storage::Song> {
     let sections = look?.themes().map(|theme| storage::Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: String::new(),
         lyrics: String::new(),

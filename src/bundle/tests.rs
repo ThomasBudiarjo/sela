@@ -67,6 +67,7 @@ fn song(title: &str, image: Option<ImageRef>, font: Option<&str>) -> Song {
             }],
         }],
         sections: vec![Section {
+            elements: Default::default(),
             id: section,
             label: "Verse 1".into(),
             lyrics: format!("{title} line one\nline two"),
@@ -841,13 +842,16 @@ fn pictures_and_fonts_behind_verses_go_along() {
         theme.format.font = Some(format!("Font of {name}"));
         theme
     };
+    // Its text boxes name a font that its words do not.
+    let mut boxed = self::item(1, song("Boxes", None, None));
+    boxed.song.sections[0].elements = crate::element::tests::rich();
     let mut item = verses("SYN", true, 0);
     let verse = item.snapshot.verses[0].0;
     let all = crate::schedule::ItemTheme::new(look("All.png", 40), false);
     item.theme = Some(all.with_verse((verse, 0), look("One.png", 80)));
     let file = ScheduleFile {
         title: "Verses".into(),
-        items: Vec::new(),
+        items: vec![boxed],
         scripture: vec![item],
     };
     let package = source.profile.join("Verses.selapackage");
@@ -855,7 +859,7 @@ fn pictures_and_fonts_behind_verses_go_along() {
     assert_eq!(summary.embedded, ["All.png", "One.png"]);
     let fonts = summary.fonts.iter().map(|font| font.family.as_str());
     let fonts: Vec<&str> = fonts.collect();
-    assert_eq!(fonts, ["Font of All.png", "Font of One.png"]);
+    assert_eq!(fonts, ["Inter", "Font of All.png", "Font of One.png"]);
     let imported = import_schedule(&target.profile, &package, &no()).unwrap();
     assert_eq!(imported.added, ["All.png", "One.png"]);
     assert_eq!(schedule_file::read(&imported.schedule).unwrap(), file);

@@ -413,6 +413,37 @@ impl PreparedText {
     }
 }
 
+/// The elements of a slide behind its words, or in front of them, as one picture
+/// (M4-01a, `element::paint`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    /// Left, top, width and height on the output. It may reach over the edge.
+    pub place: [u32; 4],
+    /// Of the picture, which can be smaller than its place.
+    pub extent: Extent,
+    /// Straight sRGB.
+    pub rgba: Arc<[u8]>,
+}
+
+impl Sheet {
+    fn is_valid(&self, output: Extent) -> bool {
+        let [left, top, width, height] = self.place;
+        let Extent {
+            width: w,
+            height: h,
+        } = self.extent;
+        left < output.width
+            && top < output.height
+            && (1..=width).contains(&w)
+            && (1..=height).contains(&h)
+            && w <= output.width
+            && h <= output.height
+            && width <= 2 * output.width + 32
+            && height <= 2 * output.height + 32
+            && self.rgba.len() as u64 == u64::from(w) * u64::from(h) * 4
+    }
+}
+
 pub struct PreparedCue {
     version: ContentVersion,
     extent: Extent,
@@ -420,6 +451,8 @@ pub struct PreparedCue {
     text: Option<PreparedText>,
     footer: Option<PreparedText>,
     insets: Option<Insets>,
+    /// Behind the words and in front of them.
+    sheets: [Option<Sheet>; 2],
     /// Stage-only content (M3-02); only a stage renderer accepts such a cue.
     stage: Option<PreparedStage>,
     bytes: usize,
@@ -531,6 +564,7 @@ impl PreparedCue {
             text,
             footer: None,
             insets: None,
+            sheets: [None, None],
             stage: None,
             bytes,
         })
@@ -585,6 +619,7 @@ impl PreparedCue {
                 face_index,
             }),
             insets: None,
+            sheets: [None, None],
             bytes,
         })
     }
@@ -599,6 +634,20 @@ impl PreparedCue {
             return Err(PrepareError::InvalidScene);
         }
         self.insets = Some(insets);
+        Ok(self)
+    }
+
+    pub fn with_sheets(mut self, sheets: [Option<Sheet>; 2]) -> Result<Self, PrepareError> {
+        for sheet in sheets.iter().flatten() {
+            if !sheet.is_valid(self.extent) {
+                return Err(PrepareError::InvalidScene);
+            }
+            self.bytes += sheet.rgba.len();
+        }
+        if self.bytes > MAX_SCENE_BYTES {
+            return Err(PrepareError::TooLarge);
+        }
+        self.sheets = sheets;
         Ok(self)
     }
 
@@ -633,6 +682,7 @@ impl PreparedCue {
             text: None,
             footer: None,
             insets: None,
+            sheets: [None, None],
             stage: None,
             bytes: 0,
         })
@@ -657,6 +707,10 @@ impl PreparedCue {
     /// The lyrics box, when margins replace the fixed renderer inset.
     pub fn insets(&self) -> Option<Insets> {
         self.insets
+    }
+
+    pub fn sheets(&self) -> &[Option<Sheet>; 2] {
+        &self.sheets
     }
 
     /// Stage-only content; `Some` only for a stage-output cue.

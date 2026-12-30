@@ -1014,8 +1014,10 @@ impl Operator {
             let mut slides = item.slides.iter();
             slides.any(|slide| {
                 let formats = Part::ALL.map(|part| slide.part_format(part));
-                let mut names = formats.iter().flatten().filter_map(|f| f.font.as_deref());
-                names.any(|name| !name.trim().is_empty())
+                let names = formats.iter().flatten().filter_map(|f| f.font.as_deref());
+                let boxes = slide.elements.list.iter();
+                let mut boxes = boxes.filter_map(|element| element.format.font.as_deref());
+                names.chain(&mut boxes).any(|name| !name.trim().is_empty())
             })
         };
         let shown = [&mut self.live, &mut self.preview].into_iter().flatten();
@@ -1896,6 +1898,7 @@ mod tests {
     impl Render for Host {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let slide = Slide {
+                elements: Default::default(),
                 verse: None,
                 label: "Verse".into(),
                 text: self.0.clone(),

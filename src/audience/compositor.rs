@@ -1,6 +1,7 @@
 //! Opt-in synchronous offscreen diagnostic, never a live-frame API.
 use sela::{
-    scene::{Extent, MAX_SCENE_BYTES, Part, PreparedText, TextStyle},
+    light::{linear, srgb},
+    scene::{Extent, MAX_SCENE_BYTES, Part, PreparedCue, Sheet, TextStyle},
     transition::{Direction, Kind, Transition},
 };
 use std::{error::Error, time::Duration};
@@ -36,9 +37,10 @@ impl Layer {
     };
 }
 
-/// Shadow, outline and fill blend parameters, back to front. The mask's
-/// coverage channels carry no color; colors live only here.
-#[derive(Clone, Copy)]
+/// Shadow, outline and fill blend parameters, back to front, and the elements of
+/// the slide behind and in front of all three. The mask's coverage channels carry
+/// no color; colors live only here.
+#[derive(Clone)]
 pub struct Blend {
     pub shadow: Layer,
     pub outline: Layer,
@@ -46,6 +48,7 @@ pub struct Blend {
     /// Linear colors of the fill of verse numbers and of the reference.
     pub number: [f32; 3],
     pub reference: [f32; 3],
+    pub sheets: [Option<Sheet>; 2],
 }
 
 impl Blend {
@@ -57,6 +60,7 @@ impl Blend {
             fill: Layer::WHITE,
             number: Layer::WHITE.rgb,
             reference: Layer::WHITE.rgb,
+            sheets: [None, None],
         }
     }
 
@@ -77,18 +81,28 @@ impl Blend {
             fill: effect(style.color, 100),
             number: style.color.map(linear),
             reference: style.color.map(linear),
+            sheets: [None, None],
         }
     }
 
-    /// `from_style` of a cue's text, with the colors of its marked parts.
+    /// `from_style` of a cue's text, with the colors of its marked parts, and the
+    /// cue's elements.
     #[allow(dead_code)] // Cues; offscreen examples share this module.
-    pub fn of(text: &PreparedText) -> Self {
+    pub fn of(cue: &PreparedCue) -> Self {
+        let sheets = cue.sheets().clone();
+        let Some(text) = cue.text() else {
+            return Self {
+                sheets,
+                ..Self::plain()
+            };
+        };
         let plain = Self::from_style(&text.style());
         let marks = text.marks();
         let own = |color: Option<[u8; 3]>| color.map(|color| color.map(linear));
         Self {
             number: own(marks.number_look.color).unwrap_or(plain.number),
             reference: own(marks.reference_look.color).unwrap_or(plain.reference),
+            sheets,
             ..plain
         }
     }
@@ -104,95 +118,120 @@ impl Blend {
     }
 }
 
-/// sRGB byte to linear light, matching how the sRGB background texture decodes.
-fn linear(value: u8) -> f32 {
-    let c = f32::from(value) / 255.;
-    if c <= 0.040_45 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+/// The color of a sheet at a pixel of the output, in linear light and weighed by
+/// its alpha, which comes last. The shader's `sheet` is its twin.
+fn sheet_at(sheet: &Sheet, x: u32, y: u32) -> [f32; 4] {
+    let [left, top, width, height] = sheet.place;
+    let inside = |at: u32, from: u32, size: u32| at >= from && at - from < size;
+    if !inside(x, left, width) || !inside(y, top, height) {
+        return [0.; 4];
     }
-}
-/// Linear light to an sRGB byte, matching how the target texture encodes.
-fn srgb(light: f32) -> u8 {
-    let c = if light <= 0.003_130_8 {
-        light * 12.92
-    } else {
-        1.055 * light.powf(1. / 2.4) - 0.055
+    let Extent {
+        width: w,
+        height: h,
+    } = sheet.extent;
+    let at = |x: u32, y: u32| {
+        let start = (y as usize * w as usize + x as usize) * 4;
+        let [r, g, b, a] = sheet.rgba[start..start + 4].try_into().expect("four bytes");
+        let alpha = f32::from(a) / 255.;
+        [
+            linear(r) * alpha,
+            linear(g) * alpha,
+            linear(b) * alpha,
+            alpha,
+        ]
     };
-    (c.clamp(0., 1.) * 255.).round() as u8
+    if (w, h) == (width, height) {
+        return at(x - left, y - top);
+    }
+    let along = |at: u32, from: u32, size: u32, texels: u32| {
+        let place = ((at - from) as f32 + 0.5) / size as f32 * texels as f32 - 0.5;
+        let place = place.clamp(0., (texels - 1) as f32);
+        let first = place as u32;
+        (first, (first + 1).min(texels - 1), place.fract())
+    };
+    let (x0, x1, fx) = along(x, left, width, w);
+    let (y0, y1, fy) = along(y, top, height, h);
+    let mix = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
+        std::array::from_fn(|n| a[n] * (1. - t) + b[n] * t)
+    };
+    mix(
+        mix(at(x0, y0), at(x1, y0), fx),
+        mix(at(x0, y1), at(x1, y1), fx),
+        fy,
+    )
 }
+
+/// `below`, premultiplied, under `top`.
+fn cover(below: [f32; 4], top: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|n| below[n] * (1. - top[3]) + top[n])
+}
+
 /// CPU twin of the shader's blend, for editor previews and thumbnails: the
-/// same three mask channels, colors, opacities, shadow-outline-fill order and
-/// linear-light compositing, over one background color. Returns BGRA bytes
-/// in the GPUI `RenderImage` order.
-pub fn blend_pixels(background: [u8; 4], coverage: &[u8], blend: &Blend) -> Vec<u8> {
-    let base = [
-        linear(background[0]),
-        linear(background[1]),
-        linear(background[2]),
-    ];
-    blend_with(coverage, blend, |_| base)
+/// same mask channels, colors, opacities, elements, order and linear-light
+/// compositing, over one background color. `width` is the picture's. Returns BGRA
+/// bytes in the GPUI `RenderImage` order.
+pub fn blend_pixels(background: [u8; 4], coverage: &[u8], blend: &Blend, width: u32) -> Vec<u8> {
+    let [r, g, b, _] = background.map(linear);
+    blend_with(coverage, blend, width, |_| [r, g, b, 1.])
 }
 
 /// `blend_pixels` over a background image already fitted to the output size,
 /// as the shader samples it 1:1: straight alpha composites over black. `None`
 /// when the image and coverage sizes differ.
-pub fn blend_over(background: &[u8], coverage: &[u8], blend: &Blend) -> Option<Vec<u8>> {
+pub fn blend_over(
+    background: &[u8],
+    coverage: &[u8],
+    blend: &Blend,
+    width: u32,
+) -> Option<Vec<u8>> {
     if background.len() != coverage.len() {
         return None;
     }
-    let lut: [f32; 256] = std::array::from_fn(|value| linear(value as u8));
     let pixels = background.as_chunks::<4>().0;
-    Some(blend_with(coverage, blend, |index| {
+    Some(blend_with(coverage, blend, width, |index| {
         let [r, g, b, a] = pixels[index];
         let alpha = f32::from(a) / 255.;
-        [
-            lut[usize::from(r)] * alpha,
-            lut[usize::from(g)] * alpha,
-            lut[usize::from(b)] * alpha,
-        ]
+        [linear(r) * alpha, linear(g) * alpha, linear(b) * alpha, 1.]
     }))
 }
 
-fn blend_with(coverage: &[u8], blend: &Blend, base: impl Fn(usize) -> [f32; 3]) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity(coverage.len());
-    for (index, pixel) in coverage.as_chunks::<4>().0.iter().enumerate() {
-        let mut rgb = base(index);
-        for (mask, layer) in [
-            (pixel[2], &blend.shadow),
-            (pixel[1], &blend.outline),
-            (pixel[0], &blend.fill_of(pixel[3])),
-        ] {
-            let alpha = f32::from(mask) / 255. * layer.opacity;
-            for (channel, color) in rgb.iter_mut().zip(layer.rgb) {
-                *channel = *channel * (1. - alpha) + color * alpha;
-            }
-        }
-        pixels.extend([srgb(rgb[2]), srgb(rgb[1]), srgb(rgb[0]), 255]);
-    }
-    pixels
-}
-
-/// The text layers alone, over nothing: straight alpha, BGRA like
+/// The text and the elements alone, over nothing: straight alpha, BGRA like
 /// `blend_pixels`, for a caller that draws the background itself.
 #[allow(dead_code)] // Used by the operator; offscreen examples share this module.
-pub fn blend_clear(coverage: &[u8], blend: &Blend) -> Vec<u8> {
+pub fn blend_clear(coverage: &[u8], blend: &Blend, width: u32) -> Vec<u8> {
+    blend_with(coverage, blend, width, |_| [0.; 4])
+}
+
+/// `base` is linear and premultiplied.
+fn blend_with(
+    coverage: &[u8],
+    blend: &Blend,
+    width: u32,
+    base: impl Fn(usize) -> [f32; 4],
+) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(coverage.len());
-    for pixel in coverage.as_chunks::<4>().0 {
-        let (mut rgb, mut total) = ([0f32; 3], 0f32);
+    let [behind, front] = &blend.sheets;
+    for (index, pixel) in coverage.as_chunks::<4>().0.iter().enumerate() {
+        let mut color = base(index);
+        let (x, y) = (index as u32 % width, index as u32 / width);
+        if let Some(sheet) = behind {
+            color = cover(color, sheet_at(sheet, x, y));
+        }
         for (mask, layer) in [
             (pixel[2], &blend.shadow),
             (pixel[1], &blend.outline),
             (pixel[0], &blend.fill_of(pixel[3])),
         ] {
             let alpha = f32::from(mask) / 255. * layer.opacity;
-            for (channel, color) in rgb.iter_mut().zip(layer.rgb) {
-                *channel = *channel * (1. - alpha) + color * alpha;
-            }
-            total = total * (1. - alpha) + alpha;
+            let [r, g, b] = layer.rgb.map(|channel| channel * alpha);
+            color = cover(color, [r, g, b, alpha]);
         }
-        let [r, g, b] = rgb.map(|channel| srgb(channel / total.max(f32::EPSILON)));
+        if let Some(sheet) = front {
+            color = cover(color, sheet_at(sheet, x, y));
+        }
+        let [r, g, b, total] = color;
+        let [r, g, b] = [r, g, b].map(|channel| srgb(channel / total.max(f32::EPSILON)));
         pixels.extend([b, g, r, (total * 255.).round() as u8]);
     }
     pixels
@@ -352,9 +391,33 @@ const SHADER: &str = r#"
 @group(0) @binding(0) var background: texture_2d<f32>;
 @group(0) @binding(1) var mask: texture_2d<f32>;
 struct Placement {
-    rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f, number: vec4f, reference: vec4f
+    rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f, number: vec4f, reference: vec4f,
+    // Left, top, width and height of the elements; no width, none.
+    behind: vec4f, front: vec4f
 }
 @group(0) @binding(2) var<uniform> placement: Placement;
+@group(0) @binding(3) var behind: texture_2d<f32>;
+@group(0) @binding(4) var front: texture_2d<f32>;
+fn weighed(source: texture_2d<f32>, at: vec2i) -> vec4f {
+    let color = textureLoad(source, at, 0);
+    return vec4f(color.rgb * color.a, color.a);
+}
+// `sheet_at`: premultiplied, so what is empty has no color to give.
+fn sheet(source: texture_2d<f32>, place: vec4f, p: vec2f) -> vec4f {
+    let inside = p - place.xy;
+    if any(inside < vec2f(0)) || any(inside >= place.zw) {
+        return vec4f(0);
+    }
+    let last = vec2f(textureDimensions(source)) - 1;
+    let at = clamp(inside / place.zw * (last + 1) - 0.5, vec2f(0), last);
+    let first = vec2i(floor(at + 0.001));
+    let next = min(first + 1, vec2i(last));
+    let share = max(at - vec2f(first), vec2f(0));
+    return mix(
+        mix(weighed(source, first), weighed(source, vec2i(next.x, first.y)), share.x),
+        mix(weighed(source, vec2i(first.x, next.y)), weighed(source, next), share.x),
+        share.y);
+}
 // The fill of a pixel by the part of the text it belongs to (`Blend::fill_of`).
 fn fill_of(part: f32) -> vec4f {
     switch u32(round(part * 255)) {
@@ -378,6 +441,8 @@ fn fill_of(part: f32) -> vec4f {
         let color = textureLoad(background, vec2i(at), 0);
         rgb = color.rgb * color.a;
     }
+    let below = sheet(behind, placement.behind, p.xy);
+    rgb = rgb * (1 - below.a) + below.rgb;
     // Coverage mask: r=fill, g=outline, b=shadow, a=part. Shadow blends under
     // outline under fill; each layer's own color and opacity apply here.
     let m = textureLoad(mask, vec2i(p.xy), 0);
@@ -385,19 +450,24 @@ fn fill_of(part: f32) -> vec4f {
     rgb = mix(rgb, placement.outline.rgb, m.g * placement.outline.a);
     let fill = fill_of(m.a);
     rgb = mix(rgb, fill.rgb, m.r * fill.a);
+    let above = sheet(front, placement.front, p.xy);
+    rgb = rgb * (1 - above.a) + above.rgb;
 
     return vec4f(rgb, 1);
 }
-// The texts alone, premultiplied, over nothing.
+// The texts and elements alone, premultiplied, over nothing.
 fn over(below: vec4f, layer: vec4f, covered: f32) -> vec4f {
     let a = covered * layer.a;
     return below * (1 - a) + vec4f(layer.rgb * a, a);
 }
 @fragment fn text(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let m = textureLoad(mask, vec2i(p.xy), 0);
-    var out = over(vec4f(0), placement.shadow, m.b);
+    var out = sheet(behind, placement.behind, p.xy);
+    out = over(out, placement.shadow, m.b);
     out = over(out, placement.outline, m.g);
-    return over(out, fill_of(m.a), m.r);
+    out = over(out, fill_of(m.a), m.r);
+    let above = sheet(front, placement.front, p.xy);
+    return out * (1 - above.a) + above;
 }
 "#;
 
@@ -592,7 +662,7 @@ impl Compositor {
             min_binding_size: None,
         };
         // One layout for both: a composition is drawn whole or as text alone.
-        let layout = layout(&device, &[picture, picture, numbers]);
+        let layout = layout(&device, &[picture, picture, numbers, picture, picture]);
         let fullscreen = |shader: &wgpu::ShaderModule,
                           layout: &wgpu::PipelineLayout,
                           entry: &str,
@@ -835,7 +905,8 @@ impl Compositor {
         let mask_view = mask.create_view(&Default::default());
         let rect = rectangle(size, image_size, fit);
 
-        let bindings = self.bind(&image_view, &mask_view, rect, blend, 1.0);
+        let sheets = self.upload_sheets(blend);
+        let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
 
         // write_texture stages until submit. Flush and bound this worker's
         // in-flight upload staging before exposing readiness; NEVER in redraw.
@@ -844,7 +915,7 @@ impl Compositor {
             submission_index: Some(upload),
             timeout: Some(Duration::from_secs(2)),
         })?;
-        let background_only = self.bind(&image_view, &mask_view, rect, blend, 0.0);
+        let background_only = self.bind(&image_view, &mask_view, rect, blend, &sheets, 0.0);
         Ok(ReadyComposition {
             bindings,
             background_only,
@@ -905,16 +976,35 @@ impl Compositor {
         let image_view = video.create_view(&Default::default());
         let mask_view = mask.create_view(&Default::default());
         let rect = rectangle(size, size, Fit::Contain);
-        let bindings = self.bind(&image_view, &mask_view, rect, blend, 1.0);
+        let sheets = self.upload_sheets(blend);
+        let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
         let upload = self.queue.submit([]);
         self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(upload),
             timeout: Some(Duration::from_secs(2)),
         })?;
-        let background_only = self.bind(&image_view, &mask_view, rect, blend, 0.0);
+        let background_only = self.bind(&image_view, &mask_view, rect, blend, &sheets, 0.0);
         Ok(ReadyComposition {
             bindings,
             background_only,
+        })
+    }
+
+    /// The elements on the GPU, an empty pixel for a side without any.
+    fn upload_sheets(&self, blend: &Blend) -> [wgpu::TextureView; 2] {
+        blend.sheets.each_ref().map(|sheet| {
+            let one = Extent {
+                width: 1,
+                height: 1,
+            };
+            let (extent, rgba) = match sheet {
+                Some(sheet) => (sheet.extent, &sheet.rgba[..]),
+                None => (one, &[0; 4][..]),
+            };
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+            let texture = self.texture(extent, wgpu::TextureFormat::Rgba8UnormSrgb, usage);
+            self.upload(&texture, rgba, extent.width * 4);
+            texture.create_view(&Default::default())
         })
     }
 
@@ -924,11 +1014,12 @@ impl Compositor {
         mask: &wgpu::TextureView,
         rect: [f32; 4],
         blend: &Blend,
+        sheets: &[wgpu::TextureView; 2],
         master: f32,
     ) -> wgpu::BindGroup {
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 96,
+            size: 128,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: true,
         });
@@ -958,6 +1049,15 @@ impl Compositor {
                     write(base + offset, value);
                 }
             }
+            for (sheet, base) in blend.sheets.iter().zip([24, 28]) {
+                let place = sheet
+                    .as_ref()
+                    .filter(|_| master > 0.)
+                    .map(|sheet| sheet.place);
+                for (offset, value) in place.unwrap_or_default().into_iter().enumerate() {
+                    write(base + offset, value as f32);
+                }
+            }
         }
         uniform.unmap();
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -975,6 +1075,14 @@ impl Compositor {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&sheets[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&sheets[1]),
                 },
             ],
         })
@@ -1267,7 +1375,8 @@ impl Compositor {
         let rect = rectangle(size, image_size, fit);
 
         let target_view = target.create_view(&Default::default());
-        let bindings = self.bind(&image_view, &mask_view, rect, blend, 1.0);
+        let sheets = self.upload_sheets(blend);
+        let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
 
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -1415,6 +1524,7 @@ impl Compositor {
             },
             number: [1., 1., 0.],
             reference: [0., 0.5, 0.5],
+            sheets: [None, None],
         };
         let wide = Extent {
             width: 4,
@@ -1468,7 +1578,7 @@ impl Compositor {
             &colored,
             Fit::Contain,
         )?;
-        let cpu = blend_over(&fitted, &coverage, &colored).ok_or("blend_over sizes")?;
+        let cpu = blend_over(&fitted, &coverage, &colored, wide.width).ok_or("blend_over sizes")?;
         // The CPU twin returns BGRA for GPUI images.
         for (gpu, cpu) in gpu.as_chunks::<4>().0.iter().zip(cpu.as_chunks::<4>().0) {
             let cpu = [cpu[2], cpu[1], cpu[0], cpu[3]];
@@ -1726,15 +1836,15 @@ mod tests {
         let plain = Blend::plain();
         let color = [128, 64, 32, 255];
         assert_eq!(
-            blend_over(&color.repeat(3), &coverage, &plain).unwrap(),
-            blend_pixels(color, &coverage, &plain)
+            blend_over(&color.repeat(3), &coverage, &plain, 3).unwrap(),
+            blend_pixels(color, &coverage, &plain, 3)
         );
         let clear = [255, 255, 255, 0].repeat(3);
-        let over = blend_over(&clear, &coverage, &plain).unwrap();
+        let over = blend_over(&clear, &coverage, &plain, 3).unwrap();
         assert_eq!(over[..4], [0, 0, 0, 255]);
-        let half = blend_over(&[255, 255, 255, 128], &[0; 4], &plain).unwrap();
+        let half = blend_over(&[255, 255, 255, 128], &[0; 4], &plain, 1).unwrap();
         assert!((187..=189).contains(&half[0]), "{half:?}");
-        assert!(blend_over(&[0; 8], &coverage, &plain).is_none());
+        assert!(blend_over(&[0; 8], &coverage, &plain, 3).is_none());
     }
 
     #[test]
@@ -1875,6 +1985,87 @@ mod tests {
         let view = target.create_view(&Default::default());
         compositor.submit_native(&view, SMALL, draw, change, &[]);
         compositor.read_texture(&target).unwrap()
+    }
+
+    /// The output and the previews mix elements, words and background alike, also
+    /// a picture coarser than its place; Clear takes the elements with the words,
+    /// and a locked change moves them with these.
+    #[test]
+    fn elements_look_as_in_the_previews_and_go_with_the_words() {
+        let Some(compositor) = gpu() else { return };
+        // Every pixel has its own color and transparency.
+        let sheet = |place: [u32; 4], width: u32, height: u32| {
+            let pixel = |at: u32| [at * 37 % 256, at * 91 % 256, at * 13 % 256, at * 59 % 256];
+            let rgba: Vec<u8> = (0..width * height)
+                .flat_map(|at| pixel(at + place[0]).map(|v| v as u8))
+                .collect();
+            Some(Sheet {
+                place,
+                extent: Extent { width, height },
+                rgba: rgba.into(),
+            })
+        };
+        let places = SMALL.width * SMALL.height;
+        let background: Vec<u8> = (0..places)
+            .flat_map(|at| [(at % 251) as u8, (at * 7 % 256) as u8, 90, 255])
+            .collect();
+        // Words in the upper half, half there on every other column.
+        let coverage: Vec<u8> = (0..places)
+            .flat_map(|at| match at < places / 2 {
+                true => [if at % 2 == 0 { 255 } else { 128 }, 0, 0, 255],
+                false => [0, 0, 0, 255],
+            })
+            .collect();
+        let image = || Image {
+            width: SMALL.width,
+            height: SMALL.height,
+            rgba: &background,
+        };
+        for sheets in [
+            [
+                sheet([2, 1, 20, 12], 20, 12),
+                sheet([10, 6, 22, 12], 22, 12),
+            ],
+            [sheet([0, 0, 32, 18], 16, 9), sheet([4, 2, 24, 14], 6, 7)],
+            [None, sheet([5, 5, 1, 1], 1, 1)],
+        ] {
+            let blend = Blend {
+                sheets,
+                ..Blend::plain()
+            };
+            let ready = compositor
+                .prepare_native(SMALL, image(), &coverage, &blend, Fit::Contain)
+                .unwrap();
+            let shown = drawn(&compositor, Draw::Scene(&ready), None);
+            let mut twin = blend_over(&background, &coverage, &blend, SMALL.width).unwrap();
+            for pixel in twin.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            let far = shown.iter().zip(&twin).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(far <= Some(1), "{far:?}");
+            assert_eq!(
+                drawn(&compositor, Draw::Background(&ready), None),
+                background
+            );
+            // At the end of a change that keeps the background still.
+            let canvas = compositor.canvas(SMALL);
+            let change = Change {
+                from: Some(Draw::Scene(&ready)),
+                transition: Transition {
+                    kind: Kind::Blend,
+                    ..Transition::default()
+                },
+                progress: 1.,
+                lock: true,
+            };
+            let changed = drawn(&compositor, Draw::Scene(&ready), Some((&canvas, change)));
+            let far = changed
+                .iter()
+                .zip(&shown)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(far <= Some(2), "{far:?}");
+        }
     }
 
     /// What `Transition::shares` says is seen, read off both pictures.

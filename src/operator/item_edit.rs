@@ -379,6 +379,7 @@ impl Operator {
             administrator: String::new(),
             song_number: String::new(),
             sections: vec![storage::Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: String::new(),
                 lyrics: String::new(),

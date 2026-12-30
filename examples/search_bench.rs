@@ -99,6 +99,7 @@ fn song(rng: &mut Rng, words: &[String]) -> Song {
                 .collect::<Vec<_>>()
                 .join("\n");
             Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: format!("Verse {}", index + 1),
                 lyrics,

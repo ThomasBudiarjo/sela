@@ -766,6 +766,7 @@ fn library_with_arrangements(dir: &tempfile::TempDir) -> std::path::PathBuf {
     use sela::arrangement::{Occurrence, OccurrenceId, Variant, VariantId};
     let path = dir.path().join("library.sqlite");
     let section = |label: &str, lyrics: &str| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: lyrics.into(),

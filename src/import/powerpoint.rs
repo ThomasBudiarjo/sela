@@ -215,6 +215,7 @@ fn copy_slides(
             created.push(folder.join(&image.name));
         }
         sections.push(Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: format!("Slide {number}"),
             lyrics: String::new(),

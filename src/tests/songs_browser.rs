@@ -58,6 +58,7 @@ fn library(dir: &tempfile::TempDir, songs: &[Fixture<'_>]) -> std::path::PathBuf
                     sections: labels
                         .iter()
                         .map(|label| Section {
+                            elements: Default::default(),
                             id: SectionId::allocate(),
                             label: (*label).into(),
                             lyrics: format!("{title} original line"),

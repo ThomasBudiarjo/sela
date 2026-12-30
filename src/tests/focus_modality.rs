@@ -19,6 +19,7 @@ fn numbered_library(dir: &tempfile::TempDir, count: usize) -> std::path::PathBuf
                     song_number: String::new(),
                     variants: Vec::new(),
                     sections: vec![Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Verse 1".into(),
                         lyrics: "Psalm line".into(),

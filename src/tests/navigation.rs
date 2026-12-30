@@ -538,9 +538,13 @@ fn label_and_edge_keys_end_a_waiting_go_live(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (mut cx, operator) = live_hymn(cx, &dir);
     cx.simulate_keystrokes("pagedown");
-    settle(&mut cx, &operator, "verse", |o| {
-        on_screen(o, "Signal Hymn · Verse 1")
+    // The Schedule moved on, so the first item must load again to go live.
+    settle(&mut cx, &operator, "verse, and the second item", |o| {
+        let shown = o.preview.as_ref().and_then(|item| item.entry);
+        on_screen(o, "Signal Hymn · Verse 1") && shown.is_some() && shown == o.selected_entry
     });
+    assert!(operator.read_with(&cx, |o, _| o.selected_entry
+        != Some(o.schedule.entries()[0].id)));
     let keys: [fn(&mut Operator); 2] = [|o| o.jump_label('c', None), |o| o.live_edge(true)];
     for key in keys {
         let parked = operator.update(&mut cx, |o, _| o.worker.take());
@@ -607,6 +611,7 @@ fn library_with_twelve_slides(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let path = dir.path().join("library.sqlite");
     let sections = (1..=12)
         .map(|n| Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: format!("Verse {n}"),
             lyrics: format!("Line of verse {n}"),

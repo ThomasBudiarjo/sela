@@ -11,7 +11,8 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-03c (one monitor and Ctrl+Space), then M1-16a, in the order of
+**Resume here:** the rest of M4-01a (pictures and videos as elements, record at the end), then
+M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -6281,3 +6282,47 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   test fail. Captures inspected in both languages at 1280x800 and 720x440.
 - Not run: Windows, comparison with EW (PP-BIB-14).
 - Next: more free Bibles to choose from.
+
+### M4-01a — Text boxes and shapes on a slide (2026-12-30)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-116, THO-1005).
+- The Song Editor's Text and Shape buttons add elements to a slide. They are dragged, resized,
+  turned, ordered, styled and locked, are stored with the song, and show in Preview, the tiles
+  and on the output. Rules: `docs/song-library.md`; storage: `docs/storage.md`.
+- Code: `src/element.rs`, `src/element/`, `src/light.rs`, `src/song_library/canvas.rs` and
+  `element_pane.rs`; `scene::Sheet` and its blending in `src/audience/compositor.rs`; schema 18;
+  schedule file version 11. `src/audience/text.rs` is now `src/text.rs`, since elements use it
+  too. `tiny-skia`, already in the tree through the text stack, is a direct dependency.
+- Decisions: elements are drawn once, on the preparation worker, into at most two pictures, so
+  the live path only blends; canvas numbers are 1920x1080 on every output; Clear hides elements
+  with the words; themes and Layouts have none yet, and pictures and videos are refused.
+- In a small window the Words list is narrower while the Format pane is open. Before, the slide
+  was wider than its place.
+- Measured in a release build on the orb: one shape of 700x500 with every effect 62 ms, eight
+  0.5 s; 143 ms and 0.95 s before the blur went row by row. The shadow of a song's words uses the
+  same blur. The worst slide a file can hold, 32 full ones with every effect, takes 5.9 s on
+  the preparation worker.
+- Tests corrected on the way: `label_and_edge_keys_end_a_waiting_go_live` pressed before Preview
+  had moved on, and failed under load. The song editor scripts found Format by its dark letters;
+  Text and Shape are dark now too, so they ask for the button by its id.
+- An independent review of the first version found two blockers: a slide of elements without words
+  reached the output as a plain color, and Backspace or an arrow in a text box could remove or
+  move the box. Also fixed with tests: dead keys after an undo of a new text box, no paste on a
+  slide without elements, words beside their place in wide boxes on 4K outputs, a picture slide
+  that lost its picture to a dropped theme, Windows line ends, elements the assistant put on
+  another slide, a typed number that got lost, Tab in the middle of a drag, arrow runs over two
+  slides, small elements that could not be dragged, cut shadows at the edge, the reflection's
+  blur in linear light, and drawing that can be cancelled.
+- A second review found no blocker. Fixed with tests: elements on the wrong slide after the
+  assistant changed a song with Windows line ends, a slider that went on with another element
+  after Tab, and a tab drawn as a missing letter. The look of a slide now moves with its elements,
+  and an element that needs over 16 million pixels makes the slide's elements coarser.
+- Rules without a test: fonts of elements found again after the font scan, a media-only item with
+  elements in the video player and the playlist, words read-only while saving, no elements in
+  themes, the elements reported by `get_song`, and stopping between two elements.
+- Not solved: at 760 pixels Library and Inspector are partly outside the editor's toolbar.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1052 library and 695
+  program tests, the Windows cross-check, the build and all 28 X11 scripts. Removing a rule made a
+  test fail. Captures inspected in both languages in a large and a small window.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
+- Next: pictures and videos as elements, with the Media button and tab.

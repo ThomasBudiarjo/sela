@@ -194,6 +194,7 @@ impl Frame {
         };
         if cue.text().is_some()
             || cue.footer().is_some()
+            || cue.sheets().iter().any(Option::is_some)
             || matches!(
                 cue.background(),
                 PreparedBackground::Image { .. } | PreparedBackground::Video { .. }
@@ -442,11 +443,22 @@ impl Frame {
             // (styled owned text; tag 1 was removed in M1-05g2).
             put_text(&mut f.bytes, cue.text());
             put_text(&mut f.bytes, cue.footer());
+            // Then what the cue has besides, by rising tags: 1 the lyrics box,
+            // 2 the elements behind the words, 3 those in front of them.
             if let Some(insets) = cue.insets() {
                 f.bytes.push(1);
                 for side in [insets.left, insets.right, insets.top, insets.bottom] {
                     f.bytes.extend_from_slice(&side.to_le_bytes());
                 }
+            }
+            for (tag, sheet) in (2..).zip(cue.sheets()) {
+                let Some(sheet) = sheet else { continue };
+                f.bytes.push(tag);
+                let extent = [sheet.extent.width, sheet.extent.height];
+                for side in sheet.place.into_iter().chain(extent) {
+                    f.bytes.extend_from_slice(&side.to_le_bytes());
+                }
+                put_blob(&mut f.bytes, &sheet.rgba);
             }
         }
         f.len = f.bytes.len();
@@ -614,33 +626,38 @@ impl Frame {
             } else {
                 let text = payload.text()?;
                 let footer = payload.text()?;
-                // Optional trailing lyrics box (M1-08 margins): tag 1 then the
-                // four insets; absent for the fixed inset.
-                let insets = if payload.0.is_empty() {
-                    None
-                } else {
-                    if payload.byte()? != 1 {
+                let mut insets = None;
+                let mut sheets = [None, None];
+                let mut last = 0;
+                while !payload.0.is_empty() {
+                    let tag = payload.byte()?;
+                    if tag <= last {
                         return Err(invalid());
                     }
-                    Some(crate::scene::Insets {
-                        left: payload.u32()?,
-                        right: payload.u32()?,
-                        top: payload.u32()?,
-                        bottom: payload.u32()?,
-                    })
-                };
-                if !payload.0.is_empty() {
-                    return Err(invalid());
+                    last = tag;
+                    match tag {
+                        1 => {
+                            insets = Some(crate::scene::Insets {
+                                left: payload.u32()?,
+                                right: payload.u32()?,
+                                top: payload.u32()?,
+                                bottom: payload.u32()?,
+                            });
+                        }
+                        2 | 3 => sheets[usize::from(tag - 2)] = Some(payload.sheet()?),
+                        _ => return Err(invalid()),
+                    }
                 }
                 let cue = PreparedCue::from_owned(version, extent, background, text, caps);
                 let cue = match footer {
                     Some(footer) => cue.and_then(|cue| cue.with_footer(footer)),
                     None => cue,
                 };
-                match insets {
+                let cue = match insets {
                     Some(insets) => cue.and_then(|cue| cue.with_insets(insets)),
                     None => cue,
-                }
+                };
+                cue.and_then(|cue| cue.with_sheets(sheets))
             }
         } else {
             PreparedCue::diagnostic_color(version, extent, b[61..65].try_into().unwrap(), caps)
@@ -786,6 +803,19 @@ fn put_blob(bytes: &mut Vec<u8>, blob: &[u8]) {
 }
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
+    fn sheet(&mut self) -> io::Result<crate::scene::Sheet> {
+        let place = [self.u32()?, self.u32()?, self.u32()?, self.u32()?];
+        let extent = Extent {
+            width: self.u32()?,
+            height: self.u32()?,
+        };
+        let rgba = self.blob(crate::scene::MAX_SCENE_BYTES)?.into();
+        Ok(crate::scene::Sheet {
+            place,
+            extent,
+            rgba,
+        })
+    }
     fn take(&mut self, count: usize) -> io::Result<&'a [u8]> {
         if count > self.0.len() {
             return Err(invalid());
@@ -2314,6 +2344,7 @@ mod tests {
             ..Default::default()
         };
         let slide = crate::slides::Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: "Margin wire refrain".into(),
@@ -2375,6 +2406,69 @@ mod tests {
     }
 
     #[test]
+    fn elements_travel_as_pictures_and_bad_ones_are_refused() {
+        let now = Instant::now();
+        let caps = RendererCapabilities {
+            max_texture_dimension: 8192,
+        };
+        let extent = Extent {
+            width: 640,
+            height: 360,
+        };
+        let mut slide = crate::slides::Slide {
+            elements: crate::element::tests::rich(),
+            verse: None,
+            label: String::new(),
+            text: "Words between them".into(),
+            format: Default::default(),
+            background: None,
+        };
+        let faces = slide.faces(crate::fonts::Resolved::bundled);
+        let black = || crate::slides::color_background([0, 0, 0]);
+        let version = ContentVersion { id: 5, revision: 6 };
+        let cue = |slide: &crate::slides::Slide| {
+            crate::slides::cue(version, slide, &faces, extent, caps, None, black())
+        };
+        let stamp = Stamp {
+            epoch: Epoch(42),
+            sequence: 1,
+        };
+        let deadline = now + Duration::from_secs(2);
+        let send = |cue| {
+            let command = Command::from_wire(stamp, Lane::Cue, Payload::Scene(cue), deadline);
+            let mut wire = Vec::new();
+            let frame = Frame::command(&command, now).unwrap();
+            frame.write(&mut wire).unwrap();
+            wire
+        };
+        let read = |wire: &[u8]| Frame::read(wire).unwrap().into_command(now, caps);
+        let words = std::mem::take(&mut slide.text);
+        let bare = Arc::new(cue(&slide).unwrap());
+        let back = read(&send(bare.clone())).unwrap();
+        assert_eq!(back.cue().unwrap().sheets(), bare.sheets(), "without words");
+        slide.text = words;
+        let cue = Arc::new(cue(&slide).unwrap());
+        // One behind the words; of those in front the empty text box has no ink.
+        let sheets = cue.sheets().clone();
+        let [left, top, width, height] = sheets[0].as_ref().unwrap().place;
+        assert!((150..160).contains(&left) && (80..90).contains(&top));
+        assert!((320..340).contains(&width) && (180..200).contains(&height));
+        assert!(sheets[1].is_some());
+        assert!(cue.resource_bytes() > 320 * 180 * 4);
+        let wire = send(cue);
+        let back = read(&wire).unwrap();
+        assert_eq!(*back.cue().unwrap().sheets(), sheets);
+        // Tag, place, size and length of the last one, then its pixels.
+        let last = wire.len() - sheets[1].as_ref().unwrap().rgba.len() - 29;
+        for (at, value) in [(0, 2), (0, 4), (2, 200), (6, 200), (17, 0)] {
+            let mut bad = wire.clone();
+            assert_ne!(bad[last + at], value);
+            bad[last + at] = value;
+            assert!(read(&bad).is_err(), "{at} {value}");
+        }
+    }
+
+    #[test]
     fn styled_text_round_trips_and_rejects_bad_wire_values() {
         let now = Instant::now();
         let caps = RendererCapabilities {
@@ -2391,6 +2485,7 @@ mod tests {
         let format = crate::format::tests::full();
         let resolved = crate::fonts::Resolved::bundled(&format);
         let slide = crate::slides::Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: "Styled wire refrain".into(),

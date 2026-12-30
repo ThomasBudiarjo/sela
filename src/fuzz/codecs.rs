@@ -4,6 +4,7 @@
 //! arbitrary bytes.
 use super::{config, corpus};
 use crate::background::{Aspect, Background, Fill, ImageRef, VideoRef};
+use crate::element::{Border, Element, Elements, Filling, Frame, Reflection, Shape};
 use crate::format::{
     Align, MAX_FIXED_SIZE, MAX_MARGIN, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR,
     MAX_SHADOW_OFFSET, Margins, Outline, Shadow, Size, SlideFormat, VAlign,
@@ -26,6 +27,13 @@ fn check_background(bytes: &[u8]) {
     if let Some(background) = Background::decode(bytes) {
         assert!(background.is_valid(), "{background:?}");
         assert_eq!(background.encode(), bytes, "canonical encoding");
+    }
+}
+
+fn check_elements(bytes: &[u8]) {
+    if let Some(elements) = Elements::decode(bytes) {
+        assert!(elements.is_valid() && !elements.is_empty(), "{elements:?}");
+        assert_eq!(elements.encode(), bytes, "canonical encoding");
     }
 }
 
@@ -209,6 +217,64 @@ pub(crate) fn backgrounds() -> impl Strategy<Value = Background> {
 }
 
 /// Themes (M1-08) as the library and schedule files store them.
+fn elements() -> impl Strategy<Value = Elements> {
+    let percent = 0..=MAX_OPACITY;
+    let color = any::<[u8; 3]>();
+    let element = (
+        (
+            0..Shape::ALL.len(),
+            percent.clone(),
+            0..360u16,
+            any::<[bool; 3]>(),
+        ),
+        (-500..2500i32, -500..1500i32, 4..2000u32, 4..2000u32),
+        proptest::option::of((color, percent.clone())),
+        proptest::option::of((color, 1..=100u8, percent.clone())),
+        proptest::option::of((1..=100u8, 0..=100u8, percent.clone())),
+        (percent, "[a-z\u{e9}\n]{0,24}", slide_formats()),
+    )
+        .prop_map(|(kind, frame, fill, border, reflection, rest)| {
+            let (shape, adjust, rotate, [left, up, locked]) = kind;
+            let (opacity, words, format) = rest;
+            Element {
+                shape: Shape::ALL[shape],
+                adjust,
+                frame: Frame {
+                    left: frame.0,
+                    top: frame.1,
+                    width: frame.2,
+                    height: frame.3,
+                },
+                rotate,
+                flip: (left, up),
+                fill: fill.map(|(color, opacity)| Filling {
+                    with: Background::color(color),
+                    opacity,
+                }),
+                border: border.map(|(color, size, opacity)| Border {
+                    color,
+                    size,
+                    opacity,
+                }),
+                shadow: format.shadow,
+                reflection: reflection.map(|(size, distance, opacity)| Reflection {
+                    size,
+                    distance,
+                    blur: 3,
+                    opacity,
+                }),
+                opacity,
+                locked,
+                words,
+                format,
+            }
+        });
+    (proptest::collection::vec(element, 1..4), any::<u8>()).prop_map(|(list, behind)| Elements {
+        behind: usize::from(behind) % (list.len() + 1),
+        list,
+    })
+}
+
 pub(crate) fn themes() -> impl Strategy<Value = Theme> {
     (
         any::<[u8; 16]>(),
@@ -238,6 +304,7 @@ proptest! {
     fn arbitrary_bytes_decode_strictly(bytes in proptest::collection::vec(any::<u8>(), 0..400)) {
         check_format(&bytes);
         check_background(&bytes);
+        check_elements(&bytes);
         check_theme(&bytes);
         check_song_payload(&bytes);
     }
@@ -246,11 +313,13 @@ proptest! {
     fn mutated_encodings_decode_strictly(
         format in slide_formats(),
         background in backgrounds(),
+        elements in elements(),
         theme in themes(),
         edits in super::edits(&["\u{0}", "\u{1}", "\u{ff}", "\u{80}"]),
     ) {
         check_format(&super::apply(format.encode(), &edits));
         check_background(&super::apply(background.encode(), &edits));
+        check_elements(&super::apply(elements.encode(), &edits));
         check_theme(&super::apply(theme.encode(), &edits));
     }
 
@@ -258,6 +327,7 @@ proptest! {
     fn valid_values_round_trip(
         format in slide_formats(),
         background in backgrounds(),
+        elements in elements(),
         theme in themes(),
     ) {
         prop_assert_eq!(Theme::decode(&theme.encode()), Some(theme));
@@ -268,6 +338,7 @@ proptest! {
             prop_assert_eq!(SlideFormat::decode(&format.encode()), Some(format));
         }
         prop_assert_eq!(Background::decode(&background.encode()), Some(background));
+        prop_assert_eq!(Elements::decode(&elements.encode()), Some(elements));
     }
 
     #[test]
@@ -290,6 +361,7 @@ fn retained_corpus_replays_cleanly() {
     for (_, bytes) in corpus("codecs") {
         check_format(&bytes);
         check_background(&bytes);
+        check_elements(&bytes);
         check_theme(&bytes);
         check_song_payload(&bytes);
     }

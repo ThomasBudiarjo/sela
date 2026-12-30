@@ -8,6 +8,7 @@ use sela::{
 
 fn section(label: &str, lyrics: &str, format: SlideFormat) -> Section {
     Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: lyrics.into(),

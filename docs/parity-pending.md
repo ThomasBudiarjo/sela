@@ -272,6 +272,16 @@ Common Windows prerequisites are listed once in
   run). Re-run: `arrangement-windows.py`; a native editor case is still to be
   written.
 
+- [ ] **PP-ED-08 Elements of a slide** (M4-01a, EW8-OBS-116). Steps: in the Song Editor add a
+  text box and a star; record their size, place and color, the arrow keys with and without
+  Shift, and what Shift does while an element is dragged, resized and turned. Double-click
+  each; join, split and replace slides that have elements; put a text box behind the words;
+  Go Live, then Clear. Record also the numbers that Fill, Border, Shadow and Reflection begin
+  with. Sela now: a text box is 960x200 and a shape 400x400 in the middle, blue; arrows move
+  by 10 pixels, with Shift by 1; Shift keeps a drag straight, the proportions, or steps of 15
+  degrees; joined slides keep all elements, a split leaves them on the first; Clear hides them
+  with the words. Re-run: `elements-x11.py`, `cargo test --bin sela song_library::canvas`.
+
 ## Songs library, search and sort
 
 - [x] **PP-LIB-01 Search box title echo** (EW8-OBS-044). Steps: find the

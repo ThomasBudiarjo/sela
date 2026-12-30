@@ -4,9 +4,12 @@
 //! slide (EW8-OBS-033, 041); every change is one whole-document undo step, a
 //! whole slider or dial drag included. Original GPUI code on GPUI primitives
 //! only.
+use super::canvas::Grip;
+use super::element_pane::{ROW, shape_name};
 use super::*;
 use crate::ui::theme::{self, ACCENT, BORDER, FAINT};
 use sela::background::{Background, Fill, VideoRef};
+use sela::element::{MAX_BORDER, MAX_DISTANCE, MAX_PLACE, MAX_SIDE, MIN_SIDE};
 use sela::format::{
     Align, MAX_FIXED_SIZE, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET,
     Outline, Shadow, Size, SlideFormat, VAlign,
@@ -20,6 +23,8 @@ use std::{
 
 pub(super) const WIDTH: f32 = 284.;
 const TAB: isize = 1000;
+/// The tabs of an element, after the margins of a theme.
+const ELEMENT: isize = 200;
 /// EW8-OBS-029 theme values; a slide that turns Outline or Shadow on starts
 /// from these.
 pub(super) const OUTLINE: Outline = Outline {
@@ -82,7 +87,8 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Numeric settings with a number field (and a slider or dial, except Size).
+/// Numeric settings with a number field (and mostly a slider or dial): of the
+/// words first, then those of an element of the slide (`element_pane`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Num {
     Size,
@@ -92,8 +98,26 @@ pub(super) enum Num {
     Offset,
     Blur,
     ShadowOpacity,
+    FillOpacity,
+    BorderSize,
+    BorderOpacity,
+    DropAngle,
+    DropOffset,
+    DropBlur,
+    DropOpacity,
+    MirrorSize,
+    MirrorDistance,
+    MirrorBlur,
+    MirrorOpacity,
+    Opacity,
+    Left,
+    Top,
+    Width,
+    Height,
+    Rotate,
 }
-pub(super) const NUMS: [Num; 7] = [
+const COUNT: usize = 24;
+pub(super) const NUMS: [Num; COUNT] = [
     Num::Size,
     Num::OutlineSize,
     Num::OutlineOpacity,
@@ -101,20 +125,52 @@ pub(super) const NUMS: [Num; 7] = [
     Num::Offset,
     Num::Blur,
     Num::ShadowOpacity,
+    Num::FillOpacity,
+    Num::BorderSize,
+    Num::BorderOpacity,
+    Num::DropAngle,
+    Num::DropOffset,
+    Num::DropBlur,
+    Num::DropOpacity,
+    Num::MirrorSize,
+    Num::MirrorDistance,
+    Num::MirrorBlur,
+    Num::MirrorOpacity,
+    Num::Opacity,
+    Num::Left,
+    Num::Top,
+    Num::Width,
+    Num::Height,
+    Num::Rotate,
 ];
 
 impl Num {
     fn index(self) -> usize {
         self as usize
     }
-    pub(super) fn range(self) -> (u16, u16) {
+    /// Of an element, not of words.
+    pub(super) fn of_element(self) -> bool {
+        self as usize > Num::ShadowOpacity as usize
+    }
+    pub(super) fn range(self) -> (i32, i32) {
         match self {
-            Num::Size => (1, MAX_FIXED_SIZE),
+            Num::Size => (1, MAX_FIXED_SIZE.into()),
             Num::OutlineSize => (1, MAX_OUTLINE_SIZE.into()),
-            Num::OutlineOpacity | Num::ShadowOpacity => (0, MAX_OPACITY.into()),
-            Num::Angle => (0, 359),
-            Num::Offset => (0, MAX_SHADOW_OFFSET.into()),
-            Num::Blur => (0, MAX_SHADOW_BLUR.into()),
+            Num::OutlineOpacity
+            | Num::ShadowOpacity
+            | Num::FillOpacity
+            | Num::BorderOpacity
+            | Num::DropOpacity
+            | Num::MirrorOpacity
+            | Num::Opacity => (0, MAX_OPACITY.into()),
+            Num::Angle | Num::DropAngle | Num::Rotate => (0, 359),
+            Num::Offset | Num::DropOffset => (0, MAX_SHADOW_OFFSET.into()),
+            Num::Blur | Num::DropBlur | Num::MirrorBlur => (0, MAX_SHADOW_BLUR.into()),
+            Num::BorderSize => (1, MAX_BORDER.into()),
+            Num::MirrorSize => (1, 100),
+            Num::MirrorDistance => (0, MAX_DISTANCE.into()),
+            Num::Left | Num::Top => (-MAX_PLACE, MAX_PLACE),
+            Num::Width | Num::Height => (MIN_SIDE as i32, MAX_SIDE as i32),
         }
     }
     fn label(self) -> &'static str {
@@ -122,35 +178,48 @@ impl Num {
             Num::Size => t!(Msg::NumSize),
             Num::OutlineSize => t!(Msg::NumOutlineSize),
             Num::OutlineOpacity => t!(Msg::NumOutlineOpacity),
-            Num::Angle => t!(Msg::NumShadowAngle),
-            Num::Offset => t!(Msg::NumShadowOffset),
-            Num::Blur => t!(Msg::NumShadowBlur),
-            Num::ShadowOpacity => t!(Msg::NumShadowOpacity),
+            Num::Angle | Num::DropAngle => t!(Msg::NumShadowAngle),
+            Num::Offset | Num::DropOffset => t!(Msg::NumShadowOffset),
+            Num::Blur | Num::DropBlur => t!(Msg::NumShadowBlur),
+            Num::ShadowOpacity | Num::DropOpacity => t!(Msg::NumShadowOpacity),
+            Num::FillOpacity => t!(Msg::NumFillOpacity),
+            Num::BorderSize => t!(Msg::NumBorderSize),
+            Num::BorderOpacity => t!(Msg::NumBorderOpacity),
+            Num::MirrorSize => t!(Msg::NumReflectionSize),
+            Num::MirrorDistance => t!(Msg::NumReflectionDistance),
+            Num::MirrorBlur => t!(Msg::NumReflectionBlur),
+            Num::MirrorOpacity => t!(Msg::NumReflectionOpacity),
+            Num::Opacity => t!(Msg::ElementOpacity),
+            Num::Left => t!(Msg::MarginLeft),
+            Num::Top => t!(Msg::MarginTop),
+            Num::Width => t!(Msg::ElementWidth),
+            Num::Height => t!(Msg::ElementHeight),
+            Num::Rotate => t!(Msg::ElementRotate),
         }
     }
     /// The shown value: the slide's own, else what the setting would turn on
     /// with (the fitted size, EW8-OBS-029 theme values).
-    pub(super) fn get(self, f: &SlideFormat, fitted: u16) -> u16 {
+    pub(super) fn get(self, f: &SlideFormat, fitted: u16) -> i32 {
         let o = f.outline.unwrap_or(OUTLINE);
         let s = f.shadow.unwrap_or(SHADOW);
         match self {
             Num::Size => match f.size {
-                Some(Size::Fixed(n)) => n,
-                _ => fitted,
+                Some(Size::Fixed(n)) => n.into(),
+                _ => fitted.into(),
             },
             Num::OutlineSize => o.size.into(),
             Num::OutlineOpacity => o.opacity.into(),
-            Num::Angle => s.angle,
+            Num::Angle => s.angle.into(),
             Num::Offset => s.offset.into(),
             Num::Blur => s.blur.into(),
-            Num::ShadowOpacity => s.opacity.into(),
+            _ => s.opacity.into(),
         }
     }
     /// Callers keep `v` inside `range`.
-    pub(super) fn set(self, f: &mut SlideFormat, v: u16) {
-        let byte = v.min(u16::from(u8::MAX)) as u8;
+    pub(super) fn set(self, f: &mut SlideFormat, v: i32) {
+        let byte = v.clamp(0, u8::MAX.into()) as u8;
         match self {
-            Num::Size => f.size = Some(Size::Fixed(v)),
+            Num::Size => f.size = Some(Size::Fixed(v as u16)),
             Num::OutlineSize | Num::OutlineOpacity => {
                 let mut o = f.outline.unwrap_or(OUTLINE);
                 if self == Num::OutlineSize {
@@ -163,7 +232,7 @@ impl Num {
             _ => {
                 let mut s = f.shadow.unwrap_or(SHADOW);
                 match self {
-                    Num::Angle => s.angle = v,
+                    Num::Angle => s.angle = v as u16,
                     Num::Offset => s.offset = byte,
                     Num::Blur => s.blur = byte,
                     _ => s.opacity = byte,
@@ -181,13 +250,13 @@ impl Num {
             _ => f.shadow.is_some_and(|s| s.enabled),
         }
     }
-    fn step(self, value: u16, up: bool) -> u16 {
+    fn step(self, value: i32, up: bool) -> i32 {
         let (lo, hi) = self.range();
         match (self, up) {
-            (Num::Angle, true) => (value + 1) % 360,
-            (Num::Angle, false) => (value + 359) % 360,
-            (_, true) => value.saturating_add(1).min(hi),
-            (_, false) => value.saturating_sub(1).max(lo),
+            (Num::Angle | Num::DropAngle | Num::Rotate, true) => (value + 1) % 360,
+            (Num::Angle | Num::DropAngle | Num::Rotate, false) => (value + 359) % 360,
+            (_, true) => (value + 1).min(hi),
+            (_, false) => (value - 1).max(lo),
         }
     }
     /// Layout-order tab index of the slider (or dial) and the number field.
@@ -200,20 +269,40 @@ impl Num {
             Num::Offset => 25,
             Num::Blur => 27,
             Num::ShadowOpacity => 29,
+            Num::FillOpacity => ELEMENT + 2,
+            Num::BorderSize => ELEMENT + 6,
+            Num::BorderOpacity => ELEMENT + 8,
+            Num::DropAngle => ELEMENT + 12,
+            Num::DropOffset => ELEMENT + 14,
+            Num::DropBlur => ELEMENT + 16,
+            Num::DropOpacity => ELEMENT + 18,
+            Num::MirrorSize => ELEMENT + 21,
+            Num::MirrorDistance => ELEMENT + 23,
+            Num::MirrorBlur => ELEMENT + 25,
+            Num::MirrorOpacity => ELEMENT + 27,
+            Num::Opacity => ELEMENT + 29,
+            Num::Left => ELEMENT + 40,
+            Num::Width => ELEMENT + 42,
+            Num::Top => ELEMENT + 44,
+            Num::Height => ELEMENT + 46,
+            Num::Rotate => ELEMENT + 49,
         };
         (TAB + base, TAB + base + 1)
     }
 }
 
 /// The color settings. `Background` is the slide's Color Fill, which lives
-/// on the section rather than its format: `Library::color_of` and
-/// `pick_color` handle it.
+/// on the section rather than its format, and the last three are those of an
+/// element: `Library::color_of` and `pick_color` handle them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pick {
     Text,
     Outline,
     Shadow,
     Background,
+    Fill,
+    Border,
+    Drop,
 }
 impl Pick {
     pub(super) fn get(self, f: &SlideFormat) -> [u8; 3] {
@@ -221,12 +310,11 @@ impl Pick {
             Pick::Text => f.color.unwrap_or(WHITE),
             Pick::Outline => f.outline.unwrap_or(OUTLINE).color,
             Pick::Shadow => f.shadow.unwrap_or(SHADOW).color,
-            Pick::Background => COLOR_FILL,
+            _ => COLOR_FILL,
         }
     }
     pub(super) fn set(self, f: &mut SlideFormat, color: [u8; 3]) {
         match self {
-            Pick::Background => {}
             Pick::Text => f.color = Some(color),
             Pick::Outline => {
                 f.outline = Some(Outline {
@@ -240,13 +328,14 @@ impl Pick {
                     ..f.shadow.unwrap_or(SHADOW)
                 })
             }
+            _ => {}
         }
     }
     fn enabled(self, f: &SlideFormat) -> bool {
         match self {
-            Pick::Text | Pick::Background => true,
             Pick::Outline => f.outline.is_some_and(|o| o.enabled),
             Pick::Shadow => f.shadow.is_some_and(|s| s.enabled),
+            _ => true,
         }
     }
 }
@@ -262,14 +351,22 @@ pub(super) enum Menu {
     Aspect,
     /// Select Media…: the profile's images and Import….
     Media,
+    ElementFill,
+    Border,
+    Drop,
+    Mirror,
+    /// The toolbar's Shape list (`element_pane`).
+    Shapes,
 }
 
 /// EW8-OBS-027: the Slide pane, and a Text tab beside it for the slide's
-/// text.
+/// text. Of a chosen element: Style, Text and Arrange (EW8-OBS-116).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
     Slide,
     Text,
+    Style,
+    Arrange,
 }
 
 /// Fill ▾ rows (EW8-OBS-038). `Master` is Sela's: a slide following the
@@ -507,8 +604,32 @@ pub(super) enum Ctl {
     Aspect,
     Repeat,
     EditLayouts,
+    TabStyle,
+    TabArrange,
+    ElementFill,
+    FillColor,
+    Border,
+    BorderColor,
+    Drop,
+    DropColor,
+    Mirror,
+    Back,
+    Front,
+    Backward,
+    Forward,
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+    AlignTop,
+    AlignMiddle,
+    AlignBottom,
+    Keep,
+    FlipAcross,
+    FlipDown,
+    Lock,
+    Unlock,
 }
-const CTLS: usize = 26;
+const CTLS: usize = 50;
 impl Ctl {
     fn tab(self) -> isize {
         TAB + match self {
@@ -539,6 +660,30 @@ impl Ctl {
             Ctl::Aspect => -5,
             Ctl::Repeat => -4,
             Ctl::EditLayouts => -3,
+            Ctl::TabStyle => -10,
+            Ctl::TabArrange => -8,
+            Ctl::ElementFill => ELEMENT,
+            Ctl::FillColor => ELEMENT + 1,
+            Ctl::Border => ELEMENT + 4,
+            Ctl::BorderColor => ELEMENT + 5,
+            Ctl::Drop => ELEMENT + 10,
+            Ctl::DropColor => ELEMENT + 11,
+            Ctl::Mirror => ELEMENT + 20,
+            Ctl::Back
+            | Ctl::Front
+            | Ctl::Backward
+            | Ctl::Forward
+            | Ctl::AlignLeft
+            | Ctl::AlignCenter
+            | Ctl::AlignRight
+            | Ctl::AlignTop
+            | Ctl::AlignMiddle
+            | Ctl::AlignBottom => ELEMENT + 30 + (self as isize - Ctl::Back as isize),
+            Ctl::Keep => ELEMENT + 48,
+            Ctl::FlipAcross => ELEMENT + 51,
+            Ctl::FlipDown => ELEMENT + 52,
+            Ctl::Lock => ELEMENT + 53,
+            Ctl::Unlock => ELEMENT + 54,
         }
     }
 }
@@ -552,29 +697,37 @@ pub(super) struct Open {
 
 type Handler = Rc<dyn Fn(&mut Library, &mut Window, &mut Context<Library>)>;
 
+/// A slider or dial of the pane, or an element on the canvas.
+pub(super) enum Drag {
+    Num(Num),
+    Element(Box<Grip>),
+}
+
 pub(super) struct Pane {
-    pub(super) nums: [Entity<TextInput>; 7],
+    pub(super) nums: [Entity<TextInput>; COUNT],
     /// Value last loaded into each number field; `None` reloads it.
-    shown: [Option<String>; 7],
+    shown: [Option<String>; COUNT],
     pub(super) hex: Entity<TextInput>,
     hex_shown: Option<String>,
     buttons: [FocusHandle; CTLS],
-    sliders: [FocusHandle; 7],
+    sliders: [FocusHandle; COUNT],
     pub(super) menu_focus: FocusHandle,
     pub(super) menu: Option<Open>,
     /// A click outside closed this menu at this position; the same click
     /// on its trigger must not reopen it.
     dismissed: Option<(Menu, Point<Pixels>)>,
     /// Mouse-down position of the pane click being handled.
-    click_at: Option<Point<Pixels>>,
-    /// The slider or dial being dragged and the document before the drag.
-    pub(super) drag: Option<(Num, Document)>,
+    pub(super) click_at: Option<Point<Pixels>>,
+    /// What is being dragged, here or on the canvas, and the document before.
+    pub(super) drag: Option<(Drag, Document)>,
     /// Slider and dial bounds from the last paint, by `Num` index.
-    pub(super) tracks: Rc<RefCell<[Option<Bounds<Pixels>>; 7]>>,
+    pub(super) tracks: Rc<RefCell<[Option<Bounds<Pixels>>; COUNT]>>,
     fonts: UniformListScrollHandle,
     subscriptions: Vec<Subscription>,
     /// Kept while the pane is closed: EW reopens on the last tab.
     pub(super) tab: Tab,
+    /// The same for a chosen element.
+    pub(super) element_tab: Tab,
     pub(super) media: Media,
 }
 
@@ -605,10 +758,11 @@ impl Pane {
             dismissed: None,
             click_at: None,
             drag: None,
-            tracks: Rc::new(RefCell::new([None; 7])),
+            tracks: Rc::new(RefCell::new([None; COUNT])),
             fonts: UniformListScrollHandle::new(),
             subscriptions: Vec::new(),
             tab: Tab::Text,
+            element_tab: Tab::Style,
             media: Media::default(),
         }
     }
@@ -642,14 +796,14 @@ fn rgb_of(color: [u8; 3]) -> Rgba {
 
 /// Slider value at `x` across a track starting at `left`, rounded and
 /// clamped to the setting's range.
-pub(super) fn slider_value(num: Num, x: f32, left: f32, width: f32) -> u16 {
+pub(super) fn slider_value(num: Num, x: f32, left: f32, width: f32) -> i32 {
     let (lo, hi) = num.range();
     let fraction = if width > 0. {
         ((x - left) / width).clamp(0., 1.)
     } else {
         0.
     };
-    (f32::from(lo) + fraction * f32::from(hi - lo)).round() as u16
+    (lo as f32 + fraction * (hi - lo) as f32).round() as i32
 }
 
 /// Dial angle for a pointer offset from the dial center in screen
@@ -717,14 +871,14 @@ pub(super) fn font_label(
     (name, catalog.is_some())
 }
 
-fn label(text: &'static str) -> Div {
+pub(super) fn label(text: &'static str) -> Div {
     div()
         .text_size(px(12.))
         .text_color(rgb(theme::MUTED))
         .child(text)
 }
 
-fn section(title: &'static str) -> Div {
+pub(super) fn section(title: &'static str) -> Div {
     div()
         .mt_3()
         .mb_1()
@@ -794,8 +948,12 @@ fn valign_icon(valign: VAlign) -> Div {
 }
 
 impl Library {
-    /// The slide the pane shows: the caret (or selected) slide.
+    /// What the pane shows: the chosen element, else the caret (or selected)
+    /// slide.
     pub(super) fn pane_format(&self) -> SlideFormat {
+        if let Some(element) = self.element() {
+            return element.format.clone();
+        }
         self.draft
             .sections
             .get(self.section)
@@ -819,19 +977,24 @@ impl Library {
     /// preview of exactly this slide has landed.
     pub(super) fn fitted(&self, cx: &App) -> Option<u16> {
         let key = slide_key(&self.preview_slide(cx)?);
-        self.preview
-            .as_ref()
-            .filter(|p| p.key == key)
-            .and_then(|p| p.fitted)
+        let preview = self.preview.as_ref().filter(|p| p.key == key)?;
+        match self.chosen() {
+            Some(at) => preview.sizes.get(at).copied().flatten(),
+            None => preview.fitted,
+        }
     }
 
-    /// One formatting change on every target slide as one undo step.
+    /// One formatting change on the chosen element, else on every target slide,
+    /// as one undo step.
     /// Invalid results are refused and leave the draft unchanged.
     pub(super) fn apply_format(
         &mut self,
         cx: &mut Context<Self>,
         change: impl Fn(&mut SlideFormat),
     ) -> bool {
+        if self.element().is_some() {
+            return self.change_element(cx, |element| change(&mut element.format));
+        }
         if self.locked() {
             return false;
         }
@@ -905,6 +1068,9 @@ impl Library {
 
     /// The color a swatch trigger and its popover show.
     pub(super) fn color_of(&self, pick: Pick) -> [u8; 3] {
+        if let Some(color) = self.element().and_then(|element| pick.of(element)) {
+            return color;
+        }
         match (pick, self.pane_background()) {
             (
                 Pick::Background,
@@ -1222,21 +1388,46 @@ impl Library {
         cx.notify();
     }
 
+    fn num_value(&self, num: Num, fitted: u16) -> i32 {
+        match self.element() {
+            Some(element) if num.of_element() => num.of(element),
+            _ => num.get(&self.pane_format(), fitted),
+        }
+    }
+
+    fn num_enabled(&self, num: Num) -> bool {
+        match self.element() {
+            Some(element) if num.of_element() => num.on(element),
+            element => {
+                !num.of_element() && element.is_none_or(|e| !e.locked) && {
+                    num.enabled(&self.pane_format())
+                }
+            }
+        }
+    }
+
+    fn apply_num(&mut self, num: Num, value: i32, cx: &mut Context<Self>) {
+        let keep = self.canvas.keep;
+        match num.of_element() {
+            true => self.change_element(cx, |element| num.put(element, value, keep)),
+            false => self.apply_format(cx, |f| num.set(f, value)),
+        };
+    }
+
     fn commit_num(&mut self, num: Num, cx: &mut Context<Self>) {
         let i = num.index();
         let text = self.pane.nums[i].read(cx).text().trim().to_owned();
-        let format = self.pane_format();
         let fitted = self.fitted(cx).unwrap_or(FALLBACK_SIZE);
-        if self.locked() || !num.enabled(&format) || self.pane.shown[i].as_deref() == Some(&text) {
+        if self.locked() || !self.num_enabled(num) || self.pane.shown[i].as_deref() == Some(&text) {
             self.pane.shown[i] = None;
             cx.notify();
             return;
         }
         let (lo, hi) = num.range();
-        match text.parse::<u16>() {
+        match text.parse::<i32>() {
             Ok(value) if (lo..=hi).contains(&value) => {
-                if value != num.get(&format, fitted) {
-                    self.apply_format(cx, |f| num.set(f, value));
+                if value != self.num_value(num, fitted) {
+                    self.apply_num(num, value, cx);
                 }
             }
             _ => {
@@ -1252,13 +1443,27 @@ impl Library {
         cx.notify();
     }
 
+    /// Stores what is typed in a number field, before the pane shows another
+    /// element: the focus leaves the field only after that.
+    pub(super) fn commit_typed(&mut self, cx: &mut Context<Self>) {
+        for num in NUMS {
+            let i = num.index();
+            let text = self.pane.nums[i].read(cx).text().trim();
+            if self.pane.shown[i]
+                .as_deref()
+                .is_some_and(|shown| shown != text)
+            {
+                self.commit_num(num, cx);
+            }
+        }
+    }
+
     fn step_num(&mut self, num: Num, up: bool, cx: &mut Context<Self>) {
-        let format = self.pane_format();
-        if !num.enabled(&format) {
+        if !self.num_enabled(num) {
             return;
         }
-        let value = num.step(num.get(&format, FALLBACK_SIZE), up);
-        self.apply_format(cx, |f| num.set(f, value));
+        let value = num.step(self.num_value(num, FALLBACK_SIZE), up);
+        self.apply_num(num, value, cx);
     }
 
     pub(super) fn step_size(&mut self, up: bool, cx: &mut Context<Self>) {
@@ -1294,7 +1499,7 @@ impl Library {
     }
 
     /// Menu rows: label, enabled, checked.
-    pub(super) fn menu_rows(&self, menu: Menu) -> Vec<(String, bool, bool)> {
+    pub(super) fn menu_rows(&self, menu: Menu, cx: &App) -> Vec<(String, bool, bool)> {
         let format = self.pane_format();
         match menu {
             Menu::Font => {
@@ -1392,6 +1597,13 @@ impl Library {
                     }))
                     .collect()
             }
+            Menu::ElementFill | Menu::Border | Menu::Drop | Menu::Mirror => self.style_rows(menu),
+            Menu::Shapes => {
+                let shapes = self.found_shapes(cx);
+                shapes
+                    .map(|s| (shape_name(s).into(), true, false))
+                    .collect()
+            }
             Menu::Color(_) => Vec::new(),
         }
     }
@@ -1412,7 +1624,7 @@ impl Library {
             return;
         }
         let highlight = self
-            .menu_rows(menu)
+            .menu_rows(menu, cx)
             .iter()
             .position(|(_, _, checked)| *checked)
             .unwrap_or(0);
@@ -1439,7 +1651,13 @@ impl Library {
             }
             self.list_media(cx);
         }
-        if let Menu::Color(_) = menu {
+        if menu == Menu::Shapes {
+            self.canvas.search.update(cx, |f, cx| {
+                let _ = f.set_text("", cx);
+            });
+            let search = self.canvas.search.read(cx).focus_handle(cx);
+            search.focus(window, cx);
+        } else if let Menu::Color(_) = menu {
             self.pane.hex_shown = None;
             self.pane.hex.read(cx).focus_handle(cx).focus(window, cx);
         } else {
@@ -1462,11 +1680,18 @@ impl Library {
         }
     }
 
+    fn menu_step(&mut self, down: bool, cx: &mut Context<Self>) {
+        match self.pane.menu.as_ref().map(|open| open.menu) {
+            Some(Menu::Shapes) => self.move_shape(if down { ROW } else { -ROW }, cx),
+            _ => self.move_highlight(down, cx),
+        }
+    }
+
     fn move_highlight(&mut self, down: bool, cx: &mut Context<Self>) {
         let Some(open) = self.pane.menu.clone() else {
             return;
         };
-        let rows = self.menu_rows(open.menu);
+        let rows = self.menu_rows(open.menu, cx);
         let mut index = open.highlight;
         for _ in 0..rows.len() {
             index = if down {
@@ -1497,7 +1722,7 @@ impl Library {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.menu_rows(menu).get(index).is_some_and(|r| r.1) {
+        if !self.menu_rows(menu, cx).get(index).is_some_and(|r| r.1) {
             return;
         }
         match (menu, index) {
@@ -1584,6 +1809,17 @@ impl Library {
                     None => return self.import_media(window, cx),
                 }
             }
+            (Menu::ElementFill | Menu::Border | Menu::Drop | Menu::Mirror, _) => {
+                self.choose_style(menu, index, cx);
+            }
+            (Menu::Shapes, i) => {
+                let shape = self.found_shapes(cx).nth(i);
+                self.close_menu(window, cx);
+                if let Some(shape) = shape {
+                    self.add_shape(shape, window, cx);
+                }
+                return;
+            }
             (Menu::Color(_), _) => {}
         }
         self.close_menu(window, cx);
@@ -1604,6 +1840,8 @@ impl Library {
                     aspect,
                 });
             });
+        } else if self.element().is_some_and(|e| pick.of(e).is_some()) {
+            self.change_element(cx, |element| pick.put(element, color));
         } else {
             self.apply_format(cx, |f| pick.set(f, color));
         }
@@ -1623,36 +1861,49 @@ impl Library {
     }
 
     pub(super) fn drag_start(&mut self, num: Num, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.locked() || !num.enabled(&self.pane_format()) {
+        if self.locked() || !self.num_enabled(num) {
             return;
         }
+        self.drag_begin(Drag::Num(num), cx);
+        self.drag_to(position, false, cx);
+    }
+
+    pub(super) fn drag_begin(&mut self, drag: Drag, cx: &mut Context<Self>) {
         self.drag_end(cx);
         self.record(self.current(cx));
-        self.pane.drag = Some((
-            num,
-            Document {
-                song: self.draft.clone(),
-                section: self.section,
-            },
-        ));
-        self.drag_to(position, cx);
+        let before = Document {
+            song: self.draft.clone(),
+            section: self.section,
+        };
+        self.pane.drag = Some((drag, before));
     }
 
     /// Follows the pointer without history; the drag becomes one undo step
     /// when it ends.
-    pub(super) fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(num) = self.pane.drag.as_ref().map(|(n, _)| *n) else {
-            return;
+    pub(super) fn drag_to(&mut self, position: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
+        let num = match &self.pane.drag {
+            None => return,
+            Some((Drag::Num(num), _)) => *num,
+            Some((Drag::Element(grip), _)) if !self.holds(grip) => return self.drag_end(cx),
+            Some((Drag::Element(grip), _)) => {
+                if let Some(element) = self.dragged(grip, position, shift) {
+                    let mut song = self.draft.clone();
+                    self.put_element(&mut song, |old| *old = element);
+                    self.drag_shown(song, cx);
+                }
+                return;
+            }
         };
         let Some(bounds) = self.pane.tracks.borrow()[num.index()] else {
             return;
         };
-        let value = if num == Num::Angle {
+        let value = if matches!(num, Num::Angle | Num::DropAngle | Num::Rotate) {
             let center = bounds.center();
-            dial_angle(
+            let angle = dial_angle(
                 f32::from(position.x - center.x),
                 f32::from(position.y - center.y),
-            )
+            );
+            num.dialed(angle).into()
         } else {
             slider_value(
                 num,
@@ -1662,9 +1913,19 @@ impl Library {
             )
         };
         let mut song = self.draft.clone();
-        for index in self.format_targets() {
-            num.set(&mut song.sections[index].format, value);
+        if num.of_element() {
+            self.put_element(&mut song, |element| num.put(element, value, false));
+        } else if self.element().is_some() {
+            self.put_element(&mut song, |element| num.set(&mut element.format, value));
+        } else {
+            for index in self.format_targets() {
+                num.set(&mut song.sections[index].format, value);
+            }
         }
+        self.drag_shown(song, cx);
+    }
+
+    fn drag_shown(&mut self, song: Song, cx: &mut Context<Self>) {
         if song != self.draft
             && song.sections.iter().all(|s| s.format.is_valid())
             && valid_draft(&song)
@@ -1714,12 +1975,11 @@ impl Library {
                     }));
             }
         }
-        let format = self.pane_format();
         let fitted = self.fitted(cx).unwrap_or(FALLBACK_SIZE);
         let locked = self.locked();
         for num in NUMS {
             let i = num.index();
-            let value = num.get(&format, fitted).to_string();
+            let value = self.num_value(num, fitted).to_string();
             let input = self.pane.nums[i].clone();
             if self.pane.shown[i].as_deref() != Some(value.as_str()) {
                 input.update(cx, |f, cx| {
@@ -1727,7 +1987,8 @@ impl Library {
                 });
                 self.pane.shown[i] = Some(value);
             }
-            input.update(cx, |f, _| f.set_read_only(locked || !num.enabled(&format)));
+            let still = locked || !self.num_enabled(num);
+            input.update(cx, |f, _| f.set_read_only(still));
         }
         self.pane.hex.update(cx, |f, _| f.set_read_only(locked));
         if let Some(Open {
@@ -1745,7 +2006,7 @@ impl Library {
         }
     }
 
-    fn pane_button(
+    pub(super) fn pane_button(
         &self,
         ctl: Ctl,
         content: impl IntoElement,
@@ -1758,6 +2019,8 @@ impl Library {
         let base = div()
             .id(("format-control", ctl as usize))
             .debug_selector(move || format!("format-{ctl:?}"))
+            .role(Role::Button)
+            .accessibility_id(format!("format-{ctl:?}"))
             .flex_shrink_0()
             .h(px(26.))
             .min_w(px(26.))
@@ -1817,7 +2080,7 @@ impl Library {
 
     /// A dropdown trigger; a click that just dismissed its own menu does not
     /// reopen it.
-    fn trigger(
+    pub(super) fn trigger(
         &self,
         ctl: Ctl,
         menu: Menu,
@@ -1849,7 +2112,7 @@ impl Library {
         )
     }
 
-    fn popover(&self, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
+    pub(super) fn popover(&self, content: impl IntoElement, cx: &mut Context<Self>) -> Div {
         div().absolute().top(relative(1.)).left_0().child(
             deferred(
                 anchored()
@@ -1861,12 +2124,8 @@ impl Library {
                             .occlude()
                             .key_context("SelaMenu")
                             .track_focus(&self.pane.menu_focus)
-                            .on_action(
-                                cx.listener(|s, _: &MenuUp, _, cx| s.move_highlight(false, cx)),
-                            )
-                            .on_action(
-                                cx.listener(|s, _: &MenuDown, _, cx| s.move_highlight(true, cx)),
-                            )
+                            .on_action(cx.listener(|s, _: &MenuUp, _, cx| s.menu_step(false, cx)))
+                            .on_action(cx.listener(|s, _: &MenuDown, _, cx| s.menu_step(true, cx)))
                             .on_action(cx.listener(|s, _: &MenuConfirm, w, cx| {
                                 if let Some(open) = s.pane.menu.clone() {
                                     s.choose(open.menu, open.highlight, w, cx);
@@ -1874,13 +2133,17 @@ impl Library {
                             }))
                             .on_action(cx.listener(|s, _: &MenuDismiss, w, cx| s.close_menu(w, cx)))
                             .on_action(cx.listener(|s, _: &MenuPreviousCategory, _, cx| {
-                                if s.pane.menu.as_ref().is_some_and(|o| o.menu == Menu::Media) {
-                                    s.media_category(MediaKind::Videos, cx);
+                                match s.pane.menu.as_ref().map(|open| open.menu) {
+                                    Some(Menu::Media) => s.media_category(MediaKind::Videos, cx),
+                                    Some(Menu::Shapes) => s.move_shape(-1, cx),
+                                    _ => {}
                                 }
                             }))
                             .on_action(cx.listener(|s, _: &MenuNextCategory, _, cx| {
-                                if s.pane.menu.as_ref().is_some_and(|o| o.menu == Menu::Media) {
-                                    s.media_category(MediaKind::Images, cx);
+                                match s.pane.menu.as_ref().map(|open| open.menu) {
+                                    Some(Menu::Media) => s.media_category(MediaKind::Images, cx),
+                                    Some(Menu::Shapes) => s.move_shape(1, cx),
+                                    _ => {}
                                 }
                             }))
                             // Capture phase: the clicked element still
@@ -1910,7 +2173,7 @@ impl Library {
 
     fn menu_list(&self, menu: Menu, cx: &mut Context<Self>) -> AnyElement {
         let highlight = self.pane.menu.as_ref().map_or(0, |o| o.highlight);
-        let rows = self.menu_rows(menu);
+        let rows = self.menu_rows(menu, cx);
         let row = move |i: usize,
                         (text, enabled, checked): (String, bool, bool),
                         cx: &mut Context<Self>| {
@@ -2112,7 +2375,12 @@ impl Library {
     }
 
     /// A trigger with its popover when open.
-    fn dropdown(&self, menu: Menu, trigger: Stateful<Div>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dropdown(
+        &self,
+        menu: Menu,
+        trigger: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let open = self.pane.menu.as_ref().is_some_and(|o| o.menu == menu);
         div()
             .relative()
@@ -2123,15 +2391,18 @@ impl Library {
                 let content = match menu {
                     Menu::Color(pick) => self.color_popover(pick, cx),
                     Menu::Media => self.media_popover(cx),
+                    Menu::Shapes => self.shape_popover(cx),
                     _ => self.menu_list(menu, cx),
                 };
                 d.child(self.popover(content, cx))
             })
     }
 
-    fn color_dropdown(&self, ctl: Ctl, pick: Pick, cx: &mut Context<Self>) -> Div {
+    pub(super) fn color_dropdown(&self, ctl: Ctl, pick: Pick, cx: &mut Context<Self>) -> Div {
         let format = self.pane_format();
-        let (color, enabled) = (self.color_of(pick), pick.enabled(&format));
+        let element = self.element().and_then(|e| pick.of(e).map(|_| pick.on(e)));
+        let enabled = element.unwrap_or(pick.enabled(&format));
+        let color = self.color_of(pick);
         div().w(px(64.)).flex_shrink_0().child(
             self.dropdown(
                 Menu::Color(pick),
@@ -2153,7 +2424,7 @@ impl Library {
         )
     }
 
-    fn number(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn number(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Div {
         let arrow = move |up: bool, cx: &mut Context<Self>| {
             div()
                 .id(("format-spin", num.index() * 2 + usize::from(up)))
@@ -2221,8 +2492,8 @@ impl Library {
 
     fn slider(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let (lo, hi) = num.range();
-        let value = num.get(&self.pane_format(), FALLBACK_SIZE);
-        let fraction = f32::from(value - lo) / f32::from(hi - lo);
+        let value = self.num_value(num, FALLBACK_SIZE);
+        let fraction = (value - lo) as f32 / (hi - lo) as f32;
         let fill = if enabled { ACCENT } else { theme::DISABLED };
         div()
             .id(("format-slider", num.index()))
@@ -2278,13 +2549,16 @@ impl Library {
             )
     }
 
-    fn dial(&self, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let angle = Num::Angle.get(&self.pane_format(), 0);
+    pub(super) fn dial(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let angle = num.dialed(self.num_value(num, 0) as u16);
         let (dx, dy) = dial_point(angle, 8.);
         let ink = if enabled { ACCENT } else { theme::DISABLED };
         div()
-            .id("format-dial")
-            .debug_selector(|| "format-dial".into())
+            .id(("format-dial", num.index()))
+            .debug_selector(move || match num {
+                Num::Angle => "format-dial".into(),
+                _ => format!("format-dial-{num:?}"),
+            })
             .flex_shrink_0()
             .size(px(28.))
             .relative()
@@ -2293,23 +2567,23 @@ impl Library {
             .border_color(rgb(BORDER))
             .bg(rgb(theme::CHROME))
             .when(enabled, |d| {
-                d.track_focus(&self.pane.sliders[Num::Angle.index()])
+                d.track_focus(&self.pane.sliders[num.index()])
                     .key_context("SelaSlider")
                     .cursor_pointer()
                     .focus_visible(|d| d.border_color(rgb(ACCENT)))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                             w.prevent_default();
-                            s.drag_start(Num::Angle, e.position, cx)
+                            s.drag_start(num, e.position, cx)
                         }),
                     )
                     .on_action(
-                        cx.listener(|s, _: &StepDown, _, cx| s.step_num(Num::Angle, false, cx)),
+                        cx.listener(move |s, _: &StepDown, _, cx| s.step_num(num, false, cx)),
                     )
-                    .on_action(cx.listener(|s, _: &StepUp, _, cx| s.step_num(Num::Angle, true, cx)))
+                    .on_action(cx.listener(move |s, _: &StepUp, _, cx| s.step_num(num, true, cx)))
             })
-            .child(self.track_bounds(Num::Angle))
+            .child(self.track_bounds(num))
             .child(
                 div()
                     .absolute()
@@ -2321,15 +2595,16 @@ impl Library {
             )
     }
 
-    fn slider_row(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn slider_row(&self, num: Num, enabled: bool, cx: &mut Context<Self>) -> Div {
         div()
             .mt_1()
             .flex()
             .flex_col()
             .child(label(match num {
-                Num::OutlineSize => t!(Msg::NumSize),
-                Num::Offset => t!(Msg::OffsetLabel),
-                Num::Blur => t!(Msg::BlurLabel),
+                Num::OutlineSize | Num::BorderSize | Num::MirrorSize => t!(Msg::NumSize),
+                Num::Offset | Num::DropOffset => t!(Msg::OffsetLabel),
+                Num::MirrorDistance => t!(Msg::DistanceLabel),
+                Num::Blur | Num::DropBlur | Num::MirrorBlur => t!(Msg::BlurLabel),
                 _ => t!(Msg::OpacityLabel),
             }))
             .child(
@@ -2348,11 +2623,16 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.sync_pane(window, cx);
+        let element = self.element().is_some();
         let tab = if self.layouts {
             Tab::Slide
+        } else if element {
+            self.pane.element_tab
         } else {
             self.pane.tab
         };
+        let style = (tab == Tab::Style).then(|| self.style_tab(cx));
+        let arrange = (tab == Tab::Arrange).then(|| self.arrange_tab(cx));
         let slide = (tab == Tab::Slide).then(|| self.slide_tab(cx));
         let text = (tab == Tab::Text).then(|| self.text_tab(cx));
         div()
@@ -2381,9 +2661,17 @@ impl Library {
                     .border_b_1()
                     .border_color(rgb(theme::BORDER))
                     .text_size(px(12.))
-                    .child(self.tab_button(Ctl::TabSlide, Tab::Slide, tab, cx))
+                    .when(!element, |d| {
+                        d.child(self.tab_button(Ctl::TabSlide, Tab::Slide, tab, cx))
+                    })
+                    .when(element, |d| {
+                        d.child(self.tab_button(Ctl::TabStyle, Tab::Style, tab, cx))
+                    })
                     .when(!self.layouts, |d| {
                         d.child(self.tab_button(Ctl::TabText, Tab::Text, tab, cx))
+                    })
+                    .when(element, |d| {
+                        d.child(self.tab_button(Ctl::TabArrange, Tab::Arrange, tab, cx))
                     }),
             )
             .child(
@@ -2395,7 +2683,9 @@ impl Library {
                     .px_3()
                     .pb_3()
                     .children(slide)
+                    .children(style)
                     .children(text)
+                    .children(arrange)
                     // Theme mode (M1-08): Theme Elements under the Slide
                     // tab, margins under the Text tab.
                     .children(
@@ -2416,13 +2706,19 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let select = move |s: &mut Library, cx: &mut Context<Library>| {
-            s.pane.tab = value;
+            match s.element().is_some() {
+                true => s.pane.element_tab = value,
+                false => s.pane.tab = value,
+            }
             s.pane.menu = None;
             cx.notify();
         };
         div()
             .id(("format-tab", ctl as usize))
             .debug_selector(move || format!("format-{ctl:?}"))
+            .role(Role::Tab)
+            .accessibility_id(format!("format-{ctl:?}"))
+            .aria_selected(value == active)
             .track_focus(
                 &self.pane.buttons[ctl as usize]
                     .clone()
@@ -2455,6 +2751,8 @@ impl Library {
             .child(match value {
                 Tab::Slide => t!(Msg::SlideTab),
                 Tab::Text => t!(Msg::EditorText),
+                Tab::Style => t!(Msg::StyleTab),
+                Tab::Arrange => t!(Msg::ArrangeTab),
             })
     }
 
@@ -2553,7 +2851,7 @@ impl Library {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().w(px(40.)).child(label(t!(Msg::ColorLabel))))
+                        .child(div().w(px(46.)).child(label(t!(Msg::ColorLabel))))
                         .child(self.color_dropdown(Ctl::BackgroundColor, Pick::Background, cx)),
                 )
             })
@@ -2660,7 +2958,7 @@ impl Library {
     fn media_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         const COLUMNS: usize = 3;
         let highlight = self.pane.menu.as_ref().map_or(0, |o| o.highlight);
-        let rows = self.menu_rows(Menu::Media);
+        let rows = self.menu_rows(Menu::Media, cx);
         let count = rows.len() - 1;
         let import_enabled = rows[count].1;
         let import_label = rows[count].0.clone();
@@ -2685,7 +2983,7 @@ impl Library {
                         "media-grid",
                         count.div_ceil(COLUMNS),
                         cx.processor(move |s: &mut Library, range: Range<usize>, _, cx| {
-                            let rows = s.menu_rows(Menu::Media);
+                            let rows = s.menu_rows(Menu::Media, cx);
                             let highlight = s.pane.menu.as_ref().map_or(0, |o| o.highlight);
                             let names = match &s.pane.media.names {
                                 Some(Ok(names)) => names.clone(),
@@ -2945,7 +3243,7 @@ impl Library {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(40.)).child(label(t!(Msg::NumSize))))
+                    .child(div().w(px(46.)).child(label(t!(Msg::NumSize))))
                     .child(size_box)
                     .child(
                         self.pane_button(Ctl::SizeDown, "A▾", false, true, cx, |s, _, cx| {
@@ -2964,7 +3262,7 @@ impl Library {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(40.)).child(label(t!(Msg::ColorLabel))))
+                    .child(div().w(px(46.)).child(label(t!(Msg::ColorLabel))))
                     .child(self.color_dropdown(Ctl::Color, Pick::Text, cx)),
             )
             .child(
@@ -3065,8 +3363,8 @@ impl Library {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(40.)).child(label(t!(Msg::AngleLabel))))
-                    .child(self.dial(shadow, cx))
+                    .child(div().w(px(46.)).child(label(t!(Msg::AngleLabel))))
+                    .child(self.dial(Num::Angle, shadow, cx))
                     .child(self.number(Num::Angle, shadow, cx)),
             )
             .child(self.slider_row(Num::Offset, shadow, cx))
@@ -3136,7 +3434,7 @@ mod tests {
         assert_eq!(Num::Angle.step(359, true), 0);
         assert_eq!(Num::OutlineSize.step(50, true), 50);
         assert_eq!(Num::OutlineSize.step(1, false), 1);
-        for num in NUMS {
+        for num in NUMS.into_iter().filter(|num| !num.of_element()) {
             let (lo, hi) = num.range();
             for v in [lo, hi] {
                 let mut f = SlideFormat::default();

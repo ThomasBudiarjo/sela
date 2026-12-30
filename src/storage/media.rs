@@ -253,6 +253,7 @@ mod tests {
             song_number: String::new(),
             variants: Vec::new(),
             sections: vec![Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: "Verse 1".into(),
                 lyrics: "sun.png".into(),
@@ -417,7 +418,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE song_loops; ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
+            .execute_batch("DROP TABLE section_elements; DROP TABLE song_loops; ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
             .unwrap();
         file
     }
@@ -469,7 +470,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE song_loops; DROP TABLE media_files; PRAGMA user_version=13;")
+            .execute_batch("DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; PRAGMA user_version=13;")
             .unwrap();
     }
 

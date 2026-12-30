@@ -25,6 +25,14 @@ pub(crate) fn picture<'a>(
     section: &'a Section,
     master: Option<&'a Background>,
 ) -> Option<&'a Background> {
+    wordless(section, master).filter(|_| section.elements.is_empty())
+}
+
+/// The same, whether elements stand on it or not.
+pub(crate) fn wordless<'a>(
+    section: &'a Section,
+    master: Option<&'a Background>,
+) -> Option<&'a Background> {
     let background = resolve(section.background.as_ref(), master)?;
     let shown = matches!(plan(Some(background)), Plan::Image(..) | Plan::Video(..));
     (shown && section.lyrics.trim().is_empty()).then_some(background)
@@ -112,6 +120,7 @@ mod tests {
             sections: labels
                 .iter()
                 .map(|label| Section {
+                    elements: Default::default(),
                     id: SectionId(Id([7; 16])),
                     label: (*label).into(),
                     lyrics: String::new(),
@@ -149,7 +158,9 @@ mod tests {
         words.sections[0].lyrics = "Amazing grace".into();
         let mut bare = sun.clone();
         bare.sections[0].background = None;
-        for other in [&words, &bare, &deck("Empty", &[])] {
+        let mut boxed = sun.clone();
+        boxed.sections[0].elements = crate::element::tests::rich();
+        for other in [&words, &bare, &boxed, &deck("Empty", &[])] {
             assert!(!is_deck(other));
             assert_eq!(join("Both", &[&sun, other]), None);
         }

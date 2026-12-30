@@ -6,7 +6,7 @@
 //! output, so a font, a color or an outline is seen before it is public.
 use super::*;
 use crate::{
-    audience::{compositor, text},
+    audience::compositor,
     operator::controls::{
         BUNDLED, DropDown, DropDownEvent, DropDowns, chosen_color, chosen_font, color_choice,
         color_face, color_list, drop_down, drop_down_row, font_choice, font_list, mark_disabled,
@@ -24,6 +24,7 @@ use sela::{
     format::Align,
     services::Services,
     storage::{Command, Id},
+    text,
 };
 
 mod tokens;
@@ -311,8 +312,8 @@ fn draw_preview(
     };
     let strip = text::strip(&text, &spec).ok()?;
     let blend = compositor::Blend::from_style(&style);
-    let pixels = compositor::blend_clear(&strip.layers.coverage(), &blend);
     let (width, height) = (strip.width + 2 * strip.pad, strip.height + 2 * strip.pad);
+    let pixels = compositor::blend_clear(&strip.layers.coverage(), &blend, width);
     let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
     let own = |pixels: u32| pixels as f32 / PREVIEW_SCALE;
     let room = alerts::still_width(output) * small / PREVIEW_SCALE;

@@ -85,19 +85,6 @@ def songs(library: Path) -> list[tuple[str, int]]:
         ).fetchall()
 
 
-def format_button(image: nx.Image) -> tuple[int, int] | None:
-    """The editor toolbar's Format toggle: the only dark (enabled) label
-    between the insert groups and Library/Inspector (song-editor-x11.py)."""
-    region = (320, 24, image.width - 200, 46)
-    points = [(x, y) for x, y, p in image.samples(1, region) if max(p) < 0x70]
-    if not points:
-        return None
-    return (
-        sum(x for x, _ in points) // len(points),
-        sum(y for _, y in points) // len(points),
-    )
-
-
 def pane_rects(app: nx.App, wid: int) -> dict[str, list[int]]:
     """Preview and Live rectangles plus the Schedule list's x and width (its
     height shrinks while the pane shows a status line such as "Saved")."""
@@ -147,9 +134,7 @@ def wait_status(app: nx.App, wid: int, text: str, what: str) -> str:
     return nx.wait_until(probe, 5, what)
 
 
-def create_song(
-    session: nx.Session, app: nx.App, operator: int, library: Path
-) -> None:
+def create_song(session: nx.Session, app: nx.App, operator: int, library: Path) -> None:
     """New Song in an editor window of the same process, saved with a slide
     background."""
     summary = session.summary
@@ -195,11 +180,8 @@ def create_song(
     nx.click(editor, 89, 113)
     time.sleep(1.0)
     nx.click(editor, 140, 210)
-    image = capture("03-editor-slides")
-    button = format_button(image)
-    if not button:
-        raise nx.Failure("no Format toggle in the editor toolbar")
-    nx.click(editor, *button)
+    capture("03-editor-slides")
+    nx.click(editor, *app.control("editor-button-18", editor).center)
     time.sleep(0.5)
     nx.click(editor, 140, 210)
     keys("tab", "tab", "enter", "tab", "tab", "enter", "down", "down", "enter")
@@ -219,7 +201,9 @@ def create_song(
     )
     summary["close_prompt"] = [prompt.role, prompt.name]
     if (prompt.role, prompt.name) != ("dialog", CLOSE_QUESTION):
-        raise nx.Failure(f"the close prompt is not announced: {summary['close_prompt']}")
+        raise nx.Failure(
+            f"the close prompt is not announced: {summary['close_prompt']}"
+        )
     capture("04b-editor-close-prompt")
     keys("escape")
 
@@ -277,10 +261,14 @@ def body(session: nx.Session) -> str:
     )
     summary["options_dialog"] = [options.role, options.name]
     if (options.role, options.name) != ("dialog", "Options"):
-        raise nx.Failure(f"Options is not an announced dialog: {summary['options_dialog']}")
+        raise nx.Failure(
+            f"Options is not an announced dialog: {summary['options_dialog']}"
+        )
     nx.press(operator, "escape")
     nx.wait_until(
-        lambda: "options-dialog" not in app.controls(operator), 5, "Esc to close Options"
+        lambda: "options-dialog" not in app.controls(operator),
+        5,
+        "Esc to close Options",
     )
 
     # 2. Create a song.

@@ -56,6 +56,7 @@ fn song() -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
+            elements: Default::default(),
             id: crate::arrangement::SectionId(Id([3; 16])),
             label: "Verse".into(),
             lyrics: "synthetic".into(),

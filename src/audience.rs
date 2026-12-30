@@ -10,9 +10,6 @@ mod change;
 pub mod compositor;
 #[path = "audience/stage.rs"]
 pub mod stage;
-#[allow(dead_code)]
-#[path = "audience/text.rs"]
-pub mod text;
 #[path = "audience/timing.rs"]
 mod timing;
 #[path = "audience/video.rs"]
@@ -26,6 +23,7 @@ use sela::{
     playback::{MediaStatus, PlayState},
     scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle},
     stage::{StagePanel, Times},
+    text,
     transition::Transitions,
     transport::{Frame, PipeWorkers},
 };
@@ -453,9 +451,7 @@ fn prepare_frame(
     let coverage = text::layers(cue)
         .map_err(|_| PreparationFailure::Resource)?
         .coverage();
-    let blend = cue.text().map_or(compositor::Blend::plain(), |text| {
-        compositor::Blend::of(text)
-    });
+    let blend = compositor::Blend::of(cue);
     if let PreparedBackground::Video { version, source } = cue.background() {
         // The first frame must be on the texture before the cue can be
         // accepted; a failure rejects it and the live scene stays.
@@ -2078,6 +2074,7 @@ mod tests {
             for text in &texts {
                 for format in &formats {
                     let slide = sela::slides::Slide {
+                        elements: Default::default(),
                         verse: None,
                         label: String::new(),
                         text: text.clone(),
@@ -2120,6 +2117,7 @@ mod tests {
             let extent = Extent { width, height };
             for text in texts {
                 let slide = sela::slides::Slide {
+                    elements: Default::default(),
                     verse: None,
                     label: String::new(),
                     text: text.into(),

@@ -46,6 +46,7 @@ fn save_song(library: &Path, based_on: Option<sela::storage::Version>, title: &s
                 song_number: String::new(),
                 variants: Vec::new(),
                 sections: vec![Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: "Verse 1".into(),
                     lyrics: words.into(),

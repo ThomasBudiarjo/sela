@@ -26,6 +26,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod canvas;
+mod element_pane;
 mod format_pane;
 pub(crate) use format_pane::palette;
 mod theme_mode;
@@ -45,6 +47,7 @@ actions!(
 /// (EW8-OBS-034) while other fields keep their own Select All.
 pub fn bind_keys(cx: &mut App) {
     format_pane::bind_keys(cx);
+    canvas::bind_keys(cx);
     cx.bind_keys([KeyBinding::new("escape", CancelPrompt, Some("SongPrompt"))]);
     for modifier in ["ctrl", "cmd"] {
         let keys = format!("{modifier}-a");
@@ -262,6 +265,7 @@ fn blank() -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: String::new(),
             lyrics: String::new(),
@@ -334,6 +338,7 @@ impl Document {
                         + s.label.len()
                         + s.lyrics.len()
                         + s.format.font.as_ref().map_or(0, String::len)
+                        + s.elements.bytes()
                         + s.background
                             .as_ref()
                             .and_then(|b| b.image_ref())
@@ -346,6 +351,8 @@ impl Document {
 struct History {
     undo: Vec<Document>,
     redo: Vec<Document>,
+    /// Counts what was recorded.
+    records: u64,
 }
 impl History {
     fn trim(&mut self) {
@@ -370,6 +377,7 @@ impl History {
     fn record(&mut self, before: Document) {
         self.redo.clear();
         self.undo.push(before);
+        self.records += 1;
         self.trim();
     }
     fn step(&mut self, current: Document, redo: bool) -> Option<Document> {
@@ -454,17 +462,19 @@ fn groups<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<Range<usize>> {
 /// size); the warning is set when a named family fell back to the bundled
 /// face.
 fn render_preview(slide: &sela::slides::Slide, backdrops: &Backdrops) -> Preview {
-    let resolved = sela::fonts::shared().resolve(&slide.format);
+    let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
     let (background, substituted) = backdrops.prepare(slide);
     let raster = pixels(slide, &resolved, background);
-    let warning = [substituted.as_deref(), resolved.warning()]
-        .into_iter()
+    let missing = std::iter::once(&resolved).chain(resolved.boxes());
+    let warning = std::iter::once(substituted.as_deref())
+        .chain(missing.map(|face| face.warning()))
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
     Preview {
         key: slide_key(slide),
         fitted: raster.as_ref().and_then(|(_, size)| *size),
+        sizes: sela::element::paint::sizes(&slide.elements, &resolved),
         image: raster.and_then(|(bgra, _)| image_from(&bgra, PREVIEW)),
         warning: (!warning.is_empty()).then_some(warning),
     }
@@ -477,7 +487,7 @@ fn render_thumbnail(
     slide: &sela::slides::Slide,
     backdrops: &Backdrops,
 ) -> Option<Arc<RenderImage>> {
-    let resolved = sela::fonts::shared().resolve(&slide.format);
+    let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
     let (background, _) = backdrops.prepare(slide);
     let (bgra, _) = pixels(slide, &resolved, background)?;
     let (scale, width) = (THUMBNAIL_SCALE as usize, PREVIEW.width as usize);
@@ -658,12 +668,8 @@ fn pixels(
         background,
     )
     .ok()?;
-    let coverage = crate::audience::text::layers(&cue).ok()?.coverage();
-    let blend = cue
-        .text()
-        .map_or(crate::audience::compositor::Blend::plain(), |text| {
-            crate::audience::compositor::Blend::of(text)
-        });
+    let coverage = sela::text::layers(&cue).ok()?.coverage();
+    let blend = crate::audience::compositor::Blend::of(&cue);
     let size = cue.text().map(|text| {
         (f32::from(text.font_size()) * sela::slides::REFERENCE_HEIGHT as f32
             / PREVIEW.height as f32)
@@ -671,11 +677,11 @@ fn pixels(
     });
     match *cue.background() {
         PreparedBackground::Color(background) => Some((
-            crate::audience::compositor::blend_pixels(background, &coverage, &blend),
+            crate::audience::compositor::blend_pixels(background, &coverage, &blend, PREVIEW.width),
             size,
         )),
         PreparedBackground::Image { ref rgba, .. } => Some((
-            crate::audience::compositor::blend_over(rgba, &coverage, &blend)?,
+            crate::audience::compositor::blend_over(rgba, &coverage, &blend, PREVIEW.width)?,
             size,
         )),
         // Previews receive posters as images; a video cue never comes here.
@@ -687,15 +693,17 @@ type SlideKey = (
     String,
     sela::format::SlideFormat,
     Option<sela::background::Background>,
+    sela::element::Elements,
 );
 
 /// Preview and thumbnail cache key: two slides with the same text but
-/// different formats or backgrounds render differently.
+/// different formats, backgrounds or elements render differently.
 fn slide_key(slide: &sela::slides::Slide) -> SlideKey {
     (
         slide.text.clone(),
         slide.format.clone(),
         slide.background.clone(),
+        slide.elements.clone(),
     )
 }
 
@@ -729,6 +737,8 @@ struct Preview {
     /// Laid-out size in 1080-reference px, the start of "Do not auto size
     /// text" (EW8-OBS-028).
     fitted: Option<u16>,
+    /// The same for the words of each element.
+    sizes: Vec<Option<u16>>,
     image: Option<Arc<RenderImage>>,
     warning: Option<String>,
 }
@@ -740,7 +750,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 33],
+    buttons: [FocusHandle; 35],
     subscriptions: Vec<Subscription>,
     task: Option<Task<()>>,
     worker: Option<Worker>,
@@ -790,6 +800,7 @@ pub(crate) struct Library {
     /// The toolbar's Format toggle docks the pane right of the preview.
     format: bool,
     pane: format_pane::Pane,
+    canvas: canvas::Canvas,
     /// Ctrl+A whole-song selection: every cell's text is selected, format
     /// changes apply to every slide and typing replaces the song text.
     all: bool,
@@ -917,6 +928,7 @@ impl Library {
             title: String::new(),
             format: false,
             pane: format_pane::Pane::new(cx),
+            canvas: canvas::Canvas::new(cx),
             all: false,
             all_focus: None,
             layouts: false,
@@ -1139,8 +1151,10 @@ impl Library {
         ) {
             let focused = self.focused_cell(window, cx);
             let thumbnail = self.section_focus.iter().position(|f| f.is_focused(window));
+            let element = self.element().cloned();
             self.draft = next.song;
             self.section = next.section;
+            self.choose_again(element);
             self.confirm_delete = false;
             self.load_fields(cx);
             self.pane.reload();
@@ -1279,6 +1293,8 @@ impl Library {
         self.layouts = false;
         self.pane.drag = None;
         self.pane.reload();
+        self.set_chosen(None);
+        self.canvas.nudged = None;
         self.draft = song.clone();
         self.baseline = song;
         self.history = History::default();
@@ -1450,6 +1466,8 @@ impl Library {
                 self.show_catalog = false;
             }
             13 => self.show_catalog = !self.show_catalog,
+            canvas::TEXT => self.add_text(window, cx),
+            canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
             18 => {
                 self.format = !self.format;
                 if !self.format {
@@ -1671,6 +1689,7 @@ impl Library {
                 return;
             }
             candidate.sections.push(Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: String::new(),
                 lyrics: String::new(),
@@ -1731,6 +1750,7 @@ impl Library {
             .strip_suffix('\n')
             .map_or(head, |h| h.strip_suffix('\r').unwrap_or(h));
         let new = Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: String::new(),
             lyrics: tail.into(),
@@ -1788,6 +1808,7 @@ impl Library {
             }
             previous.lyrics.push_str(&removed.lyrics);
         }
+        previous.elements.join(removed.elements);
         for variant in &mut candidate.variants {
             variant.occurrences.retain(|o| o.section != removed.id);
         }
@@ -1869,7 +1890,7 @@ impl Library {
 
     /// Typing, pasting or deleting over the whole-song selection: the song
     /// becomes one unlabeled slide holding `text`, keeping slide 1's
-    /// identity, format and background; arrangements keep only that slide. One undo
+    /// identity, look and elements; arrangements keep only that slide. One undo
     /// step restores the original. EW's exact result is unobserved.
     fn replace_all(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked() || !self.all {
@@ -1877,18 +1898,13 @@ impl Library {
         }
         self.exit_all(cx);
         let song = self.current(cx);
-        let (id, format, background) = song.sections.first().map_or_else(
-            || (SectionId::allocate(), Default::default(), None),
-            |s| (s.id, s.format.clone(), s.background.clone()),
-        );
+        let kept = song.sections.first().cloned();
+        let mut kept = kept.unwrap_or_else(|| blank().sections.remove(0));
+        let id = kept.id;
+        kept.label.clear();
+        kept.lyrics = text.into();
         let mut candidate = song.clone();
-        candidate.sections = vec![Section {
-            id,
-            label: String::new(),
-            lyrics: text.into(),
-            format,
-            background,
-        }];
+        candidate.sections = vec![kept];
         for variant in &mut candidate.variants {
             variant.occurrences.retain(|o| o.section == id);
         }
@@ -2023,6 +2039,7 @@ impl Library {
         if self.layouts {
             return Some(sela::slides::section_slide(
                 &Section {
+                    elements: Default::default(),
                     id: SectionId(Id([0; 16])),
                     label: String::new(),
                     lyrics: layout_sample().into(),
@@ -2042,6 +2059,7 @@ impl Library {
         };
         let stored = self.draft.sections.get(self.section);
         let section = Section {
+            elements: stored.map_or_else(Default::default, |s| s.elements.clone()),
             id: SectionId(Id([0; 16])),
             label: String::new(),
             lyrics: cell[LYRICS].read(cx).text().into(),
@@ -2159,6 +2177,7 @@ impl Library {
     fn layout_list(&self) -> Div {
         let master = sela::slides::section_slide(
             &Section {
+                elements: Default::default(),
                 id: SectionId(Id([0; 16])),
                 label: String::new(),
                 lyrics: layout_sample().into(),
@@ -2524,8 +2543,12 @@ impl Library {
                 if matches!(e, ClickEvent::Keyboard(_)) {
                     return;
                 }
+                if let ClickEvent::Mouse(click) = e {
+                    s.pane.click_at = Some(click.down.position);
+                }
                 s.buttons[index].focus(w, cx);
                 s.action(index, w, cx);
+                s.pane.click_at = None;
             }))
             .child(label.to_owned())
             .into_any_element()
@@ -2743,6 +2766,7 @@ impl Render for Library {
             window.remove_window();
         }
         if let Some(cell) = self.focused_cell(window, cx).filter(|_| !self.slides) {
+            self.choose_element(None, cx);
             self.section = cell.0;
             // Moving into another cell ends the whole-song selection; focus
             // leaving the cells (the Format pane) keeps it.
@@ -2760,6 +2784,7 @@ impl Render for Library {
             self.title = title;
         }
         self.sync_theme(window, cx);
+        self.sync_canvas(window, cx);
         let themed = self.theme.is_some();
         // One document, and no list of others to go to.
         let single = themed || self.item.is_some();
@@ -2777,16 +2802,21 @@ impl Render for Library {
                 .tab_index(600 + self.entry_focus.len() as isize);
             self.entry_focus.push(handle);
         }
+        let show_format = self.format && !self.show_catalog;
+        let format_width = if show_format { format_pane::WIDTH } else { 0. };
         let words_width = if self.arrangement {
             ARRANGEMENT_PANE
         } else if self.slides {
             SLIDES_PANE
         } else {
-            ((width - catalog_width) * 0.34).max(330.)
+            let words = ((width - catalog_width) * 0.34).max(330.);
+            match show_format {
+                // In a small window the slide needs the room more.
+                true => words.min((width - format_width - 276.).max(200.)),
+                false => words,
+            }
         };
-        let show_format = self.format && !self.show_catalog;
-        let format_width = if show_format { format_pane::WIDTH } else { 0. };
-        let pane = (width - catalog_width - words_width - format_width - 48.).max(160.);
+        let pane = (width - catalog_width - words_width - format_width - 48.).max(88.);
         let slide_width = pane.min((height - 238.).max(90.) * 16. / 9.);
         let labels: Vec<String> = self
             .cells
@@ -2794,7 +2824,10 @@ impl Render for Library {
             .map(|c| c[LABEL].read(cx).text().to_owned())
             .collect();
         let groups = groups(labels.iter().map(String::as_str));
-        let empty = self.preview_slide(cx).is_some_and(|s| s.text.is_empty());
+        let empty = |s: sela::slides::Slide| s.text.is_empty() && s.elements.is_empty();
+        let empty = self.preview_slide(cx).is_some_and(empty);
+        // The master and themes have none of their own yet (THO-1005).
+        let elements = !self.layouts && !themed;
         let pages = if self.layouts {
             1
         } else {
@@ -2818,7 +2851,7 @@ impl Render for Library {
             // window and ends on release, even outside it.
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button == Some(MouseButton::Left) {
-                    s.drag_to(e.position, cx);
+                    s.drag_to(e.position, e.modifiers.shift, cx);
                 } else {
                     s.drag_end(cx);
                 }
@@ -2866,15 +2899,10 @@ impl Render for Library {
                             ),
                     )
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
-                    .children(
-                        [
-                            t!(Msg::EditorText),
-                            t!(Msg::EditorScripture),
-                            t!(Msg::EditorShape),
-                            t!(Msg::EditorMedia),
-                        ]
-                        .map(inert),
-                    )
+                    .child(self.control(canvas::TEXT, t!(Msg::EditorText), elements, false, cx))
+                    .child(inert(t!(Msg::EditorScripture)))
+                    .child(self.shape_button(elements, cx))
+                    .child(inert(t!(Msg::EditorMedia)))
                     .child(div().flex_1())
                     .child({
                         div()
@@ -3168,7 +3196,7 @@ impl Render for Library {
                                 .border_color(rgb(theme::BORDER))
                                 .when(!self.inspector, |d| {
                                     d.child(
-                                        div()
+                                        self.stage(cx)
                                             .flex_1()
                                             .min_h_0()
                                             .flex()
@@ -3181,23 +3209,6 @@ impl Render for Library {
                                                     .w(px(slide_width))
                                                     .h(px(slide_width * 9. / 16.))
                                                     .bg(rgb(theme::BLACK))
-                                                    .on_click(cx.listener(
-                                                        |s, e: &ClickEvent, w, cx| {
-                                                            if e.click_count() == 2 {
-                                                                // No canvas editing yet: edit in Words.
-                                                                s.exit_all(cx);
-                                                                s.slides = false;
-                                                                let index = s.section;
-                                                                s.focus_cell(
-                                                                    index,
-                                                                    LYRICS,
-                                                                    usize::MAX,
-                                                                    w,
-                                                                    cx,
-                                                                );
-                                                            }
-                                                        },
-                                                    ))
                                                     .children(
                                                         image.map(|image| img(image).size_full()),
                                                     )
@@ -3218,8 +3229,11 @@ impl Render for Library {
                                                                     t!(Msg::EmptySlideHint)
                                                                 }),
                                                         )
-                                                    }),
-                                            ),
+                                                    })
+                                                    .child(self.slide_place())
+                                                    .children(self.words_field(slide_width)),
+                                            )
+                                            .child(self.outlines()),
                                     )
                                     .child(
                                         div()
@@ -3449,7 +3463,10 @@ mod tests {
     use core::prelude::v1::test;
     use sela::storage::Repository;
 
-    fn fixture(cx: &mut TestAppContext, path: PathBuf) -> (VisualTestContext, Entity<Library>) {
+    pub(super) fn fixture(
+        cx: &mut TestAppContext,
+        path: PathBuf,
+    ) -> (VisualTestContext, Entity<Library>) {
         let window = cx.update(|cx| {
             crate::bind_operator_keys(cx);
             cx.open_window(Default::default(), |window, cx| {
@@ -3464,7 +3481,7 @@ mod tests {
         wait(&mut cx, &view);
         (cx, view)
     }
-    fn wait(cx: &mut VisualTestContext, view: &Entity<Library>) {
+    pub(super) fn wait(cx: &mut VisualTestContext, view: &Entity<Library>) {
         let start = std::time::Instant::now();
         while view.read_with(cx, |v, _| v.pending.is_some()) {
             cx.update(|_, cx| view.update(cx, |v, cx| v.poll(cx)));
@@ -3529,7 +3546,7 @@ mod tests {
         let input = cell(cx, view, index, part);
         replace(cx, input, text);
     }
-    fn caret(
+    pub(super) fn caret(
         cx: &mut VisualTestContext,
         view: &Entity<Library>,
         index: usize,
@@ -3539,10 +3556,13 @@ mod tests {
         cx.update(|w, cx| view.update(cx, |v, cx| v.focus_cell(index, part, byte, w, cx)));
         cx.run_until_parked();
     }
-    fn focused(cx: &mut VisualTestContext, view: &Entity<Library>) -> Option<(usize, usize)> {
+    pub(super) fn focused(
+        cx: &mut VisualTestContext,
+        view: &Entity<Library>,
+    ) -> Option<(usize, usize)> {
         cx.update(|w, cx| view.read(cx).focused_cell(w, cx))
     }
-    fn action(cx: &mut VisualTestContext, view: &Entity<Library>, index: usize) {
+    pub(super) fn action(cx: &mut VisualTestContext, view: &Entity<Library>, index: usize) {
         cx.update(|w, cx| view.update(cx, |v, cx| v.action(index, w, cx)));
     }
 
@@ -3558,6 +3578,7 @@ mod tests {
         original.sections[0].label = "Verse 1".into();
         original.sections[0].lyrics = "First original".into();
         original.sections.push(Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: original.sections[0].label.clone(),
             lyrics: "Chorus asymmetric\r\n".into(),
@@ -3634,6 +3655,7 @@ mod tests {
         original.sections[0].label = "Verse 1".into();
         original.sections[0].lyrics = "Line one\r\nLine two\nLine three".into();
         original.sections.push(Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: "Chorus".into(),
             lyrics: "Refrain".into(),
@@ -3745,6 +3767,7 @@ mod tests {
                 full.variants.clear();
                 while full.sections.len() < 128 {
                     full.sections.push(Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Filler".into(),
                         lyrics: String::new(),
@@ -3832,6 +3855,7 @@ mod tests {
 
     fn slide(text: &str) -> sela::slides::Slide {
         sela::slides::Slide {
+            elements: Default::default(),
             verse: None,
             label: String::new(),
             text: text.into(),
@@ -3952,6 +3976,7 @@ mod tests {
                     song_number: String::new(),
                     variants: Vec::new(),
                     sections: vec![Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Verse 1".into(),
                         lyrics: "Falling back line".into(),
@@ -4558,6 +4583,7 @@ mod tests {
         many.title = "128 sections".into();
         many.sections = (0..128)
             .map(|n| Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: n.to_string(),
                 lyrics: format!("unique {n}"),
@@ -4602,6 +4628,7 @@ mod tests {
             saved.sections,
             vec![
                 Section {
+                    elements: Default::default(),
                     id: saved.sections[0].id,
                     label: String::new(),
                     lyrics: "First\r\nline e\u{301}\n".into(),
@@ -4609,6 +4636,7 @@ mod tests {
                     background: None,
                 },
                 Section {
+                    elements: Default::default(),
                     id: saved.sections[1].id,
                     label: "Chorus".into(),
                     lyrics: "Different second section".into(),
@@ -5101,7 +5129,7 @@ mod tests {
     fn fill(cx: &mut VisualTestContext, view: &Entity<Library>, label: &str) {
         click(cx, "format-Fill");
         let row = view
-            .read_with(cx, |v, _| v.menu_rows(format_pane::Menu::Fill))
+            .read_with(cx, |v, cx| v.menu_rows(format_pane::Menu::Fill, cx))
             .iter()
             .position(|r| r.0 == label)
             .unwrap_or_else(|| panic!("no {label} row"));
@@ -5130,7 +5158,7 @@ mod tests {
             view.read_with(&cx, |v, _| v.pane.media.names.clone()),
             Some(Ok(vec!["Waves.mp4".to_owned()]))
         );
-        let rows = view.read_with(&cx, |v, _| v.menu_rows(format_pane::Menu::Media));
+        let rows = view.read_with(&cx, |v, cx| v.menu_rows(format_pane::Menu::Media, cx));
         assert_eq!(rows[0].0, "Waves", "named without the extension");
         // Right and Left switch the category from the keyboard.
         cx.simulate_keystrokes("right");
@@ -5198,7 +5226,7 @@ mod tests {
         let (mut cx, view) = format_fixture(cx, path.clone());
         click(&mut cx, "format-TabSlide");
         assert_eq!(backgrounds(&cx, &view), [None, None]);
-        let rows = view.read_with(&cx, |v, _| v.menu_rows(format_pane::Menu::Fill));
+        let rows = view.read_with(&cx, |v, cx| v.menu_rows(format_pane::Menu::Fill, cx));
         assert_eq!(
             rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
             [
@@ -5361,9 +5389,9 @@ mod tests {
         view.update(&mut cx, |v, cx| {
             v.start_media_import(MediaKind::Videos, source.clone(), cx)
         });
-        let flag = view.read_with(&cx, |v, _| {
+        let flag = view.read_with(&cx, |v, cx| {
             assert_eq!(v.status, "Importing Clip.mp4…");
-            let rows = v.menu_rows(format_pane::Menu::Media);
+            let rows = v.menu_rows(format_pane::Menu::Media, cx);
             assert_eq!(rows.last().unwrap().0, "Cancel import");
             assert!(rows.last().unwrap().1, "Cancel import is enabled");
             v.pane.media.importing.as_ref().unwrap().flag()
@@ -5381,17 +5409,17 @@ mod tests {
         cx.update(|window, cx| view.update(cx, |v, cx| v.import_media(window, cx)));
         assert!(!cx.did_prompt_for_paths());
         assert!(flag.load(std::sync::atomic::Ordering::Acquire));
-        view.read_with(&cx, |v, _| {
+        view.read_with(&cx, |v, cx| {
             assert_eq!(v.status, "Cancelling import…");
-            let rows = v.menu_rows(format_pane::Menu::Media);
+            let rows = v.menu_rows(format_pane::Menu::Media, cx);
             assert!(!rows.last().unwrap().1, "Cancel is spent");
         });
         // The job ends (refused or cancelled) and Import… is back.
         cx.run_until_parked();
-        view.read_with(&cx, |v, _| {
+        view.read_with(&cx, |v, cx| {
             assert!(v.pane.media.importing.is_none());
             assert_ne!(v.status, "Importing Clip.mp4…");
-            let rows = v.menu_rows(format_pane::Menu::Media);
+            let rows = v.menu_rows(format_pane::Menu::Media, cx);
             assert_eq!(rows.last().unwrap().0, "Import…");
         });
         assert!(
@@ -5505,7 +5533,7 @@ mod tests {
             format_pane::Shown::Mixed
         );
         assert!(
-            view.read_with(&cx, |v, _| v.menu_rows(format_pane::Menu::Fill))
+            view.read_with(&cx, |v, cx| v.menu_rows(format_pane::Menu::Fill, cx))
                 .iter()
                 .all(|r| !r.2)
         );
@@ -5527,7 +5555,7 @@ mod tests {
             cx.debug_bounds("format-TabText").is_none(),
             "Slide pane alone"
         );
-        let rows = view.read_with(&cx, |v, _| v.menu_rows(format_pane::Menu::Fill));
+        let rows = view.read_with(&cx, |v, cx| v.menu_rows(format_pane::Menu::Fill, cx));
         assert_eq!(rows[0].0, "None", "no Master row on the master");
         assert!(rows[0].2);
         let count = undo_len(&cx, &view);
@@ -5624,6 +5652,7 @@ mod tests {
         song.sections[0].lyrics = "v".into();
         for (label, lyrics) in [("Chorus", "c"), ("Bridge", "b")] {
             song.sections.push(Section {
+                elements: Default::default(),
                 id: SectionId::allocate(),
                 label: label.into(),
                 lyrics: lyrics.into(),

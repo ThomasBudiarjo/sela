@@ -736,6 +736,7 @@ fn library_with_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let path = dir.path().join("library.sqlite");
     let mut repository = Repository::open(&path).unwrap();
     let section = |label: &str, lyrics: &str| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: lyrics.into(),
@@ -988,6 +989,7 @@ fn library_with_background_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
     };
     let path = dir.path().join("library.sqlite");
     let section = |label: &str, background| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: format!("{label} original line"),
@@ -1043,6 +1045,7 @@ fn library_with_two_backgrounds(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let two = add("two.png", [210, 110, 30, 255]);
     let path = dir.path().join("library.sqlite");
     let section = |label: &str, background: Option<Background>| Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: format!("{label} original line"),
@@ -1552,6 +1555,7 @@ fn library_with_formatted_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                 variants: Vec::new(),
                 sections: vec![
                     Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Verse 1".into(),
                         lyrics: "Falling back line".into(),
@@ -1562,6 +1566,7 @@ fn library_with_formatted_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
                         background: None,
                     },
                     Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Chorus".into(),
                         lyrics: "Second falling line".into(),
@@ -1592,6 +1597,7 @@ fn library_with_songs(dir: &tempfile::TempDir) -> std::path::PathBuf {
                 song_number: String::new(),
                 variants: Vec::new(),
                 sections: vec![Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: "Verse 1".into(),
                     lyrics: "Quiet original line".into(),
@@ -2366,6 +2372,7 @@ fn song_menu_items_order_disabled_items_and_dismissal(cx: &mut TestAppContext) {
                 song_number: String::new(),
                 variants: Vec::new(),
                 sections: vec![Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: String::new(),
                     lyrics: "An added original line".into(),
@@ -4794,6 +4801,7 @@ fn library_with_heavy_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let line = "Original heavy line of lyrics for the fitting measurement";
     let sections = (0..100)
         .map(|i| Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: format!("Verse {i}"),
             lyrics: vec![format!("{line} {i}"); 28].join("\n"),
@@ -5103,6 +5111,7 @@ mod preflight_ui {
                     song_number: String::new(),
                     variants: Vec::new(),
                     sections: vec![Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Verse 1".into(),
                         lyrics: "Line one".into(),
@@ -5771,6 +5780,7 @@ mod schedule_files_ui {
                     song_number: String::new(),
                     variants: Vec::new(),
                     sections: vec![Section {
+                        elements: Default::default(),
                         id: SectionId::allocate(),
                         label: "Verse".into(),
                         lyrics: "Different words".into(),
@@ -6429,6 +6439,7 @@ mod arrangements {
     fn library_with_arrangements(dir: &tempfile::TempDir) -> std::path::PathBuf {
         let path = dir.path().join("library.sqlite");
         let section = |label: &str, lyrics: &str| Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: label.into(),
             lyrics: lyrics.into(),

@@ -28,6 +28,7 @@ pub fn to_song(parsed: &ParsedSong) -> Result<Song, Error> {
             let id = SectionId::allocate();
             slides.push(id);
             sections.push(Section {
+                elements: Default::default(),
                 id,
                 label: if index == 0 {
                     section.label.clone()

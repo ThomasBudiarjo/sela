@@ -1,0 +1,508 @@
+//! What stands on a slide besides its words (M4-01a, EW8-OBS-116): text boxes,
+//! shapes and pictures, each with a place, an order and a style. No GPUI types.
+//!
+//! Places are pixels of a canvas of 1920 by 1080, as in EasyWorship's Arrange
+//! tab. On an output of another shape the canvas is centered and as large as
+//! fits, so nothing falls off.
+mod edit;
+pub mod paint;
+mod shapes;
+
+use crate::{
+    background::{Background, Fill},
+    format::{self, MAX_OPACITY, SlideFormat},
+};
+pub use edit::{Align, Order, Place, Side};
+pub use shapes::{Group, Shape};
+
+pub const CANVAS: (u32, u32) = (1920, 1080);
+/// Elements of one slide.
+pub const MAX_ELEMENTS: usize = 32;
+/// Words of one element.
+pub const MAX_WORDS: usize = 2048;
+pub const MAX_LINES: usize = 32;
+/// Encoded size of a slide's elements, checked before decoding.
+pub const MAX_ENCODED: usize = 32 * 1024;
+/// Furthest a side is from the canvas' corner, and longest a side is.
+pub const MAX_PLACE: i32 = 9999;
+pub const MIN_SIDE: u32 = 4;
+pub const MAX_SIDE: u32 = 4000;
+pub const MAX_BORDER: u8 = 100;
+pub const MAX_DISTANCE: u8 = 100;
+
+/// Bumped when an older Sela would misread the bytes.
+const CODEC: u8 = 1;
+
+/// Unrotated, in canvas pixels.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Frame {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Frame {
+    pub fn is_valid(&self) -> bool {
+        let place = -MAX_PLACE..=MAX_PLACE;
+        let side = MIN_SIDE..=MAX_SIDE;
+        place.contains(&self.left)
+            && place.contains(&self.top)
+            && side.contains(&self.width)
+            && side.contains(&self.height)
+    }
+}
+
+/// What fills an element, and how much of it is seen.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Filling {
+    pub with: Background,
+    pub opacity: u8,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Border {
+    pub color: [u8; 3],
+    pub size: u8,
+    pub opacity: u8,
+}
+
+/// A mirror image below the element.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Reflection {
+    /// How much of the element it shows, in percent.
+    pub size: u8,
+    pub distance: u8,
+    pub blur: u8,
+    pub opacity: u8,
+}
+
+impl Default for Reflection {
+    fn default() -> Self {
+        Self {
+            size: 50,
+            distance: 0,
+            blur: 2,
+            opacity: 50,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct Element {
+    pub shape: Shape,
+    /// Its reshape point, in percent (`Shape::adjust`).
+    pub adjust: u8,
+    pub frame: Frame,
+    /// Degrees, clockwise.
+    pub rotate: u16,
+    /// Mirrored, left to right and upside down. Words stay readable.
+    pub flip: (bool, bool),
+    pub fill: Option<Filling>,
+    pub border: Option<Border>,
+    pub shadow: Option<format::Shadow>,
+    pub reflection: Option<Reflection>,
+    pub opacity: u8,
+    pub locked: bool,
+    pub words: String,
+    /// Of `words`. The margins are inside the box; `None` is `INSET`.
+    pub format: SlideFormat,
+}
+
+/// Around the words of an element.
+pub const INSET: u16 = 12;
+
+impl Element {
+    /// A shape as the Shape list puts it on a slide.
+    pub fn shape(shape: Shape, frame: Frame) -> Self {
+        Self {
+            shape,
+            adjust: shape.adjust().unwrap_or(0),
+            frame,
+            rotate: 0,
+            flip: (false, false),
+            fill: Some(Filling {
+                with: Background::color([68, 114, 196]),
+                opacity: MAX_OPACITY,
+            }),
+            border: None,
+            shadow: None,
+            reflection: None,
+            opacity: MAX_OPACITY,
+            locked: false,
+            words: String::new(),
+            format: SlideFormat::default(),
+        }
+    }
+
+    /// An empty text box.
+    pub fn text(frame: Frame) -> Self {
+        Self {
+            fill: None,
+            ..Self::shape(Shape::Rectangle, frame)
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let fill = self.fill.as_ref().is_none_or(|fill| {
+            // Pictures and videos come with their own slice (THO-1005).
+            matches!(fill.with.fill, Fill::Color(_)) && fill.opacity <= MAX_OPACITY
+        });
+        let border = self
+            .border
+            .is_none_or(|b| (1..=MAX_BORDER).contains(&b.size) && b.opacity <= MAX_OPACITY);
+        let shadow = SlideFormat {
+            shadow: self.shadow,
+            ..SlideFormat::default()
+        };
+        let reflection = self.reflection.is_none_or(|r| {
+            (1..=100).contains(&r.size)
+                && r.distance <= MAX_DISTANCE
+                && r.blur <= format::MAX_SHADOW_BLUR
+                && r.opacity <= MAX_OPACITY
+        });
+        self.adjust <= 100
+            && self.frame.is_valid()
+            && self.rotate < 360
+            && fill
+            && border
+            && shadow.is_valid()
+            && reflection
+            && self.opacity <= MAX_OPACITY
+            && self.words.len() <= MAX_WORDS
+            && self.words.split('\n').count() <= MAX_LINES
+            && self.format.is_valid()
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend([self.shape as u8, self.adjust]);
+        for place in [self.frame.left, self.frame.top] {
+            out.extend(place.to_le_bytes());
+        }
+        for side in [self.frame.width, self.frame.height] {
+            out.extend(side.to_le_bytes());
+        }
+        out.extend(self.rotate.to_le_bytes());
+        let flags = [
+            self.flip.0,
+            self.flip.1,
+            self.locked,
+            self.fill.is_some(),
+            self.border.is_some(),
+            self.shadow.is_some(),
+            self.reflection.is_some(),
+        ];
+        let flags = flags.iter().enumerate();
+        out.push(flags.fold(0, |all, (bit, on)| all | u8::from(*on) << bit));
+        out.push(self.opacity);
+        let blob = |out: &mut Vec<u8>, bytes: &[u8]| {
+            out.extend((bytes.len() as u16).to_le_bytes());
+            out.extend(bytes);
+        };
+        if let Some(fill) = &self.fill {
+            blob(out, &fill.with.encode());
+            out.push(fill.opacity);
+        }
+        if let Some(border) = &self.border {
+            out.extend(border.color);
+            out.extend([border.size, border.opacity]);
+        }
+        if let Some(s) = &self.shadow {
+            out.push(u8::from(s.enabled));
+            out.extend(s.color);
+            out.extend(s.angle.to_le_bytes());
+            out.extend([s.offset, s.blur, s.opacity]);
+        }
+        if let Some(r) = &self.reflection {
+            out.extend([r.size, r.distance, r.blur, r.opacity]);
+        }
+        blob(out, self.words.as_bytes());
+        match self.format.is_default() {
+            true => blob(out, &[]),
+            false => blob(out, &self.format.encode()),
+        }
+    }
+
+    fn decode(r: &mut Reader) -> Option<Self> {
+        let shape = Shape::from_code(r.u8()?)?;
+        let adjust = r.u8()?;
+        let frame = Frame {
+            left: r.i32()?,
+            top: r.i32()?,
+            width: r.i32()?.try_into().ok()?,
+            height: r.i32()?.try_into().ok()?,
+        };
+        let rotate = r.u16()?;
+        let flags = r.u8()?;
+        if flags >> 7 != 0 {
+            return None;
+        }
+        let has = |bit: u8| flags >> bit & 1 == 1;
+        Some(Self {
+            shape,
+            adjust,
+            frame,
+            rotate,
+            flip: (has(0), has(1)),
+            locked: has(2),
+            opacity: r.u8()?,
+            fill: match has(3) {
+                true => Some(Filling {
+                    with: Background::decode(r.blob()?)?,
+                    opacity: r.u8()?,
+                }),
+                false => None,
+            },
+            border: match has(4) {
+                true => Some(Border {
+                    color: r.rgb()?,
+                    size: r.u8()?,
+                    opacity: r.u8()?,
+                }),
+                false => None,
+            },
+            shadow: match has(5) {
+                true => Some(format::Shadow {
+                    enabled: match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    },
+                    color: r.rgb()?,
+                    angle: r.u16()?,
+                    offset: r.u8()?,
+                    blur: r.u8()?,
+                    opacity: r.u8()?,
+                }),
+                false => None,
+            },
+            reflection: match has(6) {
+                true => Some(Reflection {
+                    size: r.u8()?,
+                    distance: r.u8()?,
+                    blur: r.u8()?,
+                    opacity: r.u8()?,
+                }),
+                false => None,
+            },
+            words: std::str::from_utf8(r.blob()?).ok()?.to_owned(),
+            format: match r.blob()? {
+                [] => SlideFormat::default(),
+                bytes => SlideFormat::decode(bytes)?,
+            },
+        })
+    }
+}
+
+/// The elements of a slide, the hindmost first.
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub struct Elements {
+    pub list: Vec<Element>,
+    /// How many of them are behind the slide's own words.
+    pub behind: usize,
+}
+
+impl Elements {
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.list.len() <= MAX_ELEMENTS
+            && self.behind <= self.list.len()
+            && self.list.iter().all(Element::is_valid)
+            && self.encode().len() <= MAX_ENCODED
+    }
+
+    /// About what they take in memory.
+    pub fn bytes(&self) -> usize {
+        let of = |e: &Element| std::mem::size_of_val(e) + e.words.len();
+        self.list.iter().map(of).sum()
+    }
+
+    /// Adds those of another slide, in front of these but on the same side of
+    /// the words.
+    pub fn join(&mut self, mut other: Self) {
+        let front = other.list.split_off(other.behind.min(other.list.len()));
+        let at = self.behind;
+        self.behind += other.list.len();
+        self.list.splice(at..at, other.list);
+        self.list.extend(front);
+    }
+
+    /// Those behind the words, and those in front of them.
+    pub fn sides(&self) -> [&[Element]; 2] {
+        let (behind, front) = self.list.split_at(self.behind.min(self.list.len()));
+        [behind, front]
+    }
+
+    /// Canonical bytes. Callers store nothing for a slide without elements.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![CODEC, self.list.len() as u8, self.behind as u8];
+        for element in &self.list {
+            element.encode(&mut out);
+        }
+        out
+    }
+
+    /// Strict inverse of `encode`: what is unknown, left over, out of range or
+    /// empty is refused.
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_ENCODED {
+            return None;
+        }
+        let mut r = Reader(bytes);
+        if r.u8()? != CODEC {
+            return None;
+        }
+        let count = usize::from(r.u8()?);
+        let behind = usize::from(r.u8()?);
+        if count == 0 || count > MAX_ELEMENTS {
+            return None;
+        }
+        let list: Option<Vec<Element>> = (0..count).map(|_| Element::decode(&mut r)).collect();
+        let elements = Self {
+            list: list?,
+            behind,
+        };
+        (r.0.is_empty() && elements.is_valid()).then_some(elements)
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(len)?;
+        self.0 = rest;
+        Some(head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Option<u16> {
+        Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+    }
+    fn i32(&mut self) -> Option<i32> {
+        Some(i32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn rgb(&mut self) -> Option<[u8; 3]> {
+        self.take(3)?.try_into().ok()
+    }
+    fn blob(&mut self) -> Option<&'a [u8]> {
+        let len = usize::from(self.u16()?);
+        self.take(len)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::format::{Margins, Shadow, Size};
+
+    pub(crate) const FRAME: Frame = Frame {
+        left: 480,
+        top: 270,
+        width: 960,
+        height: 540,
+    };
+
+    /// One of everything.
+    pub(crate) fn rich() -> Elements {
+        let banner = Element {
+            adjust: 40,
+            rotate: 359,
+            flip: (true, false),
+            border: Some(Border {
+                color: [1, 2, 3],
+                size: 8,
+                opacity: 90,
+            }),
+            shadow: Some(Shadow {
+                enabled: true,
+                color: [4, 5, 6],
+                angle: 315,
+                offset: 10,
+                blur: 5,
+                opacity: 60,
+            }),
+            reflection: Some(Reflection::default()),
+            opacity: 80,
+            locked: true,
+            words: "Selamat datang\nüç".into(),
+            format: SlideFormat {
+                font: Some("Inter".into()),
+                size: Some(Size::Fixed(60)),
+                margins: Some(Margins::default()),
+                ..SlideFormat::default()
+            },
+            ..Element::shape(
+                Shape::Ribbon,
+                Frame {
+                    left: -30,
+                    top: -9999,
+                    width: 4,
+                    height: 4000,
+                },
+            )
+        };
+        Elements {
+            list: vec![
+                Element::shape(Shape::Ellipse, FRAME),
+                banner,
+                Element::text(FRAME),
+            ],
+            behind: 1,
+        }
+    }
+
+    #[test]
+    fn elements_round_trip_and_damage_is_refused() {
+        let elements = rich();
+        assert!(elements.is_valid());
+        let bytes = elements.encode();
+        assert_eq!(Elements::decode(&bytes), Some(elements));
+        for len in 0..bytes.len() {
+            assert_eq!(Elements::decode(&bytes[..len]), None, "{len}");
+        }
+        assert_eq!(Elements::decode(&[&bytes[..], &[0]].concat()), None);
+        assert_eq!(Elements::decode(&[CODEC, 0, 0]), None, "none is not stored");
+        for (at, bad) in [(0, 9), (2, 4), (3, 250)] {
+            let mut bytes = bytes.clone();
+            bytes[at] = bad;
+            assert_eq!(Elements::decode(&bytes), None, "{at}");
+        }
+    }
+
+    #[test]
+    fn values_out_of_range_are_refused() {
+        type Spoil = fn(&mut Element);
+        let bad: [Spoil; 10] = [
+            |e| e.frame.width = 0,
+            |e| e.frame.height = 4001,
+            |e| e.frame.left = 10_000,
+            |e| e.rotate = 360,
+            |e| e.opacity = 101,
+            |e| e.words = "a".repeat(MAX_WORDS + 1),
+            |e| e.words = "\n".repeat(MAX_LINES),
+            |e| e.fill.as_mut().unwrap().opacity = 101,
+            |e| e.fill.as_mut().unwrap().with = crate::background::tests::video("a.mp4", true),
+            |e| {
+                e.border = Some(Border {
+                    color: [0; 3],
+                    size: 0,
+                    opacity: 100,
+                })
+            },
+        ];
+        for (at, spoil) in bad.into_iter().enumerate() {
+            let mut elements = rich();
+            spoil(&mut elements.list[0]);
+            assert!(!elements.is_valid(), "{at}");
+            assert_eq!(Elements::decode(&elements.encode()), None, "{at}");
+        }
+        let mut many = rich();
+        many.list = vec![many.list[0].clone(); MAX_ELEMENTS + 1];
+        assert!(!many.is_valid());
+    }
+}

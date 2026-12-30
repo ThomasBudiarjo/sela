@@ -33,7 +33,7 @@ use crate::{
     schedule::ItemTheme,
     schedule_file::{self, ReadError, ScheduleFile},
     settings,
-    storage::{self, Repository},
+    storage::{self, Repository, Section},
     theme::Theme,
     videos::{self},
 };
@@ -672,7 +672,7 @@ pub fn font_families(file: &ScheduleFile) -> Vec<String> {
         item.song
             .sections
             .iter()
-            .map(|s| &s.format)
+            .flat_map(Section::formats)
             .chain(item.theme.iter().map(|t| &t.theme.format))
     });
     formats

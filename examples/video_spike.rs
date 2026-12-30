@@ -5,10 +5,7 @@ mod decoder;
 #[path = "../src/audience/compositor.rs"]
 #[allow(dead_code)]
 mod gpu;
-#[path = "../src/audience/text.rs"]
-#[allow(dead_code)]
-mod text;
-use sela::scene::Extent;
+use sela::{scene::Extent, text};
 use std::{
     error::Error,
     process::{Command, Stdio},

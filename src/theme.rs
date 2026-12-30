@@ -466,6 +466,7 @@ pub(crate) mod tests {
             variants: Vec::new(),
             sections: vec![
                 Section {
+                    elements: Default::default(),
                     id: SectionId(Id([1; 16])),
                     label: "Verse".into(),
                     lyrics: "plain slide".into(),
@@ -473,6 +474,7 @@ pub(crate) mod tests {
                     background: None,
                 },
                 Section {
+                    elements: Default::default(),
                     id: SectionId(Id([2; 16])),
                     label: "Chorus".into(),
                     lyrics: "own look".into(),

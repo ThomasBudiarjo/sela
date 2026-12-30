@@ -150,6 +150,7 @@ fn words_into(song: Song, resource: &Song) -> Song {
                 let was = was(*at);
                 section.format = was.map(|s| s.format.clone()).unwrap_or_default();
                 section.background = was.and_then(|s| s.background.clone());
+                section.elements = was.map(|s| s.elements.clone()).unwrap_or_default();
             }
             section.id = ids.get(&section.id.0).copied().unwrap_or(section.id);
             section
@@ -427,6 +428,7 @@ mod tests {
             sections: slides
                 .iter()
                 .map(|lyrics| Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: String::new(),
                     lyrics: (*lyrics).into(),
@@ -799,6 +801,7 @@ mod tests {
         for (n, section) in hymn.sections.iter_mut().enumerate() {
             section.background = color(n as u8 + 1);
         }
+        hymn.sections[0].elements = crate::element::tests::rich();
         hymn.sections[2].label = "Chorus".into();
         let only = |id: u8, name: &str, sections: &[SectionId]| Variant {
             id: VariantId(Id([id; 16])),
@@ -830,6 +833,8 @@ mod tests {
         };
         let saved = repo.take_over(&[take(head)]).unwrap()[0];
         let stored = repo.song(saved).unwrap();
+        let boxes = stored.sections.iter().map(|s| s.elements.list.len());
+        assert_eq!(boxes.collect::<Vec<_>>(), [0, 3, 0, 0]);
         let slides = stored.sections.iter();
         let slides: Vec<_> = slides.map(|s| (&*s.lyrics, &s.background)).collect();
         assert_eq!(

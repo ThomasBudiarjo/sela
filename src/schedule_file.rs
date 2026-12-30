@@ -17,7 +17,8 @@
 //! newer. Versions 6 to 8 add videos, their part and volume, and timed slides;
 //! version 9 the operator's own title and note of an item (`own_title`, `note`),
 //! version 10 themes of scriptures and presentations, on verses and on single
-//! slides of them (`theme_verses`).
+//! slides of them (`theme_verses`), version 11 what stands on a slide besides its
+//! words (`elements` of a section).
 //! Each is written only when the schedule has what it adds. Readers reject a
 //! version they do not know instead of guessing. Formats and backgrounds are
 //! embedded as hex of their own library codecs (`SlideFormat::encode`,
@@ -26,6 +27,7 @@
 //! All I/O here is blocking. Use `Worker`, which owns a thread, from the UI.
 use crate::arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId};
 use crate::background::{Background, Fill};
+use crate::element::Elements;
 use crate::format::SlideFormat;
 use crate::playback::Clip;
 use crate::schedule::{ItemTheme, MAX_REMARK_BYTES, Remarks};
@@ -46,7 +48,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -67,6 +69,9 @@ pub const REMARKS_VERSION: u32 = 9;
 /// First version whose verses may have a theme and whose themes may be of
 /// another kind than song (M1-08c), written only when one is.
 pub const LOOKS_VERSION: u32 = 10;
+/// First version whose slides may have elements (`elements` of a section,
+/// `element::Elements::encode`).
+pub const ELEMENTS_VERSION: u32 = 11;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -199,6 +204,9 @@ pub fn song_json(song: &Song) -> Value {
             if let Some(background) = &s.background {
                 section.insert("background".into(), hex(&background.encode()).into());
             }
+            if !s.elements.is_empty() {
+                section.insert("elements".into(), hex(&s.elements.encode()).into());
+            }
             Value::Object(section)
         })
         .collect();
@@ -269,6 +277,10 @@ pub fn song_from_json(value: &Value) -> Option<Song> {
                 background: match s.get("background") {
                     Some(b) => Some(Background::decode(&unhex(b.as_str()?)?)?),
                     None => None,
+                },
+                elements: match s.get("elements") {
+                    Some(e) => Elements::decode(&unhex(e.as_str()?)?)?,
+                    None => Elements::default(),
                 },
             })
         })
@@ -523,7 +535,10 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let mut remarks = songs_remarks.chain(file.scripture.iter().map(|item| &item.remarks));
     let verses = file.scripture.iter().map(|item| (&item.theme, true));
     let songs = file.items.iter().map(|item| (&item.theme, false));
-    let version = if verses
+    let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
+    let version = if sections.any(|section| !section.elements.is_empty()) {
+        ELEMENTS_VERSION
+    } else if verses
         .chain(songs)
         .any(|(look, verses)| look.as_ref().is_some_and(|look| needs_looks(look, verses)))
     {

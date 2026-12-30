@@ -100,13 +100,13 @@ def format_button(
     width: int, height: int, bgra: bytes, scale: float
 ) -> tuple[int, int] | None:
     """Center of the toolbar's Format toggle: the only dark (enabled) label
-    between the insert groups and Library/Inspector; Animate and
+    in the group left of Library/Inspector; Animate and
     Presentation beside it are grey."""
     xs: list[int] = []
     ys: list[int] = []
     for y in range(int(24 * scale), int(46 * scale)):
         row = y * width * 4
-        for x in range(int(320 * scale), width - int(200 * scale)):
+        for x in range(width - int(420 * scale), width - int(200 * scale)):
             b, g, r = bgra[row + 4 * x : row + 4 * x + 3]
             if r < 0x70 and g < 0x70 and b < 0x70:
                 xs.append(x)

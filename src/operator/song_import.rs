@@ -1363,6 +1363,7 @@ mod tests {
             administrator: String::new(),
             song_number: String::new(),
             sections: vec![Section {
+                elements: Default::default(),
                 id: sela::arrangement::SectionId::allocate(),
                 label: String::new(),
                 lyrics: lyrics.into(),

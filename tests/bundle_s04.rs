@@ -48,6 +48,7 @@ fn fonts(dir: &Path) -> Fonts {
 
 fn section(label: &str, font: Option<&str>, image: Option<ImageRef>) -> Section {
     Section {
+        elements: Default::default(),
         id: SectionId::allocate(),
         label: label.into(),
         lyrics: format!("{label}: original synthetic words"),

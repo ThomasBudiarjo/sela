@@ -138,6 +138,7 @@ fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song,
         administrator: String::new(),
         song_number: String::new(),
         sections: vec![Section {
+            elements: Default::default(),
             // The same file gives the same song, so it is stored once.
             id: sela::deck::MEDIA_SLIDE,
             label: String::new(),

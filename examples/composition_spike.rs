@@ -3,9 +3,6 @@
 #[path = "../src/audience/compositor.rs"]
 #[allow(dead_code)]
 mod gpu;
-#[path = "../src/audience/text.rs"]
-#[allow(dead_code)]
-mod text;
 
 use image::ImageEncoder;
 use sela::{
@@ -14,6 +11,7 @@ use sela::{
         BackgroundSpec, ContentVersion, Extent, PreparedBackground, PreparedCue,
         RendererCapabilities, ResourceRef, SceneSpec, TextSpec,
     },
+    text,
 };
 use sha2::{Digest, Sha256};
 use std::{

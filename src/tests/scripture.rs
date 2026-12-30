@@ -933,7 +933,7 @@ fn scripture_schedule_items_are_pinned_snapshots_that_survive_save_and_reopen(
     let file = dir.path().join("Scripture service.selaschedule");
     let document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(document["version"], sela::schedule_file::VERSION);
+    assert_eq!(document["version"], sela::schedule_file::LOOKS_VERSION);
     let kinds: Vec<&str> = document["items"]
         .as_array()
         .unwrap()

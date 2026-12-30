@@ -57,6 +57,7 @@ fn song_with(title: &str, image: ImageRef, font: Option<&str>) -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
+            elements: Default::default(),
             id: SectionId::allocate(),
             label: "Verse 1".into(),
             lyrics: format!("{title} original line"),

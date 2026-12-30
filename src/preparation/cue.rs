@@ -376,6 +376,7 @@ impl CueJob {
             size_cap,
             self.background,
         )?;
+        let cue = slides::with_elements(cue, slide, face, cancel)?;
         Ok(Built { cue, size_cap })
     }
 }

@@ -414,6 +414,20 @@ below. A theme has the same background controls.
 
 **Edit Slide Layouts** sets a background for the whole song.
 
+### Put text boxes and shapes on a slide
+
+1. In the Song Editor press **Text** for a text box and type its words, or press **Shape**
+   and choose one from the list. Type in the list to search it.
+2. Drag it to its place. The eight handles change its size, the round one turns it, and the
+   yellow point, on some shapes, changes the form. Hold `Shift` to keep a drag straight, the
+   proportions, or steps of 15 degrees.
+3. In the Format pane, **Style** has the fill, border, shadow, reflection and opacity, **Text**
+   the font, and **Arrange** the order, the place and size in numbers, and **Lock**.
+4. Double-click an element to change its words. Press `Esc` when you are done.
+
+To put a shape behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
+the elements together with the words. Themes and **Edit Slide Layouts** cannot have elements yet.
+
 ### Play images and videos one after another
 
 Use this for announcements before the service, or a row of videos.
@@ -726,6 +740,10 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+S` | Save the song | Song Editor |
 | `Ctrl+Enter` | Split the slide at the cursor | Song Editor, lyrics |
 | `Ctrl+A` | Select every slide | Song Editor, Words or Slides |
+| Arrows, `Shift`+arrows | Move the element by 10 pixels, by 1 | Song Editor, element of the slide |
+| `Enter`, `Esc` | Write its words, leave it | Song Editor, element of the slide |
+| `Delete` | Remove it | Song Editor, element of the slide |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copy, cut, paste it | Song Editor, element of the slide |
 
 **Label keys** act on the live item and work wherever `Right` works. Press the
 letter, an optional number from 1 to 30, then `Enter`, without a long pause.

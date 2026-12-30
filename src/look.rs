@@ -33,9 +33,9 @@ pub fn as_background(
 }
 
 /// A slide that is only a picture or a video of its own keeps it: that is what
-/// it shows, not what is behind it.
+/// it shows, not what is behind it, also when text boxes stand on it.
 pub(crate) fn is_picture(section: &Section) -> bool {
-    section.background.is_some() && deck::picture(section, None).is_some()
+    section.background.is_some() && deck::wordless(section, None).is_some()
 }
 
 /// `background` behind the slide `at`, or behind all of them, also those that
@@ -175,6 +175,7 @@ mod tests {
     /// Red words with a color of their own, bare words, no words, a picture.
     fn song() -> Song {
         let section = |n: u8, lyrics: &str, background| Section {
+            elements: Default::default(),
             id: SectionId(Id([n; 16])),
             label: format!("Slide {n}"),
             lyrics: lyrics.into(),
@@ -245,6 +246,19 @@ mod tests {
         assert_eq!(
             shown(&one, &built_in),
             [Some(Background::color([9; 3])), new, master, own]
+        );
+    }
+
+    #[test]
+    fn a_picture_with_a_text_box_on_it_is_still_kept() {
+        let mut song = song();
+        let text = crate::element::Element::text(crate::element::tests::FRAME);
+        song.sections[3].elements.list.push(text);
+        let own = Some(image("own"));
+        assert_eq!(plain(&song).sections[3].background, own);
+        assert_eq!(
+            with_background(&song, None, &image("new")).sections[3].background,
+            own
         );
     }
 

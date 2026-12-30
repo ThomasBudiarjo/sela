@@ -298,6 +298,7 @@ mod tests {
             sections: lyrics
                 .iter()
                 .map(|text| Section {
+                    elements: Default::default(),
                     id: sela::arrangement::SectionId::allocate(),
                     label: String::new(),
                     lyrics: (*text).into(),

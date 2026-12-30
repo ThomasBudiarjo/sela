@@ -28,6 +28,7 @@ fn save(library: &std::path::Path, (title, author, words): (&str, &str, &str)) {
                 song_number: String::new(),
                 variants: Vec::new(),
                 sections: vec![Section {
+                    elements: Default::default(),
                     id: SectionId::allocate(),
                     label: "Verse 1".into(),
                     lyrics: words.into(),

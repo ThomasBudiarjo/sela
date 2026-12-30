@@ -122,6 +122,14 @@ pub(crate) const CANVAS_TEXT: Color = color(0x54595f, 0xb9bdc3);
 pub(crate) const SLIDE_TEXT: Color = both(0xf2f2f2);
 pub(crate) const BLACK: Color = both(0x000000);
 
+// Marks on a slide in the editor; the same in both palettes, like the slide.
+/// `0xRRGGBBAA`: light rim that keeps a mark visible on a dark slide.
+pub(crate) const MARK_RIM: Color = both(0xffffff80);
+/// `0xRRGGBBAA`: outline of an element that draws nothing yet.
+pub(crate) const MARK_UNSEEN: Color = both(0xffffffb0);
+/// Handle that changes the form of a shape.
+pub(crate) const MARK_RESHAPE: Color = both(0xffd23f);
+
 /// The interface typeface, embedded so every platform draws the same chrome
 /// (`load_fonts`). Slides keep their own faces (`sela::fonts`).
 pub(crate) const FONT: &str = "Inter";

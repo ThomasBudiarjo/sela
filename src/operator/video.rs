@@ -277,6 +277,7 @@ impl Operator {
     /// means playing it again (EW8-OBS-098).
     pub(crate) fn is_on_air_alone(&self, slide: &Slide) -> bool {
         slide.text.is_empty()
+            && slide.elements.is_empty()
             && matches!(
                 (background::plan(slide.background.as_ref()), self.live_video()),
                 (Plan::Video(video, aspect, false, clip), Some((on_air, shape, false, played)))

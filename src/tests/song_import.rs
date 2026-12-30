@@ -40,6 +40,7 @@ fn library_of(dir: &tempfile::TempDir, songs: &[(&str, &[&str])]) -> PathBuf {
                     sections: slides
                         .iter()
                         .map(|lyrics| Section {
+                            elements: Default::default(),
                             id: SectionId::allocate(),
                             label: String::new(),
                             lyrics: (*lyrics).into(),

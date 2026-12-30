@@ -427,6 +427,59 @@ Cancel guard), `a_changed_slide_image_previews_black_with_the_warning`, and
 the updated Ctrl+A test. `scripts/song-editor-windows.py` adds a keyboard
 backgrounds phase checked against preview and thumbnail pixels and SQLite.
 
+## M4-01a — Elements of a slide
+
+Text boxes and shapes that stand on a slide besides its words (EW8-OBS-116). What EasyWorship
+does where its manual is silent is PP-ED-08; the values below are Sela's choice until then.
+
+- **Text** adds a box and opens it for typing. **Shape** opens a list with a search, five
+  groups and about 50 shapes; arrows and Enter choose one. Both land in the middle of the
+  slide, 40 pixels aside when an element is there already. Themes and Layouts have none yet.
+- The slide is 1920x1080 for elements, whatever the output is (`element::CANVAS`). A drag moves,
+  eight handles resize, the round one turns, the yellow point changes the form. Shift keeps a
+  move straight, the proportions, or steps of 15 degrees. One drag is one undo step, and a
+  press that moves less than 3 pixels changes nothing.
+- Keys on the slide: arrows (10 pixels, 1 with Shift), Delete, Enter to write, Escape to leave,
+  Ctrl+C, Ctrl+X, Ctrl+V, and Tab from element to element and on. A click on the slide gives it
+  these keys. Without elements it is no Tab stop.
+- Words are typed in a field beside the element while the slide shows them. All keys are the
+  field's until it closes; then the slide has them.
+- A number typed in the pane belongs to the element it was typed for, also when another one is
+  chosen before Enter.
+- With an element chosen the Format pane has **Style**, **Text** and **Arrange**; without one it
+  is the pane of the slide. Backward and Forward count the slide's words as one more thing in
+  the order. A locked element can only be chosen and unlocked.
+- Joined slides keep the elements of both, a split leaves them on the first slide, and typing
+  over the whole song keeps those of slide 1. The assistant cannot change elements; when it
+  writes the slides again, elements, format and background stay with the slide that has the same
+  words, or else the same place. A theme or a background dropped
+  on an item leaves a slide of a picture alone, with or without text boxes on it.
+- Limits: 32 elements a slide, 2,048 bytes and 32 lines of words in each.
+
+`src/element.rs` has the model and its bytes, `element/shapes.rs` the outlines,
+`element/edit.rs` what a drag or a button does to an element, `element/paint.rs` the drawing,
+`song_library/canvas.rs` the slide in the editor and `song_library/element_pane.rs` its tabs.
+
+A preparation worker draws the elements into at most two pictures, `scene::Sheet`: one behind
+the slide's words and one in front. The output, Preview, the tiles and the editor all use these
+two, and the renderer only blends them. A shadow or a mirror image of what is beside the slide is
+on it too, and a cancelled cue stops drawing at the next element. Clear hides them with the
+words. Words in a flipped element turn with it but are never mirrored.
+
+Drawing at 1920x1080 in a release build on the 4-core orb: 19 ms for a shape of 700x500 with
+words, 62 ms with a border, a shadow and a reflection too, 0.5 s for eight of those, and 5.9 s
+for 32 that each fill the slide. This is time before the slide is ready, never of a frame.
+At 3840x2160 one element with the largest border, shadow and reflection takes up to 2.5 s and
+about 270 MB while it is drawn. An element that would need more than 16 million pixels with
+what is beside the slide makes all of the slide's elements half as fine (`paint::MAX_AREA`).
+
+GPUI at `a84689073d296dfd39987bc7dd478e43ef76d83a`: `crates/gpui/src/path_builder.rs` and
+`examples/painting.rs` (handles and outlines are paths), `elements/canvas.rs`.
+
+Checks: `element::*` in the library, `song_library::canvas::tests`, the element test in
+`src/audience/compositor.rs`, and `scripts/elements-x11.py`, which adds, drags, turns, locks,
+types and stores in the real editor and reads the output.
+
 ## Ownership and reference patterns
 
 `src/song_library.rs` owns retained field entities, dirty/close state and one

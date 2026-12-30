@@ -2,15 +2,15 @@
 //! callback. The three masks are coverage (1 byte/px) over the cue's extent:
 //! fill (glyphs, underline, synthetic bold), outline and shadow. Colors and
 //! opacities are applied where the masks are blended, not here.
+use crate::{
+    fonts,
+    format::{Align as HAlign, SlideFormat, VAlign},
+    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, TextStyle},
+    slides::{self, REFERENCE_HEIGHT},
+};
 use cosmic_text::{
     Align, Attrs, AttrsList, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, PhysicalGlyph,
     Renderer, Shaping, Style, SwashCache, UnderlineStyle, Wrap, render_decoration,
-};
-use sela::{
-    fonts,
-    format::{Align as HAlign, VAlign},
-    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, TextStyle},
-    slides::{self, REFERENCE_HEIGHT},
 };
 
 /// Scene's owned-text bound; the auto fit stays below 288 px.
@@ -219,6 +219,37 @@ pub fn fill(
     )
 }
 
+/// The words of an element (M4-01a) in a box of their own, as large as its format
+/// says or as fits, without outline or shadow. `None` when not even the smallest
+/// letters fit. `scale` is output pixels per reference pixel.
+pub fn boxed(
+    text: &str,
+    face: &fonts::Resolved,
+    format: &SlideFormat,
+    (width, height): (u32, u32),
+    scale: f32,
+) -> Option<Vec<u8>> {
+    let words = crate::stage::covered(text, face.face().bytes(), face.face().index())?;
+    let size = slides::box_size(&words, face, format, (width, height), scale)?;
+    let (bytes, index) = (face.face().bytes(), face.face().index());
+    let style = slides::style_of(format, face);
+    // The fit measures letters one by one; shaped they can be a bit wider.
+    let mut fitted = f32::from(size);
+    while fitted >= 1. {
+        match glyph_coverage(bytes, index, &words, width, height, fitted, &style) {
+            Ok(mut ink) => {
+                if style.synth_bold {
+                    dilate(&mut ink, width as usize, height as usize, fitted / 48.);
+                }
+                return Some(ink);
+            }
+            Err(TextError::Overflow) => fitted = (fitted * 0.9).floor(),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// One face of a font file.
 #[derive(Clone, Copy)]
 struct FaceRef<'a> {
@@ -282,7 +313,6 @@ fn font_system(faces: &[FaceRef]) -> Result<(FontSystem, Vec<Loaded>), TextError
 }
 
 /// Alert text at its natural size: one coverage byte per pixel and layer.
-#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
 pub struct Strip {
     /// The text's own box, without `pad`.
     pub width: u32,
@@ -293,7 +323,6 @@ pub struct Strip {
 }
 
 /// How to raster one alert text.
-#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
 pub struct StripSpec<'a> {
     pub font: &'a [u8],
     pub face_index: u32,
@@ -309,7 +338,6 @@ pub struct StripSpec<'a> {
 
 /// Rasters one alert text (M3-04). A character the face lacks is drawn as a
 /// stand-in (`stage::covered`).
-#[allow(dead_code)] // The audience's alerts; offscreen examples share this module.
 pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
     let (size, style) = (spec.font_size, spec.style);
     let (mut fonts, faces) = font_system(&[FaceRef {
@@ -319,7 +347,7 @@ pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
     }])?;
     let line_height = (size * LINE_HEIGHT).ceil();
     let text =
-        sela::stage::covered(text, spec.font, spec.face_index).ok_or(TextError::InvalidFont)?;
+        crate::stage::covered(text, spec.font, spec.face_index).ok_or(TextError::InvalidFont)?;
     let mut attrs = attributes(&faces[0], style.italic, style);
     if spec.tabular {
         attrs.font_features.enable(FeatureTag::new(b"tnum"));
@@ -409,7 +437,7 @@ pub fn strip(text: &str, spec: &StripSpec) -> Result<Strip, TextError> {
 }
 
 /// Offset and blur of a shadow in pixels, for `shadow_of`.
-fn shadow_reach(shadow: &ShadowStyle, scale: f32) -> (i32, i32, i32) {
+pub(crate) fn shadow_reach(shadow: &ShadowStyle, scale: f32) -> (i32, i32, i32) {
     let distance = f32::from(shadow.offset) * scale;
     let theta = f32::from(shadow.angle).to_radians();
     (
@@ -667,7 +695,7 @@ fn ink_box(mask: &[u8], width: usize, height: usize) -> (usize, usize, usize, us
 /// Grow ink outward by `radius` px with a chamfer distance transform, working
 /// only inside the ink box expanded by the radius. Existing coverage is kept
 /// where it is denser, so antialiased edges never lose ink.
-fn dilate(mask: &mut [u8], width: usize, height: usize, radius: f32) {
+pub(crate) fn dilate(mask: &mut [u8], width: usize, height: usize, radius: f32) {
     if !radius.is_finite() || radius < 0. {
         return;
     }
@@ -753,7 +781,7 @@ fn dilate(mask: &mut [u8], width: usize, height: usize, radius: f32) {
 /// Shift the union of fill and outline by the shadow offset and blur it with
 /// three box passes, all inside a box expanded by the reach, clipped at the
 /// canvas edges. Ink never escapes the box, so the edges read as zero.
-fn shadow_of(
+pub(crate) fn shadow_of(
     fill: &[u8],
     outline: &[u8],
     out: &mut [u8],
@@ -809,63 +837,114 @@ fn shadow_of(
 
 /// One separable box pass over a window, reading values outside the window as
 /// zero (the caller confines all ink inside it).
-fn box_blur(
-    buf: &mut [u8],
+pub(crate) fn box_blur<T: Copy + Default + Into<u32> + TryFrom<u32>>(
+    buf: &mut [T],
     width: usize,
     (wx, wy, hx, hy): (usize, usize, usize, usize),
     radius: usize,
     horizontal: bool,
 ) {
-    let n = (2 * radius + 1) as u32;
-    // The pass runs along one axis; `outer` walks the fixed cross axis.
-    let (start, end) = if horizontal { (wx, hx) } else { (wy, hy) };
-    let span = end - start;
-    let mut line = vec![0u8; span];
-    for outer in if horizontal { wy..hy } else { wx..hx } {
-        let at = |axis: usize| -> u8 {
-            let (x, y) = if horizontal {
-                (axis, outer)
-            } else {
-                (outer, axis)
-            };
-            buf[y * width + x]
-        };
-        let mut sum = 0u32;
-        for axis in start.saturating_sub(radius)..start + radius + 1 {
-            sum += u32::from(at(axis.min(end - 1)));
+    let n = (2 * radius + 1) as u64;
+    debug_assert!(n < 4096, "the rounded factor is exact up to here");
+    // Rounded division by `n`, which this loop spends most of its time in.
+    let factor = (1 << 32) / n + 1;
+    let mean = |sum: u32| {
+        let mean = ((u64::from(sum) + n / 2) * factor) >> 32;
+        T::try_from(mean as u32).unwrap_or_default()
+    };
+    let (columns, rows) = (hx - wx, hy - wy);
+    if horizontal {
+        let mut line = vec![T::default(); columns];
+        for row in buf.chunks_exact_mut(width).skip(wy).take(rows) {
+            let row = &mut row[wx..hx];
+            let mut sum: u32 = row.iter().take(radius).map(|v| (*v).into()).sum();
+            for (x, slot) in line.iter_mut().enumerate() {
+                sum += row.get(x + radius).map_or(0, |v| (*v).into());
+                *slot = mean(sum);
+                sum -= x.checked_sub(radius).map_or(0, |x| row[x].into());
+            }
+            row.copy_from_slice(&line);
         }
-        for (offset, slot) in line.iter_mut().enumerate() {
-            let axis = start + offset;
-            *slot = ((sum + n / 2) / n) as u8;
-            let add = axis + radius + 1;
-            let remove = axis.checked_sub(radius).filter(|r| *r >= start);
-            sum = sum
-                .saturating_add(u32::from(if add < end { at(add) } else { 0 }))
-                .saturating_sub(u32::from(remove.map_or(0, at)));
+        return;
+    }
+    // All columns at once, row by row, as the bytes lie in memory.
+    let mut sums = vec![0u32; columns];
+    let mut out = vec![T::default(); columns * rows];
+    let row = |y: usize| &buf[(wy + y) * width + wx..][..columns];
+    let add = |sums: &mut [u32], y: usize| {
+        for (sum, value) in sums.iter_mut().zip(row(y)) {
+            *sum += (*value).into();
         }
-        for (offset, value) in line.iter().enumerate() {
-            let (x, y) = if horizontal {
-                (start + offset, outer)
-            } else {
-                (outer, start + offset)
-            };
-            buf[y * width + x] = *value;
+    };
+    for y in 0..radius.min(rows) {
+        add(&mut sums, y);
+    }
+    for (y, line) in out.chunks_exact_mut(columns.max(1)).enumerate() {
+        if y + radius < rows {
+            add(&mut sums, y + radius);
         }
+        for (slot, sum) in line.iter_mut().zip(&sums) {
+            *slot = mean(*sum);
+        }
+        if y >= radius {
+            for (sum, value) in sums.iter_mut().zip(row(y - radius)) {
+                *sum -= (*value).into();
+            }
+        }
+    }
+    for (y, line) in out.chunks_exact(columns.max(1)).enumerate() {
+        buf[(wy + y) * width + wx..][..columns].copy_from_slice(line);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sela::{
+    use crate::{
         format::{Align as HAlign, Outline, Shadow, SlideFormat, VAlign},
         scene::{ContentVersion, Extent, OutlineStyle, OwnedText, PreparedBackground, ShadowStyle},
     };
 
-    const FONT: &[u8] = include_bytes!("../../tests/fixtures/DejaVuSans.ttf");
-    const CAPS: sela::scene::RendererCapabilities = sela::scene::RendererCapabilities {
+    const FONT: &[u8] = include_bytes!("../tests/fixtures/DejaVuSans.ttf");
+    const CAPS: crate::scene::RendererCapabilities = crate::scene::RendererCapabilities {
         max_texture_dimension: 4096,
     };
+
+    #[test]
+    fn a_blur_pass_is_the_mean_of_the_pixels_around() {
+        let (width, height) = (23, 17);
+        let window = (3, 2, 20, 16);
+        let mut seed = 7u32;
+        let mut pixels = vec![0u8; width * height];
+        for y in window.1..window.3 {
+            for x in window.0..window.2 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                pixels[y * width + x] = (seed >> 16) as u8 | if x > 9 { 0xf0 } else { 0 };
+            }
+        }
+        for (radius, horizontal) in [1, 4, 13, 40]
+            .into_iter()
+            .flat_map(|r| [(r, true), (r, false)])
+        {
+            let mut blurred = pixels.clone();
+            box_blur(&mut blurred, width, window, radius, horizontal);
+            for (at, value) in blurred.iter().enumerate() {
+                let (x, y) = (at % width, at / width);
+                let inside = (window.0..window.2).contains(&x) && (window.1..window.3).contains(&y);
+                let near = pixels.iter().enumerate().filter(|(other, _)| {
+                    let (ox, oy) = (other % width, other / width);
+                    match horizontal {
+                        true => oy == y && ox.abs_diff(x) <= radius,
+                        false => ox == x && oy.abs_diff(y) <= radius,
+                    }
+                });
+                let sum: u32 = near.map(|(_, v)| u32::from(*v)).sum();
+                let n = 2 * radius as u32 + 1;
+                let mean = if inside { (sum + n / 2) / n } else { 0 };
+                assert_eq!(u32::from(*value), mean, "{x} {y} {radius} {horizontal}");
+            }
+        }
+    }
 
     /// Mirrors fonts::tests::collection: a valid two-face collection over the
     /// bundled regular font (not visible from this crate's tests).
@@ -888,7 +967,7 @@ mod tests {
     }
 
     fn styled(text: &str, style: TextStyle, extent: Extent, size: u16) -> PreparedCue {
-        sela::scene::PreparedCue::from_owned(
+        crate::scene::PreparedCue::from_owned(
             ContentVersion { id: 1, revision: 1 },
             extent,
             PreparedBackground::Color([0, 0, 0, 255]),
@@ -941,7 +1020,7 @@ mod tests {
             (32..40).contains(&left) && (32..48).contains(&top),
             "fixed inset"
         );
-        let insets = sela::scene::Insets {
+        let insets = crate::scene::Insets {
             left: 200,
             right: 20,
             top: 120,
@@ -1022,7 +1101,8 @@ mod tests {
                 valign: Some(VAlign::Top),
                 ..Default::default()
             };
-            let slide = sela::slides::Slide {
+            let slide = crate::slides::Slide {
+                elements: Default::default(),
                 verse: Some(slides::Verse {
                     numbers,
                     reference,
@@ -1033,14 +1113,14 @@ mod tests {
                 format: format.clone(),
                 background: None,
             };
-            let cue = sela::slides::cue(
+            let cue = crate::slides::cue(
                 ContentVersion { id: 9, revision: 1 },
                 &slide,
-                &sela::fonts::Resolved::bundled(&format),
+                &crate::fonts::Resolved::bundled(&format),
                 extent,
                 CAPS,
                 None,
-                sela::slides::color_background([0, 0, 0]),
+                crate::slides::color_background([0, 0, 0]),
             )
             .unwrap();
             let size = usize::from(cue.text().unwrap().font_size());
@@ -1142,22 +1222,23 @@ mod tests {
                 .join("\n")
         };
         let cue = |text: &str, format: &SlideFormat| {
-            let slide = sela::slides::Slide {
+            let slide = crate::slides::Slide {
+                elements: Default::default(),
                 verse: None,
                 label: "Verse".into(),
                 text: text.into(),
                 format: format.clone(),
                 background: None,
             };
-            sela::slides::cue_with_footer(
+            crate::slides::cue_with_footer(
                 ContentVersion { id: 9, revision: 1 },
                 &slide,
                 Some(strip),
-                &sela::fonts::Resolved::bundled(format),
+                &crate::fonts::Resolved::bundled(format),
                 extent,
                 CAPS,
                 None,
-                sela::slides::color_background([0, 0, 0]),
+                crate::slides::color_background([0, 0, 0]),
             )
             .unwrap()
         };
@@ -1172,7 +1253,7 @@ mod tests {
                 "tall Fixed",
                 lines(11),
                 SlideFormat {
-                    size: Some(sela::format::Size::Fixed(60)),
+                    size: Some(crate::format::Size::Fixed(60)),
                     ..valign(VAlign::Middle)
                 },
             ),
@@ -1329,6 +1410,7 @@ mod tests {
             .flat_map(|p| [(p, 1), (p, 6), (p, 12)])
         {
             let slide = slides::Slide {
+                elements: Default::default(),
                 verse: Some(slides::Verse {
                     numbers: (0..lines).map(|n| n * 4..n * 4 + 1).collect(),
                     number_font: font(percent),
@@ -1350,7 +1432,7 @@ mod tests {
             let cue = slides::cue(
                 ContentVersion { id: 9, revision: 1 },
                 &slide,
-                &sela::fonts::Resolved::bundled(&format),
+                &crate::fonts::Resolved::bundled(&format),
                 Extent {
                     width: 1280,
                     height: 720,
@@ -1387,7 +1469,7 @@ mod tests {
     #[test]
     fn parts_of_verses_are_drawn_in_their_own_face_and_size() {
         // The bold face, which calls itself regular.
-        let bold = patched(sela::fonts::BUNDLED_BOLD, &[(b"OS/2", 4, 400)]);
+        let bold = patched(crate::fonts::BUNDLED_BOLD, &[(b"OS/2", 4, 400)]);
         let extent = Extent {
             width: 640,
             height: 360,
@@ -1404,7 +1486,7 @@ mod tests {
                     synth_bold,
                 })
             };
-            let look = |percent| sela::scene::PartLook {
+            let look = |percent| crate::scene::PartLook {
                 percent,
                 color: None,
             };
@@ -1417,7 +1499,7 @@ mod tests {
                     reference_look: look(100),
                     ..Default::default()
                 },
-                faces: sela::scene::PartFaces {
+                faces: crate::scene::PartFaces {
                     number: own(&bold, false),
                     reference: own(FONT, true),
                 },
@@ -1893,27 +1975,28 @@ mod tests {
             }),
             ..Default::default()
         };
-        let slide = sela::slides::Slide {
+        let slide = crate::slides::Slide {
+            elements: Default::default(),
             verse: None,
             label: "Verse".into(),
             text: "Original refrain".into(),
             format: format.clone(),
             background: None,
         };
-        let resolved = sela::fonts::Resolved::bundled(&format);
+        let resolved = crate::fonts::Resolved::bundled(&format);
         let extent = Extent {
             width: 1920,
             height: 1080,
         };
         let version = ContentVersion { id: 9, revision: 1 };
-        let cue = sela::slides::cue(
+        let cue = crate::slides::cue(
             version,
             &slide,
             &resolved,
             extent,
             CAPS,
             None,
-            sela::slides::color_background([0, 0, 0]),
+            crate::slides::color_background([0, 0, 0]),
         )
         .unwrap();
         let layers = layers(&cue).unwrap();

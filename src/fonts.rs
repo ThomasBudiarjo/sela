@@ -115,6 +115,8 @@ pub struct Resolved {
     lacks_letters: bool,
     /// Of a verse number and of the reference, when they have their own.
     parts: [Option<Box<Resolved>>; 2],
+    /// Of the slide's elements, in their order.
+    boxes: Vec<Resolved>,
 }
 
 impl Resolved {
@@ -141,6 +143,12 @@ impl Resolved {
             parts: [number, reference].map(|own| own.map(Box::new)),
             ..self
         }
+    }
+    pub fn with_boxes(self, boxes: Vec<Self>) -> Self {
+        Self { boxes, ..self }
+    }
+    pub fn boxes(&self) -> &[Self] {
+        &self.boxes
     }
     /// Set when the requested family could not be resolved and the bundled
     /// default is shown instead.
@@ -187,6 +195,7 @@ impl Resolved {
             }),
             lacks_letters: false,
             parts: [None, None],
+            boxes: Vec::new(),
         }
     }
 }
@@ -574,6 +583,7 @@ impl Fonts {
                 warning: None,
                 lacks_letters: false,
                 parts: [None, None],
+                boxes: Vec::new(),
             };
         }
         // Re-check the size bound: the file may have changed since the scan.
@@ -596,6 +606,7 @@ impl Fonts {
                     warning: None,
                     lacks_letters: false,
                     parts: [None, None],
+                    boxes: Vec::new(),
                 }
             }
             // The file vanished or stopped parsing since the scan: the
