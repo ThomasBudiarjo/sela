@@ -772,3 +772,83 @@ fn the_edit_menu_is_for_the_text_field_that_had_the_focus(cx: &mut TestAppContex
         "the Schedule was not meant"
     );
 }
+
+/// The item left the Schedule while its words were typed: nobody would ever
+/// see what is stored for it.
+#[gpui::test]
+fn words_for_an_item_that_is_gone_are_not_stored(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = three_songs(cx);
+    let songs = || {
+        let db = rusqlite::Connection::open(dir.path().join("library.sqlite")).unwrap();
+        db.query_row("SELECT count(*) FROM songs", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    retitle(&mut editor_cx, &editor, "Typed");
+    let before = songs();
+    operator.update(&mut cx, |o, _| {
+        let id = o.schedule.entries()[0].id;
+        o.remove_entry(id);
+    });
+    press(&mut editor_cx, &editor, OK);
+    settle_editor(&mut editor_cx, &editor, |(_, _, busy)| !busy);
+    editor.read_with(&editor_cx, |e, cx| {
+        assert!(e.probe_status_is_rejection());
+        assert_eq!(e.probe(cx).1.title, "Typed", "the words stay");
+    });
+    assert_eq!(songs(), before);
+}
+
+/// The wait for items that are being stored ran out once. Whatever holds that
+/// close back, the next one waits again.
+#[gpui::test]
+fn a_close_that_was_held_back_waits_again(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = three_songs(cx);
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    settle(&mut cx, &operator, "idle", |o| {
+        o.request.is_none() && o.settings_idle()
+    });
+    // A library that does not answer.
+    operator.update(&mut cx, |o, _| {
+        o.request = Some(crate::operator::Request::BlankItem);
+    });
+    let asks = |cx: &mut VisualTestContext| cx.read(crate::song_library::editor_prompt_open);
+    let dialog = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.dialog.clone());
+    let quit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            operator.update(cx, |o, cx| assert!(!o.may_close(window, cx)));
+        });
+        cx.run_until_parked();
+        assert_eq!(dialog(cx), None, "it waits first");
+    };
+    let time_out = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+    };
+    let unsaved = Some(Dialog::Unsaved(crate::operator::Then::Quit));
+
+    // Words typed during the wait.
+    quit(&mut cx);
+    retitle(&mut editor_cx, &editor, "Typed");
+    time_out(&mut cx);
+    assert!(asks(&mut cx) && dialog(&cx).is_none());
+    press(&mut editor_cx, &editor, CANCEL);
+    retitle(&mut editor_cx, &editor, "Signal Hymn");
+    // Words typed before Don't Save.
+    quit(&mut cx);
+    time_out(&mut cx);
+    assert_eq!(dialog(&cx), unsaved);
+    retitle(&mut editor_cx, &editor, "Typed");
+    click(&mut cx, "dialog-confirm");
+    assert!(asks(&mut cx));
+    press(&mut editor_cx, &editor, CANCEL);
+    retitle(&mut editor_cx, &editor, "Signal Hymn");
+    // Save, and then no file is chosen.
+    quit(&mut cx);
+    time_out(&mut cx);
+    assert_eq!(dialog(&cx), unsaved);
+    click(&mut cx, "dialog-save");
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    quit(&mut cx);
+}

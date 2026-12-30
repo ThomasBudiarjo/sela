@@ -1172,6 +1172,10 @@ impl Operator {
                     return;
                 };
                 self.close_dialog(window, cx);
+                // What was not stored in time may be by the time this is saved.
+                if then == Then::Quit {
+                    self.cancel_close_request();
+                }
                 self.save_then(Some(then), cx);
             }
             Control::DialogConfirm => match self.dialog.clone() {

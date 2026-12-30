@@ -594,10 +594,13 @@ impl Operator {
             self.schedule_message = Some(t!(Msg::BundleBusy).into());
         } else if self.item_words_wait(cx) {
             // Stored first, they are part of what is saved next.
-        } else if self.schedule.is_dirty() {
+        } else if self.schedule.is_dirty() && !self.close_waits_for_items() {
             self.open_dialog(Dialog::Unsaved(Then::Quit), window, cx);
         } else {
             return self.allow_close(window, cx);
+        }
+        if self.dialog != Some(Dialog::Unsaved(Then::Quit)) {
+            self.cancel_close_request();
         }
         cx.notify();
         false

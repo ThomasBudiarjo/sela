@@ -370,7 +370,7 @@ impl Operator {
     }
 
     /// New Blank Presentation…: an item of one empty slide, open for editing.
-    fn add_blank(&mut self) {
+    pub(crate) fn add_blank(&mut self) {
         let song = storage::Song {
             title: t!(Msg::PlaylistNew).into(),
             authors: String::new(),
@@ -619,12 +619,15 @@ impl Operator {
         &mut self,
         id: EntryId,
         from: Version,
-        to: Version,
+        to: Option<Version>,
         song: &storage::Song,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(entry) = self.schedule.get(id).filter(|e| e.version == from) else {
             return false;
+        };
+        let Some(to) = to else {
+            return true;
         };
         let kept = entry
             .arrangement

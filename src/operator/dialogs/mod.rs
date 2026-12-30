@@ -267,6 +267,9 @@ impl Operator {
     pub(crate) fn proceed(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
         // Also typed while the question about unsaved changes was open.
         if self.item_words_wait(cx) {
+            if then == Then::Quit {
+                self.cancel_close_request();
+            }
             return;
         }
         match then {

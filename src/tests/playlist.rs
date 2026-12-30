@@ -863,3 +863,100 @@ fn a_slide_goes_live_while_a_picture_joins_its_item(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// As after Ctrl+S: closing asks nothing.
+fn saved(cx: &mut VisualTestContext, operator: &Entity<Operator>, dir: &tempfile::TempDir) {
+    let file = dir.path().join("Sunday.selaschedule");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.simulate_new_path_selection(move |_| Some(file));
+    // A close waits for the settings too, which would hide what is tested.
+    settle(cx, operator, "saved", |o| {
+        !o.schedule.is_dirty() && o.settings_idle()
+    });
+}
+
+fn quit(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    let closes = cx.update(|window, cx| operator.update(cx, |o, cx| o.may_close(window, cx)));
+    assert!(!closes, "it waits for what is being stored");
+}
+
+/// Closed while its slides are being stored, Sela asks as for any change, and
+/// Save keeps them.
+#[gpui::test]
+fn closing_waits_for_a_presentation_that_is_being_stored(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = three_items(cx);
+    saved(&mut cx, &operator, &dir);
+    click(&mut cx, "schedule-item-0");
+    cx.simulate_keystrokes("shift-down shift-down");
+    right_click(&mut cx, "schedule-item-1");
+    cx.run_until_parked();
+    click(&mut cx, "item-menu-combine");
+    operator.read_with(&cx, |o, _| {
+        assert!(!o.schedule.is_dirty() && titles(o).len() == 3, "not stored");
+    });
+    quit(&mut cx, &operator);
+    let end = Instant::now() + Duration::from_secs(10);
+    let asks = |o: &Operator| o.dialog == Some(Dialog::Unsaved(crate::operator::Then::Quit));
+    while !operator.read_with(&cx, |o, _| asks(o)) {
+        assert!(Instant::now() < end, "asks");
+        close_step(&mut cx, &operator, Duration::from_millis(100));
+    }
+    assert_eq!(operator.read_with(&cx, |o, _| titles(o).len()), 1);
+    click(&mut cx, "dialog-save");
+    while !cx.read(|cx| cx.windows().is_empty()) {
+        assert!(Instant::now() < end, "closes");
+        close_step(&mut cx, &operator, Duration::from_millis(100));
+    }
+    let file = sela::schedule_file::read(&dir.path().join("Sunday.selaschedule")).unwrap();
+    assert_eq!(file.items.len(), 1);
+    assert_eq!(file.items[0].song.sections.len(), 3);
+}
+
+/// So for a new presentation and for a file on its way into the Schedule.
+#[gpui::test]
+fn closing_waits_for_items_on_their_way_into_the_schedule(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = three_items(cx);
+    let new = dir.path().join("Star.png");
+    std::fs::write(&new, png(4, 3, [9, 9, 200, 255])).unwrap();
+    let start: [&dyn Fn(&mut Operator); 3] = [
+        &|o| o.want_media(MediaFile::Image("Sun.png".into()), MediaUse::Add(0)),
+        &Operator::add_blank,
+        &|o| o.take_media(vec![new.clone()], true),
+    ];
+    saved(&mut cx, &operator, &dir);
+    // The later ones find a changed Schedule: the question comes after them too.
+    for start in start {
+        let count = operator.update(&mut cx, |o, _| {
+            start(o);
+            titles(o).len()
+        });
+        quit(&mut cx, &operator);
+        assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), None);
+        let end = Instant::now() + Duration::from_secs(10);
+        while !operator.read_with(&cx, |o, _| matches!(o.dialog, Some(Dialog::Unsaved(_)))) {
+            assert!(Instant::now() < end, "asks");
+            close_step(&mut cx, &operator, Duration::from_millis(100));
+        }
+        assert_eq!(operator.read_with(&cx, |o, _| titles(o).len()), count + 1);
+        click(&mut cx, "dialog-cancel");
+    }
+}
+
+/// A library that never answers does not keep Sela open.
+#[gpui::test]
+fn closing_waits_for_items_only_so_long(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = three_items(cx);
+    saved(&mut cx, &operator, &dir);
+    settle(&mut cx, &operator, "idle", |o| o.request.is_none());
+    operator.update(&mut cx, |o, _| {
+        o.request = Some(crate::operator::Request::BlankItem);
+    });
+    quit(&mut cx, &operator);
+    let windows = |cx: &VisualTestContext| cx.read(|cx| cx.windows().len());
+    cx.executor().advance_clock(Duration::from_secs(4));
+    cx.run_until_parked();
+    assert_eq!(windows(&cx), 1);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(windows(&cx), 0);
+}

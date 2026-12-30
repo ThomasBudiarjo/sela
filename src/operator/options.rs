@@ -428,7 +428,13 @@ impl Operator {
         let mut notes = Vec::new();
         notes.extend(self.settings.load_note.clone());
         if self.close_pending() && self.waits.closing.slow() {
-            notes.push(t!(Msg::SavingSettings).into());
+            let settings = self.settings.pending_saves > 0;
+            let what = if settings {
+                Msg::SavingSettings
+            } else {
+                Msg::Saving
+            };
+            notes.push(t!(what).into());
         }
         if self.settings.monitor_missing() {
             notes.push(t!(
@@ -549,17 +555,29 @@ impl Operator {
         }
     }
 
-    /// Close guard for settings writes. While an accepted save is unwritten
-    /// the close is deferred, with a status, and retried once the writer
-    /// answers; after `CLOSE_WAIT` the window closes anyway and the failure
-    /// is recorded so a stuck writer cannot trap the operator.
+    /// Items are on their way into the Schedule, and the wait is not over: the
+    /// question about unsaved changes comes once they are in it.
+    pub(crate) fn close_waits_for_items(&self) -> bool {
+        !self.settings.close_forced && self.items_coming()
+    }
+
+    /// Settings or items are still being stored, and the wait is not over.
+    fn close_waits(&self) -> bool {
+        self.close_waits_for_items()
+            || !self.settings.close_forced && self.settings.pending_saves > 0
+    }
+
+    /// Close guard for settings writes and items that are being stored. While
+    /// one is unwritten the close is deferred, with a status, and retried once
+    /// the writer answers; after `CLOSE_WAIT` the window closes anyway and the
+    /// failure is recorded so a stuck writer cannot trap the operator.
     pub(crate) fn settings_allow_close(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         self.save_layout(window);
-        if self.settings.pending_saves == 0 || self.settings.close_forced {
+        if !self.close_waits() {
             return true;
         }
         if self.settings.closing.is_none() {
@@ -569,12 +587,19 @@ impl Operator {
                     cx.background_executor().timer(CLOSE_POLL).await;
                     let timed_out = cx.background_executor().now() - started >= CLOSE_WAIT;
                     let done = this.update_in(cx, |this, window, cx| {
-                        if timed_out && this.settings.pending_saves > 0 {
-                            sela::diagnostics::note(t!(Msg::SettingsCloseTimeout));
+                        if this.close_waits() {
+                            if !timed_out {
+                                return false;
+                            }
+                            if this.settings.pending_saves > 0 {
+                                sela::diagnostics::note(t!(Msg::SettingsCloseTimeout));
+                            }
+                            if this.items_coming() {
+                                sela::diagnostics::note(format!(
+                                    "close: items not stored within {CLOSE_WAIT:?}"
+                                ));
+                            }
                             this.settings.close_forced = true;
-                        }
-                        if !timed_out && this.settings.pending_saves > 0 {
-                            return false;
                         }
                         // The request is finished: hand it back to the full
                         // guard, which may prompt for schedule edits made
@@ -620,7 +645,8 @@ impl Operator {
     }
 
     /// Drops a pending close request, e.g. when the operator cancels the
-    /// unsaved-schedule prompt.
+    /// unsaved-schedule prompt or something else holds the close back: the
+    /// next one waits and asks again.
     pub(crate) fn cancel_close_request(&mut self) {
         self.settings.closing = None;
         self.settings.close_forced = false;

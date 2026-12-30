@@ -49,6 +49,11 @@ impl MediaFiles {
         self.importing.is_some() || !self.waiting.is_empty()
     }
 
+    /// A file being copied in becomes an item of the Schedule.
+    pub(crate) fn adding(&self) -> bool {
+        self.adds || self.waiting.iter().any(|(_, adds)| *adds)
+    }
+
     /// The next question for the library.
     pub(crate) fn take_question(&mut self) -> Option<MediaFile> {
         let deleting = self.deleting.as_mut().filter(|d| !d.asked)?;
@@ -118,7 +123,7 @@ impl Operator {
         self.take_media(paths, false);
     }
 
-    fn take_media(&mut self, paths: Vec<PathBuf>, add: bool) {
+    pub(crate) fn take_media(&mut self, paths: Vec<PathBuf>, add: bool) {
         let is_video = |path: &PathBuf| videos::extension(&file_name(path)).is_some();
         if paths.is_empty() {
             return;
