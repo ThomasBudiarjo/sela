@@ -989,6 +989,7 @@ mod tests {
                 element.words = format!("beside {n}");
                 Section {
                     elements: Elements {
+                        kind: Default::default(),
                         list: vec![element],
                         behind: 0,
                         alone: false,

@@ -1,4 +1,7 @@
-# Presentations (M4-06)
+# Presentations (M4-06, M4-01b)
+
+A presentation is written in Sela's [Presentation Editor](#presentation-editor-m4-01b), put
+together from pictures and videos ([media](media.md#playlists)), or imported from PowerPoint.
 
 Sela imports a PowerPoint file as a set of still slides. It asks the PowerPoint
 installed on the same computer to draw each slide as a PNG. Sela does not read
@@ -35,7 +38,7 @@ in the profile, and they travel in bundles and backups as images do.
 
 ## In Sela
 
-The Presentations tab lists imported decks. **Import…** picks a file, and a
+The Presentations tab lists the presentations of the library. **Import…** picks a file, and a
 dialog runs in three steps: PowerPoint exports, the operator reviews the slide
 count and what the stills lose, and Import copies the slides and saves. Cancel
 works in every step. Up to the review, nothing has reached the profile.
@@ -47,7 +50,7 @@ EasyWorship's tab (EW8-OBS-PRES-1, PP-PRES-01).
 
 ### Storage
 
-A presentation is a song in storage: one section per slide with empty lyrics
+An imported presentation is a song in storage: one section per slide with empty lyrics
 and an image background (`Aspect::Maintain`, so a 4:3 deck is not cropped), and
 `songs.kind = 1` (schema 9). Schedules, Preview, Go Live, preflight, autosave
 and bundles therefore need no code of their own. The Songs list, search, import
@@ -68,12 +71,64 @@ Known limits:
 - A slide PNG over the 8 MiB image limit fails the import and names the slide.
 - A schedule holding over 256 distinct slides has the rest reported as unchecked
   by preflight, and a standalone bundle refuses over 512 images.
-- The stage display shows the deck's title and slide label with an empty body:
+- The stage display shows the title and slide label of an imported deck with an empty body:
   performers do not see the picture.
-- Update items never offers a deck: a deck has one revision.
+- Update items never offers an imported deck: until it is edited in Sela it has one revision.
 - Quit waits while an import runs: finish it or press Cancel first.
 - A 128-slide deck in Preview holds about 32 MiB of decoded tiles (336 x 188 RGBA
   each); no budget beyond the 128-tile cap applies to them yet (M2-05).
+
+## Presentation Editor (M4-01b)
+
+What EasyWorship documents is EW8-OBS-118; what Sela guessed is in PP-ED-10.
+
+**New ▾ › New Presentation**, **File › New Presentation**, **New…** in the Presentations tab and
+the menu of a row (right-click, `Shift+F10` or the Menu key) open it. It is the Song Editor (`song_library.rs`) in presentation mode
+(`song_library/presentation_mode.rs`): the slide, Format, Text, Scripture, Shape, Media, undo and
+closing are the same code. It has no arrangements, song properties, Library list or whole-song
+selection.
+
+Every slide is of a kind, chosen in **Theme ▾**:
+
+| Kind | Boxes |
+| --- | --- |
+| Title | Title, subtitle |
+| Title & Content | Title, content |
+| Content Only | Content |
+| Blank | None |
+| Scripture | Scripture |
+
+- A new presentation starts with a Title slide. **+** and `Ctrl+Enter` put a Title & Content slide
+  after the one shown.
+- The boxes are text boxes ([elements](song-library.md)) with a `Role`, so they move, turn and are
+  styled as any other. Words has a cell for each of them, the title first and bold. What is typed on
+  the slide is in Words and the other way round. The words of another text box are not in Words.
+- An empty box says what it is for in the editor. The audience never sees that.
+- A double-click, or Enter, on an empty Scripture box opens the Scripture list, and the verses go into the box.
+- Another kind keeps the title as the title and the other words as the other words, in one undo
+  step. Words without a place there stay on the slide as a text box. A box that was moved or styled
+  keeps its place and look. The same kind again brings back a box that was deleted.
+- A cut or copied title is the title again on a slide that has none, else a plain text box.
+- `Ctrl+A` in Words selects the words of one box.
+- A slide with words over a picture of its own follows a theme as a slide of a song does. One without
+  words keeps its picture.
+- A box holds 2048 bytes of words. A presentation with more in one is not saved, and the editor says so.
+
+The Schedule keeps the revision it has. **Update items in Schedule**, in the menu of a presentation
+and of a song, moves the items of both to the newest one after a review.
+
+The slide's own `lyrics` stay empty. `Slide::said` and `Section::said` give the words of the boxes,
+title first, to the stage display, tiles, Text view, rows of the Schedule, Schedule check, Update items and
+the assistant. The Songs search does not find presentations.
+
+A slide of an imported deck or of an older presentation has no kind and stays as it is until it is
+given one in Theme ▾; its words then go into the content box, or a text box on a Blank slide. It is saved as before, so an older Sela still opens it
+([storage](storage.md#elements-of-slides-schema-18-m4-01a)).
+
+Open in M4-01b: the Masters tab, with it a theme that styles the title and the content apart, and
+slide timing and Loop Presentation in the editor (set them with the
+[list of slides](media.md#playlists) for pictures and videos). Checks: `element::kinds`, `song_library::presentation_mode`, the last test of
+`src/tests/presentations.rs`, and `scripts/presentation-editor-x11.py`.
 
 ## How the export runs
 

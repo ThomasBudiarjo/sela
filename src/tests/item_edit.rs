@@ -58,7 +58,7 @@ pub(super) fn retitle(cx: &mut VisualTestContext, editor: &Entity<Library>, text
 }
 
 /// OK closes it once its song is stored; `left` editors stay.
-fn editor_closes(cx: &mut VisualTestContext, left: usize) {
+pub(super) fn editor_closes(cx: &mut VisualTestContext, left: usize) {
     let end = Instant::now() + Duration::from_secs(10);
     while editor_windows(cx).len() > left {
         assert!(Instant::now() < end, "the editor closes");

@@ -33,7 +33,7 @@ pub(crate) struct UpdateReview {
 
 fn shown(slide: &Slide) -> String {
     let text = slide
-        .text
+        .said()
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect::<Vec<_>>()
@@ -51,7 +51,7 @@ pub(crate) fn slide_changes(old: &storage::Song, new: &storage::Song) -> Vec<Sli
         .filter_map(|index| {
             let (o, n) = (a.get(index), b.get(index));
             let same = match (o, n) {
-                (Some(o), Some(n)) => (&o.label, &o.text) == (&n.label, &n.text),
+                (Some(o), Some(n)) => (&o.label, o.said()) == (&n.label, n.said()),
                 (None, None) => true,
                 _ => false,
             };
@@ -64,17 +64,18 @@ pub(crate) fn slide_changes(old: &storage::Song, new: &storage::Song) -> Vec<Sli
         .collect()
 }
 
-/// Entries whose song has a newer head in `catalog`: (entry, pinned, head).
-pub(crate) fn outdated(
+/// Entries whose song or presentation has a newer one in `heads`: (entry,
+/// pinned, head).
+pub(crate) fn outdated<'a>(
     schedule: &Schedule,
-    catalog: &[(Version, String)],
+    heads: impl Iterator<Item = &'a (Version, String)> + Clone,
 ) -> Vec<(EntryId, Version, Version)> {
     schedule
         .entries()
         .iter()
         .filter_map(|entry| {
-            let (head, _) = catalog
-                .iter()
+            let (head, _) = heads
+                .clone()
                 .find(|(v, _)| v.id == entry.version.id && v.revision > entry.version.revision)?;
             Some((entry.id, entry.version, *head))
         })
@@ -82,14 +83,15 @@ pub(crate) fn outdated(
 }
 
 impl Operator {
-    /// Songs menu → Update items in Schedule. Waits for a pending catalog
-    /// refresh first, so a song saved a moment ago is already a head.
+    /// Update items in Schedule, in the menus of Songs and Presentations. Waits
+    /// for a pending refresh first, so what was saved a moment ago is already a
+    /// head.
     pub(crate) fn begin_update_scan(&mut self) {
-        if self.catalog_stale || matches!(self.request, Some(Request::Catalog)) {
+        if self.library_loading() {
             self.view.scan_wanted = true;
             return;
         }
-        let pairs = outdated(&self.schedule, &self.catalog);
+        let pairs = outdated(&self.schedule, self.library_heads());
         if pairs.is_empty() {
             self.schedule_message = Some(t!(Msg::ScheduleUpToDate).into());
             return;
@@ -355,6 +357,25 @@ mod tests {
         assert_eq!(changes[0].new.as_deref(), Some("one 1\ntwo\nthree\nFOUR"));
     }
 
+    /// The words of a presentation are in its text boxes (M4-01b).
+    #[test]
+    fn changed_words_of_a_presentation_are_listed() {
+        use sela::element::{Elements, Role, SlideKind};
+        let mut old = song(&["", ""]);
+        for section in &mut old.sections {
+            section.elements = Elements::of_kind(SlideKind::Content);
+        }
+        let mut new = old.clone();
+        let content = new.sections[1].elements.holding_mut(Role::Content);
+        content.unwrap().words = "Lunch".into();
+        let changes = slide_changes(&old, &new);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            (changes[0].number, changes[0].new.as_deref()),
+            (2, Some("Lunch"))
+        );
+    }
+
     #[test]
     fn outdated_lists_entries_with_a_newer_head_only() {
         let mut schedule = Schedule::default();
@@ -362,9 +383,9 @@ mod tests {
         let a2 = schedule.push(v(1, 1), "A".into()).unwrap();
         schedule.push(v(2, 4), "B".into()).unwrap();
         schedule.push(v(3, 1), "Gone".into()).unwrap();
-        let catalog = vec![(v(1, 3), "A".to_owned()), (v(2, 4), "B".to_owned())];
+        let catalog = [(v(1, 3), "A".to_owned()), (v(2, 4), "B".to_owned())];
         assert_eq!(
-            outdated(&schedule, &catalog),
+            outdated(&schedule, catalog.iter()),
             [(a, v(1, 1), v(1, 3)), (a2, v(1, 1), v(1, 3))]
         );
     }

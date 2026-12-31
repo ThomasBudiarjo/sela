@@ -973,6 +973,7 @@ mod tests {
 
     fn drawn(list: Vec<Element>, behind: usize, output: Extent) -> [Option<Sheet>; 2] {
         let elements = Elements {
+            kind: Default::default(),
             list,
             behind,
             alone: false,
@@ -1198,6 +1199,7 @@ mod tests {
     fn little_room_makes_the_pictures_coarser_and_nothing_else() {
         let whole = [0, 0, CANVAS.0 as i32, CANVAS.1 as i32];
         let elements = Elements {
+            kind: Default::default(),
             list: vec![boxed(Shape::Rectangle, whole), boxed(Shape::Ellipse, whole)],
             behind: 1,
             alone: false,
@@ -1237,6 +1239,7 @@ mod tests {
         assert_eq!(front.unwrap().extent.width, 1920);
         // Far outside there is nothing to draw.
         let away = Elements {
+            kind: Default::default(),
             list: vec![boxed(Shape::Star5, [3000, 0, 100, 100])],
             behind: 0,
             alone: false,
@@ -1387,6 +1390,7 @@ mod tests {
         let pictures = Pictures::of(dir.path().into(), Vec::new());
         let draw = move |element: &Element| {
             let elements = Elements {
+                kind: Default::default(),
                 list: vec![element.clone()],
                 behind: 0,
                 alone: false,
@@ -1530,6 +1534,7 @@ mod tests {
     /// profile that has no files.
     fn played(list: Vec<Element>, behind: usize, output: Extent, room: usize) -> [Drawn; 3] {
         let elements = Elements {
+            kind: Default::default(),
             list,
             behind,
             alone: false,
@@ -1661,6 +1666,7 @@ mod tests {
             opacity: 100,
         });
         let elements = Elements {
+            kind: Default::default(),
             list: vec![film],
             behind: 0,
             alone: false,

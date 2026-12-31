@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 use sela::arrangement::{MAX_OCCURRENCES, Occurrence, OccurrenceId, SectionId};
 use sela::arrangement_edit;
 use sela::background::{Aspect, ImageRef, Plan, plan};
+use sela::element::{Elements, SlideKind};
 use sela::i18n::Msg;
 use sela::images::Substitute;
 use sela::scene::{ContentVersion, Extent, PreparedBackground, RendererCapabilities};
@@ -30,8 +31,11 @@ mod canvas;
 mod element_pane;
 mod format_pane;
 pub(crate) use format_pane::palette;
+mod presentation_mode;
 mod theme_mode;
 mod verse_pane;
+pub(crate) use presentation_mode::{blank_presentation, open_presentation};
+use presentation_mode::{cell_text, set_cell_text};
 #[cfg(test)]
 pub(crate) use theme_mode::{
     COPYRIGHT as THEME_COPYRIGHT, MARGINS_DEFAULT as THEME_MARGINS_DEFAULT, RESET as THEME_RESET,
@@ -148,7 +152,7 @@ pub fn open_item(
     stored: Stored,
     cx: &mut App,
 ) -> Result<(), String> {
-    open_window(path, Some(version), Some((item, stored)), cx)
+    open_window(path, Some(version), Some((item, stored)), false, cx)
 }
 
 /// The Schedule they belong to ends, or `only` this item changed: what is typed
@@ -189,13 +193,14 @@ pub fn ask_item_editor(only: Option<EntryId>, cx: &mut App) -> bool {
 /// Opens an editor window; with `version`, it loads that saved revision once
 /// its own storage worker has opened the library (never on the UI thread).
 pub fn open_song(path: PathBuf, version: Option<Version>, cx: &mut App) -> Result<(), String> {
-    open_window(path, version, None, cx)
+    open_window(path, version, None, false, cx)
 }
 
 fn open_window(
     path: PathBuf,
     version: Option<Version>,
     item: Option<(EntryId, Stored)>,
+    presentation: bool,
     cx: &mut App,
 ) -> Result<(), String> {
     let bounds = Bounds::centered(None, size(px(1180.), px(740.)), cx);
@@ -204,7 +209,7 @@ fn open_window(
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(760.), px(460.))),
             titlebar: Some(TitlebarOptions {
-                title: Some(window_title("", item.is_some()).into()),
+                title: Some(window_title("", item.is_some(), presentation).into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -216,6 +221,9 @@ fn open_window(
                 library.window = Some(window_id);
                 library.open_version = version;
                 library.item = item;
+                if presentation {
+                    library.begin(presentation_mode::blank_presentation(), None, cx);
+                }
                 library
             });
             let weak = view.downgrade();
@@ -232,7 +240,7 @@ fn open_window(
     Ok(())
 }
 
-fn window_title(title: &str, item: bool) -> String {
+fn window_title(title: &str, item: bool, presentation: bool) -> String {
     let title = title.trim();
     let title = if title.is_empty() {
         t!(Msg::Untitled)
@@ -241,6 +249,8 @@ fn window_title(title: &str, item: bool) -> String {
     };
     if item {
         t!(Msg::ItemEditorTitle, title = title)
+    } else if presentation {
+        t!(Msg::PresentationEditorTitle, title = title)
     } else {
         t!(Msg::EditorWindowTitle, title = title)
     }
@@ -779,8 +789,9 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 38],
+    buttons: [FocusHandle; 39],
     subscriptions: Vec<Subscription>,
+    focus_lost: Option<Subscription>,
     task: Option<Task<()>>,
     worker: Option<Worker>,
     pending: Option<Pending>,
@@ -850,6 +861,8 @@ pub(crate) struct Library {
     entry_focus: Vec<FocusHandle>,
     /// Theme mode (M1-08): this window edits a theme, not a song.
     theme: Option<theme_mode::ThemeEdit>,
+    /// This window edits a presentation (`presentation_mode`).
+    presentation: bool,
     /// This window edits an item of the Schedule, not the library's song.
     item: Option<(EntryId, Stored)>,
 }
@@ -925,6 +938,7 @@ impl Library {
                 })
             }),
             subscriptions: Vec::new(),
+            focus_lost: None,
             task: None,
             worker,
             pending,
@@ -972,6 +986,7 @@ impl Library {
             entry: None,
             entry_focus: Vec::new(),
             theme: None,
+            presentation: false,
             item: None,
         };
         this.load_fields(cx);
@@ -1012,14 +1027,24 @@ impl Library {
         this
     }
 
-    fn cell(index: usize, locked: bool, cx: &mut Context<Self>) -> [Entity<TextInput>; 2] {
+    /// In a presentation both are words of a text box, which can have lines.
+    fn cell(
+        index: usize,
+        locked: bool,
+        presentation: bool,
+        cx: &mut Context<Self>,
+    ) -> [Entity<TextInput>; 2] {
+        let label = match presentation {
+            true => sela::element::MAX_WORDS,
+            false => 256,
+        };
         std::array::from_fn(|part| {
             let owner = cx.weak_entity();
             cx.new(|cx| {
                 let mut input = TextInput::new(
                     "",
-                    part == LYRICS,
-                    [256, 256 * 1024][part],
+                    part == LYRICS || presentation,
+                    [label, 256 * 1024][part],
                     400 + (2 * index + part) as isize,
                     cx,
                 )
@@ -1098,8 +1123,9 @@ impl Library {
         song.administrator = self.fields[4].read(cx).text().into();
         song.song_number = self.fields[5].read(cx).text().into();
         for (section, cell) in song.sections.iter_mut().zip(&self.cells) {
-            section.label = cell[LABEL].read(cx).text().into();
-            section.lyrics = cell[LYRICS].read(cx).text().into();
+            for (part, cell) in cell.iter().enumerate() {
+                set_cell_text(section, part, cell.read(cx).text());
+            }
         }
         song
     }
@@ -1150,11 +1176,7 @@ impl Library {
         let Some(section) = song.sections.get_mut(index) else {
             return;
         };
-        *if part == LABEL {
-            &mut section.label
-        } else {
-            &mut section.lyrics
-        } = text.into();
+        set_cell_text(section, part, text);
         self.section = index;
         self.clear_rejection();
         self.record(song);
@@ -1313,12 +1335,16 @@ impl Library {
         let locked = self.locked();
         self.cells.truncate(self.draft.sections.len());
         while self.cells.len() < self.draft.sections.len() {
-            let cell = Self::cell(self.cells.len(), locked, cx);
+            let cell = Self::cell(self.cells.len(), locked, self.presentation, cx);
             self.cells.push(cell);
         }
         for (cell, section) in self.cells.iter().zip(&self.draft.sections) {
-            load(&cell[LABEL], &section.label, cx);
-            load(&cell[LYRICS], &section.lyrics, cx);
+            for (part, cell) in cell.iter().enumerate() {
+                load(cell, cell_text(section, part), cx);
+            }
+        }
+        if self.presentation {
+            self.name_cells(cx);
         }
         self.section = self
             .section
@@ -1333,6 +1359,12 @@ impl Library {
         // Not on a slide of another song.
         self.lookup.no_enter();
         self.canvas.nudged = None;
+        // An item of the Schedule tells by its slides what it is.
+        let kinds = song.sections.iter().any(|s| s.elements.kind.is_some());
+        if kinds && !self.presentation {
+            self.presentation = true;
+            self.cells.clear();
+        }
         self.draft = song.clone();
         self.baseline = song;
         self.history = History::default();
@@ -1511,6 +1543,7 @@ impl Library {
             }
             13 => self.show_catalog = !self.show_catalog,
             theme_mode::SHOW_THEMED => self.toggle_themed(cx),
+            presentation_mode::KINDS => self.open_menu(format_pane::Menu::Kinds, window, cx),
             canvas::TEXT => self.add_text(window, cx),
             canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
             canvas::MEDIA => self.open_menu(format_pane::Menu::Insert, window, cx),
@@ -1577,6 +1610,8 @@ impl Library {
                     self.reject_status(t!(Msg::SongNumberInvalid));
                 } else if song.administrator.len() > sela::storage::MAX_ADMINISTRATOR {
                     self.reject_status(t!(Msg::AdministratorTooLong));
+                } else if song.sections.iter().any(|s| !s.elements.is_valid()) {
+                    self.reject_status(t!(Msg::ElementRefused));
                 } else if song.validate().is_err() {
                     self.reject_status(t!(Msg::TitleRequired));
                 } else {
@@ -1585,6 +1620,9 @@ impl Library {
                         // The revision it has stays its own when nothing
                         // changed (`Repository::import_hidden`).
                         (Some(_), Some(version)) => Command::ImportItem(version, song.clone()),
+                        _ if self.presentation && previous.is_none() => {
+                            Command::SavePresentation(song.clone())
+                        }
                         _ => Command::SaveSong(previous, song.clone()),
                     };
                     self.submit(command, Pending::Save(song), cx);
@@ -1735,17 +1773,27 @@ impl Library {
         if add {
             if candidate.sections.len() >= 128 {
                 self.set_status(t!(Msg::TooManySlides));
+                cx.notify();
                 return;
             }
-            candidate.sections.push(Section {
-                elements: Default::default(),
+            let (at, elements) = match self.presentation {
+                // UNOBSERVED best guess: after the slide shown (PP-ED-10).
+                true => (
+                    (section + 1).min(candidate.sections.len()),
+                    Elements::of_kind(SlideKind::TitleContent),
+                ),
+                false => (candidate.sections.len(), Elements::default()),
+            };
+            let new = Section {
+                elements,
                 id: SectionId::allocate(),
                 label: String::new(),
                 lyrics: String::new(),
                 format: Default::default(),
                 background: None,
-            });
-            section = candidate.sections.len() - 1;
+            };
+            candidate.sections.insert(at, new);
+            section = at;
         } else {
             if candidate.sections.is_empty() {
                 return;
@@ -1753,8 +1801,9 @@ impl Library {
             candidate.sections.remove(section);
             section = section.min(candidate.sections.len().saturating_sub(1));
         }
-        if !valid_draft(&candidate) {
-            self.set_status(t!(Msg::SlideInUse));
+        if let Some(why) = refused(&candidate, Msg::SlideInUse) {
+            self.set_status(why);
+            cx.notify();
             return;
         }
         self.history.record(Document {
@@ -1779,6 +1828,10 @@ impl Library {
     fn split_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked() {
             return;
+        }
+        if self.presentation {
+            // Its title and its words are not one text to cut.
+            return self.restructure(true, window, cx);
         }
         self.exit_all(cx);
         let Some(index) = self
@@ -1888,6 +1941,13 @@ impl Library {
     /// caret at the end of the last slide (EW8-OBS-034); format changes then
     /// apply to every slide (EW8-OBS-035).
     fn select_all_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.presentation {
+            // Each box has a look of its own: only the words of this one.
+            if let Some((index, part)) = self.focused_cell(window, cx) {
+                self.cells[index][part].update(cx, |cell, cx| cell.select_all(cx));
+            }
+            return;
+        }
         if self.locked() || self.layouts || self.cells.is_empty() {
             return;
         }
@@ -2020,6 +2080,9 @@ impl Library {
         if self.locked() || index >= self.cells.len() {
             return;
         }
+        if self.presentation {
+            return self.step_cell((index, part), nav, w, cx);
+        }
         let unlabeled = self.cells[index][LABEL].read(cx).text().is_empty();
         match (part, nav) {
             (LABEL, Nav::Down | Nav::Enter) => self.focus_cell(index, LYRICS, 0, w, cx),
@@ -2053,11 +2116,17 @@ impl Library {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let shown = [part, LABEL, LYRICS].into_iter();
+        let shown = shown
+            .filter(|_| self.presentation)
+            .find(|part| self.cell_shown(index, *part));
+        let part = shown.unwrap_or(part);
         let Some(cell) = self.cells.get(index).map(|c| c[part].clone()) else {
             return;
         };
         cell.update(cx, |c, cx| c.set_cursor(byte, cx));
-        if self.slides {
+        // A slide without a box in Words has only its number.
+        if self.slides || (self.presentation && shown.is_none()) {
             self.section_focus[index].focus(window, cx);
             self.section = index;
             cx.notify();
@@ -2066,10 +2135,23 @@ impl Library {
         cell.read(cx).focus_handle(cx).focus(window, cx);
         self.section = index;
         let group = (1..=index)
-            .filter(|i| !self.cells[*i][LABEL].read(cx).text().is_empty())
+            .filter(|i| self.presentation || !self.cells[*i][LABEL].read(cx).text().is_empty())
             .count();
         self.words_scroll.scroll_to_item(group);
         cx.notify();
+    }
+
+    /// The cell that had the keys is gone, with another document or with a box
+    /// that was removed.
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.presentation {
+            return;
+        }
+        if self.cells.is_empty() {
+            self.focus.focus(window, cx);
+        } else {
+            self.focus_cell(self.section, LABEL, 0, window, cx);
+        }
     }
 
     fn select_section(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -2112,14 +2194,15 @@ impl Library {
             return Vec::new();
         };
         let stored = self.draft.sections.get(self.section);
-        let section = Section {
+        let mut section = Section {
             elements: stored.map_or_else(Default::default, |s| s.elements.clone()),
             id: SectionId(Id([0; 16])),
             label: String::new(),
-            lyrics: cell[LYRICS].read(cx).text().into(),
+            lyrics: stored.map_or_else(String::new, |s| s.lyrics.clone()),
             format: stored.map_or_else(Default::default, |s| s.format.clone()),
             background: stored.and_then(|s| s.background.clone()),
         };
+        set_cell_text(&mut section, LYRICS, cell[LYRICS].read(cx).text());
         sela::slides::section_pages(&section, self.draft.master.as_ref())
     }
 
@@ -2782,6 +2865,22 @@ fn valid_draft(song: &Song) -> bool {
     bounded.validate().is_ok()
 }
 
+/// Why a draft cannot be kept, if it cannot; `other` when not for its elements.
+fn refused(song: &Song, other: Msg) -> Option<String> {
+    let mut all = song.sections.iter().map(|section| &section.elements);
+    if let Some(elements) = all.find(|elements| !elements.is_valid()) {
+        let max = sela::element::MAX_ELEMENTS;
+        return Some(if elements.list.len() > max {
+            t!(Msg::ElementsFull, max = max)
+        } else if elements.videos() > 1 {
+            t!(Msg::ElementOneVideo).into()
+        } else {
+            t!(Msg::ElementRefused).into()
+        });
+    }
+    (!valid_draft(song)).then(|| t!(other).into())
+}
+
 fn editable(song: &Song) -> bool {
     [
         &song.title,
@@ -2819,9 +2918,20 @@ impl Render for Library {
         if self.committed_close {
             window.remove_window();
         }
-        if let Some(cell) = self.focused_cell(window, cx).filter(|_| !self.slides) {
-            self.choose_element(None, cx);
+        if self.focus_lost.is_none() {
+            self.focus_lost = Some(cx.on_focus_lost(window, Self::restore_focus));
+        }
+        let cell = self.focused_cell(window, cx).filter(|_| !self.slides);
+        self.canvas.quiet = self.presentation && cell.is_some();
+        if let Some(cell) = cell {
+            if !self.presentation || self.section != cell.0 {
+                self.choose_element(None, cx);
+            }
             self.section = cell.0;
+            if self.presentation {
+                // Format is for the box whose words are typed.
+                self.choose_element(self.cell_element(cell), cx);
+            }
             // Moving into another cell ends the whole-song selection; focus
             // leaving the cells (the Format pane) keeps it.
             if self.all && Some(cell) != self.all_focus {
@@ -2833,7 +2943,7 @@ impl Render for Library {
             window.set_window_title(&if self.theme.is_some() {
                 theme_mode::theme_window_title(&title)
             } else {
-                window_title(&title, self.item.is_some())
+                window_title(&title, self.item.is_some(), self.presentation)
             });
             self.title = title;
         }
@@ -2841,7 +2951,7 @@ impl Render for Library {
         self.sync_canvas(window, cx);
         let themed = self.theme.is_some();
         // One document, and no list of others to go to.
-        let single = themed || self.item.is_some();
+        let single = themed || self.item.is_some() || self.presentation;
         self.ensure_preview(cx);
         self.ensure_thumbnails(cx);
         let busy = self.pending.is_some();
@@ -2879,7 +2989,7 @@ impl Render for Library {
             .collect();
         let groups = groups(labels.iter().map(String::as_str));
         let empty = |s: sela::slides::Slide| s.text.is_empty() && s.elements.is_empty();
-        let empty = self.preview_slide(cx).is_some_and(empty);
+        let empty = !self.presentation && self.preview_slide(cx).is_some_and(empty);
         // The master has none of its own yet (THO-1005).
         let elements = !self.layouts;
         let pages = if self.layouts {
@@ -2953,6 +3063,7 @@ impl Render for Library {
                             ),
                     )
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
+                    .when(self.presentation, |d| d.child(self.kind_button(cx)))
                     .child(self.control(canvas::TEXT, t!(Msg::EditorText), elements, false, cx))
                     .child(self.verse_button(elements, cx))
                     .child(self.shape_button(elements, cx))
@@ -2969,11 +3080,14 @@ impl Render for Library {
                             .child(self.button(18, t!(Msg::EditorFormat), cx))
                     })
                     .children([t!(Msg::EditorAnimate), t!(Msg::EditorPresentation)].map(inert))
-                    .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
+                    .when(!self.presentation, |d| {
+                        d.child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
+                    })
                     .when(!single, |d| {
                         d.child(self.button(13, t!(Msg::EditorLibrary), cx))
                     })
-                    .when(!themed, |d| {
+                    // It has the fields of a song.
+                    .when(!themed && !self.presentation, |d| {
                         d.child(self.button(12, t!(Msg::EditorInspector), cx))
                     }),
             )
@@ -3117,7 +3231,10 @@ impl Render for Library {
                                         [
                                             (
                                                 14,
-                                                t!(Msg::EditorWords),
+                                                match self.presentation {
+                                                    true => t!(Msg::PresentationWords),
+                                                    false => t!(Msg::EditorWords),
+                                                },
                                                 !self.slides && !self.layouts,
                                             ),
                                             (
@@ -3132,7 +3249,9 @@ impl Render for Library {
                                             ),
                                         ]
                                         .into_iter()
-                                        .filter(|(index, _, _)| !themed || *index != 20)
+                                        .filter(|(index, _, _)| {
+                                            *index != 20 || !(themed || self.presentation)
+                                        })
                                         .map(
                                             |(index, label, active)| {
                                                 div()
@@ -3194,24 +3313,34 @@ impl Render for Library {
                                     .flex()
                                     .flex_col()
                                     .gap(px(6.))
-                                    .children(groups.iter().map(|group| {
-                                        let label = &labels[group.start];
-                                        let kind = kind(label);
-                                        div()
-                                            .flex_shrink_0()
-                                            .border_1()
-                                            .rounded(px(4.))
-                                            .overflow_hidden()
-                                            .bg(rgb(theme::FIELD))
-                                            .border_color(rgb(if label.is_empty() {
-                                                theme::BORDER
-                                            } else {
-                                                kind.border
-                                            }))
-                                            .children(
-                                                group.clone().map(|i| self.slide_row(i, kind, cx)),
-                                            )
-                                    }))
+                                    .when(self.presentation, |d| {
+                                        d.children(
+                                            (0..self.cells.len())
+                                                .map(|i| self.presentation_row(i, cx)),
+                                        )
+                                    })
+                                    .children(groups.iter().filter(|_| !self.presentation).map(
+                                        |group| {
+                                            let label = &labels[group.start];
+                                            let kind = kind(label);
+                                            div()
+                                                .flex_shrink_0()
+                                                .border_1()
+                                                .rounded(px(4.))
+                                                .overflow_hidden()
+                                                .bg(rgb(theme::FIELD))
+                                                .border_color(rgb(if label.is_empty() {
+                                                    theme::BORDER
+                                                } else {
+                                                    kind.border
+                                                }))
+                                                .children(
+                                                    group
+                                                        .clone()
+                                                        .map(|i| self.slide_row(i, kind, cx)),
+                                                )
+                                        },
+                                    ))
                                     .into_any_element()
                             })
                             .child(
@@ -3284,6 +3413,7 @@ impl Render for Library {
                                                                 }),
                                                         )
                                                     })
+                                                    .children(self.box_hints(slide_width))
                                                     .child(self.slide_place())
                                                     .children(self.words_field(slide_width)),
                                             )

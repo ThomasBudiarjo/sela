@@ -1314,7 +1314,9 @@ impl Operator {
         let look = self.look_sized(item, size);
         let look = self.want_slide_images(look, at..at + 1, Some(at));
         let slide = item.slides.get(at);
-        let words = slide.map_or("", |slide| &slide.text).to_owned();
+        let words = slide
+            .map(|slide| slide.said().into_owned())
+            .unwrap_or_default();
         let drawn = self.slide_images.get(look.as_ref(), at);
         let plain = drawn.is_none().then(|| {
             div()

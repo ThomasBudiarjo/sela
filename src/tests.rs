@@ -3400,9 +3400,10 @@ mod menu_bar {
         cx.simulate_resize(size(px(1280.), px(800.)));
         // EW8-OBS-053 plus the menu-p/v/h.png captures; the New ▸ submenu is
         // flattened into a header row followed by Song.../Schedule.
-        const EW_FILE: [&str; 11] = [
+        const EW_FILE: [&str; 12] = [
             "bar-file-new",
             "bar-file-new-song",
+            "bar-file-new-presentation",
             "bar-file-new-schedule",
             "bar-file-open",
             "bar-file-open-recent",
@@ -3659,11 +3660,11 @@ mod menu_bar {
         assert!(operator.read_with(&cx, |o, _| o.output.is_none()));
 
         // Open Schedule routes the same guard as Ctrl+O (no library here).
-        cx.simulate_keystrokes("alt-f down down enter");
+        cx.simulate_keystrokes("alt-f down down down enter");
         assert!(operator.read_with(&cx, |o, _| o.schedule_message.is_some()));
 
         // New Schedule clears without asking (nothing unsaved).
-        cx.simulate_keystrokes("alt-f down enter");
+        cx.simulate_keystrokes("alt-f down down enter");
         assert_eq!(operator.read_with(&cx, |o, _| o.dialog.clone()), None);
         assert_eq!(operator.read_with(&cx, |o, _| o.bar_menu), None);
 
@@ -6375,11 +6376,11 @@ mod schedule_remainder_ui {
         let hymn = song_row(cx, operator, "Signal Hymn");
         right_click(cx, hymn);
         click(cx, "song-menu-update");
-        cx.run_until_parked();
-        operator.read_with(cx, |o, _| {
-            assert_eq!(o.dialog, None);
-            assert_eq!(o.schedule_message.as_deref(), Some(text));
+        // After the lists that are still being read.
+        settle(cx, operator, "checked", |o| {
+            o.schedule_message.as_deref() == Some(text)
         });
+        operator.read_with(cx, |o, _| assert_eq!(o.dialog, None));
     }
 
     #[gpui::test]

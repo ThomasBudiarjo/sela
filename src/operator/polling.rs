@@ -244,20 +244,7 @@ impl Operator {
             match (self.request.take(), reply) {
                 (Some(Request::Open), Ok(Reply::Opened)) => self.catalog_stale = true,
                 (Some(Request::Catalog), Ok(Reply::Catalog(catalog))) => {
-                    // A library selection follows its song to a revision saved
-                    // since, so Preview shows the edit; Live keeps its item.
-                    if self.selected_entry.is_none()
-                        && let Some(selected) = self.selected_song
-                        && let Some((head, _)) = catalog
-                            .iter()
-                            .find(|(v, _)| v.id == selected.id && *v != selected)
-                    {
-                        self.selected_song = Some(*head);
-                        // A Go Live waiting for it means the new one too.
-                        if self.live_on_load == Some(selected) {
-                            self.live_on_load = Some(*head);
-                        }
-                    }
+                    self.follow_selected(&catalog);
                     self.catalog = catalog;
                     self.collections.catalog_changed(&self.catalog);
                     self.library_error = None;
@@ -405,7 +392,9 @@ impl Operator {
                 }
                 (Some(Request::SongImport(job)), reply) => import_reply = Some((job, reply)),
                 (Some(Request::Presentations), Ok(Reply::Catalog(list))) => {
+                    self.follow_selected(&list);
                     self.presentations.set_list(list);
+                    rescan = std::mem::take(&mut self.view.scan_wanted);
                 }
                 (Some(Request::SavePresentation), reply) => self.presentation_saved(reply),
                 (Some(Request::ScheduleCheck(why, document)), reply) => {
@@ -718,6 +707,32 @@ impl Operator {
             self.selected_entry.is_some(),
             &mut self.selected_song,
         )
+    }
+
+    /// A library selection follows its song or presentation to a revision saved
+    /// since, so Preview shows the edit; Live keeps its item.
+    fn follow_selected(&mut self, heads: &[(Version, String)]) {
+        if self.selected_entry.is_none()
+            && let Some(selected) = self.selected_song
+            && let Some((head, _)) = heads
+                .iter()
+                .find(|(v, _)| v.id == selected.id && *v != selected)
+        {
+            self.selected_song = Some(*head);
+            // A Go Live waiting for it means the new one too.
+            if self.live_on_load == Some(selected) {
+                self.live_on_load = Some(*head);
+            }
+        }
+    }
+
+    /// The lists of songs and presentations are to be read again.
+    pub(crate) fn library_loading(&self) -> bool {
+        let reads = matches!(
+            self.request,
+            Some(Request::Catalog | Request::Presentations)
+        );
+        self.catalog_stale || self.presentations.is_stale() || reads
     }
 
     /// A Songs reload is wanted or in flight.

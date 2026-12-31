@@ -5,6 +5,7 @@
 //! tab. On an output of another shape the canvas is centered and as large as
 //! fits, so nothing falls off.
 mod edit;
+mod kinds;
 pub mod paint;
 mod pictures;
 mod shapes;
@@ -17,6 +18,7 @@ use crate::{
     t, videos,
 };
 pub use edit::{Align, Order, Place, Side};
+pub use kinds::{Role, SlideKind};
 pub use pictures::Pictures;
 pub use shapes::{Group, Shape};
 
@@ -39,6 +41,8 @@ pub const MAX_DISTANCE: u8 = 100;
 const CODEC: u8 = 1;
 /// A slide that says something of its theme's elements: `alone`, `themed`.
 const THEME_CODEC: u8 = 2;
+/// A slide of a presentation: `kind`, and the `role` of its boxes.
+const KIND_CODEC: u8 = 3;
 
 /// Unrotated, in canvas pixels.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -116,6 +120,8 @@ pub struct Element {
     pub format: SlideFormat,
     /// It came with a theme for this one slide, and goes with the next one.
     pub themed: bool,
+    /// Which words of a presentation's slide it holds.
+    pub role: Option<Role>,
 }
 
 /// Around the words of an element.
@@ -142,6 +148,7 @@ impl Element {
             words: String::new(),
             format: SlideFormat::default(),
             themed: false,
+            role: None,
         }
     }
 
@@ -325,6 +332,7 @@ impl Element {
             flip: (has(0), has(1)),
             locked: has(2),
             themed: has(7),
+            role: None,
             opacity: r.u8()?,
             fill: match has(3) {
                 true => Some(Filling {
@@ -390,6 +398,8 @@ pub struct Elements {
     pub behind: usize,
     /// Those of the theme are not on this slide.
     pub alone: bool,
+    /// Of a slide made in the Presentation Editor.
+    pub kind: Option<SlideKind>,
 }
 
 impl Elements {
@@ -410,7 +420,7 @@ impl Elements {
 
     /// Nothing to store.
     pub fn is_default(&self) -> bool {
-        self.is_empty() && !self.alone
+        self.is_empty() && !self.alone && self.kind.is_none()
     }
 
     /// These of a slide together with those of its theme, which are behind them
@@ -424,6 +434,7 @@ impl Elements {
             all.retain(|e| e.video().is_none());
         }
         all.join(self.clone());
+        all.kind = self.kind;
         all
     }
 
@@ -457,6 +468,10 @@ impl Elements {
             && self.behind <= self.list.len()
             // One decoder beside that of the background.
             && self.videos() <= 1
+            && Role::ALL.iter().all(|role| {
+                let holding = self.list.iter().filter(|e| e.role == Some(*role));
+                holding.count() <= 1
+            })
             && self.list.iter().all(Element::is_valid)
             && self.encode().len() <= MAX_ENCODED
     }
@@ -512,16 +527,36 @@ impl Elements {
         list.filter_map(|e| Some(&mut e.fill.as_mut()?.with))
     }
 
+    /// Whether a slide of a presentation says what it is, which an older Sela
+    /// does not know.
+    pub fn says_kind(&self) -> bool {
+        self.kind.is_some() || self.list.iter().any(|e| e.role.is_some())
+    }
+
+    /// The first that can hold them.
+    fn codec(&self) -> u8 {
+        match (self.says_kind(), self.says_theme()) {
+            (true, _) => KIND_CODEC,
+            (false, true) => THEME_CODEC,
+            (false, false) => CODEC,
+        }
+    }
+
     /// Canonical bytes. Callers store nothing for a slide without elements.
     pub fn encode(&self) -> Vec<u8> {
-        let says = self.says_theme();
-        let codec = if says { THEME_CODEC } else { CODEC };
+        let codec = self.codec();
         let mut out = vec![codec, self.list.len() as u8, self.behind as u8];
-        if says {
+        if codec >= THEME_CODEC {
             out.push(self.alone.into());
+        }
+        if codec >= KIND_CODEC {
+            out.push(self.kind.map_or(0, SlideKind::code));
         }
         for element in &self.list {
             element.encode(&mut out);
+            if codec >= KIND_CODEC {
+                out.push(element.role.map_or(0, Role::code));
+            }
         }
         out
     }
@@ -534,7 +569,7 @@ impl Elements {
         }
         let mut r = Reader(bytes);
         let codec = r.u8()?;
-        if !(CODEC..=THEME_CODEC).contains(&codec) {
+        if !(CODEC..=KIND_CODEC).contains(&codec) {
             return None;
         }
         let count = usize::from(r.u8()?);
@@ -547,16 +582,33 @@ impl Elements {
                 _ => return None,
             },
         };
+        let kind = match codec {
+            KIND_CODEC => match r.u8()? {
+                0 => None,
+                code => Some(SlideKind::from_code(code)?),
+            },
+            _ => None,
+        };
         if count > MAX_ELEMENTS {
             return None;
         }
-        let list = (0..count).map(|_| Element::decode(&mut r));
+        let list = (0..count).map(|_| {
+            let mut element = Element::decode(&mut r)?;
+            if codec == KIND_CODEC {
+                element.role = match r.u8()? {
+                    0 => None,
+                    code => Some(Role::from_code(code)?),
+                };
+            }
+            Some(element)
+        });
         let elements = Self {
             list: list.collect::<Option<_>>()?,
             behind,
             alone,
+            kind,
         };
-        let canonical = elements.says_theme() == (codec == THEME_CODEC);
+        let canonical = elements.codec() == codec;
         (r.0.is_empty() && canonical && !elements.is_default() && elements.is_valid())
             .then_some(elements)
     }
@@ -640,6 +692,7 @@ pub(crate) mod tests {
             )
         };
         Elements {
+            kind: Default::default(),
             list: vec![
                 Element::shape(Shape::Ellipse, FRAME),
                 banner,
@@ -703,6 +756,7 @@ pub(crate) mod tests {
     #[test]
     fn a_slide_is_dressed_by_one_theme_at_a_time() {
         let one = |words: &str, behind| Elements {
+            kind: Default::default(),
             list: vec![Element {
                 words: words.into(),
                 ..Element::text(FRAME)
@@ -756,6 +810,7 @@ pub(crate) mod tests {
     #[test]
     fn pictures_and_one_video_are_stored_and_unsafe_names_are_not() {
         let one = |element: Element| Elements {
+            kind: Default::default(),
             list: vec![element],
             behind: 0,
             alone: false,
@@ -782,6 +837,7 @@ pub(crate) mod tests {
         // As many as a slide holds, with the longest names.
         let long = picture(&format!("{}.png", "a".repeat(251)));
         let full = Elements {
+            kind: Default::default(),
             list: vec![long; MAX_ELEMENTS],
             behind: 3,
             alone: false,
@@ -816,6 +872,12 @@ pub(crate) mod tests {
             assert!(!elements.is_valid(), "{at}");
             assert_eq!(Elements::decode(&elements.encode()), None, "{at}");
         }
+        let mut titles = rich();
+        titles.list = vec![Element::text(FRAME); 2];
+        titles.list[0].role = Some(Role::Title);
+        assert!(titles.is_valid());
+        titles.list[1].role = Some(Role::Title);
+        assert!(!titles.is_valid());
         let mut many = rich();
         many.list = vec![many.list[0].clone(); MAX_ELEMENTS + 1];
         assert!(!many.is_valid());

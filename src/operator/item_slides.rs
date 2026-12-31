@@ -61,7 +61,7 @@ impl Shown {
         Some(Self {
             section,
             page: item.pages.get(at).copied().flatten(),
-            text: slide.text.clone(),
+            text: slide.said().into_owned(),
             picture: picture.cloned(),
         })
     }
@@ -527,7 +527,7 @@ impl Operator {
     ) -> gpui::Div {
         let icon = if scripture {
             icons::SCRIPTURE
-        } else if item.is_some_and(Item::is_deck) {
+        } else if item.is_some_and(Item::is_presentation) {
             icons::LOGO
         } else {
             icons::SONGS
@@ -658,7 +658,8 @@ impl Operator {
         let wanted = Wanted::of(item, at);
         let part = SlidePart::of(item, at);
         let caption = slide_caption(at, slide, item.pages.get(at).copied().flatten());
-        let line = slide.text.lines().find(|line| !line.trim().is_empty());
+        let said = slide.said();
+        let line = said.lines().find(|line| !line.trim().is_empty());
         let line = line.unwrap_or_default().trim().to_owned();
         let label = (!slide.label.trim().is_empty()).then(|| {
             let kind = kind(&slide.label);

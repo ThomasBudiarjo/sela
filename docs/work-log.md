@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
+**Resume here:** the Masters of M4-01b, then M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -60,6 +60,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    imported translation can be changed, words, numbers and reference have fonts of their own, and
    the Scriptures tab can be turned off.
    Next: PP-BIB-05 and PP-BIB-12 to PP-BIB-14 with EW, then more free Bibles (M4-04b).
+0. **M4-01b Presentation Editor**: a presentation is written in Words and Slides with five kinds of
+   slide, on Linux (record at the end). Next: Masters, then PP-ED-10 with EW.
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6451,3 +6453,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-08, PP-ED-09).
 - Next: M1-03c. Still open in M4-01a: Media as the fill of a shape, elements on the master of a
   song, several elements at once.
+
+### M4-01b — Presentation Editor, first part (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-118, THO-1006).
+- New Presentation and Edit Presentation… open an editor with Words and Slides, and Title,
+  Title & Content, Content Only, Blank and Scripture slides. Rules: `docs/presentations.md`.
+- Code: `src/element/kinds.rs` (`Role`, `SlideKind`, `turn_into`), `Elements::kind`,
+  `Element::role`, `said`, `src/song_library/presentation_mode.rs`, `deck::is_presentation`, and
+  the menu and buttons of `src/operator/resources/presentations.rs`. Library schema 21 and schedule
+  file version 14; the version is written only when a slide has a kind.
+- Decisions, best guesses until PP-ED-10: where the boxes stand; a new slide goes after the one
+  shown; words that another kind has no box for stay as a text box; Theme lists the kinds and no
+  themes yet; the cells of Words have the boxes' words, whose size limit is that of a text box; a
+  slide without a kind stays as it is until it gets one.
+- Found while testing, fixed with tests: words were drawn twice in the editor's own picture; the
+  check of the search index took a library with such a presentation for damaged; Schedule check
+  added one as a song and "only lyrics" lost its words; Go Back did not return to one; Update items in
+  Schedule knew songs only; after an edit the tab lost its selection and Preview kept the old words.
+- An independent review found no blocker. Fixed with tests: the keys were dead after Edit… until a
+  click when the first slide had no title, and always for an item of the Schedule; `Ctrl+A` did
+  nothing in Words; a theme passed by a written slide with a picture of its own; a deleted or cut title could not come back; words of
+  a slide without a kind stayed outside Words; a wrong reason was given for too many words; the menu
+  of a presentation did not open with the keyboard. A second review found it ready, with two small
+  faults, also fixed: no keys in a presentation without slides, and a refusal of `Ctrl+Enter` that
+  was not drawn.
+- Rules without a test: that a handle under the words that are typed does not take the pointer, that
+  the editor has no Library button for a presentation, and the words in Compare and in the
+  assistant's state.
+- Checked: `scripts/gate.sh` on Linux: 1,086 library and 750 program tests, the Windows cross-check
+  and 29 of 30 native scripts passed. `ew-import-x11.py` failed, since it counts the rows of the File
+  menu and that has one more; with the count corrected it passed on its own, on the same program.
+  The count was corrected too in `ew-import-windows.py`, `song-import-windows.py` and
+  `menu-bar-windows.py`, which were not run. `presentation-editor-x11.py` also passed in Indonesian at 760x460, before
+  the last two small fixes. Removing a rule made a test fail.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
+- Next: Masters, then slide timing and Loop Presentation in the editor.

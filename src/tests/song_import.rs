@@ -342,11 +342,11 @@ fn file_import_by_keyboard_reports_unsupported_files_and_cancels(cx: &mut TestAp
             .clone()
             .focus(window, cx)
     });
-    // File › Import › Songs… is the sixth selectable row after New Song.
-    cx.simulate_keystrokes("alt-f down down down down down down");
+    // File › Import › Songs… is the seventh selectable row after New Song.
+    cx.simulate_keystrokes("alt-f down down down down down down down");
     assert_eq!(
         operator.read_with(&cx, |o, _| o.bar_menu.and_then(|m| m.highlight)),
-        Some(12)
+        Some(13)
     );
     cx.simulate_keystrokes("enter");
     assert_eq!(

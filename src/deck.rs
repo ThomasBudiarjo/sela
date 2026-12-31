@@ -48,6 +48,12 @@ pub fn is_deck(song: &Song) -> bool {
             .all(|s| picture(s, song.master.as_ref()).is_some())
 }
 
+/// Whether it is a presentation: such pictures, or slides of the Presentation
+/// Editor (M4-01b).
+pub fn is_presentation(song: &Song) -> bool {
+    is_deck(song) || song.sections.iter().any(|s| s.elements.says_kind())
+}
+
 pub fn is_video(section: &Section) -> bool {
     matches!(&section.background, Some(b) if matches!(b.fill, Fill::Video { .. }))
 }

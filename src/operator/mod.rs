@@ -929,6 +929,8 @@ impl Operator {
         cx.bind_keys([
             KeyBinding::new("shift-f10", OpenSongMenu, Some("SelaSongRow")),
             KeyBinding::new("menu", OpenSongMenu, Some("SelaSongRow")),
+            KeyBinding::new("shift-f10", OpenSongMenu, Some("SelaPresentationRow")),
+            KeyBinding::new("menu", OpenSongMenu, Some("SelaPresentationRow")),
             KeyBinding::new("shift-f10", OpenItemMenu, Some("SelaScheduleRow")),
             KeyBinding::new("menu", OpenItemMenu, Some("SelaScheduleRow")),
             // Ctrl+C stays Clear here, as everywhere outside a text field: it

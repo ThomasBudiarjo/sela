@@ -8,7 +8,9 @@ use super::verse_pane::VerseDrag;
 use super::*;
 use crate::text_input::{Copy, Cut, Paste};
 use crate::ui::theme::{self, ACCENT};
-use sela::element::{CANVAS, Element, Elements, Frame, MAX_ELEMENTS, Order, Place, Shape, Side};
+use sela::element::{
+    CANVAS, Element, Frame, MAX_ELEMENTS, Order, Place, Role as Holds, Shape, Side,
+};
 use std::{cell::Cell, rc::Rc};
 
 /// Toolbar buttons.
@@ -118,6 +120,9 @@ pub(super) struct Canvas {
     pub(super) keep: bool,
     /// The field for the words of the chosen element is open.
     writing: bool,
+    /// Words are typed in the list of a presentation: the element of theirs is
+    /// marked without its handles, which would be over other words.
+    pub(super) quiet: bool,
     /// Give the slide the keys with the next frame.
     pub(super) refocus: bool,
     pub(super) words: Entity<TextInput>,
@@ -162,6 +167,7 @@ impl Canvas {
             under: None,
             keep: false,
             writing: false,
+            quiet: false,
             refocus: false,
             words,
             search,
@@ -206,6 +212,15 @@ pub(super) fn middle(width: u32, height: u32) -> Frame {
 }
 
 impl Library {
+    #[cfg(test)]
+    pub(super) fn canvas_focus(&self) -> &FocusHandle {
+        &self.canvas.focus
+    }
+
+    pub(super) fn canvas_writes(&self) -> bool {
+        self.canvas.writing
+    }
+
     fn elements(&self) -> Option<&Elements> {
         if self.layouts {
             return None;
@@ -278,7 +293,7 @@ impl Library {
 
     /// One change of the slide's elements as one undo step; `change` says which
     /// one is chosen afterwards. What cannot be stored is refused.
-    fn change_elements(
+    pub(super) fn change_elements(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Elements) -> Option<usize>,
@@ -288,24 +303,18 @@ impl Library {
         }
         self.drag_end(cx);
         let mut song = self.current(cx);
-        let elements = &mut song.sections[self.section].elements;
-        let chosen = change(elements);
-        let refused = if elements.videos() > 1 {
-            Some(t!(Msg::ElementOneVideo))
-        } else if !elements.is_valid() {
-            Some(t!(Msg::ElementRefused))
-        } else if !valid_draft(&song) {
-            Some(t!(Msg::SongWouldExceed))
-        } else {
-            None
-        };
-        if let Some(why) = refused {
+        let chosen = change(&mut song.sections[self.section].elements);
+        if let Some(why) = refused(&song, Msg::SongWouldExceed) {
             self.reject_status(why);
             cx.notify();
             return false;
         }
         self.clear_rejection();
         self.record(song);
+        if self.presentation {
+            // Words has the same words.
+            self.load_fields(cx);
+        }
         if chosen != self.chosen() {
             self.set_chosen(chosen);
         }
@@ -357,8 +366,8 @@ impl Library {
         if self.refuse_locked(cx) {
             return;
         }
-        let words = self.cells.get(self.section);
-        let words = words.is_some_and(|cell| !cell[LYRICS].read(cx).text().trim().is_empty());
+        let words = self.draft.sections.get(self.section);
+        let words = words.is_some_and(|section| !section.lyrics.trim().is_empty());
         self.change_elements(cx, |elements| Some(elements.reorder(at, order, words)));
     }
 
@@ -457,6 +466,13 @@ impl Library {
         if self.refuse_locked(cx) {
             return;
         }
+        let verses = self.scripture_space().map(|(at, _)| at);
+        if verses.is_some()
+            && verses == self.chosen()
+            && verse_pane::scripture_options(cx).is_some()
+        {
+            return self.open_menu(Menu::Verses, window, cx);
+        }
         self.canvas.writing = true;
         self.canvas.words.update(cx, |field, cx| {
             let _ = field.set_text(&words, cx);
@@ -510,8 +526,17 @@ impl Library {
         if !self.canvas.writing
             && let Some(Copied(element)) = cx.try_global::<Copied>()
         {
+            // It is the slide's title again where that is missing. Beside another
+            // title it is a text box.
+            let missing = |role: &Holds| {
+                self.elements().is_some_and(|slide| {
+                    let takes = slide.kind.is_some_and(|kind| kind.roles().contains(role));
+                    takes && slide.holding(*role).is_none()
+                })
+            };
             let element = Element {
                 locked: false,
+                role: element.role.filter(missing),
                 ..element.clone()
             };
             self.add_element(element, window, cx);
@@ -542,7 +567,8 @@ impl Library {
     fn hold_at(&self, position: Point<Pixels>) -> Option<Hold> {
         let (at, scale) = (self.canvas.place(position), self.canvas.scale());
         let far = |to: Place| (at.0 - to.0).hypot(at.1 - to.1) * scale;
-        if let Some(element) = self.element().filter(|element| !element.locked) {
+        let grips = self.element().filter(|e| !e.locked && !self.canvas.quiet);
+        if let Some(element) = grips {
             if far(element.above(TURN / scale)) <= REACH {
                 return Some(Hold::Turn);
             }
@@ -809,6 +835,7 @@ impl Library {
         let under = under.map(corners);
         let unseen: Vec<_> = list.iter().filter(|e| unseen(e)).map(corners).collect();
         let slide = self.canvas.slide.clone();
+        let quiet = self.canvas.quiet;
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
@@ -828,6 +855,9 @@ impl Library {
                 let around = corners(&element).map(at);
                 if element.locked {
                     return marks.line(&around, Some(6.), rgb(ACCENT));
+                }
+                if quiet {
+                    return marks.line(&around, None, rgb(ACCENT));
                 }
                 let turn = at(element.above(TURN / scale));
                 marks.line(&[at(element.side((0, -1))), turn], None, rgb(ACCENT));

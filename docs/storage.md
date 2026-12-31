@@ -70,9 +70,9 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 18. Existing schema 1 to 17 upgrades only after
-the verified backup gate documented below, straight to schema 18 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema17-backup`, N = the
+Fresh schema 0 initializes schema 21. Existing schema 1 to 20 upgrades only after
+the verified backup gate documented below, straight to schema 21 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema20-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
@@ -87,14 +87,14 @@ schema 15 one new column in it. Schema 16 adds `song_loops`: a row for each song
 that starts over after its last slide. Schema 17 gives
 `theme_default` a row for each kind of theme ([themes](themes.md)). Schema 18 adds
 [elements of slides](#elements-of-slides-schema-18-m4-01a) in one new table. Schema 20 gives a
-theme room for elements. None of them changes what an existing row means. A schema-0 database
+theme room for elements, and schema 21 marks slides of a kind. None of them changes what an existing row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 20 remain
+Backup verification never invokes upgrading open. Versions above 21 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -176,6 +176,11 @@ for this one slide (`Elements::says_theme`, the second codec of the elements; th
 other slide stay as they were). A schedule with either is version 13, and an autosave with
 elements in a theme version 6; both are written only when needed, so an older Sela opens the
 rest.
+
+Schema 21 changes no table. It is the first whose slides may be of a kind and whose text boxes may
+have a role (M4-01b, `Elements::says_kind`, the third codec of the elements). The words of such a
+slide are in its boxes and `lyrics` is empty, so an older Sela would show a slide without words in
+its lists; it refuses the library instead. A schedule with one is version 14, written only then. Themes have neither.
 
 ## Alert templates (schema 11, M3-04)
 

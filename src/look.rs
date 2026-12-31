@@ -33,9 +33,12 @@ pub fn as_background(
 }
 
 /// A slide that is only a picture or a video of its own keeps it: that is what
-/// it shows, not what is behind it, also when text boxes stand on it.
+/// it shows, not what is behind it, also when text boxes stand on it. One with
+/// words in the boxes of a presentation has it behind them (M4-01b).
 pub(crate) fn is_picture(section: &Section) -> bool {
-    section.background.is_some() && deck::wordless(section, None).is_some()
+    section.background.is_some()
+        && deck::wordless(section, None).is_some()
+        && section.elements.spoken().is_empty()
 }
 
 /// `background` behind the slide `at`, or behind all of them, also those that
@@ -262,6 +265,27 @@ mod tests {
             with_background(&song, None, &image("new")).sections[3].background,
             own
         );
+    }
+
+    /// It is not only a picture: its words are in a text box (M4-01b).
+    #[test]
+    fn a_written_slide_over_a_picture_follows_a_theme() {
+        use crate::element::{Elements, Role, SlideKind};
+        let mut slides = song();
+        slides.sections.truncate(1);
+        let slide = &mut slides.sections[0];
+        slide.lyrics = String::new();
+        slide.background = Some(image("Sun"));
+        slide.elements = Elements::of_kind(SlideKind::Title);
+        slide.elements.holding_mut(Role::Title).unwrap().words = "Welcome".into();
+        assert_eq!(plain(&slides).sections[0].background, None);
+        let at = slides.sections[0].id;
+        let dropped = with_theme(&slides, at, &navy());
+        assert_eq!(dropped.sections[0].background, navy().background);
+        assert_eq!(dropped.sections[0].said(), "Welcome");
+        // Without a word on it the picture is what it shows.
+        slides.sections[0].elements = Elements::of_kind(SlideKind::Title);
+        assert_eq!(plain(&slides).sections[0].background, Some(image("Sun")));
     }
 
     #[test]

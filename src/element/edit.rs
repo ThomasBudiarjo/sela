@@ -401,6 +401,7 @@ mod tests {
                 ..element(0)
             };
             Elements {
+                kind: Default::default(),
                 list: names.iter().map(of).collect(),
                 behind,
                 alone: false,

@@ -45,6 +45,14 @@ pub struct Slide {
     pub elements: Elements,
 }
 
+impl Slide {
+    /// Its words, for lists, the stage and a screen reader. On a slide of a
+    /// presentation they are in its text boxes (M4-01b).
+    pub fn said(&self) -> Cow<'_, str> {
+        self.elements.said(&self.text)
+    }
+}
+
 /// A slide of Bible verses (M4-04a). The reference is not part of the slide's
 /// text, so lists, the stage and a screen reader have the words alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

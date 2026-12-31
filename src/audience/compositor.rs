@@ -2147,6 +2147,7 @@ mod tests {
         for element in [plain, framed, turned, tilted, uneven] {
             for behind in [0, 3] {
                 let around = |element| Elements {
+                    kind: Default::default(),
                     list: vec![
                         shape([200, 0, 0], frame(300, 200, 500, 500)),
                         element,

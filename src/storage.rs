@@ -171,6 +171,12 @@ impl Section {
         self.background.iter_mut().chain(self.elements.fills_mut())
     }
 }
+impl Section {
+    /// Its words, wherever on the slide they are (M4-01b).
+    pub fn said(&self) -> std::borrow::Cow<'_, str> {
+        self.elements.said(&self.lyrics)
+    }
+}
 impl Song {
     pub fn arrangement(&self, version: Version) -> Result<Arrangement> {
         let sections = self
@@ -371,10 +377,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 20] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+const SCHEMA_VERSIONS: [i64; 21] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
 ];
-const CURRENT: i64 = 20;
+const CURRENT: i64 = 21;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -402,6 +408,9 @@ CREATE TABLE themes(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER N
 INSERT INTO themes SELECT id,revision,payload FROM themes_without_elements;
 DROP TABLE themes_without_elements;
 PRAGMA user_version=20;";
+// The first schema whose slides may be of a kind (M4-01b,
+// `element::Elements::says_kind`): an older Sela would call them damaged.
+const SCHEMA21: &str = "PRAGMA user_version=21;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -875,6 +884,7 @@ impl Repository {
             tx.execute_batch(SCHEMA18)?;
             tx.execute_batch(SCHEMA19)?;
             tx.execute_batch(SCHEMA20)?;
+            tx.execute_batch(SCHEMA21)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1084,6 +1094,9 @@ impl Repository {
             if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA20").is_some() {
                 std::process::abort();
             }
+        }
+        if version < 21 && upgrade {
+            tx.execute_batch(SCHEMA21)?;
         }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
@@ -5945,6 +5958,31 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         repo.save_theme(&theme).unwrap();
         assert_eq!(repo.themes().unwrap().themes, [theme]);
         assert_eq!(schema_of(&d.path().join("library.schema19-backup")), 19);
+    }
+    #[test]
+    fn schema20_presentations_stay_behind_a_verified_backup() {
+        use crate::element::{Elements, Role, SlideKind};
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let mut repo = Repository::open(&path).unwrap();
+        let old = repo.save_presentation(titled("Imported")).unwrap();
+        repo.db.execute_batch("PRAGMA user_version=20;").unwrap();
+        drop(repo);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(schema_of(&d.path().join("library.schema20-backup")), 20);
+        assert_eq!(repo.song(old).unwrap(), titled("Imported"));
+        let mut slides = titled("Notices");
+        let mut elements = Elements::of_kind(SlideKind::Title);
+        elements.holding_mut(Role::Title).unwrap().words = "Welcome".into();
+        slides.sections[0].elements = elements;
+        slides.sections[0].lyrics = String::new();
+        let new = repo.save_presentation(slides.clone()).unwrap();
+        assert_eq!(repo.song(new).unwrap(), slides);
+        // Its words are no reason to take the search index for damaged.
+        assert!(repo.check_search().unwrap());
+        repo.rebuild_search().unwrap();
+        assert!(repo.check_search().unwrap());
     }
     #[test]
     fn schema19_migration_abort_keeps_schema19_and_the_verified_backup() {

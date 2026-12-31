@@ -8,7 +8,7 @@ Windows counterpart of scripts/ew-import-x11.py, through UI Automation
   scripts/ew_library_fixture.py (original text, UNOBSERVED schema guess) to
   <tmp>\\EasyWorship\\Default\\v6.1\\Databases\\Data, recording the SHA-256,
   size and mtime of every file under <tmp>\\EasyWorship;
-- Alt+F, Down x8, Enter opens Import > EasyWorship Library...; the common
+- Alt+F, Down x9, Enter opens Import > EasyWorship Library...; the common
   folder dialog gets the EasyWorship *profile* folder; the staged preview
   must list five rows in title order with
   "Ready: 4 · Not importable: 1 · Duplicates: 1" and Import (3) while the
@@ -59,7 +59,7 @@ def _load(name: str, file: str):
 a11y = _load("a11y_windows", "a11y-windows.py")
 song_import = _load("song_import_windows", "song-import-windows.py")
 
-EW_ITEM_DOWNS = 8  # New Song -> ... -> Import > EasyWorship Library...
+EW_ITEM_DOWNS = 9  # New Song -> ... -> Import > EasyWorship Library...
 
 
 def main() -> int:

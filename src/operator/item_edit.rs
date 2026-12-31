@@ -369,26 +369,12 @@ impl Operator {
         }
     }
 
-    /// New Blank Presentation…: an item of one empty slide, open for editing.
+    /// New Blank Presentation…: an item of one empty Title slide, open for
+    /// editing.
     pub(crate) fn add_blank(&mut self) {
         let song = storage::Song {
             title: t!(Msg::PlaylistNew).into(),
-            authors: String::new(),
-            copyright: String::new(),
-            license: String::new(),
-            administrator: String::new(),
-            song_number: String::new(),
-            sections: vec![storage::Section {
-                elements: Default::default(),
-                id: SectionId::allocate(),
-                label: String::new(),
-                lyrics: String::new(),
-                format: Default::default(),
-                background: None,
-            }],
-            variants: Vec::new(),
-            master: None,
-            looping: false,
+            ..crate::song_library::blank_presentation()
         };
         self.queue(storage::Command::BlankItem(song), Request::BlankItem);
     }

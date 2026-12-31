@@ -513,9 +513,12 @@ impl Library {
         };
         let options = scripture_options(cx).unwrap_or_default();
         let format = options.words_font.format();
+        let space = self.scripture_space();
+        let side = |side: u32| side.saturating_sub(2 * u32::from(INSET)).max(1);
+        let (width, height) = space.map_or(BOX, |(_, frame)| (frame.width, frame.height));
         let room = Room {
-            width: BOX.0 - 2 * u32::from(INSET),
-            height: BOX.1 - 2 * u32::from(INSET),
+            width: side(width),
+            height: side(height),
             fixed: None,
             bold: format.bold == Some(true),
             italic: format.italic == Some(true),
@@ -533,6 +536,15 @@ impl Library {
         };
         if self.locked() {
             return self.refuse_verses(t!(Msg::CollectionBusy).into(), cx);
+        }
+        if let Some((at, _)) = space {
+            let filled = self.change_elements(cx, |elements| {
+                let element = &mut elements.list[at];
+                element.words = words;
+                element.format = format.over(&element.format);
+                Some(at)
+            });
+            return filled || self.refuse_verses(self.status.clone(), cx);
         }
         let mut frame = canvas::middle(BOX.0, BOX.1);
         if let Some((x, y)) = at {
@@ -902,6 +914,66 @@ mod tests {
 
     fn rows(cx: &VisualTestContext, view: &Entity<Library>) -> usize {
         view.read_with(cx, |v, _| v.lookup.rows.len())
+    }
+
+    #[gpui::test]
+    fn verses_go_into_the_empty_box_of_a_scripture_slide(cx: &mut TestAppContext) {
+        use sela::element::{Elements, Role as Holds, SlideKind};
+        let (_dir, mut cx, view) = editor(cx);
+        let mut song = super::super::blank_presentation();
+        song.sections[0].elements = Elements::of_kind(SlideKind::Scripture);
+        view.update(&mut cx, |v, cx| {
+            v.begin(song, None, cx);
+            v.set_chosen(Some(0));
+        });
+        // As a double click on the box does.
+        cx.update(|w, cx| {
+            let focus = view.read(cx).canvas_focus().clone();
+            focus.focus(w, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(is_open(&cx, &view), "the lookup opens");
+        settled(&mut cx, &view);
+        found(&mut cx, &view, "John 3:16");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let filled = boxes(&cx, &view);
+        assert_eq!(filled.len(), 1);
+        assert_eq!(filled[0].role, Some(Holds::Scripture));
+        assert!(filled[0].words.contains("Alpha 16 light"));
+        let cell = view.read_with(&cx, |v, cx| v.cells[0][LYRICS].read(cx).text().to_owned());
+        assert_eq!(cell, filled[0].words);
+        // The box is taken: more verses are a text box beside it.
+        open(&mut cx, &view);
+        settled(&mut cx, &view);
+        cx.simulate_keystrokes("ctrl-a");
+        found(&mut cx, &view, "John 3:17");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let both = boxes(&cx, &view);
+        assert_eq!(both.len(), 2);
+        assert_eq!((&both[0], both[1].role), (&filled[0], None));
+    }
+
+    #[gpui::test]
+    fn verses_leave_a_locked_box_empty(cx: &mut TestAppContext) {
+        use sela::element::{Elements, SlideKind};
+        let (_dir, mut cx, view) = editor(cx);
+        let mut song = super::super::blank_presentation();
+        song.sections[0].elements = Elements::of_kind(SlideKind::Scripture);
+        song.sections[0].elements.list[0].locked = true;
+        view.update(&mut cx, |v, cx| v.begin(song, None, cx));
+        cx.run_until_parked();
+        open(&mut cx, &view);
+        settled(&mut cx, &view);
+        found(&mut cx, &view, "John 3:16");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let both = boxes(&cx, &view);
+        assert_eq!((both.len(), &*both[0].words), (2, ""));
+        assert!(both[1].words.contains("Alpha 16 light"));
     }
 
     #[gpui::test]

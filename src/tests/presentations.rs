@@ -305,3 +305,221 @@ fn a_deck_chosen_for_the_schedule_is_its_last_item(cx: &mut TestAppContext) {
         ["Sunday Notices"]
     );
 }
+
+/// New…, words, OK; then Edit… from the menu of its row; then on the Schedule.
+#[gpui::test]
+fn a_presentation_is_made_edited_and_shown(cx: &mut TestAppContext) {
+    use super::item_edit::{OK, editor_closes, press, retitle};
+    use sela::element::{Role as Holds, SlideKind};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = open(cx, &dir);
+    click(&mut cx, "presentation-new");
+    let (mut editor_cx, view) = opened_editor(&mut cx, &[], |(_, _, busy)| !busy);
+    editor_cx.update(|w, _| w.activate_window());
+    editor_cx.run_until_parked();
+    editor_cx.simulate_input("Welcome");
+    editor_cx.simulate_keystrokes("ctrl-enter");
+    editor_cx.run_until_parked();
+    editor_cx.simulate_input("News");
+    retitle(&mut editor_cx, &view, "Notices");
+    editor_cx.run_until_parked();
+    assert_eq!(
+        editor_cx.window_title().as_deref(),
+        Some("Presentation Editor - Notices")
+    );
+    press(&mut editor_cx, &view, OK);
+    editor_closes(&mut cx, 0);
+    settle(&mut cx, &operator, "listed", |o| {
+        o.presentation_titles() == ["Notices"]
+    });
+    operator.read_with(&cx, |o, _| assert_eq!(o.catalog.len(), 1, "no song"));
+
+    click(&mut cx, "presentation-0");
+    click(&mut cx, "add-to-schedule");
+    settle(&mut cx, &operator, "on the Schedule", |o| {
+        entry_titles(o) == ["Notices"]
+    });
+    right_click(&mut cx, "presentation-0");
+    assert!(cx.debug_bounds("presentation-menu").is_some());
+    let first = operator.read_with(&cx, |o, _| o.selected_song.unwrap());
+    let before = editor_windows(&cx);
+    click(&mut cx, "presentation-menu-edit");
+    let (mut editor_cx, view) = opened_editor(&mut cx, &before, |(version, _, busy)| {
+        !busy && version.is_some()
+    });
+    view.read_with(&editor_cx, |v, cx| {
+        let song = v.probe(cx).1;
+        let elements = &song.sections[0].elements;
+        assert_eq!(elements.kind, Some(SlideKind::Title));
+        assert_eq!(elements.holding(Holds::Title).unwrap().words, "Welcome");
+    });
+    retitle(&mut editor_cx, &view, "Sunday notices");
+    press(&mut editor_cx, &view, OK);
+    editor_closes(&mut cx, 0);
+    settle(&mut cx, &operator, "renamed", |o| {
+        o.presentation_titles() == ["Sunday notices"]
+    });
+    // What is selected is the new one, and Preview has it.
+    settle(&mut cx, &operator, "preview", |o| {
+        let new = |v: sela::storage::Version| v.id == first.id && v.revision == 2;
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.resolved.is_some() && new(p.version))
+    });
+    // Asked while the list is still to be read, it answers for the new list.
+    operator.update(&mut cx, |o, _| {
+        o.presentations.mark_stale();
+        o.begin_update_scan();
+        assert!(o.view.scan_wanted);
+        o.view.scan_wanted = false;
+    });
+    // The Schedule has the old one until it is told.
+    right_click(&mut cx, "presentation-0");
+    click(&mut cx, "presentation-menu-update");
+    settle(&mut cx, &operator, "review", |o| {
+        o.dialog == Some(Dialog::UpdateItems)
+    });
+    operator.read_with(&cx, |o, _| assert_eq!(entry_titles(o), ["Notices"]));
+    cx.run_until_parked();
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "updated", |o| {
+        entry_titles(o) == ["Sunday notices"]
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "connected", connected);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    // The performers read its words, which are in a text box.
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.stage_panel().current, "Welcome");
+    });
+    // It keeps its place while a song is live, as one of pictures does.
+    cx.simulate_keystrokes("right");
+    let news = |o: &Operator| o.on_screen() == Some("Sunday notices · Slide 2");
+    settle(&mut cx, &operator, "the second", news);
+    click(&mut cx, "Songs");
+    double_click(&mut cx, "song-0");
+    settle(&mut cx, &operator, "the song", |o| {
+        o.on_screen()
+            .is_some_and(|shown| shown.starts_with("Signal"))
+    });
+    cx.run_until_parked();
+    click(&mut cx, "live-go-back");
+    settle(&mut cx, &operator, "back", news);
+}
+
+/// The words of a written slide are in its text boxes. Every place that shows or
+/// says the words of a slide has them, and the keys work as soon as an editor
+/// is open.
+#[gpui::test]
+fn written_slides_are_read_and_edited_like_any_other(cx: &mut TestAppContext) {
+    use super::item_edit::editor_closes;
+    use sela::element::{Elements, Role as Holds, SlideKind};
+    let dir = tempfile::tempdir().unwrap();
+    let library = library_with_song(&dir);
+    let kinds = [
+        Some(SlideKind::Title),
+        Some(SlideKind::Content),
+        Some(SlideKind::Blank),
+        None,
+    ];
+    let mut repo = sela::storage::Repository::open(&library).unwrap();
+    for (at, kind) in kinds.into_iter().enumerate() {
+        let mut song = crate::song_library::blank_presentation();
+        song.title = format!("{at}");
+        song.sections[0].elements = kind.map(Elements::of_kind).unwrap_or_default();
+        song.sections[0].background = Some(sela::background::Background::image(
+            sela::background::ImageRef {
+                name: "a.png".into(),
+                sha256: [1; 32],
+            },
+        ));
+        if let Some(content) = song.sections[0].elements.holding_mut(Holds::Content) {
+            content.words = "Lunch\nat noon".into();
+        }
+        repo.save_presentation(song).unwrap();
+    }
+    drop(repo);
+    let (mut cx, operator, _) = with_library(cx, Some(library), "apply");
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(&mut cx, &operator, "the list", |o| {
+        o.presentation_titles() == ["0", "1", "2", "3"]
+    });
+    click(&mut cx, "Presentations");
+    let rows = [
+        "presentation-0",
+        "presentation-1",
+        "presentation-2",
+        "presentation-3",
+    ];
+    let items = [
+        "schedule-item-0",
+        "schedule-item-1",
+        "schedule-item-2",
+        "schedule-item-3",
+    ];
+    for (at, kind) in kinds.into_iter().enumerate() {
+        click(&mut cx, rows[at]);
+        settle(&mut cx, &operator, "preview", |o| {
+            o.preview
+                .as_ref()
+                .is_some_and(|p| p.title == format!("{at}"))
+        });
+        // Only one of pictures has its list of slides for an editor.
+        operator.read_with(&cx, |o, _| {
+            let item = o.preview.as_ref().unwrap();
+            assert_eq!(item.is_deck(), kind.is_none(), "{kind:?}");
+            assert!(item.is_presentation());
+        });
+        for of_schedule in [false, true] {
+            let before = editor_windows(&cx);
+            if of_schedule {
+                click(&mut cx, "add-to-schedule");
+                settle(&mut cx, &operator, "added", |o| {
+                    o.schedule.entries().len() == at + 1
+                });
+                cx.run_until_parked();
+                if kind.is_none() {
+                    continue;
+                }
+                right_click(&mut cx, items[at]);
+                click(&mut cx, "item-menu-edit");
+                settle(&mut cx, &operator, "opened", |o| {
+                    o.item_edits.wanted.is_none()
+                });
+            } else {
+                click(&mut cx, "presentation-edit");
+            }
+            let (mut editor_cx, view) = opened_editor(&mut cx, &before, |(version, _, busy)| {
+                !busy && version.is_some()
+            });
+            editor_cx.update(|w, _| w.activate_window());
+            editor_cx.run_until_parked();
+            editor_cx.simulate_keystrokes("ctrl-enter");
+            editor_cx.run_until_parked();
+            view.read_with(&editor_cx, |v, cx| {
+                let slides = v.probe(cx).1.sections.len();
+                assert_eq!(slides, 2, "{kind:?}, in the Schedule: {of_schedule}");
+            });
+            editor_cx.simulate_keystrokes("ctrl-z");
+            editor_cx.update(|w, _| w.remove_window());
+            editor_closes(&mut cx, 0);
+        }
+    }
+
+    click(&mut cx, rows[1]);
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("presentation-menu").is_some());
+    cx.simulate_keystrokes("escape");
+    click(&mut cx, items[1]);
+    settle(&mut cx, &operator, "the item", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|p| p.entry.is_some() && p.title == "1")
+    });
+    click(&mut cx, "preview-view-text");
+    cx.run_until_parked();
+    let row = cx.debug_bounds("text-row-0").unwrap();
+    assert!(row.size.height > px(60.), "two lines: {row:?}");
+}

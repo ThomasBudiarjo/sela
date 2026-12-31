@@ -202,7 +202,7 @@ impl Rows {
 }
 
 fn text_row_height(slide: &Slide) -> f32 {
-    slide.text.lines().count().max(1) as f32 * TEXT_LINE_H
+    slide.said().lines().count().max(1) as f32 * TEXT_LINE_H
         + TEXT_HEAD_H
         + 2. * (TEXT_BODY_PAD + TILE_BORDER + TEXT_ROW_PAD)
 }
@@ -303,6 +303,7 @@ pub(crate) fn tile(
             .h(px(height))
             .object_fit(gpui::ObjectFit::Fill)
     };
+    let said = slide.said();
     let plain = picture.is_none().then(|| {
         // One text element: GPUI lays out its lines, empty ones included. A
         // div per line was thousands of elements on every frame for a long
@@ -311,7 +312,7 @@ pub(crate) fn tile(
             .debug_selector(move || format!("tile-text-{index}"))
             .text_center()
             .whitespace_nowrap()
-            .child(slide.text.clone())
+            .child(said.clone().into_owned())
     });
     tile_place(output)
         .flex()
@@ -335,7 +336,7 @@ pub(crate) fn tile(
                 .overflow_hidden()
                 .relative()
                 .debug_selector(move || format!("tile-box-{index}"))
-                .text_size(px(tile_text_size(&slide.text, (width, height))))
+                .text_size(px(tile_text_size(&said, (width, height))))
                 .line_height(gpui::relative(TILE_LINE_HEIGHT))
                 .text_color(rgb(SLIDE_TEXT))
                 .children(thumb.map(layer))
@@ -420,7 +421,7 @@ pub(crate) fn text_row(
                 .text_color(rgb(TEXT))
                 .children(
                     slide
-                        .text
+                        .said()
                         .lines()
                         .map(|line| div().h(px(TEXT_LINE_H)).truncate().child(line.to_owned())),
                 ),

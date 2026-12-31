@@ -233,7 +233,7 @@ impl Operator {
     /// Back returns to it (EW8-OBS-112). Another presentation ends that; one
     /// picture or video is none.
     pub(crate) fn keep_place(&mut self, next: &Item) {
-        let has_place = |item: &Item| item.is_deck() && item.slides.len() > 1;
+        let has_place = |item: &Item| item.is_presentation() && item.slides.len() > 1;
         // The same item, which has one slide by now, is no place to go back to.
         let same = |item: &Item| item.entry.is_some() && item.entry == next.entry;
         let back = self.go_back.as_ref().map(|(item, _)| item);

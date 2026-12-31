@@ -79,7 +79,7 @@ fn plain_ids(song: &Song) -> Song {
 fn contents(song: &Song) -> Vec<(String, Option<Background>)> {
     let content = |section: &Section| {
         let picture = deck::picture(section, song.master.as_ref()).cloned();
-        (batch::words(&section.lyrics), picture)
+        (batch::words(&section.said()), picture)
     };
     let shown = song.sections.iter().map(content);
     shown
@@ -106,7 +106,7 @@ fn origins(song: &Song, resource: &Song) -> Vec<Option<usize>> {
     for at in from.iter().flatten() {
         taken[*at] = true;
     }
-    let words = |s: &Section| batch::words(&s.lyrics);
+    let words = |s: &Section| batch::words(&s.said());
     let label = |s: &Section| s.label.trim().to_lowercase();
     type Same<'a> = &'a dyn Fn((usize, &Section), (usize, &Section)) -> bool;
     let rules: [Same; 3] = [
@@ -286,7 +286,7 @@ impl Repository {
         let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
         let mut decks = Vec::new();
         for (at, song) in songs.enumerate() {
-            decks.push(deck::is_deck(song));
+            decks.push(deck::is_presentation(song));
             let ids = song.sections.iter().map(|section| section.id);
             for id in ids.filter(|id| deck::says_origin(*id)) {
                 by_section.entry(id.0).or_default().push(at);
@@ -375,7 +375,7 @@ impl Repository {
         let mut writes = Vec::with_capacity(takes.len());
         for take in takes {
             let song = self.song(take.version)?;
-            let deck = deck::is_deck(&song);
+            let deck = deck::is_presentation(&song);
             let song = match (take.only_lyrics && !deck, take.replace) {
                 (false, _) => song,
                 (true, None) => look::plain(&song),
@@ -762,6 +762,48 @@ mod tests {
         };
         let now = repo.take_over(&[replace]).unwrap()[0];
         assert_eq!(repo.presentations().unwrap()[0].0, now);
+    }
+
+    /// Its words are in text boxes, which are no look to take from the library.
+    #[test]
+    fn a_presentation_with_words_stays_one_and_keeps_them() {
+        use crate::element::{Elements, Role, SlideKind};
+        let notices = |words: &[&str]| {
+            let mut song = song("Notices", &vec![""; words.len()]);
+            for (section, words) in song.sections.iter_mut().zip(words) {
+                section.elements = Elements::of_kind(SlideKind::Content);
+                section.elements.holding_mut(Role::Content).unwrap().words = (*words).into();
+            }
+            song
+        };
+        let (_dir, mut repo) = library();
+        // A song of that name is not what it is compared with.
+        repo.save_song(None, song("Notices", &["Choir"])).unwrap();
+        let first = repo
+            .save_presentation(notices(&["Choir", "Lunch"]))
+            .unwrap();
+        let second = repo.save_presentation(notices(&["Youth", "Camp"])).unwrap();
+        let changed = item(&mut repo, &notices(&["youth!", "Camp", "Offering"]));
+        assert_eq!(
+            resources(&repo, &[changed]),
+            [(changed, Some(second), false)]
+        );
+        let replace = TakeOver {
+            version: changed,
+            replace: Some(second),
+            only_lyrics: true,
+        };
+        let now = repo.take_over(&[replace]).unwrap()[0];
+        assert_eq!(repo.song(now).unwrap().sections[2].said(), "Offering");
+        let new = item(&mut repo, &notices(&["Easter"]));
+        let added = repo.take_over(&[add(new)]).unwrap()[0];
+        let listed = repo.presentations().unwrap();
+        assert_eq!(listed.len(), 3);
+        assert!(
+            [first, now, added]
+                .iter()
+                .all(|v| listed.iter().any(|l| l.0 == *v))
+        );
     }
 
     /// "New Presentation" is what each one is called at first.

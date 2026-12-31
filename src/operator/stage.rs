@@ -328,8 +328,9 @@ impl Operator {
             shown_title(&item.title),
             slide_name(index, slide)
         ));
-        panel.current = slide.text.clone();
-        let texts: Vec<&str> = item.slides.iter().map(|s| s.text.as_str()).collect();
+        panel.current = slide.said().into_owned();
+        let said: Vec<_> = item.slides.iter().map(|s| s.said()).collect();
+        let texts: Vec<&str> = said.iter().map(|text| &**text).collect();
         // The entry after the live one, only while the live entry is still
         // in the schedule (a removed entry has no "next").
         let next_item = item

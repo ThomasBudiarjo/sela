@@ -182,8 +182,15 @@ impl Item {
             && self.slides.iter().all(|slide| {
                 slide.text.is_empty()
                     && slide.elements.is_empty()
+                    // A blank slide of the Presentation Editor is edited there.
+                    && slide.elements.kind.is_none()
                     && !matches!(background::plan(slide.background.as_ref()), Plan::Color(_))
             })
+    }
+
+    /// A deck, or slides of the Presentation Editor (M4-01b).
+    pub(crate) fn is_presentation(&self) -> bool {
+        self.is_deck() || self.slides.iter().any(|s| s.elements.says_kind())
     }
 }
 

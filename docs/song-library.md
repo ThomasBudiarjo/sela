@@ -527,7 +527,8 @@ GPUI at `a84689073d296dfd39987bc7dd478e43ef76d83a`: `crates/gpui/src/path_builde
 `examples/painting.rs` (handles and outlines are paths), `elements/canvas.rs`.
 
 `song_library/verse_pane.rs` is the Scripture list. It has a scripture worker while it is open
-([scripture.md](scripture.md#installed-translations)); `passage::boxed` writes the words. The raised
+([scripture.md](scripture.md#installed-translations)); `passage::boxed` writes the words. On a Scripture slide of a presentation they fill its
+empty box ([presentations](presentations.md#presentation-editor-m4-01b)). The raised
 numbers are characters of the text, so nothing new is stored. A font that lacks one of them shows
 all of them as plain digits (`stage::covered`).
 

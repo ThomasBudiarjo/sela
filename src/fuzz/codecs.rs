@@ -4,7 +4,9 @@
 //! arbitrary bytes.
 use super::{config, corpus};
 use crate::background::{Aspect, Background, Fill, ImageRef, VideoRef};
-use crate::element::{Border, Element, Elements, Filling, Frame, Reflection, Shape};
+use crate::element::{
+    Border, Element, Elements, Filling, Frame, Reflection, Role, Shape, SlideKind,
+};
 use crate::format::{
     Align, MAX_FIXED_SIZE, MAX_MARGIN, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR,
     MAX_SHADOW_OFFSET, Margins, Outline, Shadow, Size, SlideFormat, VAlign,
@@ -239,6 +241,7 @@ fn elements() -> impl Strategy<Value = Elements> {
             let (shape, adjust, rotate, [left, up, locked]) = kind;
             let (opacity, words, format) = rest;
             Element {
+                role: Default::default(),
                 shape: Shape::ALL[shape],
                 adjust,
                 frame: Frame {
@@ -278,18 +281,40 @@ fn elements() -> impl Strategy<Value = Elements> {
     let media = proptest::option::of(media);
     let list = proptest::collection::vec(element, 1..4);
     let theme = any::<[bool; 2]>();
-    (list, media, any::<u8>(), theme).prop_map(|(mut list, media, behind, [alone, themed])| {
-        if let Some(with) = media {
-            list[0].reflection = list[0].reflection.filter(|_| with.video_ref().is_none());
-            list[0].fill = Some(Filling { with, opacity: 90 });
-        }
-        list[0].themed = themed;
-        Elements {
-            behind: usize::from(behind) % (list.len() + 1),
-            list,
-            alone,
-        }
-    })
+    // Which of the slide's elements has each role, if any.
+    let kind = (
+        proptest::option::of(proptest::sample::select(SlideKind::ALL.to_vec())),
+        proptest::option::of(proptest::sample::subsequence(Role::ALL.to_vec(), 1..4)),
+    );
+    let all = (list, media, any::<u8>(), theme, kind);
+    all.prop_map(
+        |(mut list, media, behind, [alone, themed], (kind, roles))| {
+            for (element, role) in list.iter_mut().zip(roles.into_iter().flatten()) {
+                element.role = Some(role);
+            }
+            if let Some(with) = media {
+                list[0].reflection = list[0].reflection.filter(|_| with.video_ref().is_none());
+                list[0].fill = Some(Filling { with, opacity: 90 });
+            }
+            list[0].themed = themed;
+            Elements {
+                kind,
+                behind: usize::from(behind) % (list.len() + 1),
+                list,
+                alone,
+            }
+        },
+    )
+}
+
+/// What a theme can have of them: only a slide is of a kind.
+fn plain(elements: Elements) -> Elements {
+    let mut plain = elements.undressed();
+    plain.kind = None;
+    for element in &mut plain.list {
+        element.role = None;
+    }
+    plain
 }
 
 /// Themes (M1-08) as the library and schedule files store them. Boxed: with
@@ -311,7 +336,7 @@ pub(crate) fn themes() -> BoxedStrategy<Theme> {
                 name: name.trim_end().to_string(),
                 format,
                 background,
-                elements: elements.map_or_else(Default::default, |e| e.undressed()),
+                elements: elements.map_or_else(Default::default, plain),
                 show_copyright,
             },
         )

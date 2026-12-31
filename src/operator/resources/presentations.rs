@@ -12,6 +12,8 @@ use std::sync::{
     mpsc,
 };
 
+const ROW_H: f32 = 28.;
+
 /// `powerpoint::export`, or a stand-in in tests.
 pub(crate) type Exporter =
     Arc<dyn Fn(&Path, &Path, &AtomicBool) -> Result<Export, Error> + Send + Sync>;
@@ -51,6 +53,9 @@ pub(crate) struct PresentationsTab {
     failure: Option<String>,
     /// The deck being imported also goes to the end of the Schedule.
     adds: bool,
+    /// Where the menu of the selected row is open.
+    pub(crate) menu: Option<Point<Pixels>>,
+    scroll: ScrollHandle,
     exporter: Exporter,
 }
 
@@ -66,6 +71,8 @@ impl Default for PresentationsTab {
             import: None,
             failure: None,
             adds: false,
+            menu: None,
+            scroll: ScrollHandle::new(),
             exporter: Arc::new(powerpoint::export),
         }
     }
@@ -73,10 +80,15 @@ impl Default for PresentationsTab {
 
 impl PresentationsTab {
     pub(crate) fn set_list(&mut self, list: Vec<(Version, String)>) {
-        if !list.iter().any(|(v, _)| Some(*v) == self.selected) {
-            self.selected = None;
-        }
+        // An edit gave it a new revision; a deleted one is gone.
+        let selected = self.selected.map(|selected| selected.id);
+        let head = list.iter().map(|(v, _)| *v);
+        self.selected = head.into_iter().find(|v| Some(v.id) == selected);
         self.list = list;
+    }
+
+    pub(crate) fn is_stale(&self) -> bool {
+        self.stale
     }
 
     pub(crate) fn mark_stale(&mut self) {
@@ -117,11 +129,14 @@ fn message(error: &Error) -> String {
 }
 
 impl Operator {
+    /// Every song and presentation of the library as it is now.
+    pub(crate) fn library_heads(&self) -> impl Iterator<Item = &(Version, String)> + Clone {
+        self.catalog.iter().chain(&self.presentations.list)
+    }
+
     /// A song or presentation title by version.
     pub(crate) fn library_title(&self, version: Version) -> Option<String> {
-        self.catalog
-            .iter()
-            .chain(self.presentations.list.iter())
+        self.library_heads()
             .find(|(v, _)| *v == version)
             .map(|(_, title)| title.clone())
     }
@@ -383,6 +398,109 @@ impl Operator {
         }
     }
 
+    /// New Presentation… and, with a version, Edit Presentation….
+    pub(crate) fn open_presentation_editor(
+        &mut self,
+        version: Option<Version>,
+        cx: &mut Context<Self>,
+    ) {
+        self.library_error = self
+            .library
+            .clone()
+            .or_else(crate::song_library::default_path)
+            .ok_or_else(|| t!(Msg::NoUserDataDir).to_string())
+            .and_then(|path| crate::song_library::open_presentation(path, version, cx))
+            .err();
+    }
+
+    pub(crate) fn edit_presentation(&mut self, cx: &mut Context<Self>) {
+        if let Some(version) = self.presentations.selected {
+            self.open_presentation_editor(Some(version), cx);
+        }
+    }
+
+    fn open_presentation_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog.is_some() {
+            return;
+        }
+        self.dismiss_popup_menus(false, window, cx);
+        self.bar_menu = None;
+        self.presentations.menu = Some(position);
+        self.popup_origin = self.presentations.rows.get(index).cloned();
+        self.controls[Control::PresentationMenuNew].focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn presentation_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let position = self.presentations.menu?;
+        let rows = [
+            (
+                Control::PresentationMenuNew,
+                "presentation-menu-new",
+                Msg::MenuNewPresentation,
+            ),
+            (
+                Control::PresentationMenuEdit,
+                "presentation-menu-edit",
+                Msg::MenuEditPresentation,
+            ),
+            (
+                Control::PresentationMenuImport,
+                "presentation-menu-import",
+                Msg::PresentationImport,
+            ),
+            (
+                Control::PresentationMenuDelete,
+                "presentation-menu-delete",
+                Msg::PresentationDelete,
+            ),
+            (
+                Control::PresentationMenuUpdate,
+                "presentation-menu-update",
+                Msg::MenuUpdateSchedule,
+            ),
+        ];
+        let surface = crate::operator::controls::menu_surface()
+            .id("presentation-menu")
+            .debug_selector(|| "presentation-menu".into())
+            .role(Role::Menu)
+            .aria_label(t!(Msg::PresentationListLabel))
+            .accessibility_id("presentation-menu")
+            .min_w(px(180.))
+            .children(rows.map(|(control, id, label)| self.menu_button(control, id, t!(label), cx)))
+            .key_context("SelaPopupMenu")
+            .on_action(cx.listener(|this, _: &MenuNext, window, cx| {
+                this.move_popup_focus(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MenuPrevious, window, cx| {
+                this.move_popup_focus(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                this.move_popup_focus(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusPrevious, window, cx| {
+                this.move_popup_focus(false, window, cx);
+            }))
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.dismiss_popup_menus(false, window, cx);
+            }));
+        let popup = anchored()
+            .position(position)
+            .snap_to_window_with_margin(px(8.));
+        Some(
+            deferred(popup.child(surface))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
     fn select_presentation(&mut self, version: Version) {
         self.presentations.selected = Some(version);
         self.song_selection.clear();
@@ -418,6 +536,7 @@ impl Operator {
             .accessibility_id("presentation-list")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&tab.scroll)
             .flex()
             .flex_col()
             .children(
@@ -439,9 +558,9 @@ impl Operator {
                             .aria_selected(selected)
                             .accessibility_id(format!("presentation-{index}"))
                             .track_focus(&tab.rows[index])
-                            .key_context("SelaControl")
+                            .key_context("SelaControl SelaPresentationRow")
                             .flex_shrink_0()
-                            .h(px(28.))
+                            .h(px(ROW_H))
                             .px_3()
                             .flex()
                             .items_center()
@@ -455,6 +574,15 @@ impl Operator {
                                 window.prevent_default();
                                 this.select_presentation(version);
                                 cx.notify();
+                            }))
+                            .on_action(cx.listener(move |this, _: &OpenSongMenu, window, cx| {
+                                this.select_presentation(version);
+                                let list = &this.presentations.scroll;
+                                let bounds = list.bounds();
+                                let under = px((index + 1) as f32 * ROW_H) + list.offset().y;
+                                let y = (bounds.top() + under).min(bounds.bottom());
+                                let at = point(bounds.left() + px(16.), y);
+                                this.open_presentation_menu(index, at, window, cx);
                             }))
                             .on_click(cx.listener(
                                 move |this, event: &gpui::ClickEvent, window, cx| {
@@ -471,6 +599,20 @@ impl Operator {
                                     cx.notify();
                                 },
                             ))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        this.select_presentation(version);
+                                        this.open_presentation_menu(
+                                            index,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
                             .on_drag(drag, |drag, grabbed, _, cx| {
                                 let text = drag.title.clone().into();
                                 cx.new(|_| DragLabel { text, grabbed })
@@ -493,6 +635,21 @@ impl Operator {
             .gap_1()
             .border_t_1()
             .border_color(rgb(BORDER))
+            .child(self.button(
+                Control::PresentationNew,
+                "presentation-new",
+                t!(Msg::PresentationNewButton),
+                cx,
+            ))
+            .child(
+                self.button(
+                    Control::PresentationEdit,
+                    "presentation-edit",
+                    t!(Msg::PresentationEditButton),
+                    cx,
+                )
+                .when(none, disabled),
+            )
             .child(self.button(
                 Control::ImportPresentation,
                 "import-presentation",

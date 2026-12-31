@@ -547,7 +547,7 @@ impl Operator {
         let selected = self.selected_entry == Some(id);
         let icon = match self.combined_item(id) {
             _ if entry.is_some_and(|entry| entry.scripture.is_some()) => icons::SCRIPTURE,
-            Some(item) if item.is_deck() => icons::LOGO,
+            Some(item) if item.is_presentation() => icons::LOGO,
             _ => icons::SONGS,
         };
         div()
@@ -785,7 +785,7 @@ impl Operator {
         // Media has not drawn it yet.
         let unknown = layer == Layer::Logo && logo.is_none();
         let name = match (&slide, layer) {
-            (Some((_, slide)), Layer::None) => slide.text.clone(),
+            (Some((_, slide)), Layer::None) => slide.said().into_owned(),
             (_, Layer::None) => String::new(),
             _ => layer_name(layer).to_string(),
         };

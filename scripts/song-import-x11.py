@@ -12,7 +12,7 @@ Seeds a new library with the original fixture songs, copies the synthetic
 batch in tests/fixtures/import/batch (OpenLyrics, extensionless OpenSong,
 ChordPro, a malformed XML, a ChordPro file without words and a text note)
 into a temporary folder and launches the operator with a private profile.
-By keyboard: Alt+F, Down x7, Enter opens File > Import > Song Folder...; the
+By keyboard: Alt+F, Down x8, Enter opens File > Import > Song Folder...; the
 portal folder chooser gets the folder. The staged preview must list five
 files (three songs, two failures) with the summary "Ready: 3 ·
 Not importable: 2 · Duplicates: 0", a malformed-file error and the
@@ -49,7 +49,7 @@ import native_x11 as nx
 
 ROOT = Path(__file__).resolve().parent.parent
 BATCH = ROOT / "tests" / "fixtures" / "import" / "batch"
-FOLDER_ITEM_DOWNS = 7  # New Song -> ... -> Import > Song Folder...
+FOLDER_ITEM_DOWNS = 8  # New Song -> ... -> Import > Song Folder...
 IMPORTED = {"Canción del Alba", "Lantern Hymn", "Sungai Kehidupan"}
 # A spare keycode that carries ntilde while the operator runs: GPUI reads
 # the X keymap when it starts and ignores the mapping xdotool would add on

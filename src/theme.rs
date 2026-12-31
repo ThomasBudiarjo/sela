@@ -150,6 +150,7 @@ impl Theme {
             && self.background.as_ref().is_none_or(Background::is_valid)
             && self.elements.is_valid()
             && !self.elements.says_theme()
+            && !self.elements.says_kind()
     }
 
     /// What fills its background and its elements, for whoever looks after the
@@ -744,6 +745,7 @@ pub(crate) mod tests {
             },
         };
         Elements {
+            kind: Default::default(),
             list: names.iter().map(named).collect(),
             behind,
             alone: false,
@@ -764,6 +766,11 @@ pub(crate) mod tests {
             assert_eq!(Theme::decode(&[&bytes[..], &[0]].concat()), None);
             // Only a slide says that of its theme.
             theme.elements.alone = true;
+            assert!(!theme.is_valid());
+            assert_eq!(Theme::decode(&theme.encode()), None);
+            // And only a slide is of a kind.
+            theme.elements.alone = false;
+            theme.elements.kind = Some(element::SlideKind::Blank);
             assert!(!theme.is_valid());
             assert_eq!(Theme::decode(&theme.encode()), None);
         }

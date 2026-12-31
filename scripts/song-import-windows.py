@@ -8,7 +8,7 @@ Windows counterpart of scripts/song-import-x11.py, through UI Automation
   tests/fixtures/import/batch (OpenLyrics, extensionless OpenSong, ChordPro,
   a malformed XML, a ChordPro file without words, a text note) into a
   temporary folder whose name has a space;
-- Alt+F, Down x7, Enter opens Import > Song Folder...; the common folder
+- Alt+F, Down x8, Enter opens Import > Song Folder...; the common folder
   dialog gets the folder path; the staged preview must list five files
   (three songs, two failures) with the summary
   "Ready: 3 · Not importable: 2 · Duplicates: 0" while the library is
@@ -61,7 +61,7 @@ lo = _load("live_output_windows", "live-output-windows.py")
 a11y = _load("a11y_windows", "a11y-windows.py")
 
 BATCH = ROOT / "tests" / "fixtures" / "import" / "batch"
-FOLDER_ITEM_DOWNS = 7  # New Song -> ... -> Import > Song Folder...
+FOLDER_ITEM_DOWNS = 8  # New Song -> ... -> Import > Song Folder...
 QUIT_NOTE = "Finish or cancel the import before quitting."
 WM_CLOSE = 0x0010
 IMPORTED = {"Canción del Alba", "Lantern Hymn", "Sungai Kehidupan"}

@@ -228,7 +228,8 @@ schedule" does nothing yet. Use **Update items in Schedule** instead.
 | See and use its slides | Press the arrow of a row, or `Right`. A click shows a slide in Preview, a double-click sends it live. Drop an image, a video or a theme on one slide to change only that one |
 | Larger or smaller pictures | The view button above the list, or right-click and **View** |
 | Add from a file | The **⋯** button above the list, then **Add Item**: the items of another schedule, an empty presentation, PowerPoint or media |
-| Make a presentation | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
+| Make a presentation with words | **New ▾**, then **New Presentation**. See [Presentations](#presentations) |
+| Make one of pictures and videos | Drop an image or a video from **Media** on the middle of a row with one. Or select several such rows, right-click and choose **Combine into Presentation**. Dragging a row onto another with `Ctrl` held does the same. See [playlists](#play-images-and-videos-one-after-another) |
 | Remove | **Remove**, or right-click and choose **Remove From Schedule**. Sela asks first, with **Remove** and **Keep** |
 | Save | **Save** or `Ctrl+S`. The first save asks for a name. The default folder is `Schedules` in the profile. **Save Schedule As...** switches to the new file |
 | Open | **Open**, `Ctrl+O` or **Open Recent**. With unsaved changes Sela asks first, with **Save**, **Don't Save**, **Cancel** |
@@ -498,8 +499,30 @@ live keeps the slides it has until the next **Go Live**.
 
 ## Presentations
 
-The **Presentations** tab holds PowerPoint files as still pictures of their
-slides. Importing needs Microsoft PowerPoint on this computer. Showing does not:
+The **Presentations** tab holds presentations you write in Sela, and PowerPoint files as still
+pictures of their slides.
+
+### Write one
+
+1. Press **New…** in the tab, or choose **New Presentation** in **New ▾**. Give it a title.
+2. Type the title and the subtitle of the first slide in **Words**. `Down` goes to the next field.
+3. Press **+**, or `Ctrl+Enter`, for another slide with a title and content.
+4. To change what a slide has room for, choose **Theme ▾**: **Title**, **Title & Content**,
+   **Content Only**, **Blank** or **Scripture**. The words stay.
+5. On a **Scripture** slide, double-click the box, find the verses and press Enter.
+6. Press **OK**. It is in the tab.
+
+**Text**, **Scripture**, **Shape**, **Media** and **Format** work as in the Song Editor: move a box by
+dragging it, and style the chosen one in **Format**. An empty box is not on the screen. Words in a
+text box you add with **Text** are only on the slide, not in **Words** and not on the stage display.
+
+To change one, select it and press **Edit…**, or right-click it and choose **Edit
+Presentation…**. The Schedule keeps the version it had: use **Update items in Schedule**. For one service only, choose **Edit
+Item…** in the Schedule.
+
+### Import from PowerPoint
+
+Importing needs Microsoft PowerPoint on this computer. Showing does not:
 once imported, the slides live in your profile.
 
 > **What you lose:** animations, transitions, video and audio. Everything on a
@@ -523,9 +546,10 @@ Sela will not quit during an import: press **Cancel** first.
 | Add to the schedule | Press **Add to Schedule**, or drag the row onto the Schedule pane |
 | Remove | Press **Delete**, then **Yes**. Schedules that use the deck keep it |
 
-Step through a deck like a song, with **Next ›** and **‹ Previous**. The stage
-display shows the deck's name and slide number, but not the picture. Editing a
-deck is not possible: change it in PowerPoint and import it again.
+Step through one like a song, with **Next ›** and **‹ Previous**. The stage
+display shows the words of a slide you wrote. Of a PowerPoint slide it shows the name and slide
+number, but not the picture. The pictures of a PowerPoint file cannot be edited: change it in
+PowerPoint and import it again. **Edit…** can put text and shapes on them.
 
 ## Going live
 

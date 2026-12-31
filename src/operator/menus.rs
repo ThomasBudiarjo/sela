@@ -453,7 +453,19 @@ impl Operator {
 // closes it with focus back where it came from.
 
 /// Items of each popup menu, in order.
-const NEW_MENU_ITEMS: [Control; 2] = [Control::NewSongItem, Control::NewSchedule];
+const NEW_MENU_ITEMS: [Control; 3] = [
+    Control::NewSongItem,
+    Control::NewPresentationItem,
+    Control::NewSchedule,
+];
+/// EasyWorship's order; what Sela has not is left out (EW8-OBS-118).
+const PRESENTATION_MENU_ITEMS: [Control; 5] = [
+    Control::PresentationMenuNew,
+    Control::PresentationMenuEdit,
+    Control::PresentationMenuImport,
+    Control::PresentationMenuDelete,
+    Control::PresentationMenuUpdate,
+];
 /// The order of EW8-OBS-100.
 const IMAGE_MENU_ITEMS: [Control; 9] = [
     Control::MediaMenuImport,
@@ -492,6 +504,7 @@ impl Operator {
             || self.media_menu_shown().is_some()
             || self.collections.menu.is_some()
             || self.scripture.naming.menu.is_some()
+            || self.presentations.menu.is_some()
     }
 
     /// Drawn only on the Media tab of open Resources.
@@ -517,6 +530,8 @@ impl Operator {
             }
         } else if self.scripture.naming.menu.is_some() {
             &[Control::BibleName]
+        } else if self.presentations.menu.is_some() {
+            &PRESENTATION_MENU_ITEMS
         } else if self.new_menu {
             &NEW_MENU_ITEMS
         } else {
@@ -608,6 +623,7 @@ impl Operator {
             .chain(&IMAGE_MENU_ITEMS)
             .chain(&COLLECTION_MENU_ITEMS)
             .chain(&[Control::BibleName])
+            .chain(&PRESENTATION_MENU_ITEMS)
             .copied()
             .chain(item_menu_controls())
             .any(|c| self.controls[c].is_focused(window))
@@ -638,6 +654,7 @@ impl Operator {
         self.media_menu = None;
         self.collections.menu = None;
         self.scripture.naming.menu = None;
+        self.presentations.menu = None;
         if (open && refocus) || self.popup_item_focused(window) {
             match self.popup_origin.clone() {
                 Some(origin) => origin.focus(window, cx),
@@ -786,6 +803,7 @@ pub(crate) enum BarEntry {
 pub(crate) enum BarItem {
     NewHeader,
     NewSong,
+    NewPresentation,
     NewScheduleItem,
     OpenSchedule,
     OpenRecent,
@@ -854,6 +872,7 @@ impl BarItem {
         t!(match self {
             BarItem::NewHeader => Msg::BarNew,
             BarItem::NewSong => Msg::BarNewSong,
+            BarItem::NewPresentation => Msg::BarNewPresentation,
             BarItem::NewScheduleItem => Msg::BarNewSchedule,
             BarItem::OpenSchedule => Msg::BarOpenSchedule,
             BarItem::OpenRecent | BarItem::Recent(_) => Msg::BarOpenRecent,
@@ -925,6 +944,7 @@ impl BarItem {
         match self {
             BarItem::NewHeader => "bar-file-new",
             BarItem::NewSong => "bar-file-new-song",
+            BarItem::NewPresentation => "bar-file-new-presentation",
             BarItem::NewScheduleItem => "bar-file-new-schedule",
             BarItem::OpenSchedule => "bar-file-open",
             BarItem::OpenRecent => "bar-file-open-recent",
@@ -984,6 +1004,7 @@ impl BarItem {
     fn enabled(self, operator: &Operator) -> bool {
         match self {
             BarItem::NewSong
+            | BarItem::NewPresentation
             | BarItem::NewScheduleItem
             | BarItem::OpenSchedule
             | BarItem::SaveSchedule
@@ -1135,6 +1156,7 @@ pub(crate) fn commands(operator: &Operator) -> Vec<Command> {
 const FILE_MENU: &[BarEntry] = &[
     BarEntry::Item(BarItem::NewHeader),
     BarEntry::Item(BarItem::NewSong),
+    BarEntry::Item(BarItem::NewPresentation),
     BarEntry::Item(BarItem::NewScheduleItem),
     BarEntry::Separator,
     BarEntry::Item(BarItem::OpenSchedule),
@@ -1270,6 +1292,7 @@ impl Operator {
         self.media_menu = None;
         self.collections.menu = None;
         self.scripture.naming.menu = None;
+        self.presentations.menu = None;
         self.song_menu = None;
         self.bar_menu = Some(BarMenu {
             top,
@@ -1395,6 +1418,7 @@ impl Operator {
             BarItem::Delete => self.remove_selected(),
             BarItem::SelectAll => self.select_all_entries(),
             BarItem::NewSong => self.open_editor(None, cx),
+            BarItem::NewPresentation => self.open_presentation_editor(None, cx),
             BarItem::NewScheduleItem => self.guard(Then::New, window, cx),
             BarItem::OpenSchedule => self.open_schedule(window, cx),
             BarItem::SaveSchedule => self.save_schedule(cx),

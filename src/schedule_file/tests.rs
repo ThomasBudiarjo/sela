@@ -182,6 +182,22 @@ fn elements_of_themes_round_trip_as_version_13_and_only_they_raise_it() {
 }
 
 #[test]
+fn kinds_of_slides_round_trip_as_version_14_and_only_they_raise_it() {
+    use crate::element::{Elements, Role, SlideKind};
+    let mut titled = item(1, "Titled");
+    let mut elements = Elements::of_kind(SlideKind::Title);
+    elements.holding_mut(Role::Title).unwrap().words = "Welcome".into();
+    titled.song.sections[0].elements = elements;
+    // It has no box that would tell.
+    let mut blank = item(1, "Blank");
+    blank.song.sections[0].elements = Elements::of_kind(SlideKind::Blank);
+    for original in [file(vec![titled]), file(vec![blank])] {
+        assert_eq!(value(&original)["version"], 14);
+        assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    }
+}
+
+#[test]
 fn theme_snapshots_round_trip_and_older_files_open_without_them() {
     use crate::schedule::ItemTheme;
     use crate::theme::Theme;

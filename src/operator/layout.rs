@@ -521,6 +521,12 @@ impl Render for Operator {
                             cx,
                         ))
                         .child(self.menu_button(
+                            Control::NewPresentationItem,
+                            "new-presentation-menu",
+                            t!(Msg::NewPresentationItem),
+                            cx,
+                        ))
+                        .child(self.menu_button(
                             Control::NewSchedule,
                             "new-schedule-menu",
                             t!(Msg::NewScheduleItem),
@@ -531,6 +537,7 @@ impl Render for Operator {
             .children(self.item_menu_overlay(window, cx))
             .children(self.assistant_panel(window, cx))
             .children(self.song_menu_overlay(cx))
+            .children(self.presentation_menu(cx))
             .children(
                 self.collections
                     .menu

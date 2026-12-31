@@ -14,7 +14,7 @@ UNOBSERVED best guess in docs/import.md, "EasyWorship library") to
 and SongWords.db with words for four of them (EW8 and legacy RTF, a \\uN
 escape; one song has no word row and one repeats another's song_uid), and
 records the SHA-256, size and mtime of every file under <tmp>/EasyWorship.
-Launches the operator on a seeded library. By keyboard: Alt+F, Down x8,
+Launches the operator on a seeded library. By keyboard: Alt+F, Down x9,
 Enter opens File > Import > EasyWorship Library...; the portal folder
 chooser gets the EasyWorship *profile* folder (the data folder is found
 below it). The staged preview must list the five rows in title order with
@@ -44,7 +44,7 @@ import ew_library_fixture as fx
 import native_x11 as nx
 
 HERE = Path(__file__).resolve().parent
-EW_ITEM_DOWNS = 8  # New Song -> ... -> Import > EasyWorship Library...
+EW_ITEM_DOWNS = 9  # New Song -> ... -> Import > EasyWorship Library...
 
 
 def song_import_module():

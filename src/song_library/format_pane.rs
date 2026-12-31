@@ -6,6 +6,7 @@
 //! only.
 use super::canvas::Grip;
 use super::element_pane::{ROW, shape_name};
+use super::presentation_mode::kind_name;
 use super::*;
 use crate::ui::theme::{self, ACCENT, BORDER, FAINT};
 use sela::background::{Background, Fill, VideoRef};
@@ -372,6 +373,8 @@ pub(super) enum Menu {
     Shapes,
     /// The toolbar's Scripture list (`verse_pane`), which has its own rows.
     Verses,
+    /// The toolbar's Theme list of a presentation (`presentation_mode`).
+    Kinds,
 }
 
 /// EW8-OBS-027: the Slide pane, and a Text tab beside it for the slide's
@@ -1744,6 +1747,14 @@ impl Library {
                     .map(|s| (shape_name(s).into(), true, false))
                     .collect()
             }
+            Menu::Kinds => {
+                let section = self.draft.sections.get(self.section);
+                let has = section.and_then(|section| section.elements.kind);
+                let kinds = SlideKind::ALL.iter();
+                kinds
+                    .map(|kind| (kind_name(*kind).into(), true, has == Some(*kind)))
+                    .collect()
+            }
             Menu::Color(_) | Menu::Verses => Vec::new(),
         }
     }
@@ -1982,6 +1993,10 @@ impl Library {
                     self.add_shape(shape, window, cx);
                 }
                 return;
+            }
+            (Menu::Kinds, i) => {
+                self.close_menu(window, cx);
+                return self.change_kind(SlideKind::ALL[i], window, cx);
             }
             (Menu::Color(_) | Menu::Verses, _) => {}
         }
@@ -2352,7 +2367,7 @@ impl Library {
         )
     }
 
-    fn menu_list(&self, menu: Menu, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn menu_list(&self, menu: Menu, cx: &mut Context<Self>) -> AnyElement {
         let highlight = self.pane.menu.as_ref().map_or(0, |o| o.highlight);
         let rows = self.menu_rows(menu, cx);
         let row = move |i: usize,

@@ -141,6 +141,16 @@ pub(crate) enum Control {
     /// The sliders of Options › Transitions (M0-07e).
     TransitionDuration,
     TransitionEase,
+    /// The Presentation Editor from the New menu, the Presentations tab and the
+    /// menu of its rows (M4-01b).
+    NewPresentationItem,
+    PresentationNew,
+    PresentationEdit,
+    PresentationMenuNew,
+    PresentationMenuEdit,
+    PresentationMenuImport,
+    PresentationMenuDelete,
+    PresentationMenuUpdate,
 }
 
 /// First tab index of each focus band. Rows are placed by band so lists of
@@ -152,7 +162,7 @@ pub(crate) const SLIDE_TAB_INDEX: isize = 1000;
 pub(crate) const IMAGE_TAB_INDEX: isize = 2000;
 
 impl Control {
-    pub(crate) const ALL: [Control; 110] = [
+    pub(crate) const ALL: [Control; 118] = [
         Self::ResetLayout,
         Self::Quit,
         Self::CollapseResources,
@@ -263,6 +273,14 @@ impl Control {
         Self::ItemMenuDown,
         Self::TransitionDuration,
         Self::TransitionEase,
+        Self::NewPresentationItem,
+        Self::PresentationNew,
+        Self::PresentationEdit,
+        Self::PresentationMenuNew,
+        Self::PresentationMenuEdit,
+        Self::PresentationMenuImport,
+        Self::PresentationMenuDelete,
+        Self::PresentationMenuUpdate,
     ];
 
     pub(crate) const COUNT: usize = Self::ALL.len();
@@ -301,6 +319,14 @@ impl Control {
                 | Self::NewSongButton
                 | Self::NewMenu
                 | Self::NewSongItem
+                | Self::NewPresentationItem
+                | Self::PresentationNew
+                | Self::PresentationEdit
+                | Self::PresentationMenuNew
+                | Self::PresentationMenuEdit
+                | Self::PresentationMenuImport
+                | Self::PresentationMenuDelete
+                | Self::PresentationMenuUpdate
                 | Self::ImportImage
                 | Self::ImportPresentation
                 | Self::DeletePresentation
@@ -334,7 +360,12 @@ impl Control {
     /// menu's second item next to the first and dialog buttons after their rows.
     pub(crate) fn tab_position(self) -> isize {
         match self {
+            Self::NewPresentationItem => Self::NewSongItem.tab_position(),
             Self::NewSchedule => 2 * 11 + 1,
+            // Drawn before it.
+            Self::PresentationNew | Self::PresentationEdit => {
+                Self::ImportPresentation.tab_position()
+            }
             Self::ScheduleView | Self::ScheduleMore => SCHEDULE_TAB_INDEX - 1,
             // Drawn before it.
             Self::Mute | Self::Volume => Self::Previous.tab_position(),
@@ -382,6 +413,12 @@ impl Control {
             | Self::ViewSummary
             | Self::ViewContiguous => Role::MenuItemCheckBox,
             Self::NewSongItem
+            | Self::NewPresentationItem
+            | Self::PresentationMenuNew
+            | Self::PresentationMenuEdit
+            | Self::PresentationMenuImport
+            | Self::PresentationMenuDelete
+            | Self::PresentationMenuUpdate
             | Self::NewSchedule
             | Self::ItemMenuRemove
             | Self::ItemMenuExpand
@@ -1114,6 +1151,27 @@ impl Operator {
                     self.controls[Control::NewMenu].focus(window, cx);
                 }
                 self.open_editor(None, cx);
+            }
+            Control::NewPresentationItem => {
+                self.new_menu = false;
+                self.controls[Control::NewMenu].focus(window, cx);
+                self.open_presentation_editor(None, cx);
+            }
+            Control::PresentationNew => self.open_presentation_editor(None, cx),
+            Control::PresentationEdit => self.edit_presentation(cx),
+            Control::PresentationMenuNew
+            | Control::PresentationMenuEdit
+            | Control::PresentationMenuImport
+            | Control::PresentationMenuDelete
+            | Control::PresentationMenuUpdate => {
+                self.dismiss_popup_menus(true, window, cx);
+                match control {
+                    Control::PresentationMenuNew => self.open_presentation_editor(None, cx),
+                    Control::PresentationMenuEdit => self.edit_presentation(cx),
+                    Control::PresentationMenuImport => self.prompt_presentation(false, cx),
+                    Control::PresentationMenuUpdate => self.begin_update_scan(),
+                    _ => self.delete_presentation(window, cx),
+                }
             }
             Control::LiveOutput => self.toggle_output(),
             Control::Assistant => self.toggle_assistant(window, cx),

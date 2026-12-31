@@ -140,13 +140,13 @@ impl Operator {
             "schedule_add" => self.tool_schedule_add(input),
             "schedule_edit" => self.tool_schedule_edit(input),
             "update_schedule_songs" => {
-                if self.catalog_loading() {
+                if self.library_loading() {
                     return Step::Wait;
                 }
                 let mut changed = 0;
-                for (entry, _, head) in update_items::outdated(&self.schedule, &self.catalog) {
-                    let found = self.catalog.iter().find(|(v, _)| *v == head).cloned();
-                    if let Some((_, title)) = found
+                let outdated = update_items::outdated(&self.schedule, self.library_heads());
+                for (entry, _, head) in outdated {
+                    if let Some(title) = self.library_title(head)
                         && self.schedule.set_version(entry, head, title)
                     {
                         changed += 1;
@@ -503,7 +503,7 @@ impl Operator {
                 .iter()
                 .enumerate()
                 .map(|(i, slide)| {
-                    let text: String = slide.text.chars().take(80).collect();
+                    let text: String = slide.said().chars().take(80).collect();
                     json!({ "slide": i + 1, "label": slide.label, "text": text })
                 })
                 .collect()

@@ -272,6 +272,16 @@ Common Windows prerequisites are listed once in
   run). Re-run: `arrangement-windows.py`; a native editor case is still to be
   written.
 
+- [ ] **PP-ED-10 Presentation Editor** (M4-01b, EW8-OBS-118). Steps: New Presentation…; record the
+  place and size of the title and subtitle boxes, and of those of the other four kinds. Type both in
+  Words, then change the title on the slide. Press + on the first of three slides and record where
+  the new one goes, and what `Ctrl+Enter` does. Change a Title slide with words to Content Only, Blank and
+  Scripture, then back: which words are left? Record the list under Theme with two presentation
+  themes, whether an empty box is seen in Live, how Words shows a slide without boxes, and what Edit Presentation… does with an
+  imported PowerPoint file. Sela now: `docs/presentations.md`; Theme lists the kinds and no themes,
+  a new slide goes after the one shown, words without a box stay as a text box. Re-run:
+  `presentation-editor-x11.py`, `cargo test --bin sela presentation_mode`.
+
 - [ ] **PP-ED-09 Elements of a theme** (M4-01a, EW8-OBS-117). Steps: in the Theme Editor add a text
   box, a star behind the words, a picture and a repeating video; Apply the theme to a song whose
   second slide has a text box and a video of its own, in the same places. Record which is in front

@@ -48,7 +48,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -77,6 +77,9 @@ pub const PICTURES_VERSION: u32 = 12;
 /// First version whose themes may have elements, and whose slides may say
 /// something of those (`element::Elements::says_theme`).
 pub const THEME_ELEMENTS_VERSION: u32 = 13;
+/// First version whose slides may be of a kind (M4-01b,
+/// `element::Elements::says_kind`).
+pub const KINDS_VERSION: u32 = 14;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -547,7 +550,9 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
     let mut looks = verses.clone().chain(songs.clone());
-    let version = if looks.any(|(look, _)| look.as_ref().is_some_and(has_elements))
+    let version = if sections.clone().any(|s| s.elements.says_kind()) {
+        KINDS_VERSION
+    } else if looks.any(|(look, _)| look.as_ref().is_some_and(has_elements))
         || sections.clone().any(|s| s.elements.says_theme())
     {
         THEME_ELEMENTS_VERSION
