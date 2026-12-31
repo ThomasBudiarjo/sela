@@ -5,7 +5,7 @@
 use super::{config, corpus};
 use crate::background::{Aspect, Background, Fill, ImageRef, VideoRef};
 use crate::element::{
-    Border, Element, Elements, Filling, Frame, Reflection, Role, Shape, SlideKind,
+    Border, Element, Elements, Filling, Frame, Masters, Reflection, Role, Shape, SlideKind,
 };
 use crate::format::{
     Align, MAX_FIXED_SIZE, MAX_MARGIN, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR,
@@ -22,6 +22,13 @@ fn check_format(bytes: &[u8]) {
     if let Some(format) = SlideFormat::decode(bytes) {
         assert!(format.is_valid() && !format.is_default(), "{format:?}");
         assert_eq!(format.encode(), bytes, "canonical encoding");
+    }
+}
+
+fn check_masters(bytes: &[u8]) {
+    if let Some(masters) = Masters::decode(bytes) {
+        assert!(masters.is_valid(), "{masters:?}");
+        assert_eq!(masters.encode(), bytes, "canonical encoding");
     }
 }
 
@@ -317,6 +324,25 @@ fn plain(elements: Elements) -> Elements {
     plain
 }
 
+/// Masters of a presentation: something on one of them, and a background.
+pub(crate) fn masters() -> BoxedStrategy<Masters> {
+    let kind = || proptest::sample::select(SlideKind::ALL.to_vec());
+    let background = proptest::option::of(backgrounds());
+    let one = proptest::option::of(kind());
+    (one, elements().boxed(), kind(), background)
+        .prop_map(|(master, standing, kind, background)| {
+            let own = Masters::built_in();
+            let mut elements = own.elements(master).clone();
+            elements.list.extend(plain(standing).list);
+            elements.boxes_in_front(None);
+            let mut masters = own.with(master, elements);
+            masters.of_mut(kind).background = background;
+            masters
+        })
+        .prop_filter("changed", |masters| masters != Masters::built_in())
+        .boxed()
+}
+
 /// Themes (M1-08) as the library and schedule files store them. Boxed: with
 /// their elements they are too large for the stack of a test.
 pub(crate) fn themes() -> BoxedStrategy<Theme> {
@@ -352,6 +378,7 @@ proptest! {
         check_format(&bytes);
         check_background(&bytes);
         check_elements(&bytes);
+        check_masters(&bytes);
         check_theme(&bytes);
         check_song_payload(&bytes);
     }
@@ -361,12 +388,14 @@ proptest! {
         format in slide_formats(),
         background in backgrounds(),
         elements in elements(),
+        masters in masters(),
         theme in themes(),
         edits in super::edits(&["\u{0}", "\u{1}", "\u{ff}", "\u{80}"]),
     ) {
         check_format(&super::apply(format.encode(), &edits));
         check_background(&super::apply(background.encode(), &edits));
         check_elements(&super::apply(elements.encode(), &edits));
+        check_masters(&super::apply(masters.encode(), &edits));
         check_theme(&super::apply(theme.encode(), &edits));
     }
 
@@ -375,8 +404,10 @@ proptest! {
         format in slide_formats(),
         background in backgrounds(),
         elements in elements(),
+        masters in masters(),
         theme in themes(),
     ) {
+        prop_assert_eq!(Masters::decode(&masters.encode()), Some(masters));
         prop_assert_eq!(Theme::decode(&theme.encode()), Some(theme));
         if format.is_default() {
             // The default is never stored, so it never decodes.
@@ -409,6 +440,7 @@ fn retained_corpus_replays_cleanly() {
         check_format(&bytes);
         check_background(&bytes);
         check_elements(&bytes);
+        check_masters(&bytes);
         check_theme(&bytes);
         check_song_payload(&bytes);
     }

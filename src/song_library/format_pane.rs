@@ -4,7 +4,7 @@
 //! slide (EW8-OBS-033, 041); every change is one whole-document undo step, a
 //! whole slider or dial drag included. Original GPUI code on GPUI primitives
 //! only.
-use super::canvas::Grip;
+use super::canvas::{Grip, Run};
 use super::element_pane::{ROW, shape_name};
 use super::presentation_mode::kind_name;
 use super::*;
@@ -394,7 +394,9 @@ pub(super) enum Tab {
 /// change meanwhile, so an element is known by what it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
-    Background,
+    /// Of the slide or master, whether that was in the Layouts tab, and whether
+    /// all slides were selected.
+    Background(Option<SectionId>, bool, bool),
     New(SectionId),
     Element(SectionId, Box<sela::element::Element>),
 }
@@ -1046,7 +1048,16 @@ impl Library {
         let key = slide_key(&self.preview_slide(cx)?);
         let preview = self.preview.as_ref().filter(|p| p.key == key)?;
         match self.chosen() {
-            Some(at) => preview.sizes.get(at).copied().flatten(),
+            // Those of masters are drawn before the slide's own.
+            Some(at) => {
+                let (list, behind) = (&key.3.list, key.3.behind);
+                let own = self.elements()?;
+                let below = match at < own.behind {
+                    true => behind.checked_sub(own.behind)?,
+                    false => list.len().checked_sub(own.list.len())?,
+                };
+                preview.sizes.get(below + at).copied().flatten()
+            }
             None => preview.fitted,
         }
     }
@@ -1088,7 +1099,10 @@ impl Library {
 
     pub(super) fn pane_background(&self) -> Shown {
         if self.layouts {
-            return Shown::Own(self.draft.master.clone());
+            return Shown::Own(match self.master {
+                Some(kind) => self.draft.masters().of(kind).background.clone(),
+                None => self.draft.master.clone(),
+            });
         }
         let mut backgrounds = self.draft.sections[self.format_targets()]
             .iter()
@@ -1116,7 +1130,7 @@ impl Library {
         self.drag_end(cx);
         let mut song = self.current(cx);
         if self.layouts {
-            change(&mut song.master);
+            self.change_master_background(&mut song, change);
         } else {
             for index in self.format_targets() {
                 change(&mut song.sections[index].background);
@@ -1154,7 +1168,7 @@ impl Library {
         if choice == FillChoice::Gradient {
             return;
         }
-        let value = choice.apply(&self.pane_background(), self.layouts);
+        let value = choice.apply(&self.pane_background(), self.on_top());
         self.apply_background(cx, |b| *b = value.clone());
     }
 
@@ -1211,14 +1225,19 @@ impl Library {
                 let slide = self.slide_key()?;
                 Some(Target::Element(slide, element.clone().into()))
             }
-            _ => Some(Target::Background),
+            _ => Some(self.background_target()),
         }
+    }
+
+    /// The background of the slides or the master shown.
+    pub(super) fn background_target(&self) -> Target {
+        Target::Background(self.page_id(), self.layouts, self.all)
     }
 
     /// A file that was read, for what it was chosen for.
     fn put_media(&mut self, media: Picked, size: Extent, target: Target, cx: &mut Context<Self>) {
         match target {
-            Target::Background => match media {
+            Target::Background(..) if target == self.background_target() => match media {
                 Picked::Image(image) => self.choose_image(image, cx),
                 Picked::Video(video) => self.choose_video(video, cx),
             },
@@ -1594,11 +1613,18 @@ impl Library {
         }
     }
 
-    fn step_num(&mut self, num: Num, up: bool, cx: &mut Context<Self>) {
+    pub(super) fn step_num(&mut self, num: Num, up: bool, cx: &mut Context<Self>) {
         if !self.num_enabled(num) {
             return;
         }
         let value = num.step(self.num_value(num, FALLBACK_SIZE), up);
+        if self.on_masters() && self.element().is_some() {
+            let keep = self.canvas.keep;
+            return self.go_on(Run::Step(num), cx, |e| match num.of_element() {
+                true => num.put(e, value, keep),
+                false => num.set(&mut e.format, value),
+            });
+        }
         self.apply_num(num, value, cx);
     }
 
@@ -1612,7 +1638,11 @@ impl Library {
         } else {
             base.saturating_sub(SIZE_STEP).max(1)
         };
-        self.apply_format(cx, |f| f.size = Some(Size::Fixed(size)));
+        let size = Some(Size::Fixed(size));
+        if self.on_masters() && self.element().is_some() {
+            return self.go_on(Run::Step(Num::Size), cx, |e| e.format.size = size);
+        }
+        self.apply_format(cx, |f| f.size = size);
     }
 
     pub(super) fn toggle_style(&mut self, ctl: Ctl, cx: &mut Context<Self>) {
@@ -1679,8 +1709,8 @@ impl Library {
                 ]
             }
             Menu::Fill => {
-                let shown = FillChoice::of(&self.pane_background(), self.layouts);
-                FillChoice::rows(self.layouts)
+                let shown = FillChoice::of(&self.pane_background(), self.on_top());
+                FillChoice::rows(self.on_top())
                     .iter()
                     .map(|&row| {
                         (
@@ -1944,7 +1974,7 @@ impl Library {
                 });
             }
             (Menu::Fill, i) => {
-                if let Some(&choice) = FillChoice::rows(self.layouts).get(i) {
+                if let Some(&choice) = FillChoice::rows(self.on_top()).get(i) {
                     self.choose_fill(choice, cx);
                 }
             }
@@ -2822,7 +2852,7 @@ impl Library {
         self.sync_pane(window, cx);
         let element = self.element().is_some();
         let has_file = self.shown_media().is_some();
-        let tab = if self.layouts {
+        let tab = if self.layouts && !element {
             Tab::Slide
         } else if element {
             // One tab for what is in the element, whatever that is.
@@ -2871,7 +2901,7 @@ impl Library {
                     .when(element, |d| {
                         d.child(self.tab_button(Ctl::TabStyle, Tab::Style, tab, cx))
                     })
-                    .when(!self.layouts && !has_file, |d| {
+                    .when((!self.layouts || element) && !has_file, |d| {
                         d.child(self.tab_button(Ctl::TabText, Tab::Text, tab, cx))
                     })
                     .when(has_file, |d| {
@@ -2971,7 +3001,32 @@ impl Library {
     /// Opacity are not built (M1-05q, M1-05r).
     fn slide_tab(&mut self, cx: &mut Context<Self>) -> Div {
         let shown = self.pane_background();
-        let choice = FillChoice::of(&shown, self.layouts);
+        let choice = FillChoice::of(&shown, self.on_top());
+        let (kind, below) = self.followed();
+        let described = describe(below, cx);
+        let follows = match kind {
+            Some(kind) => t!(
+                Msg::FollowsKind,
+                name = super::presentation_mode::kind_name(kind),
+                description = described
+            ),
+            None => t!(Msg::FollowsMaster, description = described),
+        };
+        let layout = match self.layouts {
+            true => self.master,
+            false => {
+                let section = self.draft.sections.get(self.section);
+                section.and_then(|section| section.elements.kind)
+            }
+        };
+        let swatch = match (&shown, self.layouts) {
+            (Shown::Own(Some(own)), true) => Some(own),
+            _ => below,
+        };
+        let swatch = match plan(swatch) {
+            Plan::Color(rgb) => rgb,
+            Plan::Image(..) | Plan::Video(..) => [0x30, 0x34, 0x3a],
+        };
         let own = match &shown {
             Shown::Own(Some(b)) => Some(b.clone()),
             _ => None,
@@ -3010,12 +3065,13 @@ impl Library {
                             .rounded(px(2.))
                             .border_1()
                             .border_color(rgb(theme::INACTIVE))
-                            .bg(rgb_of(match plan(self.draft.master.as_ref()) {
-                                Plan::Color(rgb) => rgb,
-                                Plan::Image(..) | Plan::Video(..) => [0x30, 0x34, 0x3a],
-                            })),
+                            .bg(rgb_of(swatch)),
                     )
-                    .child(div().text_size(px(12.)).child(t!(Msg::SongMaster))),
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .child(super::master_mode::master_name(layout)),
+                    ),
             )
             .child(section(t!(Msg::SectionBackground)))
             .child(self.dropdown(
@@ -3036,10 +3092,7 @@ impl Library {
                         .mt_1()
                         .text_size(px(11.))
                         .text_color(rgb(theme::MUTED))
-                        .child(t!(
-                            Msg::FollowsMaster,
-                            description = describe(self.draft.master.as_ref(), cx)
-                        )),
+                        .child(follows),
                 )
             })
             .when(choice == Some(FillChoice::Color), |d| {
@@ -3070,7 +3123,16 @@ impl Library {
                     false,
                     true,
                     cx,
-                    |s, w, cx| s.edit_layouts(true, w, cx),
+                    |s, w, cx| {
+                        let slide = s.draft.sections.get(s.section);
+                        match s.presentation {
+                            true => {
+                                let kind = slide.and_then(|slide| slide.elements.kind);
+                                s.show_master(kind, w, cx)
+                            }
+                            false => s.edit_layouts(true, w, cx),
+                        }
+                    },
                 )))
             })
     }

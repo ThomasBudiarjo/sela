@@ -143,18 +143,19 @@ impl Library {
         cx: &mut Context<Self>,
     ) {
         let mut song = self.current(cx);
+        let masters = song.masters().clone();
         let Some(section) = song.sections.get_mut(self.section) else {
             return;
         };
         // The words of a slide that had no kind go where its content goes.
         let words = std::mem::take(&mut section.lyrics);
         if !words.trim().is_empty() {
-            section.elements.turn_into(SlideKind::Content);
+            section.elements.turn_into(SlideKind::Content, &masters);
             if let Some(body) = section.elements.holding_mut(Holds::Content) {
                 body.words = words;
             }
         }
-        section.elements.turn_into(kind);
+        section.elements.turn_into(kind, &masters);
         if let Some(why) = refused(&song, Msg::SongWouldExceed) {
             self.reject_status(why);
             cx.notify();
@@ -169,6 +170,9 @@ impl Library {
 
     /// The empty Scripture box of the slide shown: verses go into it first.
     pub(super) fn scripture_space(&self) -> Option<(usize, sela::element::Frame)> {
+        if self.layouts {
+            return None;
+        }
         let section = self.draft.sections.get(self.section)?;
         let mut list = section.elements.list.iter().enumerate();
         let empty = list.find(|(_, element)| {
@@ -307,14 +311,14 @@ impl Library {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{action, caret, fixture, focused, wait};
     use super::*;
     use core::prelude::v1::test;
     use sela::element::MAX_WORDS;
     use sela::storage::Repository;
 
-    fn editor(
+    pub(crate) fn editor(
         cx: &mut TestAppContext,
     ) -> (
         tempfile::TempDir,
@@ -363,17 +367,17 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn keys(cx: &mut VisualTestContext, keys: &str) {
+    pub(crate) fn keys(cx: &mut VisualTestContext, keys: &str) {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
     }
 
-    fn write(cx: &mut VisualTestContext, words: &str) {
+    pub(crate) fn write(cx: &mut VisualTestContext, words: &str) {
         cx.simulate_input(words);
         cx.run_until_parked();
     }
 
-    fn save(cx: &mut VisualTestContext, view: &Entity<Library>) -> Version {
+    pub(crate) fn save(cx: &mut VisualTestContext, view: &Entity<Library>) -> Version {
         action(cx, view, 1);
         wait(cx, view);
         view.read_with(cx, |v, cx| {

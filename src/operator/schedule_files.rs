@@ -80,6 +80,7 @@ pub(crate) fn looks_to_check(title: &str, look: Option<&ItemTheme>) -> Option<st
         background: theme.background.clone(),
     });
     Some(storage::Song {
+        masters: Default::default(),
         title: title.to_owned(),
         authors: String::new(),
         copyright: String::new(),

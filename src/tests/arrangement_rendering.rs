@@ -23,6 +23,7 @@ fn save(path: &std::path::Path, title: &str, sections: Vec<Section>, variants: V
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: title.into(),
                 authors: String::new(),
                 copyright: String::new(),

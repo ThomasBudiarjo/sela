@@ -291,6 +291,7 @@ mod tests {
 
     fn song(lyrics: &[&str]) -> storage::Song {
         storage::Song {
+            masters: Default::default(),
             title: "T".into(),
             authors: String::new(),
             copyright: String::new(),

@@ -718,6 +718,14 @@ pub enum Msg {
     KindContent,
     KindBlank,
     KindScripture,
+    EditorMasters,
+    MastersNote,
+    MasterBoxStays,
+    SampleSubtitle,
+    SampleContent,
+    SampleScripture,
+    FollowsKind,
+    KindFooter,
     WordsTitle,
     WordsSubtitle,
     WordsContent,
@@ -2292,6 +2300,14 @@ impl Msg {
         Msg::KindContent,
         Msg::KindBlank,
         Msg::KindScripture,
+        Msg::EditorMasters,
+        Msg::MastersNote,
+        Msg::MasterBoxStays,
+        Msg::SampleSubtitle,
+        Msg::SampleContent,
+        Msg::SampleScripture,
+        Msg::FollowsKind,
+        Msg::KindFooter,
         Msg::WordsTitle,
         Msg::WordsSubtitle,
         Msg::WordsContent,
@@ -3943,6 +3959,20 @@ impl Msg {
             Self::KindContent => "Content Only",
             Self::KindBlank => "Blank",
             Self::KindScripture => "Scripture",
+            Self::EditorMasters => "Masters",
+            Self::MastersNote => {
+                "Each master sets how slides of its kind look. Changes on the Master apply to all of them."
+            }
+            Self::MasterBoxStays => {
+                "This box belongs to the master: it cannot be deleted, and its words are written on the slides"
+            }
+            Self::SampleSubtitle => "Subtitle",
+            Self::SampleContent => "Content",
+            Self::SampleScripture => {
+                "Sample of the words of a Bible verse, as long as verses often are\nGenesis 1:1"
+            }
+            Self::FollowsKind => "Follows the {name} master: {description}",
+            Self::KindFooter => "{name} master · for slides of this kind",
             Self::WordsTitle => "title",
             Self::WordsSubtitle => "subtitle",
             Self::WordsContent => "content",
@@ -4096,7 +4126,7 @@ impl Msg {
             Self::FillGradient => "Gradient Fill",
             Self::FillMedia => "Media Fill",
             Self::FillNone => "None",
-            Self::FollowsMaster => "Follows the song master: {description}",
+            Self::FollowsMaster => "Follows the master: {description}",
             Self::FormatOutOfRange => "That format value is out of range. Slide unchanged.",
             Self::HexInvalid => "Enter a color as #RRGGBB. Slide unchanged.",
             Self::HexValueLabel => "Hex Value",
@@ -5856,6 +5886,20 @@ impl Msg {
             Self::KindContent => "Isi Saja",
             Self::KindBlank => "Kosong",
             Self::KindScripture => "Ayat",
+            Self::EditorMasters => "Master",
+            Self::MastersNote => {
+                "Setiap master mengatur tampilan slide jenisnya. Perubahan di Master berlaku untuk semuanya."
+            }
+            Self::MasterBoxStays => {
+                "Kotak ini milik master: tidak bisa dihapus, dan isinya ditulis di slide"
+            }
+            Self::SampleSubtitle => "Subjudul",
+            Self::SampleContent => "Isi",
+            Self::SampleScripture => {
+                "Contoh kata-kata ayat Alkitab, sepanjang ayat pada umumnya\nKejadian 1:1"
+            }
+            Self::FollowsKind => "Mengikuti master {name}: {description}",
+            Self::KindFooter => "Master {name} · untuk slide jenis ini",
             Self::WordsTitle => "judul",
             Self::WordsSubtitle => "subjudul",
             Self::WordsContent => "isi",
@@ -6017,7 +6061,7 @@ impl Msg {
             Self::FillGradient => "Isi Gradien",
             Self::FillMedia => "Isi Media",
             Self::FillNone => "Tidak Ada",
-            Self::FollowsMaster => "Mengikuti master lagu: {description}",
+            Self::FollowsMaster => "Mengikuti master: {description}",
             Self::FormatOutOfRange => "Nilai format itu di luar rentang. Slide tidak berubah.",
             Self::HexInvalid => "Masukkan warna sebagai #RRGGBB. Slide tidak berubah.",
             Self::HexValueLabel => "Nilai Heks",
@@ -7166,7 +7210,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1563);
+        assert_eq!(Msg::ALL.len(), 1571);
     }
 
     #[test]

@@ -174,6 +174,7 @@ pub fn store(
         }
     })?;
     Ok(Song {
+        masters: Default::default(),
         title: prepared.title,
         authors: String::new(),
         copyright: String::new(),

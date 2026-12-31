@@ -40,6 +40,7 @@ fn pin(name: &str, original: &Path) -> VideoRef {
 
 fn song(title: &str, background: Option<Background>, master: Option<Background>) -> Song {
     Song {
+        masters: Default::default(),
         title: title.into(),
         authors: String::new(),
         copyright: String::new(),

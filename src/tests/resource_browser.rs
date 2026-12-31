@@ -12,6 +12,7 @@ fn library_of(dir: &tempfile::TempDir, titles: &[String]) -> std::path::PathBuf 
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: title.clone(),
                     authors: String::new(),
                     copyright: String::new(),

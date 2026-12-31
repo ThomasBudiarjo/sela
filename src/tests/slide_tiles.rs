@@ -8,6 +8,7 @@ use gpui::Pixels;
 fn long_song(sections: usize, lines: usize) -> Song {
     let line = "Heavy lyric line for slow preparation";
     Song {
+        masters: Default::default(),
         title: "Long Hymn".into(),
         authors: String::new(),
         copyright: String::new(),

@@ -8,7 +8,7 @@ use crate::arrangement::{
 };
 use crate::background::Background;
 use crate::collections::Collection;
-use crate::element::Elements;
+use crate::element::{Elements, Masters};
 use crate::format::SlideFormat;
 use crate::import::batch::{self, DuplicateKey};
 use crate::search;
@@ -98,6 +98,9 @@ pub struct Song {
     pub variants: Vec<Variant>,
     /// Background for slides without their own (schema 4); `None` is black.
     pub master: Option<Background>,
+    /// Of a presentation (schema 22); `None` are Sela's own. The background of
+    /// the Master is `master`.
+    pub masters: Option<Box<Masters>>,
     /// Loop Presentation (schema 16): the first slide follows the last.
     pub looping: bool,
 }
@@ -178,6 +181,74 @@ impl Section {
     }
 }
 impl Song {
+    pub fn masters(&self) -> &Masters {
+        self.masters.as_deref().unwrap_or(Masters::built_in())
+    }
+    /// Changes the masters, and the slides that follow them.
+    pub fn set_masters(&mut self, masters: Masters) {
+        let before = self.masters.take();
+        let before = before.as_deref().unwrap_or(Masters::built_in());
+        for section in &mut self.sections {
+            masters.reach(before, &mut section.elements);
+        }
+        let own = masters == *Masters::built_in();
+        self.masters = (!own).then(|| masters.into());
+    }
+    /// The song with what its masters show on its slides (M4-01b). The
+    /// background of the Master stays apart, as a theme may give another.
+    pub fn laid_out(&self) -> std::borrow::Cow<'_, Self> {
+        if self.masters.is_none() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        for section in &mut out.sections {
+            *section = self.laid_section(section);
+        }
+        out.masters = None;
+        std::borrow::Cow::Owned(out)
+    }
+    /// The same for one slide.
+    pub fn laid_section(&self, section: &Section) -> Section {
+        let mut section = section.clone();
+        let Some(masters) = &self.masters else {
+            return section;
+        };
+        let mut standing = masters.standing(None);
+        if let Some(kind) = section.elements.kind {
+            let layout = masters.of(kind);
+            section.background = section.background.or_else(|| layout.background.clone());
+            section.elements = section.elements.over(&masters.standing(Some(kind)));
+        } else if crate::deck::picture(&section, self.master.as_ref()).is_some()
+            || crate::look::is_picture(&section)
+        {
+            return section;
+        } else {
+            // Its words are not in a box.
+            standing.behind = standing.list.len();
+        }
+        section.elements = section.elements.over(&standing);
+        section
+    }
+    /// What fills its slides and masters: each may name a file.
+    pub fn fills(&self) -> impl Iterator<Item = &Background> {
+        let masters = self.masters.iter().flat_map(|masters| masters.fills());
+        let master = self.master.iter().chain(masters);
+        master.chain(self.sections.iter().flat_map(Section::fills))
+    }
+    /// How each text on its slides and masters is written.
+    pub fn formats(&self) -> impl Iterator<Item = &SlideFormat> {
+        let masters = self.masters.iter().flat_map(|masters| masters.formats());
+        self.sections
+            .iter()
+            .flat_map(Section::formats)
+            .chain(masters)
+    }
+    pub fn fills_mut(&mut self) -> impl Iterator<Item = &mut Background> {
+        let masters = self.masters.iter_mut();
+        let masters = masters.flat_map(|masters| masters.fills_mut());
+        let master = self.master.iter_mut().chain(masters);
+        master.chain(self.sections.iter_mut().flat_map(Section::fills_mut))
+    }
     pub fn arrangement(&self, version: Version) -> Result<Arrangement> {
         let sections = self
             .sections
@@ -231,6 +302,10 @@ impl Song {
                 .filter_map(|s| s.background.as_ref())
                 .chain(&self.master)
                 .any(|b| !b.is_valid())
+            || self
+                .masters
+                .as_ref()
+                .is_some_and(|m| !m.is_valid() || **m == *Masters::built_in())
         {
             return Err(Error::Invalid);
         }
@@ -295,6 +370,7 @@ impl Song {
             song_number: String::new(),
             variants: Vec::new(),
             master: None,
+            masters: None,
             looping: false,
             sections: {
                 let mut v = Vec::new();
@@ -377,10 +453,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 21] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+const SCHEMA_VERSIONS: [i64; 22] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
 ];
-const CURRENT: i64 = 21;
+const CURRENT: i64 = 22;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -411,6 +487,10 @@ PRAGMA user_version=20;";
 // The first schema whose slides may be of a kind (M4-01b,
 // `element::Elements::says_kind`): an older Sela would call them damaged.
 const SCHEMA21: &str = "PRAGMA user_version=21;";
+// The masters of a presentation (M4-01b), a row for each revision that changed
+// them, by `element::Masters::encode`.
+const SCHEMA22: &str = "CREATE TABLE song_masters(song BLOB NOT NULL, revision INTEGER NOT NULL, masters BLOB NOT NULL CHECK(length(masters)<=200000), PRIMARY KEY(song,revision), FOREIGN KEY(song,revision) REFERENCES song_revisions(id,revision));
+PRAGMA user_version=22;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -885,6 +965,7 @@ impl Repository {
             tx.execute_batch(SCHEMA19)?;
             tx.execute_batch(SCHEMA20)?;
             tx.execute_batch(SCHEMA21)?;
+            tx.execute_batch(SCHEMA22)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1098,6 +1179,13 @@ impl Repository {
         if version < 21 && upgrade {
             tx.execute_batch(SCHEMA21)?;
         }
+        if version < 22 && upgrade {
+            tx.execute_batch(SCHEMA22)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA22").is_some() {
+                std::process::abort();
+            }
+        }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
             tx.prepare("SELECT variant,name FROM variants")?;
@@ -1159,6 +1247,9 @@ impl Repository {
         }
         if version >= 18 || upgrade {
             tx.prepare("SELECT position,elements FROM section_elements")?;
+        }
+        if version >= 22 || upgrade {
+            tx.prepare("SELECT song,revision,masters FROM song_masters")?;
         }
         tx.commit()?;
         Ok(Self { db })
@@ -1250,6 +1341,16 @@ impl Repository {
                 section.elements =
                     Elements::decode(&row.get::<_, Vec<u8>>(1)?).ok_or(Error::Corrupt)?;
             }
+        }
+        if schema >= 22 {
+            song.masters = self
+                .db
+                .prepare_cached("SELECT masters FROM song_masters WHERE song=? AND revision=?")?
+                .query_row(params![&v.id.0[..], v.revision], |r| r.get::<_, Vec<u8>>(0))
+                .optional()?
+                .map(|bytes| Masters::decode(&bytes).ok_or(Error::Corrupt))
+                .transpose()?
+                .map(Box::new);
         }
         let mut statement = self.db.prepare("SELECT position,variant,name FROM variants WHERE song=? AND revision=? ORDER BY position LIMIT 17")?;
         let mut rows = statement.query(params![&v.id.0[..], v.revision])?;
@@ -1789,6 +1890,12 @@ fn insert_revision(tx: &rusqlite::Transaction, v: Version, song: &Song) -> Resul
         tx.execute(
             "INSERT INTO song_backgrounds VALUES(?,?,?)",
             params![&v.id.0[..], v.revision, master.encode()],
+        )?;
+    }
+    if let Some(masters) = &song.masters {
+        tx.execute(
+            "INSERT INTO song_masters VALUES(?,?,?)",
+            params![&v.id.0[..], v.revision, masters.encode()],
         )?;
     }
     if song.looping {
@@ -3370,6 +3477,7 @@ mod tests {
     }
     fn song() -> Song {
         Song {
+            masters: Default::default(),
             title: "Café e\u{301} سلام".into(),
             authors: "Original 作者".into(),
             copyright: "© test".into(),
@@ -4214,6 +4322,7 @@ mod tests {
     }
     fn lyric_song(title: &str, lyrics: &str) -> Song {
         Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),
@@ -5839,7 +5948,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE section_elements;
+            "DROP TABLE song_masters; DROP TABLE section_elements;
             DROP TABLE theme_default;
             CREATE TABLE theme_default(slot INTEGER PRIMARY KEY CHECK(slot=1), theme BLOB NOT NULL CHECK(length(theme)=16));
             PRAGMA user_version=16;",
@@ -5894,7 +6003,9 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE section_elements; PRAGMA user_version=17;")
+            .execute_batch(
+                "DROP TABLE song_masters; DROP TABLE section_elements; PRAGMA user_version=17;",
+            )
             .unwrap();
         v
     }
@@ -5919,7 +6030,9 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         song.sections[0].elements = crate::element::tests::rich();
         let mut repo = Repository::open(&path).unwrap();
         let v = repo.save_song(None, song.clone()).unwrap();
-        repo.db.execute_batch("PRAGMA user_version=18;").unwrap();
+        repo.db
+            .execute_batch("DROP TABLE song_masters; PRAGMA user_version=18;")
+            .unwrap();
         drop(repo);
         let repo = Repository::open(&path).unwrap();
         assert_eq!(schema_of(&path), CURRENT);
@@ -5933,7 +6046,8 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         repo.save_theme(&theme).unwrap();
         repo.db
             .execute_batch(
-                "CREATE TABLE smaller(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=1024));
+                "DROP TABLE song_masters;
+                CREATE TABLE smaller(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=1024));
                 INSERT INTO smaller SELECT * FROM themes;
                 DROP TABLE themes;
                 ALTER TABLE smaller RENAME TO themes;
@@ -5966,7 +6080,9 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let path = d.path().join("library");
         let mut repo = Repository::open(&path).unwrap();
         let old = repo.save_presentation(titled("Imported")).unwrap();
-        repo.db.execute_batch("PRAGMA user_version=20;").unwrap();
+        repo.db
+            .execute_batch("DROP TABLE song_masters; PRAGMA user_version=20;")
+            .unwrap();
         drop(repo);
         let mut repo = Repository::open(&path).unwrap();
         assert_eq!(schema_of(&path), CURRENT);
@@ -5983,6 +6099,70 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert!(repo.check_search().unwrap());
         repo.rebuild_search().unwrap();
         assert!(repo.check_search().unwrap());
+    }
+    /// A schema 21 library: a current one without masters.
+    fn schema21(path: &std::path::Path) -> Version {
+        let mut repo = Repository::open(path).unwrap();
+        let old = repo.save_presentation(titled("Twenty-one")).unwrap();
+        repo.db
+            .execute_batch("DROP TABLE song_masters; PRAGMA user_version=21;")
+            .unwrap();
+        old
+    }
+    #[test]
+    fn schema21_migration_changes_no_master_behind_a_verified_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let old = schema21(&path);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.song(old).unwrap(), titled("Twenty-one"));
+        let backup = d.path().join("library.schema21-backup");
+        assert_eq!(schema_of(&backup), 21);
+        let before = Repository::open_internal(&backup, false).unwrap();
+        assert_eq!(before.song(old).unwrap(), titled("Twenty-one"));
+
+        // Each revision keeps its own.
+        let mut song = titled("Twenty-one");
+        let picture = |name: &str| {
+            let picture = crate::element::tests::picture(name);
+            picture.image().unwrap().clone()
+        };
+        let masters = crate::element::tests::masters(picture("Logo.png"), picture("Sky.png"));
+        song.set_masters(masters);
+        let new = repo.save_song(Some(old), song.clone()).unwrap();
+        assert_eq!(repo.song(new).unwrap(), song);
+        assert!(repo.song(old).unwrap().masters.is_none());
+        repo.db
+            .execute("UPDATE song_masters SET masters=x'01'", [])
+            .unwrap();
+        assert_eq!(repo.song(new), Err(Error::Corrupt));
+        song.masters = Some(Masters::built_in().clone().into());
+        assert_eq!(song.validate(), Err(Error::Invalid), "those are not stored");
+    }
+    #[test]
+    fn schema21_migration_abort_keeps_schema21_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA22";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 22 abort hook did not run");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        schema21(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::tests::schema21_migration_abort_keeps_schema21_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(schema_of(&path), 21);
+        assert_eq!(schema_of(&d.path().join("library.schema21-backup")), 21);
     }
     #[test]
     fn schema19_migration_abort_keeps_schema19_and_the_verified_backup() {
@@ -6069,7 +6249,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE section_elements; DROP TABLE song_loops; PRAGMA user_version=15;",
+                "DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; PRAGMA user_version=15;",
             )
             .unwrap();
         v
@@ -6118,7 +6298,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
+            "DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; PRAGMA user_version=8;",
         )
         .unwrap();
         v
@@ -6175,7 +6355,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         drop(repo);
         let db = Connection::open(path).unwrap();
         db.execute_batch(
-            "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
+            "DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE alert_templates; DROP TABLE alert_tokens; DROP TABLE media_files; DROP TABLE collection_media; DROP TABLE collection_songs; DROP TABLE collection_rules; DROP TABLE collections; DROP INDEX songs_presentations; ALTER TABLE songs DROP COLUMN kind; DROP TABLE themes; DROP TABLE song_themes; DROP TABLE theme_default; PRAGMA user_version=7;",
         )
         .unwrap();
         v

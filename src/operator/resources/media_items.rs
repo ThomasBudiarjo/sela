@@ -131,6 +131,7 @@ fn song(profile: &Path, file: &MediaFile, own: &MediaProperties) -> Result<Song,
         },
     };
     Ok(Song {
+        masters: Default::default(),
         title: own.title_of(file).to_owned(),
         authors: String::new(),
         copyright: String::new(),

@@ -61,6 +61,7 @@ pub fn to_song(parsed: &ParsedSong) -> Result<Song, Error> {
         }]
     };
     let song = Song {
+        masters: Default::default(),
         title: parsed.title.clone(),
         authors: parsed.authors.join(AUTHOR_SEPARATOR),
         copyright: parsed.copyright.clone(),

@@ -109,6 +109,7 @@ fn song(rng: &mut Rng, words: &[String]) -> Song {
         })
         .collect();
     Song {
+        masters: Default::default(),
         title,
         authors: format!(
             "{} {}",

@@ -360,6 +360,7 @@ mod tests {
     fn schema10(path: &std::path::Path) -> Version {
         let mut repo = Repository::open(path).unwrap();
         let song = Song {
+            masters: Default::default(),
             title: "Ten".into(),
             authors: String::new(),
             copyright: String::new(),
@@ -383,7 +384,7 @@ mod tests {
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
+                "DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; DROP TABLE alert_templates; DROP TABLE alert_tokens; PRAGMA user_version=10;",
             )
             .unwrap();
         v
@@ -482,7 +483,7 @@ mod tests {
         Connection::open(path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
+                "DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; DROP TABLE collection_media; ALTER TABLE collections DROP COLUMN shelf; ALTER TABLE collections DROP COLUMN types; ALTER TABLE alert_templates DROP COLUMN until; DROP TABLE alert_tokens; PRAGMA user_version=11;",
             )
             .unwrap();
     }

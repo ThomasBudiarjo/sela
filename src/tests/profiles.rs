@@ -38,6 +38,7 @@ fn save_song(library: &Path, based_on: Option<sela::storage::Version>, title: &s
         .save_song(
             based_on,
             Song {
+                masters: Default::default(),
                 title: title.into(),
                 authors: String::new(),
                 copyright: String::new(),

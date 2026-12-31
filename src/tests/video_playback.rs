@@ -48,6 +48,7 @@ pub(super) fn library_with_video_song(dir: &tempfile::TempDir) -> (PathBuf, Vide
         background,
     };
     let song = |title: &str, sections, master| Song {
+        masters: Default::default(),
         title: title.into(),
         authors: String::new(),
         copyright: String::new(),

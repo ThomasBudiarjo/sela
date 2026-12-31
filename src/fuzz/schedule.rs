@@ -1,7 +1,7 @@
 //! `.selaschedule` documents (`schedule_file::decode`). A schedule file is
 //! the one document Sela opens from anywhere (USB sticks, mail, another
 //! church's machine), so it is fully untrusted.
-use super::codecs::{backgrounds, slide_formats, themes};
+use super::codecs::{backgrounds, masters, slide_formats, themes};
 use super::{config, corpus, mutated, within};
 use crate::arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId};
 use crate::schedule::{ItemTheme, Remarks};
@@ -97,6 +97,7 @@ pub(crate) fn songs() -> impl Strategy<Value = Song> {
         proptest::collection::vec(section, 1..6),
         proptest::collection::vec(variant, 0..3),
         proptest::option::of(backgrounds()),
+        proptest::option::of(masters()),
         any::<[u8; 16]>(),
     )
         .prop_map(
@@ -105,6 +106,7 @@ pub(crate) fn songs() -> impl Strategy<Value = Song> {
                 sections,
                 variants,
                 master,
+                masters,
                 random,
             )| {
                 let sections: Vec<Section> = sections
@@ -136,6 +138,7 @@ pub(crate) fn songs() -> impl Strategy<Value = Song> {
                     })
                     .collect();
                 Song {
+                    masters: masters.map(Box::new),
                     title,
                     authors,
                     copyright,

@@ -20,6 +20,7 @@ fn save(library: &std::path::Path, (title, author, words): (&str, &str, &str)) {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: title.into(),
                 authors: author.into(),
                 copyright: String::new(),

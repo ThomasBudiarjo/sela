@@ -33,7 +33,7 @@ use crate::{
     schedule::ItemTheme,
     schedule_file::{self, ReadError, ScheduleFile},
     settings,
-    storage::{self, Repository, Section},
+    storage::{self, Repository},
     theme::Theme,
     videos::{self},
 };
@@ -600,12 +600,7 @@ fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Backgro
     let verses = verses.flat_map(|item| item.theme.iter_mut().flat_map(ItemTheme::themes_mut));
     let verses = verses.flat_map(Theme::fills_mut);
     let songs = file.items.iter_mut().flat_map(|item| {
-        let song = item
-            .song
-            .master
-            .iter_mut()
-            .chain(item.song.sections.iter_mut().flat_map(Section::fills_mut));
-        song.chain(
+        item.song.fills_mut().chain(
             item.theme
                 .iter_mut()
                 .flat_map(|theme| theme.theme.fills_mut()),
@@ -625,9 +620,7 @@ fn backgrounds(file: &ScheduleFile) -> Vec<&Background> {
         .iter()
         .flat_map(|item| {
             item.song
-                .master
-                .iter()
-                .chain(item.song.sections.iter().flat_map(Section::fills))
+                .fills()
                 .chain(item.theme.iter().flat_map(|theme| theme.theme.fills()))
         })
         .chain(verse_themes(file).flat_map(Theme::fills))
@@ -660,9 +653,7 @@ pub fn font_families(file: &ScheduleFile) -> Vec<String> {
     let mut seen = HashSet::new();
     let formats = file.items.iter().flat_map(|item| {
         item.song
-            .sections
-            .iter()
-            .flat_map(Section::formats)
+            .formats()
             .chain(item.theme.iter().flat_map(|t| t.theme.formats()))
     });
     formats

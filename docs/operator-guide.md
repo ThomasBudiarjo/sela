@@ -516,6 +516,11 @@ pictures of their slides.
 dragging it, and style the chosen one in **Format**. An empty box is not on the screen. Words in a
 text box you add with **Text** are only on the slide, not in **Words** and not on the stage display.
 
+To change the look of all slides at once, open **Masters**, beside **Slides**. The **Master** is for the
+whole presentation, and each one below it is for the slides of one kind. Choose one, then set its
+background, style or move its boxes, or add a logo. The slides follow, except in what you changed
+on a slide itself.
+
 To change one, select it and press **Edit…**, or right-click it and choose **Edit
 Presentation…**. The Schedule keeps the version it had: use **Update items in Schedule**. For one service only, choose **Edit
 Item…** in the Schedule.

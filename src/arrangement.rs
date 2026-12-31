@@ -10,7 +10,7 @@ pub const MAX_NAME_BYTES: usize = 256;
 /// Structural payload budget (UTF-8 plus IDs/count prefixes), not an RSS limit.
 pub const MAX_ARRANGEMENT_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SectionId(pub Id);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OccurrenceId(pub Id);

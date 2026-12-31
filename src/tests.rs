@@ -754,6 +754,7 @@ fn library_with_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Signal Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -1008,6 +1009,7 @@ fn library_with_background_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Backdrop Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -1064,6 +1066,7 @@ fn library_with_two_backgrounds(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Duet Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -1553,6 +1556,7 @@ fn library_with_formatted_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Fallback Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -1596,6 +1600,7 @@ fn library_with_songs(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: SECOND_SONG.into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -2371,6 +2376,7 @@ fn song_menu_items_order_disabled_items_and_dismissal(cx: &mut TestAppContext) {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Third Psalm".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -4823,6 +4829,7 @@ fn library_with_heavy_song(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Heavy Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -5112,6 +5119,7 @@ mod preflight_ui {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Pinned Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -5781,6 +5789,7 @@ mod schedule_files_ui {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Different Song".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -6477,6 +6486,7 @@ mod arrangements {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Arranged".into(),
                     authors: String::new(),
                     copyright: String::new(),

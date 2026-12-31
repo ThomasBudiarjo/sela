@@ -6,10 +6,12 @@
 //!
 //! - Text format: the slide's own field, else the theme's field, else the
 //!   built-in default (white, centered, auto size, 32 px inset).
-//! - Background: the slide's own, else the song master (M1-05h), else the
+//! - Background: the slide's own, else the master of its kind (M4-01b), else the
+//!   song master (M1-05h), else the
 //!   theme background, else black (EW8-OBS-037..041: the Master is a layout
 //!   of the song's theme; Sela keeps the song master in between).
-//! - Elements (M4-01a): the theme's stand on every slide, behind the slide's own,
+//! - Elements (M4-01a): the theme's stand on every slide, behind those of the
+//!   masters (`Song::laid_out`) and the slide's own,
 //!   unless the slide says otherwise or is only a picture.
 //! - Copyright strip: drawn when the song has copyright text and the theme
 //!   shows the copyright element (EW8-OBS-032 Theme Elements, EW8-OBS-063).
@@ -319,15 +321,15 @@ pub fn name_ok(name: &str) -> bool {
 /// master when the song has none. A slide that is only a picture stays that.
 /// The song's own data is never changed, so removing a theme restores it.
 pub fn apply(song: &Song, theme: &Theme) -> Song {
-    let mut out = song.clone();
+    let mut out = song.laid_out().into_owned();
     if theme.is_neutral() {
         return out;
     }
     // Its pictures may be that of the master.
     let deck = crate::deck::is_deck(song);
-    for section in &mut out.sections {
+    for (section, own) in out.sections.iter_mut().zip(&song.sections) {
         section.format = section.format.over(&theme.format);
-        if !deck && !crate::look::is_picture(section) {
+        if !deck && !crate::look::is_picture(own) {
             section.elements = section.elements.over(&theme.elements);
         }
     }
@@ -513,6 +515,7 @@ pub(crate) mod tests {
 
     fn song() -> Song {
         Song {
+            masters: Default::default(),
             title: "Theme Fixture".into(),
             authors: "Original Author".into(),
             copyright: "Original Copyright".into(),
@@ -826,6 +829,103 @@ pub(crate) mod tests {
         song.master = song.sections[0].background.take();
         assert!(crate::deck::is_deck(&song));
         assert!(crate::deck::is_deck(&apply(&song, &theme)));
+    }
+
+    /// The slide, the master of its kind, the Master, the theme (M4-01b).
+    #[test]
+    fn masters_are_between_a_slide_and_its_theme() {
+        use element::{Element, Masters, SlideKind};
+        let colors = [[1; 3], [2; 3], [3; 3]].map(|rgb| Some(Background::color(rgb)));
+        let [slide, kind, master] = colors;
+        let mut song = song();
+        song.sections.truncate(1);
+        song.sections[0].lyrics.clear();
+        song.sections[0].background = None;
+        song.master = None;
+        let words = |words: &str| Element {
+            words: words.into(),
+            ..Element::text(element::tests::FRAME)
+        };
+        for (kind, said) in [
+            (SlideKind::Title, "Welcome"),
+            (SlideKind::Blank, ""),
+            (SlideKind::Title, "Bye"),
+        ] {
+            let mut section = song.sections[0].clone();
+            section.id = SectionId::allocate();
+            section.elements = Elements::of_kind(kind);
+            if let Some(first) = section.elements.list.first_mut() {
+                first.words = said.into();
+            }
+            song.sections.push(section);
+        }
+        // One that was made without a kind has words of its own.
+        song.sections[0].lyrics = "Old".into();
+        let mut masters = Masters::built_in().clone();
+        for page in [None, Some(SlideKind::Title)] {
+            let mut elements = masters.elements(page).clone();
+            elements.add(words(page.map_or("all", |_| "titles")));
+            elements.boxes_in_front(None);
+            masters = masters.with(page, elements);
+        }
+        masters.of_mut(SlideKind::Title).background = kind.clone();
+        song.set_masters(masters);
+        song.sections[3].background = slide.clone();
+        song.sections[3].elements.alone = true;
+        let theme = Theme {
+            elements: standing(&["theme"], 0),
+            ..styled()
+        };
+        let backgrounds = |song: &Song, theme: &Theme| {
+            let slides = crate::slides::slides(&apply(song, theme));
+            slides.into_iter().map(|s| s.background).collect::<Vec<_>>()
+        };
+        let own = theme.background.clone();
+        let expected = [own.clone(), kind.clone(), own, slide.clone()];
+        assert_eq!(backgrounds(&song, &theme), expected);
+        song.master = master.clone();
+        let expected = [master.clone(), kind.clone(), master.clone(), slide.clone()];
+        for theme in [&theme, &Theme::built_in()] {
+            assert_eq!(backgrounds(&song, theme), expected);
+        }
+        let themed = apply(&song, &theme);
+        // Behind words that are in no box.
+        assert_eq!(told(&themed.sections[0]), (vec!["all", "theme"], 1));
+        let title = vec!["theme", "all", "titles", "Welcome", ""];
+        assert_eq!(told(&themed.sections[1]), (title, 0));
+        assert_eq!(told(&themed.sections[2]), (vec!["theme", "all"], 0));
+        assert_eq!(told(&themed.sections[3]), (vec!["Bye", ""], 0));
+        // The same without a theme, and what was laid out stays so.
+        let shown = song.laid_out().into_owned();
+        assert_eq!(apply(&song, &Theme::built_in()), shown);
+        assert!(shown.masters.is_none());
+        assert_eq!(*shown.laid_out(), shown);
+        let slides = crate::slides::slides(&song);
+        let shown: Vec<_> = slides.into_iter().map(|slide| slide.background).collect();
+        assert_eq!(shown, [master.clone(), kind, master, slide]);
+        // A picture on a master makes no slide one that is only a picture.
+        let mut masters = Masters::built_in().clone();
+        let photo = element::tests::picture("Sun.png").fill.map(|f| f.with);
+        masters.of_mut(SlideKind::Blank).background = photo.clone();
+        let mut on_photo = song.clone();
+        on_photo.set_masters(masters);
+        let themed = apply(&on_photo, &theme);
+        assert_eq!(themed.sections[2].background, photo);
+        assert_eq!(told(&themed.sections[2]).0, ["theme"]);
+        // A slide that is only a picture stays that.
+        let picture = song.sections[0].clone();
+        song.sections = vec![Section {
+            lyrics: String::new(),
+            background: element::tests::picture("Sun.png").fill.map(|f| f.with),
+            ..picture
+        }];
+        assert_eq!(song.laid_out().sections, song.sections);
+        assert!(crate::deck::is_deck(&song));
+        // Also with a text box on it, as for a theme.
+        song.sections[0].elements.add(words("box"));
+        assert_eq!(song.laid_out().sections, song.sections);
+        song.sections[0].elements = Elements::of_kind(SlideKind::Blank);
+        assert!(crate::deck::is_presentation(&song) && !crate::deck::is_deck(&song));
     }
 
     #[test]

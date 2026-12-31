@@ -136,6 +136,7 @@ mod tests {
             background: None,
         };
         Song {
+            masters: Default::default(),
             title: "Edit".into(),
             authors: String::new(),
             copyright: String::new(),

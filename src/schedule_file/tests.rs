@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 fn song(title: &str) -> Song {
     Song {
+        masters: Default::default(),
         title: title.into(),
         authors: "Original 作者".into(),
         copyright: "© test".into(),
@@ -195,6 +196,21 @@ fn kinds_of_slides_round_trip_as_version_14_and_only_they_raise_it() {
         assert_eq!(value(&original)["version"], 14);
         assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
     }
+}
+
+#[test]
+fn masters_round_trip_as_version_15() {
+    let mut original = item(1, "Notices");
+    let [logo, sky] = ["Logo.png", "Sky.png"].map(crate::element::tests::picture);
+    let masters =
+        crate::element::tests::masters(logo.image().unwrap().clone(), sky.image().unwrap().clone());
+    original.song.set_masters(masters);
+    let original = file(vec![original]);
+    assert_eq!(value(&original)["version"], 15);
+    assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    let mut damaged = value(&original);
+    damaged["items"][0]["song"]["masters"] = "01".into();
+    assert!(decode(damaged.to_string().as_bytes()).is_err());
 }
 
 #[test]

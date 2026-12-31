@@ -4,6 +4,7 @@ use crate::{
     arrangement::{Occurrence, OccurrenceId, SectionId},
     background::{Aspect, Background, Fill},
     deck::{self, MAX_SLIDES},
+    element::SlideKind,
     format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
     playback::Clip,
     slides::INSET,
@@ -55,10 +56,20 @@ pub fn with_background(song: &Song, at: Option<SectionId>, background: &Backgrou
             for section in song.sections.iter_mut().filter(|s| !is_picture(s)) {
                 section.background = None;
             }
+            clear_masters(&mut song);
             song.master = Some(background.clone());
         }
     }
     song
+}
+
+/// The masters without backgrounds of their own. What stands on them stays.
+fn clear_masters(song: &mut Song) {
+    let mut masters = song.masters().clone();
+    for kind in SlideKind::ALL {
+        masters.of_mut(kind).background = None;
+    }
+    song.set_masters(masters);
 }
 
 /// The song without a look of its own, so that all of it follows its theme.
@@ -74,6 +85,7 @@ pub fn plain(song: &Song) -> Song {
         };
         section.elements = section.elements.undressed();
     }
+    clear_masters(&mut song);
     song.master = None;
     song
 }
@@ -202,6 +214,7 @@ mod tests {
             })
             .to_vec();
         Song {
+            masters: Default::default(),
             title: "Hymn".into(),
             authors: "A".into(),
             copyright: String::new(),
@@ -265,6 +278,31 @@ mod tests {
             with_background(&song, None, &image("new")).sections[3].background,
             own
         );
+    }
+
+    /// Also over the master of its kind. What stands on that stays (M4-01b).
+    #[test]
+    fn a_dropped_background_is_behind_slides_of_every_kind() {
+        use crate::element::{Elements, tests};
+        let mut slides = song();
+        slides.sections.truncate(1);
+        slides.sections[0].lyrics = String::new();
+        slides.sections[0].background = None;
+        slides.sections[0].elements = Elements::of_kind(SlideKind::Blank);
+        slides.variants.clear();
+        let [logo, sky] = ["Logo.png", "Sky.png"].map(tests::picture);
+        let pins = [logo, sky].map(|e| e.image().unwrap().clone());
+        let [logo, sky] = pins;
+        slides.set_masters(tests::masters(logo, sky.clone()));
+        let built_in = Theme::built_in();
+        assert_eq!(shown(&slides, &built_in), [Some(Background::image(sky))]);
+        let new = image("new");
+        let dropped = with_background(&slides, None, &new);
+        assert_eq!(shown(&dropped, &built_in), [Some(new)]);
+        assert_eq!(shown(&plain(&slides), &navy()), [navy().background]);
+        for song in [dropped, plain(&slides)] {
+            assert_eq!(song.masters().standing(None).list.len(), 2);
+        }
     }
 
     /// It is not only a picture: its words are in a text box (M4-01b).

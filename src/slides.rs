@@ -343,6 +343,7 @@ pub fn project(song: &Song, chosen: Option<VariantId>) -> Projection {
         pages: Vec::new(),
         sections: Vec::new(),
     };
+    let song = &*song.laid_out();
     for section in ordered(song, chosen) {
         let split = section_pages(section, song.master.as_ref());
         let of = u16::try_from(split.len()).unwrap_or(u16::MAX);
@@ -1047,6 +1048,7 @@ mod tests {
 
     fn song(sections: &[(&str, &str)]) -> Song {
         Song {
+            masters: Default::default(),
             title: "Signal Hymn".into(),
             authors: String::new(),
             copyright: String::new(),

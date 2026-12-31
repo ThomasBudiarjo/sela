@@ -235,6 +235,16 @@ impl Elements {
         self.list.iter().rposition(|element| element.holds(point))
     }
 
+    /// The smallest one at `point`. On a master the boxes are in front of all
+    /// else and mostly empty.
+    pub fn smallest_at(&self, point: Place) -> Option<usize> {
+        let list = self.list.iter().enumerate().rev();
+        let held = list.filter(|(_, element)| element.holds(point));
+        let size = |frame: &Frame| u64::from(frame.width) * u64::from(frame.height);
+        let smallest = held.min_by_key(|(_, element)| size(&element.frame));
+        smallest.map(|(at, _)| at)
+    }
+
     /// Moves one between the others and the slide's own words, which count as
     /// one of them when there are any; where it is afterwards.
     pub fn reorder(&mut self, at: usize, order: Order, words: bool) -> usize {

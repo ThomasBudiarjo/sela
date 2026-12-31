@@ -62,6 +62,7 @@ fn section(label: &str, font: Option<&str>, image: Option<ImageRef>) -> Section 
 
 fn song(title: &str, sections: Vec<Section>) -> Song {
     Song {
+        masters: Default::default(),
         title: title.into(),
         authors: "S04 author".into(),
         copyright: String::new(),

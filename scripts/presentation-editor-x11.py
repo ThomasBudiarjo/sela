@@ -77,6 +77,15 @@ def body(session: nx.Session) -> str:
         right, bottom = at(middle[0] + 700, middle[1] + 70)
         return image.count(light, step=1, region=(left, top, right, bottom))
 
+    def wait_for_words(*places: tuple[float, float]) -> None:
+        """The picture of the slide comes a second after the last key."""
+        try:
+            nx.wait_until(
+                lambda: all(ink(nx.capture(window), place) for place in places), 10, ""
+            )
+        except nx.Failure:
+            pass  # The check below says what is missing.
+
     def pick(row: int) -> None:
         """A row of the Theme list, from its first one."""
         click("editor-button-38")
@@ -98,6 +107,7 @@ def body(session: nx.Session) -> str:
     nx.type_text(window, "Welcome")
     nx.press(window, "Down")
     nx.type_text(window, "Sunday service")
+    wait_for_words(TITLE, SUBTITLE)
     image = capture("02-title-written")
     if not ink(image, TITLE) or not ink(image, SUBTITLE):
         raise nx.Failure("the title and the subtitle are not on the slide")
@@ -107,6 +117,7 @@ def body(session: nx.Session) -> str:
     nx.type_text(window, "Choir at nine")
     nx.press(window, "Return")
     nx.type_text(window, "Lunch at noon")
+    wait_for_words((960, 150), CONTENT)
     image = capture("03-content")
     if not ink(image, (960, 150)) or not ink(image, CONTENT):
         raise nx.Failure("the title and the content are not on the second slide")

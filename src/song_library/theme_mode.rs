@@ -176,6 +176,7 @@ pub(super) fn theme_window_title(name: &str) -> String {
 /// the theme's format and background, the name as its title.
 pub(super) fn sample(theme: &Theme) -> Song {
     Song {
+        masters: Default::default(),
         title: theme.name.clone(),
         authors: String::new(),
         copyright: if theme.show_copyright {

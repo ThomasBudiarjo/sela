@@ -192,6 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ];
         for (title, authors, copyright, admin, number, labels) in songs {
             let song = Song {
+                masters: Default::default(),
                 title: title.into(),
                 authors: authors.into(),
                 copyright: copyright.into(),
@@ -216,6 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // "Metadata Hymn" carries every song property; "Plain Hymn" has no
         // copyright text, so it must show no strip (VAL-SONG-002).
         let song = |title: &str, authors: &str, copyright: &str, admin: &str, number: &str| Song {
+            masters: Default::default(),
             title: title.into(),
             authors: authors.into(),
             copyright: copyright.into(),
@@ -261,6 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Heavy Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -311,6 +314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Arranged Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -335,6 +339,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Vanished Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -401,6 +406,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Harbor Light".into(),
                     authors: "Original fixture".into(),
                     copyright: String::new(),
@@ -456,6 +462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..video.clone()
         };
         let plain = |title: &str, sections: Vec<Section>, master: Option<Background>| Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),
@@ -500,6 +507,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Backdrop Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -537,6 +545,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Formatted Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -604,6 +613,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Signal Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),
@@ -675,6 +685,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Quiet Canticle".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -694,6 +705,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: format!("Study Hymn {k}"),
                     authors: String::new(),
                     copyright: String::new(),

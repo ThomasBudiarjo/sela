@@ -251,6 +251,8 @@ pub fn check(
         if cancelled() {
             return None;
         }
+        // What its masters show counts for the slides that show it.
+        let song = &*song.laid_out();
         let mut item = ItemReport {
             index,
             title: song.title.clone(),
@@ -588,7 +590,13 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{arrangement::SectionId, background::Background, fonts::Catalog, storage::Section};
+    use crate::{
+        arrangement::SectionId,
+        background::Background,
+        element::{Elements, SlideKind},
+        fonts::Catalog,
+        storage::Section,
+    };
     use image::ImageEncoder;
     use sha2::{Digest, Sha256};
     use std::{
@@ -628,6 +636,7 @@ mod tests {
 
     fn song(title: &str, master: Option<Background>, sections: Vec<Section>) -> Song {
         Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),
@@ -1031,6 +1040,30 @@ mod tests {
             background: Some(Background::video(video.clone())),
             ..slide(None, None)
         }
+    }
+
+    #[test]
+    fn what_a_master_shows_is_missing_on_the_slides_of_its_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let [logo, sky] = ["Logo.png", "Sky.png"].map(|name| pin(name, name.as_bytes()));
+        let slides = [SlideKind::Title, SlideKind::Blank].map(|kind| Section {
+            elements: Elements::of_kind(kind),
+            lyrics: String::new(),
+            ..slide(None, None)
+        });
+        let mut notices = song("Notices", None, slides.into());
+        notices.set_masters(crate::element::tests::masters(logo, sky));
+        let report = check(dir.path(), &[notices], &Fonts::new(), &|| false).unwrap();
+        let images = report.items[0].images.iter();
+        let mut images: Vec<_> = images
+            .map(|issue| (issue.image.name.as_str(), issue.uses.clone()))
+            .collect();
+        images.sort_by_key(|(name, _)| *name);
+        let both = vec![Use::Slide(0), Use::Slide(1)];
+        assert_eq!(
+            images,
+            [("Logo.png", both), ("Sky.png", vec![Use::Slide(1)])]
+        );
     }
 
     #[test]

@@ -93,6 +93,13 @@ struct Copied(Element);
 
 impl Global for Copied {}
 
+/// Keys or clicks that go on with what the one before began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Run {
+    Move,
+    Step(super::format_pane::Num),
+}
+
 /// What the pointer is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hold {
@@ -132,7 +139,7 @@ pub(super) struct Canvas {
     /// Where the slide was painted last.
     pub(super) slide: Rc<Cell<Bounds<Pixels>>>,
     /// The last record of the history when it is of an arrow key.
-    pub(super) nudged: Option<(u64, (SectionId, usize))>,
+    pub(super) nudged: Option<(u64, (SectionId, usize), Run)>,
     pub(super) subscriptions: Vec<Subscription>,
 }
 
@@ -221,7 +228,10 @@ impl Library {
         self.canvas.writing
     }
 
-    fn elements(&self) -> Option<&Elements> {
+    pub(super) fn elements(&self) -> Option<&Elements> {
+        if self.on_masters() {
+            return Some(self.draft.masters().elements(self.master));
+        }
         if self.layouts {
             return None;
         }
@@ -232,14 +242,14 @@ impl Library {
     /// Which element of the slide shown is chosen.
     pub(super) fn chosen(&self) -> Option<usize> {
         let (section, at) = self.canvas.chosen?;
-        let shown = self.draft.sections.get(self.section)?;
-        (!self.all && section == shown.id && at < self.elements()?.list.len()).then_some(at)
+        let shown = self.page_id()?;
+        (!self.all && section == shown && at < self.elements()?.list.len()).then_some(at)
     }
 
     /// Of the slide shown, when it can have elements.
     pub(super) fn slide_key(&self) -> Option<SectionId> {
         self.elements()?;
-        Some(self.draft.sections.get(self.section)?.id)
+        self.page_id()
     }
 
     /// The chosen element, when it is a picture or a video.
@@ -262,8 +272,7 @@ impl Library {
     }
 
     pub(super) fn set_chosen(&mut self, at: Option<usize>) {
-        let section = self.draft.sections.get(self.section).map(|s| s.id);
-        let chosen = section.zip(at);
+        let chosen = self.page_id().zip(at);
         if chosen != self.canvas.chosen {
             self.canvas.chosen = chosen;
             self.canvas.writing = false;
@@ -281,14 +290,17 @@ impl Library {
         }
     }
 
-    /// Changes the chosen element of `song` and nothing else.
+    /// Changes the chosen element of `song` during a drag or a run of arrow keys.
     pub(super) fn put_element(&self, song: &mut Song, change: impl FnOnce(&mut Element)) {
-        if let Some(at) = self.chosen()
-            && let Some(section) = song.sections.get_mut(self.section)
-            && let Some(element) = section.elements.list.get_mut(at)
-        {
-            change(element);
-        }
+        let Some(at) = self.chosen() else {
+            return;
+        };
+        let drag = self.pane.drag.as_ref().map(|(_, before)| before);
+        let before = drag.or(self.history.undo.last());
+        self.edit_page(song, before.map(|before| &before.song), |elements| {
+            change(elements.list.get_mut(at)?);
+            Some(at)
+        });
     }
 
     /// One change of the slide's elements as one undo step; `change` says which
@@ -303,7 +315,7 @@ impl Library {
         }
         self.drag_end(cx);
         let mut song = self.current(cx);
-        let chosen = change(&mut song.sections[self.section].elements);
+        let chosen = self.edit_page(&mut song, None, change);
         if let Some(why) = refused(&song, Msg::SongWouldExceed) {
             self.reject_status(why);
             cx.notify();
@@ -367,7 +379,7 @@ impl Library {
             return;
         }
         let words = self.draft.sections.get(self.section);
-        let words = words.is_some_and(|section| !section.lyrics.trim().is_empty());
+        let words = !self.layouts && words.is_some_and(|section| !section.lyrics.trim().is_empty());
         self.change_elements(cx, |elements| Some(elements.reorder(at, order, words)));
     }
 
@@ -447,7 +459,7 @@ impl Library {
         let Some(at) = self.meant() else {
             return;
         };
-        if self.refuse_locked(cx) {
+        if self.refuse_locked(cx) || self.refuse_box(cx) {
             return;
         }
         self.change_elements(cx, |elements| {
@@ -463,7 +475,7 @@ impl Library {
         let Some(words) = written.map(|element| element.words.clone()) else {
             return;
         };
-        if self.refuse_locked(cx) {
+        if self.refuse_locked(cx) || self.refuse_box(cx) {
             return;
         }
         let verses = self.scripture_space().map(|(at, _)| at);
@@ -497,17 +509,34 @@ impl Library {
 
     /// An arrow key. A run of them is one undo step.
     fn nudge(&mut self, by: Place, cx: &mut Context<Self>) {
-        let Some(chosen) = self.canvas.chosen.filter(|_| self.meant().is_some()) else {
+        if self.meant().is_some() {
+            self.go_on(Run::Move, cx, |e| e.frame = e.frame.moved(by));
+        }
+    }
+
+    /// Changes the chosen element. A run of the same is one undo step, and
+    /// slides follow a master from where the run began.
+    pub(super) fn go_on(
+        &mut self,
+        run: Run,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Element),
+    ) {
+        let Some(chosen) = self.canvas.chosen else {
             return;
         };
-        let last = Some((self.history.records, chosen));
+        let last = Some((self.history.records, chosen, run));
         if self.canvas.nudged == last && self.history.redo.is_empty() && !self.locked() {
             let mut song = self.current(cx);
-            self.put_element(&mut song, |e| e.frame = e.frame.moved(by));
+            self.put_element(&mut song, change);
             self.draft = song;
             cx.notify();
-        } else if self.change_element(cx, |e| e.frame = e.frame.moved(by)) {
-            self.canvas.nudged = Some((self.history.records, chosen));
+            return;
+        }
+        // A step at the end of its range changes nothing and begins no run.
+        let records = self.history.records;
+        if self.change_element(cx, change) && self.history.records != records {
+            self.canvas.nudged = Some((self.history.records, chosen, run));
         }
     }
 
@@ -586,7 +615,12 @@ impl Library {
                 return Some(Hold::Side(side));
             }
         }
-        self.elements()?.at(at).map(Hold::Element)
+        let elements = self.elements()?;
+        let held = match self.on_masters() {
+            true => elements.smallest_at(at),
+            false => elements.at(at),
+        };
+        held.map(Hold::Element)
     }
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -604,7 +638,7 @@ impl Library {
             } else {
                 window.prevent_default();
             }
-            if event.click_count == 2 && on_slide {
+            if event.click_count == 2 && on_slide && !self.layouts {
                 window.prevent_default();
                 self.exit_all(cx);
                 self.slides = false;
@@ -1019,7 +1053,7 @@ impl Marks<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::format_pane::{MediaKind, Tab};
     use super::super::tests::{action, caret, fixture, focused, wait};
     use super::*;
@@ -1044,7 +1078,11 @@ mod tests {
         (dir, path, cx, view)
     }
 
-    fn at(cx: &VisualTestContext, view: &Entity<Library>, place: Place) -> Point<Pixels> {
+    pub(crate) fn place_of(
+        cx: &VisualTestContext,
+        view: &Entity<Library>,
+        place: Place,
+    ) -> Point<Pixels> {
         view.read_with(cx, |v, _| {
             let scale = v.canvas.scale();
             assert!(scale > 0.1, "the slide was not painted");
@@ -1052,14 +1090,14 @@ mod tests {
         })
     }
 
-    fn press(
+    pub(crate) fn press(
         cx: &mut VisualTestContext,
         view: &Entity<Library>,
         from: Place,
         to: Place,
         shift: bool,
     ) {
-        let (from, to) = (at(cx, view, from), at(cx, view, to));
+        let (from, to) = (place_of(cx, view, from), place_of(cx, view, to));
         let modifiers = Modifiers {
             shift,
             ..Modifiers::default()
@@ -1070,8 +1108,8 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn double_click(cx: &mut VisualTestContext, view: &Entity<Library>, place: Place) {
-        let position = at(cx, view, place);
+    pub(crate) fn double_click(cx: &mut VisualTestContext, view: &Entity<Library>, place: Place) {
+        let position = place_of(cx, view, place);
         for click_count in [1, 2] {
             cx.simulate_event(MouseDownEvent {
                 position,
@@ -1412,7 +1450,7 @@ mod tests {
         let (_dir, _, mut cx, view) = editor(cx);
         add(&mut cx, &view, &[Shape::Sun, Shape::Moon]);
         let [from, half, to] =
-            [(1100., 700.), (1150., 700.), (1300., 800.)].map(|place| at(&cx, &view, place));
+            [(1100., 700.), (1150., 700.), (1300., 800.)].map(|place| place_of(&cx, &view, place));
         let none = Modifiers::default();
         cx.simulate_mouse_down(from, MouseButton::Left, none);
         cx.simulate_mouse_move(half, MouseButton::Left, none);

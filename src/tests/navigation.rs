@@ -624,6 +624,7 @@ fn library_with_twelve_slides(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Long Hymn".into(),
                 authors: String::new(),
                 copyright: String::new(),

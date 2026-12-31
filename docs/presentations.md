@@ -125,10 +125,46 @@ A slide of an imported deck or of an older presentation has no kind and stays as
 given one in Theme ▾; its words then go into the content box, or a text box on a Blank slide. It is saved as before, so an older Sela still opens it
 ([storage](storage.md#elements-of-slides-schema-18-m4-01a)).
 
-Open in M4-01b: the Masters tab, with it a theme that styles the title and the content apart, and
-slide timing and Loop Presentation in the editor (set them with the
-[list of slides](media.md#playlists) for pictures and videos). Checks: `element::kinds`, `song_library::presentation_mode`, the last test of
-`src/tests/presentations.rs`, and `scripts/presentation-editor-x11.py`.
+### Masters
+
+The third tab holds the **Master** and one master for each kind (`element::Masters`,
+`song_library/master_mode.rs`). They belong to this presentation. Each has its boxes with sample words
+and is worked on as a slide is: background, look and place of the boxes, text boxes, shapes, pictures
+and a video. **Edit Slide Layouts** in the Slide tab goes to the master of the slide shown.
+
+- What a slide shows comes from the slide, else the master of its kind, else the Master, else the
+  theme (`Song::laid_out`). What stands on a master is behind the boxes of its slides, and a theme's
+  elements are behind that. A slide with Theme Elements off shows neither, and so does one that a theme
+  was dropped on by itself. A slide without a kind that is only a picture stays that, also with a text
+  box on it.
+- The boxes themselves are on the slides. A change on a master is passed on when it is made
+  (`Masters::reach`): the box of a slide takes a changed property where it still had the old value,
+  so what was changed on a slide stays. One undo step takes all of it back. A drag, a run of arrow
+  keys and a run of steps of one number count as one change, so a slide whose own value is only passed
+  on the way keeps it. Between separate choices it does not: a slide with the value a master has at
+  the time follows it from then on.
+- A locked box, on a slide or on the master of a kind, stays as it is.
+- A new look on the Master goes to the masters of all kinds, also where they had another. A new
+  place goes only to boxes that stood in the same place. The title of the Master is that of all
+  titles, its content that of all other words. The size of verses is only
+  that of the Scripture master, so they keep filling their box.
+- A new slide, and one that is given another kind, has the boxes as the master has them.
+- A click on a master takes the smallest element there, because the boxes are in front of all else
+  and mostly empty.
+- An undo shows the master it changed. One that changed a slide only leaves the tab and shows the slide.
+- A picture or video that is read after another master or slide is shown is not placed, and the editor
+  says so.
+- The boxes of a master cannot be deleted, and nothing is written in them. Slides are added and
+  removed in Words and Slides only.
+- A picture, video or theme dropped on a whole item of the Schedule also takes the place of the
+  backgrounds of the masters. What stands on them stays.
+
+Open in M4-01b: themes in the Theme list, with it a theme that styles the title and the content
+apart, and slide timing and Loop Presentation in the editor (set them with the
+[list of slides](media.md#playlists) for pictures and videos). Checks: `element::kinds`,
+`element::masters`, `song_library::presentation_mode`, `song_library::master_mode`, the last test of
+`src/tests/presentations.rs`, `scripts/presentation-editor-x11.py` and
+`scripts/presentation-masters-x11.py`.
 
 ## How the export runs
 

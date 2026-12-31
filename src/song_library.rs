@@ -30,6 +30,7 @@ use std::{
 mod canvas;
 mod element_pane;
 mod format_pane;
+mod master_mode;
 pub(crate) use format_pane::palette;
 mod presentation_mode;
 mod theme_mode;
@@ -269,6 +270,7 @@ enum Pending {
 
 fn blank() -> Song {
     Song {
+        masters: Default::default(),
         title: String::new(),
         authors: String::new(),
         copyright: String::new(),
@@ -341,6 +343,11 @@ impl Document {
                         + v.occurrences.len() * std::mem::size_of::<sela::arrangement::Occurrence>()
                 })
                 .sum::<usize>()
+            + self
+                .song
+                .masters
+                .as_ref()
+                .map_or(0, |masters| masters.bytes())
             + self
                 .song
                 .sections
@@ -789,7 +796,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 39],
+    buttons: [FocusHandle; 40],
     subscriptions: Vec<Subscription>,
     focus_lost: Option<Subscription>,
     task: Option<Task<()>>,
@@ -832,6 +839,9 @@ pub(crate) struct Library {
     /// Slides-tab thumbnails by slide key (text + format, `None` =
     /// rejected), pruned to the current slides.
     thumbnails: HashMap<SlideKey, Option<Arc<RenderImage>>>,
+    /// The key of the last thumbnail of a slide or master, which stays in its
+    /// place until a newer one is there.
+    pictures: HashMap<SectionId, SlideKey>,
     /// One thumbnail renders at a time, in slide order.
     thumbnail_task: Option<Task<()>>,
     /// Slide background images from the library's profile folder.
@@ -850,6 +860,9 @@ pub(crate) struct Library {
     /// Edit Slide Layouts: the Layouts tab shows sample text over the song
     /// master, and the Slide pane edits the master (EW8-OBS-043).
     layouts: bool,
+    /// The master shown there in a presentation (`master_mode`); `None` is the
+    /// Master.
+    master: Option<SlideKind>,
     /// A saved revision to load once the catalog has loaded (Edit Song…).
     open_version: Option<Version>,
     /// The Arrangement tab. It is a Slides-mode pane (`slides` stays true, so
@@ -933,6 +946,9 @@ impl Library {
                 } else if i == canvas::VERSES {
                     // Beside Text, which is painted first.
                     canvas::TEXT as isize + 1
+                } else if i == master_mode::MASTERS {
+                    // Beside Slides, which is painted first.
+                    18
                 } else {
                     i as isize + 1
                 })
@@ -970,6 +986,7 @@ impl Library {
             preview: None,
             preview_task: None,
             thumbnails: HashMap::new(),
+            pictures: HashMap::new(),
             thumbnail_task: None,
             backdrops: Arc::new(Backdrops::new(profile)),
             title: String::new(),
@@ -980,6 +997,7 @@ impl Library {
             all: false,
             all_focus: None,
             layouts: false,
+            master: None,
             open_version: None,
             arrangement: false,
             variant: 0,
@@ -1209,16 +1227,28 @@ impl Library {
         ) {
             let focused = self.focused_cell(window, cx);
             let thumbnail = self.section_focus.iter().position(|f| f.is_focused(window));
+            // Undo and Redo keep the keys: the next press is one of them too.
+            let on_button = self.buttons[5..=6].iter().any(|b| b.is_focused(window));
             let element = self.element().cloned();
-            self.draft = next.song;
+            let before = std::mem::replace(&mut self.draft, next.song);
             self.section = next.section;
+            // Nothing changes on a slide that is not shown.
+            let to_slide = self.on_masters()
+                && !self.follow_master(&before)
+                && before.sections != self.draft.sections;
+            self.layouts &= !to_slide;
             self.choose_again(element);
             self.confirm_delete = false;
             self.load_fields(cx);
             self.pane.reload();
             // The caret follows the restored slide instead of staying in a
             // cell that now holds a different slide.
-            if focused.is_some_and(|(i, _)| i != self.section)
+            if self.on_masters() {
+                if thumbnail.is_some() {
+                    self.focus_master(window, cx);
+                }
+            } else if (to_slide && !on_button)
+                || focused.is_some_and(|(i, _)| i != self.section)
                 || thumbnail.is_some_and(|i| i != self.section)
             {
                 let index = self.section;
@@ -1353,6 +1383,7 @@ impl Library {
     fn begin(&mut self, song: Song, version: Option<Version>, cx: &mut Context<Self>) {
         self.exit_all(cx);
         self.layouts = false;
+        self.master = None;
         self.pane.drag = None;
         self.pane.reload();
         self.set_chosen(None);
@@ -1360,7 +1391,8 @@ impl Library {
         self.lookup.no_enter();
         self.canvas.nudged = None;
         // An item of the Schedule tells by its slides what it is.
-        let kinds = song.sections.iter().any(|s| s.elements.kind.is_some());
+        let kinds =
+            song.masters.is_some() || song.sections.iter().any(|s| s.elements.kind.is_some());
         if kinds && !self.presentation {
             self.presentation = true;
             self.cells.clear();
@@ -1543,6 +1575,10 @@ impl Library {
             }
             13 => self.show_catalog = !self.show_catalog,
             theme_mode::SHOW_THEMED => self.toggle_themed(cx),
+            master_mode::MASTERS => {
+                self.arrangement = false;
+                self.show_master(None, window, cx);
+            }
             presentation_mode::KINDS => self.open_menu(format_pane::Menu::Kinds, window, cx),
             canvas::TEXT => self.add_text(window, cx),
             canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
@@ -1645,6 +1681,8 @@ impl Library {
                 self.set_status(t!(Msg::EditsDiscarded));
             }
             5 | 6 => self.history(index == 6, window, cx),
+            // A presentation has these masters and no others.
+            7 | 8 if self.on_masters() => {}
             7 | 8 => self.restructure(index == 7, window, cx),
             9 if self.may_replace(cx) => {
                 self.cursor = if self.catalog.len() == 128 {
@@ -1780,7 +1818,7 @@ impl Library {
                 // UNOBSERVED best guess: after the slide shown (PP-ED-10).
                 true => (
                     (section + 1).min(candidate.sections.len()),
-                    Elements::of_kind(SlideKind::TitleContent),
+                    candidate.masters().slide(SlideKind::TitleContent),
                 ),
                 false => (candidate.sections.len(), Elements::default()),
             };
@@ -1827,6 +1865,9 @@ impl Library {
     /// step restores the original.
     fn split_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked() {
+            return;
+        }
+        if self.on_masters() {
             return;
         }
         if self.presentation {
@@ -2147,7 +2188,9 @@ impl Library {
         if !self.presentation {
             return;
         }
-        if self.cells.is_empty() {
+        if self.on_masters() {
+            self.focus_master(window, cx);
+        } else if self.cells.is_empty() {
             self.focus.focus(window, cx);
         } else {
             self.focus_cell(self.section, LABEL, 0, window, cx);
@@ -2172,6 +2215,9 @@ impl Library {
     /// shown as the audience gets it: page one here, with the footer counting
     /// the pages.
     pub(crate) fn preview_slide(&self, cx: &App) -> Option<sela::slides::Slide> {
+        if self.on_masters() {
+            return Some(self.master_slide(self.master));
+        }
         if self.layouts {
             return Some(sela::slides::section_slide(
                 &Section {
@@ -2203,6 +2249,7 @@ impl Library {
             background: stored.and_then(|s| s.background.clone()),
         };
         set_cell_text(&mut section, LYRICS, cell[LYRICS].read(cx).text());
+        let section = self.draft.laid_section(&section);
         sela::slides::section_pages(&section, self.draft.master.as_ref())
     }
 
@@ -2259,19 +2306,24 @@ impl Library {
     /// Fills the Slides-tab thumbnail cache off the UI thread, one slide at a
     /// time, and drops thumbnails whose key no longer appears in the draft.
     fn ensure_thumbnails(&mut self, cx: &mut Context<Self>) {
-        if self.thumbnails.is_empty() && (!self.slides || self.locked()) {
+        let seen = (self.slides || self.on_masters()) && !self.locked();
+        if self.thumbnails.is_empty() && !seen {
             return;
         }
-        let keys: Vec<_> = self
-            .draft
-            .sections
-            .iter()
-            .map(|s| slide_key(&sela::slides::section_slide(s, self.draft.master.as_ref())))
-            .collect();
+        let slides = self.pictured();
+        let keys: Vec<_> = slides.iter().map(|(_, slide)| slide_key(slide)).collect();
+        for ((id, _), key) in slides.iter().zip(&keys) {
+            if self.thumbnails.contains_key(key) && self.pictures.get(id) != Some(key) {
+                self.pictures.insert(*id, key.clone());
+            }
+        }
+        self.pictures
+            .retain(|id, _| slides.iter().any(|(slide, _)| slide == id));
+        let last: Vec<_> = self.pictures.values().collect();
         let stale: Vec<_> = self
             .thumbnails
             .keys()
-            .filter(|k| !keys.contains(k))
+            .filter(|k| !keys.contains(k) && !last.contains(k))
             .cloned()
             .collect();
         for key in stale {
@@ -2279,19 +2331,14 @@ impl Library {
                 cx.drop_image(old, None);
             }
         }
-        if !self.slides || self.locked() || self.thumbnail_task.is_some() {
+        if !seen || self.thumbnail_task.is_some() {
             return;
         }
-        let Some(slide) = self
-            .draft
-            .sections
-            .iter()
-            .map(|s| sela::slides::section_slide(s, self.draft.master.as_ref()))
-            .find(|slide| !self.thumbnails.contains_key(&slide_key(slide)))
+        let mut missing = slides.into_iter().zip(keys);
+        let Some(((_, slide), key)) = missing.find(|(_, key)| !self.thumbnails.contains_key(key))
         else {
             return;
         };
-        let key = slide_key(&slide);
         let backdrops = self.backdrops.clone();
         let raster = cx
             .background_executor()
@@ -2370,15 +2417,26 @@ impl Library {
             )
     }
 
+    /// Of a slide or master as it is now, or else as it was before.
+    fn thumbnail(
+        &self,
+        id: SectionId,
+        slide: &sela::slides::Slide,
+    ) -> Option<&Option<Arc<RenderImage>>> {
+        let now = self.thumbnails.get(&slide_key(slide));
+        now.or_else(|| self.thumbnails.get(self.pictures.get(&id)?))
+    }
+
     fn thumbnail_row(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let section = &self.draft.sections[index];
         let selected = self.all || index == self.section;
         let labeled = !section.label.is_empty();
         let kind = kind(&section.label);
-        let thumbnail = self.thumbnails.get(&slide_key(&sela::slides::section_slide(
-            section,
+        let slide = sela::slides::section_slide(
+            &self.draft.laid_section(section),
             self.draft.master.as_ref(),
-        )));
+        );
+        let thumbnail = self.thumbnail(section.id, &slide);
         div()
             .id(("draft-section", index))
             .track_focus(&self.section_focus[index])
@@ -2867,7 +2925,10 @@ fn valid_draft(song: &Song) -> bool {
 
 /// Why a draft cannot be kept, if it cannot; `other` when not for its elements.
 fn refused(song: &Song, other: Msg) -> Option<String> {
-    let mut all = song.sections.iter().map(|section| &section.elements);
+    let masters = [None].into_iter().chain(SlideKind::ALL.map(Some));
+    let masters = masters.map(|kind| song.masters().elements(kind));
+    let slides = song.sections.iter().map(|section| &section.elements);
+    let mut all = slides.chain(masters);
     if let Some(elements) = all.find(|elements| !elements.is_valid()) {
         let max = sela::element::MAX_ELEMENTS;
         return Some(if elements.list.len() > max {
@@ -2970,7 +3031,7 @@ impl Render for Library {
         let format_width = if show_format { format_pane::WIDTH } else { 0. };
         let words_width = if self.arrangement {
             ARRANGEMENT_PANE
-        } else if self.slides {
+        } else if self.slides || self.on_masters() {
             SLIDES_PANE
         } else {
             let words = ((width - catalog_width) * 0.34).max(330.);
@@ -2990,8 +3051,8 @@ impl Render for Library {
         let groups = groups(labels.iter().map(String::as_str));
         let empty = |s: sela::slides::Slide| s.text.is_empty() && s.elements.is_empty();
         let empty = !self.presentation && self.preview_slide(cx).is_some_and(empty);
-        // The master has none of its own yet (THO-1005).
-        let elements = !self.layouts;
+        // The master of a song has none of its own yet (THO-1005).
+        let elements = !self.layouts || self.presentation;
         let pages = if self.layouts {
             1
         } else {
@@ -3247,10 +3308,17 @@ impl Render for Library {
                                                 t!(Msg::EditorArrangement),
                                                 self.arrangement && !self.layouts,
                                             ),
+                                            (
+                                                master_mode::MASTERS,
+                                                t!(Msg::EditorMasters),
+                                                self.layouts,
+                                            ),
                                         ]
                                         .into_iter()
-                                        .filter(|(index, _, _)| {
-                                            *index != 20 || !(themed || self.presentation)
+                                        .filter(|(index, _, _)| match *index {
+                                            20 => !(themed || self.presentation),
+                                            master_mode::MASTERS => self.presentation,
+                                            _ => true,
                                         })
                                         .map(
                                             |(index, label, active)| {
@@ -3266,7 +3334,7 @@ impl Render for Library {
                                         ),
                                     )
                                     // EW8-OBS-043: "Layouts ⊗" beside Words and Slides.
-                                    .when(self.layouts, |d| {
+                                    .when(self.layouts && !self.presentation, |d| {
                                         d.child(
                                             div()
                                                 .flex()
@@ -3283,7 +3351,9 @@ impl Render for Library {
                                         )
                                     }),
                             )
-                            .child(if self.layouts {
+                            .child(if self.on_masters() {
+                                self.master_list(cx).into_any_element()
+                            } else if self.layouts {
                                 self.layout_list().into_any_element()
                             } else if self.arrangement {
                                 self.arrangement_panel(cx).into_any_element()
@@ -3352,7 +3422,7 @@ impl Render for Library {
                                     .items_center()
                                     .border_t_1()
                                     .border_color(rgb(theme::BORDER))
-                                    .when(!themed, |d| {
+                                    .when(!themed && !self.on_masters(), |d| {
                                         d.child(self.button(7, "+", cx))
                                             .child(self.button(8, "−", cx))
                                     })
@@ -3429,16 +3499,23 @@ impl Render for Library {
                                             .text_size(px(11.))
                                             .text_color(rgb(theme::MUTED))
                                             .gap_1()
-                                            .child(if self.layouts {
-                                                t!(Msg::MasterLayoutFooter).to_owned()
-                                            } else {
-                                                t!(
-                                                    Msg::SlideFooter,
-                                                    index =
-                                                        (self.section + 1).min(self.cells.len()),
-                                                    count = self.cells.len()
-                                                )
-                                            })
+                                            .child(
+                                                if let Some(kind) = self.master
+                                                    && self.layouts
+                                                {
+                                                    let name = presentation_mode::kind_name(kind);
+                                                    t!(Msg::KindFooter, name = name)
+                                                } else if self.layouts {
+                                                    t!(Msg::MasterLayoutFooter).to_owned()
+                                                } else {
+                                                    t!(
+                                                        Msg::SlideFooter,
+                                                        index = (self.section + 1)
+                                                            .min(self.cells.len()),
+                                                        count = self.cells.len()
+                                                    )
+                                                },
+                                            )
                                             .children((pages > 1).then(|| {
                                                 div()
                                                     .id("split-badge")
@@ -4158,6 +4235,7 @@ mod tests {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: "Fallback Hymn".into(),
                     authors: String::new(),
                     copyright: String::new(),
@@ -4361,7 +4439,11 @@ mod tests {
         action(&mut cx, &view, 14);
         type_cell(&mut cx, &view, 0, LYRICS, "\u{e000}");
         fill(&mut cx);
-        assert_eq!(keys(&mut cx), [("Second".into(), true)]);
+        // The last one of each slide stays until the tab draws the new one.
+        assert_eq!(
+            keys(&mut cx),
+            [("First".into(), true), ("Second".into(), true)]
+        );
         assert!(view.read_with(&cx, |v, _| v.thumbnail_task.is_none()));
         action(&mut cx, &view, 17);
         fill(&mut cx);
@@ -5559,13 +5641,52 @@ mod tests {
         );
     }
 
+    /// Select All while a picture is read makes it no picture of all slides.
+    #[gpui::test]
+    fn a_background_read_late_is_only_for_the_slides_it_was_chosen_for(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = sela::images::images_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        let red = image::RgbaImage::from_pixel(16, 9, image::Rgba([255, 0, 0, 255]));
+        red.save(folder.join("A.png")).unwrap();
+        let (mut cx, view) = format_fixture(cx, dir.path().join("library.sqlite"));
+        action(&mut cx, &view, 17);
+        cx.run_until_parked();
+        for all in [true, false] {
+            let open = |v: &mut Library, w: &mut Window, cx: &mut Context<Library>| {
+                v.open_menu(format_pane::Menu::Media, w, cx)
+            };
+            cx.update(|w, cx| view.update(cx, |v, cx| open(v, w, cx)));
+            cx.run_until_parked();
+            view.update(&mut cx, |v, cx| {
+                v.media_category(format_pane::MediaKind::Images, cx)
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                view.update(cx, |v, cx| {
+                    v.choose(format_pane::Menu::Media, 0, w, cx);
+                    if all {
+                        v.select_all_slides(w, cx);
+                    }
+                })
+            });
+            cx.run_until_parked();
+            let set: Vec<_> = backgrounds(&cx, &view)
+                .iter()
+                .map(Option::is_some)
+                .collect();
+            assert_eq!(set, [!all, false]);
+            view.update(&mut cx, |v, cx| v.exit_all(cx));
+        }
+    }
+
     /// video-playback review: Select Media… › Videos › Import runs one
     /// import at a time, says so in the status line, turns the row into
     /// Cancel import (which reaches the copy), and an editor that closes
     /// cancels its copy (the import's guard is dropped with the pane).
     #[gpui::test]
     fn select_media_video_import_is_one_at_a_time_shown_and_cancellable(cx: &mut TestAppContext) {
-        use format_pane::{MediaImport, MediaKind, Target};
+        use format_pane::{MediaImport, MediaKind};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite");
         std::fs::create_dir_all(sela::videos::videos_dir(dir.path())).unwrap();
@@ -5577,7 +5698,7 @@ mod tests {
         click(&mut cx, "format-SelectMedia");
         // Started, not yet run: the background thread has not been polled.
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, source.clone(), Target::Background, cx)
+            v.start_media_import(MediaKind::Videos, source.clone(), v.background_target(), cx)
         });
         let flag = view.read_with(&cx, |v, cx| {
             assert_eq!(v.status, "Importing Clip.mp4…");
@@ -5589,7 +5710,7 @@ mod tests {
         // One at a time: a second import is refused, the first one stays.
         let other = dir.path().join("Other.mp4");
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, other, Target::Background, cx)
+            v.start_media_import(MediaKind::Videos, other, v.background_target(), cx)
         });
         view.read_with(&cx, |v, _| {
             assert_eq!(v.status, sela::t!(sela::i18n::Msg::ImportBusy));
@@ -5597,7 +5718,9 @@ mod tests {
         });
         // The row now cancels instead of prompting for another file.
         cx.update(|window, cx| {
-            view.update(cx, |v, cx| v.import_media(Target::Background, window, cx))
+            view.update(cx, |v, cx| {
+                v.import_media(v.background_target(), window, cx)
+            })
         });
         assert!(!cx.did_prompt_for_paths());
         assert!(flag.load(std::sync::atomic::Ordering::Acquire));
@@ -5632,7 +5755,7 @@ mod tests {
     /// import's guard, which cancels the copy (the flag the copy polls).
     #[gpui::test]
     fn closing_the_editor_during_a_select_media_import_cancels_it(cx: &mut TestAppContext) {
-        use format_pane::{MediaKind, Target};
+        use format_pane::MediaKind;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite");
         std::fs::create_dir_all(sela::videos::videos_dir(dir.path())).unwrap();
@@ -5643,7 +5766,7 @@ mod tests {
         fill(&mut cx, &view, "Media Fill");
         click(&mut cx, "format-SelectMedia");
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, source, Target::Background, cx)
+            v.start_media_import(MediaKind::Videos, source, v.background_target(), cx)
         });
         let flag = view.read_with(&cx, |v, _| v.pane.media.importing.as_ref().unwrap().flag());
         assert!(!flag.load(std::sync::atomic::Ordering::Acquire));

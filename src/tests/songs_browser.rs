@@ -48,6 +48,7 @@ fn library(dir: &tempfile::TempDir, songs: &[Fixture<'_>]) -> std::path::PathBuf
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: (*title).into(),
                     authors: (*authors).into(),
                     copyright: (*copyright).into(),

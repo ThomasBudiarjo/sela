@@ -48,6 +48,7 @@ fn png() -> Vec<u8> {
 fn song() -> Song {
     let bytes = png();
     Song {
+        masters: Default::default(),
         title: "Fuzz Hymn".into(),
         authors: String::new(),
         copyright: String::new(),

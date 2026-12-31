@@ -52,6 +52,7 @@ fn put_image(profile: &Path, name: &str, bytes: &[u8]) -> ImageRef {
 fn song(title: &str, image: Option<ImageRef>, font: Option<&str>) -> Song {
     let section = SectionId(Id([1; 16]));
     Song {
+        masters: Default::default(),
         title: title.into(),
         authors: "Original author".into(),
         copyright: "© test".into(),
@@ -850,6 +851,13 @@ fn pictures_and_fonts_behind_verses_go_along() {
     put_image(&target.profile, "Sun.png", &png([9, 200, 9]));
     let sun = crate::element::Element::picture(sun, crate::element::tests::FRAME);
     boxed.song.sections[0].elements.list.push(sun);
+    // As are those of its masters, whether a slide shows them or not.
+    let church = put_image(&source.profile, "Church.png", &png([9, 200, 200]));
+    let sky = put_image(&source.profile, "Sky.png", &png([90, 90, 250]));
+    put_image(&target.profile, "Church.png", &png([1, 2, 3]));
+    put_image(&target.profile, "Sky.png", &png([3, 2, 1]));
+    let masters = crate::element::tests::masters(church, sky);
+    boxed.song.set_masters(masters);
     let mut item = verses("SYN", true, 0);
     let verse = item.snapshot.verses[0].0;
     let all = crate::schedule::ItemTheme::new(look("All.png", 40), false);
@@ -878,12 +886,20 @@ fn pictures_and_fonts_behind_verses_go_along() {
     let summary = export(&source, &file, &package);
     assert_eq!(
         summary.embedded,
-        ["Sun.png", "All.png", "One.png", "Logo.png"]
+        [
+            "Church.png",
+            "Sky.png",
+            "Sun.png",
+            "All.png",
+            "One.png",
+            "Logo.png"
+        ]
     );
     let fonts = summary.fonts.iter().map(|font| font.family.as_str());
     let fonts: Vec<&str> = fonts.collect();
     let wanted = [
         "Inter",
+        "Font of the master",
         "Font of the song",
         "Font of All.png",
         "Font of One.png",
@@ -893,11 +909,15 @@ fn pictures_and_fonts_behind_verses_go_along() {
     let imported = import_schedule(&target.profile, &package, &no()).unwrap();
     assert_eq!(imported.added, ["All.png", "One.png"]);
     let mut opened = schedule_file::read(&imported.schedule).unwrap();
-    let section = &mut opened.items[0].song.sections[0];
+    let song = opened.items[0].song.fills_mut();
+    let pictures = song.filter(|fill| fill.image_ref().is_some());
+    let mut pictures = pictures.collect::<Vec<_>>().into_iter();
     let look = opened.scripture[0].theme.as_mut().unwrap();
     let theme = look.themes_mut().last().unwrap();
     for (name, picture) in [
-        ("Sun.png", section.fills_mut().last().unwrap()),
+        ("Church.png", pictures.next().unwrap()),
+        ("Sky.png", pictures.next().unwrap()),
+        ("Sun.png", pictures.next().unwrap()),
         ("Logo.png", theme.fills_mut().last().unwrap()),
     ] {
         let stored = picture.image_ref().unwrap().clone();

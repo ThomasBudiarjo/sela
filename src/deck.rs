@@ -38,10 +38,12 @@ pub(crate) fn wordless<'a>(
     (shown && section.lyrics.trim().is_empty()).then_some(background)
 }
 
-/// Whether every slide is only a picture or a video.
+/// Whether every slide is only a picture or a video. Masters show nothing on
+/// such slides unless they are of a kind.
 pub fn is_deck(song: &Song) -> bool {
     !song.sections.is_empty()
         && song.variants.is_empty()
+        && (song.masters.is_none() || song.sections.iter().all(|s| s.elements.kind.is_none()))
         && song
             .sections
             .iter()
@@ -51,7 +53,7 @@ pub fn is_deck(song: &Song) -> bool {
 /// Whether it is a presentation: such pictures, or slides of the Presentation
 /// Editor (M4-01b).
 pub fn is_presentation(song: &Song) -> bool {
-    is_deck(song) || song.sections.iter().any(|s| s.elements.says_kind())
+    is_deck(song) || song.masters.is_some() || song.sections.iter().any(|s| s.elements.says_kind())
 }
 
 pub fn is_video(section: &Section) -> bool {
@@ -59,7 +61,7 @@ pub fn is_video(section: &Section) -> bool {
 }
 
 /// The slides of `decks` one after another, as one that loops if any of them
-/// did. A slide that was an item of its own is called what the item was.
+/// did, with the masters of the first. A slide that was an item of its own is called what the item was.
 /// `None` when they are more than fit, or not all of them are decks.
 pub fn join(title: &str, decks: &[&Song]) -> Option<Song> {
     let slides: usize = decks.iter().map(|deck| deck.sections.len()).sum();
@@ -89,6 +91,7 @@ pub fn join(title: &str, decks: &[&Song]) -> Option<Song> {
         sections,
         variants: Vec::new(),
         master: None,
+        masters: decks.first().and_then(|deck| deck.masters.clone()),
         looping: decks.iter().any(|deck| deck.looping),
     })
 }
@@ -117,6 +120,7 @@ mod tests {
 
     fn deck(title: &str, labels: &[&str]) -> Song {
         Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),
@@ -148,6 +152,13 @@ mod tests {
         talk.master = Some(image("master"));
         talk.sections[1].background = None;
         talk.looping = true;
+        // They show nothing on it.
+        let file = |name: &str| ImageRef {
+            name: name.into(),
+            sha256: [2; 32],
+        };
+        let masters = crate::element::tests::masters(file("Logo.png"), file("Sky.png"));
+        talk.set_masters(masters);
         let joined = join("Before", &[&sun, &talk, &moon, &sun]).unwrap();
         joined.validate().unwrap();
         assert!(is_deck(&joined) && joined.looping);
@@ -155,6 +166,9 @@ mod tests {
         assert_eq!(labels, ["Sun", "", "Two", "Moon", "Sun"]);
         assert_eq!(joined.sections[2].background, Some(image("master")));
         assert_eq!(joined.title, "Before");
+        // A file that joins a presentation leaves it its masters.
+        let grown = join("Talk", &[&talk, &sun]).unwrap();
+        assert_eq!(grown.masters, talk.masters);
     }
 
     #[test]

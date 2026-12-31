@@ -11,6 +11,7 @@ fn numbered_library(dir: &tempfile::TempDir, count: usize) -> std::path::PathBuf
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: format!("Song {n:04}"),
                     authors: String::new(),
                     copyright: String::new(),

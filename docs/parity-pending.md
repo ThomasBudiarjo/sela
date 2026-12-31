@@ -281,6 +281,15 @@ Common Windows prerequisites are listed once in
   imported PowerPoint file. Sela now: `docs/presentations.md`; Theme lists the kinds and no themes,
   a new slide goes after the one shown, words without a box stay as a text box. Re-run:
   `presentation-editor-x11.py`, `cargo test --bin sela presentation_mode`.
+  Masters: record which boxes the Master has and what they say. Give one Title slide a title of
+  another color and place; then change the color, size and place of the title on the Master, then on
+  the Title master. Which slides change, and does the size of verses? Put a background and a star
+  on the Master, a background on the Title master, one on a slide, and drop a picture on the
+  Master. Which is seen where, and is the star in front of or behind the words? Try to delete a box
+  of a master. Is a master of one presentation or of its theme? Sela now: of the presentation;
+  a slide keeps what was changed on it; the look on the Master goes to all kinds, the place only to
+  the same place; the star is behind the words; boxes stay. Re-run: `presentation-masters-x11.py`,
+  `cargo test --bin sela master_mode`.
 
 - [ ] **PP-ED-09 Elements of a theme** (M4-01a, EW8-OBS-117). Steps: in the Theme Editor add a text
   box, a star behind the words, a picture and a repeating video; Apply the theme to a song whose

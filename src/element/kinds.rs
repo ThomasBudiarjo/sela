@@ -1,7 +1,7 @@
 //! The kinds of slide of the Presentation Editor (M4-01b, EW8-OBS-118), which
 //! EasyWorship calls themes: each comes with text boxes for some of its words.
 //! Where the boxes stand is a best guess (PP-ED-10).
-use super::{Element, Elements, Frame};
+use super::{Element, Elements, Frame, Masters};
 use crate::format::{Align, Size, SlideFormat, VAlign};
 use std::borrow::Cow;
 
@@ -68,8 +68,8 @@ impl SlideKind {
         }
     }
 
-    /// Its empty box for `role`.
-    fn space(self, role: Role) -> Element {
+    /// Its empty box for `role`, before a master is changed.
+    pub(super) fn space(self, role: Role) -> Element {
         let (top, height, size, valign) = match (self, role) {
             (Self::Title, Role::Title) => (270, 300, 120, VAlign::Bottom),
             (Self::Title, _) => (590, 220, 64, VAlign::Top),
@@ -99,7 +99,7 @@ impl SlideKind {
 }
 
 impl Elements {
-    /// Those of a new slide.
+    /// Those of a new slide, before a master is changed.
     pub fn of_kind(kind: SlideKind) -> Self {
         let roles = kind.roles().iter();
         Self {
@@ -135,17 +135,17 @@ impl Elements {
         }
     }
 
-    /// Makes the slide one of `kind`. Its title stays the title and its other
+    /// Makes the slide one of `kind`, as `masters` have it. Its title stays the title and its other
     /// words the other words. Words the new kind has no box for stay on the
     /// slide as a text box; a box that was changed keeps its place and look. The
     /// same kind again brings back a box that was removed.
-    pub fn turn_into(&mut self, kind: SlideKind) {
+    pub fn turn_into(&mut self, kind: SlideKind, masters: &Masters) {
         let before = self.kind.replace(kind);
         let mut fresh = Vec::new();
         for role in kind.roles() {
             let title = *role == Role::Title;
             let same = |e: &Element| e.role.is_some_and(|had| (had == Role::Title) == title);
-            let space = kind.space(*role);
+            let space = masters.space(kind, *role);
             let Some(at) = self.list.iter().position(same) else {
                 fresh.push(space);
                 continue;
@@ -156,7 +156,7 @@ impl Elements {
                 *element
                     == Element {
                         words,
-                        ..kind.space(had)
+                        ..masters.space(kind, had)
                     }
             });
             if untouched {
@@ -241,20 +241,20 @@ mod tests {
     fn another_kind_keeps_the_words() {
         let words = [(Role::Title, "Welcome"), (Role::Subtitle, "Sunday")];
         let mut slide = said(SlideKind::Title, &words);
-        slide.turn_into(SlideKind::TitleContent);
+        slide.turn_into(SlideKind::TitleContent, Masters::built_in());
         let same = [(Role::Title, "Welcome"), (Role::Content, "Sunday")];
         assert_eq!(slide, said(SlideKind::TitleContent, &same));
         // There is no place for a title here.
-        slide.turn_into(SlideKind::Scripture);
+        slide.turn_into(SlideKind::Scripture, Masters::built_in());
         assert_eq!(
             boxes(&slide),
             [(None, "Welcome"), (Some(Role::Scripture), "Sunday")]
         );
-        slide.turn_into(SlideKind::Blank);
+        slide.turn_into(SlideKind::Blank, Masters::built_in());
         assert_eq!(boxes(&slide), [(None, "Welcome"), (None, "Sunday")]);
         assert_eq!(slide.kind, Some(SlideKind::Blank));
         // What became a text box stays one.
-        slide.turn_into(SlideKind::Content);
+        slide.turn_into(SlideKind::Content, Masters::built_in());
         assert_eq!(slide.list.len(), 3);
         assert_eq!(slide.holding(Role::Content).unwrap().words, "");
     }
@@ -263,11 +263,11 @@ mod tests {
     fn empty_boxes_go_and_changed_ones_keep_their_place() {
         let mut slide = Elements::of_kind(SlideKind::Title);
         slide.holding_mut(Role::Title).unwrap().frame.left = 300;
-        slide.turn_into(SlideKind::TitleContent);
+        slide.turn_into(SlideKind::TitleContent, Masters::built_in());
         let title = slide.holding(Role::Title).unwrap();
         assert_eq!((title.frame.left, title.frame.top), (300, 270));
         assert_eq!(slide.list.len(), 2);
-        slide.turn_into(SlideKind::Blank);
+        slide.turn_into(SlideKind::Blank, Masters::built_in());
         assert!(slide.is_empty() && !slide.is_default());
     }
 

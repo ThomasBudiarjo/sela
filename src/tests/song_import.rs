@@ -30,6 +30,7 @@ fn library_of(dir: &tempfile::TempDir, songs: &[(&str, &[&str])]) -> PathBuf {
             .save_song(
                 None,
                 Song {
+                    masters: Default::default(),
                     title: (*title).into(),
                     authors: String::new(),
                     copyright: String::new(),

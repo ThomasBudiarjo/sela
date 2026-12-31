@@ -117,8 +117,9 @@ pub struct MediaUsers {
     pub scheduled: bool,
 }
 
-/// `many` are the elements of a slide, each with a fill of its own.
-const BACKGROUNDS: &str = "(SELECT song,revision,background,0 AS many FROM song_backgrounds UNION ALL SELECT song,revision,background,0 FROM section_backgrounds UNION ALL SELECT song,revision,elements,1 FROM section_elements)";
+/// `many` is 1 for the elements of a slide and 2 for masters: these have several
+/// fills.
+const BACKGROUNDS: &str = "(SELECT song,revision,background,0 AS many FROM song_backgrounds UNION ALL SELECT song,revision,background,0 FROM section_backgrounds UNION ALL SELECT song,revision,elements,1 FROM section_elements UNION ALL SELECT song,revision,masters,2 FROM song_masters)";
 
 impl Repository {
     /// The files that have a title or settings of their own.
@@ -228,12 +229,20 @@ impl Repository {
 /// Whether the row of `BACKGROUNDS` that begins at `column` shows the file.
 fn shown(media: &MediaFile, row: &rusqlite::Row<'_>, column: usize) -> Result<bool> {
     let encoded = row.get_ref(column)?.as_blob().map_err(|_| Error::Corrupt)?;
-    if row.get(column + 1)? {
-        let elements = Elements::decode(encoded).ok_or(Error::Corrupt)?;
-        return Ok(elements.fills().any(|fill| media.is_shown_by(fill)));
-    }
-    let background = Background::decode(encoded).ok_or(Error::Corrupt)?;
-    Ok(media.is_shown_by(&background))
+    Ok(match row.get(column + 1)? {
+        0 => {
+            let background = Background::decode(encoded).ok_or(Error::Corrupt)?;
+            media.is_shown_by(&background)
+        }
+        1 => {
+            let elements = Elements::decode(encoded).ok_or(Error::Corrupt)?;
+            elements.fills().any(|fill| media.is_shown_by(fill))
+        }
+        _ => {
+            let masters = Masters::decode(encoded).ok_or(Error::Corrupt)?;
+            masters.fills().any(|fill| media.is_shown_by(fill))
+        }
+    })
 }
 
 #[cfg(test)]
@@ -247,6 +256,7 @@ mod tests {
 
     fn song(title: &str, master: Option<Background>, slide: Option<Background>) -> Song {
         Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),
@@ -300,6 +310,12 @@ mod tests {
         boxed.sections[0].elements = crate::element::tests::rich();
         boxed.sections[0].elements.list.extend(pictures);
         repo.save_song(None, boxed).unwrap();
+        // On a master, whatever slides there are.
+        let mut mastered = song("Mastered", None, None);
+        let [logo, sky] =
+            ["sun.png", "sky.png"].map(|name| image(name).image_ref().unwrap().clone());
+        mastered.set_masters(crate::element::tests::masters(logo, sky));
+        repo.save_presentation(mastered).unwrap();
         // Before its last edit, or deleted.
         let old = repo.save_song(None, song("Edited", sun(), None)).unwrap();
         let new = repo
@@ -318,8 +334,16 @@ mod tests {
         let users = |file| repo.media_users(&file, &[]).unwrap().titles;
         assert_eq!(
             users(MediaFile::Image("sun.png".into())),
-            ["Announcements", "Boxed", "Twice", "Morning", "With a logo"]
+            [
+                "Announcements",
+                "Boxed",
+                "Mastered",
+                "Twice",
+                "Morning",
+                "With a logo"
+            ]
         );
+        assert_eq!(users(MediaFile::Image("sky.png".into())), ["Mastered"]);
         assert_eq!(users(MediaFile::Video("sun.mp4".into())), ["Moving"]);
         assert!(users(MediaFile::Video("sun.png".into())).is_empty());
         // The open schedule still has the song as it was.
@@ -430,7 +454,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE section_elements; DROP TABLE song_loops; ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
+            .execute_batch("DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; ALTER TABLE media_files DROP COLUMN clip; PRAGMA user_version=14;")
             .unwrap();
         file
     }
@@ -482,7 +506,7 @@ mod tests {
         drop(repo);
         Connection::open(path)
             .unwrap()
-            .execute_batch("DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; PRAGMA user_version=13;")
+            .execute_batch("DROP TABLE song_masters; DROP TABLE section_elements; DROP TABLE song_loops; DROP TABLE media_files; PRAGMA user_version=13;")
             .unwrap();
     }
 

@@ -49,6 +49,7 @@ fn png_bytes(rgb: [u8; 4]) -> Vec<u8> {
 
 fn song_with(title: &str, image: ImageRef, font: Option<&str>) -> Song {
     Song {
+        masters: Default::default(),
         title: title.into(),
         authors: String::new(),
         copyright: String::new(),

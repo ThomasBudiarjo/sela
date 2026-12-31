@@ -6489,3 +6489,44 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the last two small fixes. Removing a rule made a test fail.
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
 - Next: Masters, then slide timing and Loop Presentation in the editor.
+
+### M4-01b — Presentation Editor, Masters (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-118, THO-1006).
+- The Masters tab has the Master and one master for each kind of slide: background, look and place
+  of the boxes, and what stands on every slide. Rules: `docs/presentations.md`, Masters.
+- Code: `src/element/masters.rs` (`Masters`, `with`, `reach`), `Song::masters`, `Song::laid_out`,
+  `src/song_library/master_mode.rs`. Library schema 22 (`song_masters`) and schedule file version 15.
+  Bundles, the check for missing files and the list of what uses a file count what is on masters.
+- Decisions, best guesses until PP-ED-10: masters belong to a presentation, not to a theme; the
+  look on the Master goes to all kinds, also over a look of their own ("any changes made to this
+  theme will apply to all themes"), the place only where it was the same; a slide keeps what was
+  changed on it; verses keep filling their box; the boxes of a master cannot be deleted.
+- During a drag or a run of arrow keys slides follow from where the master was before it, so a box that
+  is only passed does not come along.
+- Found in the first native run, fixed with tests: the Content box of the Master took a drag that was
+  meant for the star behind it, and every picture in the list was black until it was drawn again.
+- An independent review found no blocker and one major fault: each step of a number was passed on by
+  itself, so a slide with a size of its own on the way was carried along. A run of steps is one
+  change now. Also fixed with tests: a picture read late went behind another master; a presentation without kinds but
+  with masters opened as a song, and one of pictures lost its list of slides and could not be
+  combined; a locked box moved with its master; an undo changed a slide out of sight; verses could
+  lose "fill the box"; and a picture slide with a text box got the elements of the masters though
+  not those of the theme.
+- A second review found a blocker in one of these fixes: a step at the end of a number's range, which
+  changes nothing, began a run, and the next step went back to before the last change, so that change
+  was lost. Fixed with a test, and three small faults too: the Undo button lost the keys to the words
+  of a slide; a picture chosen for one slide went behind all when they were selected before it was
+  read; and a file that joined a presentation of pictures took its masters away.
+- Known, by the rule: a slide with the value a master has at the time follows it later, also when that
+  value was set by hand on the slide.
+- Checked: `scripts/gate.sh` on Linux: 1,097 library and 764 program tests, the Windows cross-check
+  and 30 of 31 native scripts passed. `presentation-editor-x11.py` failed: it took its picture before
+  the slide was drawn. The time from the last key to the words is that of `91d2790`, 1.0 to 1.2 s in a
+  debug build, so the script was wrong; it waits for the words now and passed four times on the same
+  program. `presentation-masters-x11.py` passed in English at 1180x740 and in Indonesian at 760x460.
+  Removing a rule made a test fail.
+- Rules without a test: that the undo history counts the size of masters, and where the focus goes on
+  Masters after an undo.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
+- Next: slide timing, Loop Slide and Loop Presentation in the editor.

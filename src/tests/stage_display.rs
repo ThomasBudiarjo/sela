@@ -795,6 +795,7 @@ fn library_with_arrangements(dir: &tempfile::TempDir) -> std::path::PathBuf {
         .save_song(
             None,
             Song {
+                masters: Default::default(),
                 title: "Arranged".into(),
                 authors: String::new(),
                 copyright: String::new(),

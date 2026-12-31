@@ -419,6 +419,7 @@ mod tests {
 
     fn song(title: &str, slides: &[&str]) -> Song {
         Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),

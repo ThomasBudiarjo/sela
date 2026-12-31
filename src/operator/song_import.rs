@@ -1356,6 +1356,7 @@ mod tests {
 
     fn staged(title: &str, lyrics: &str) -> Result<Box<Staged>, FileError> {
         let song = Song {
+            masters: Default::default(),
             title: title.into(),
             authors: String::new(),
             copyright: String::new(),

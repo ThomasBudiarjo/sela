@@ -6,6 +6,7 @@
 //! fits, so nothing falls off.
 mod edit;
 mod kinds;
+mod masters;
 pub mod paint;
 mod pictures;
 mod shapes;
@@ -19,6 +20,7 @@ use crate::{
 };
 pub use edit::{Align, Order, Place, Side};
 pub use kinds::{Role, SlideKind};
+pub use masters::{Layout, MAX_ENCODED as MAX_MASTERS_ENCODED, Masters};
 pub use pictures::Pictures;
 pub use shapes::{Group, Shape};
 
@@ -783,6 +785,22 @@ pub(crate) mod tests {
         assert_eq!(second.undressed(), own);
         let bare = second.dressed(&Elements::default());
         assert!(bare.alone && words(&bare) == ["own"]);
+    }
+
+    /// Masters with a picture `all` and words on the Master, and a picture `blank`
+    /// behind blank slides.
+    pub(crate) fn masters(all: ImageRef, blank: ImageRef) -> Masters {
+        let own = Masters::built_in();
+        let mut elements = own.elements(None).clone();
+        elements.add(Element::picture(all, FRAME));
+        let mut words = Element::text(FRAME);
+        words.words = "Church".into();
+        words.format.font = Some("Font of the master".into());
+        elements.add(words);
+        elements.boxes_in_front(None);
+        let mut masters = own.with(None, elements);
+        masters.of_mut(SlideKind::Blank).background = Some(Background::image(blank));
+        masters
     }
 
     pub(crate) fn film(name: &str) -> Element {

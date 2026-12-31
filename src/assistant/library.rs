@@ -855,6 +855,7 @@ fn kind(input: &Value) -> Result<Kind, String> {
 
 fn blank() -> Song {
     Song {
+        masters: Default::default(),
         title: String::new(),
         authors: String::new(),
         copyright: String::new(),
