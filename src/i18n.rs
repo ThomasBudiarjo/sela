@@ -896,6 +896,9 @@ pub enum Msg {
     ElementCanvas,
     ShapeSearch,
     ShapeNone,
+    VersesSearch,
+    VersesHint,
+    VersesTooMany,
     ShapesRectangles,
     ShapesBasic,
     ShapesArrows,
@@ -2442,6 +2445,9 @@ impl Msg {
         Msg::ElementCanvas,
         Msg::ShapeSearch,
         Msg::ShapeNone,
+        Msg::VersesSearch,
+        Msg::VersesHint,
+        Msg::VersesTooMany,
         Msg::ShapesRectangles,
         Msg::ShapesBasic,
         Msg::ShapesArrows,
@@ -4116,6 +4122,11 @@ impl Msg {
             Self::ElementCanvas => "Elements of the slide",
             Self::ShapeSearch => "Search shapes",
             Self::ShapeNone => "No shape has that name.",
+            Self::VersesSearch => "Reference or words, e.g. John 3:16",
+            Self::VersesHint => {
+                "Enter or a double-click adds the verses. Or drag them to the slide."
+            }
+            Self::VersesTooMany => "Too many verses for one text box. Choose fewer.",
             Self::ShapesRectangles => "Rectangles",
             Self::ShapesBasic => "Basic Shapes",
             Self::ShapesArrows => "Block Arrows",
@@ -6008,6 +6019,13 @@ impl Msg {
             Self::ElementCanvas => "Elemen pada slide",
             Self::ShapeSearch => "Cari bentuk",
             Self::ShapeNone => "Tidak ada bentuk dengan nama itu.",
+            Self::VersesSearch => "Referensi atau kata, mis. Yohanes 3:16",
+            Self::VersesHint => {
+                "Enter atau klik dua kali menambahkan ayat. Bisa juga diseret ke slide."
+            }
+            Self::VersesTooMany => {
+                "Terlalu banyak ayat untuk satu kotak teks. Pilih lebih sedikit."
+            }
             Self::ShapesRectangles => "Persegi panjang",
             Self::ShapesBasic => "Bentuk dasar",
             Self::ShapesArrows => "Panah",
@@ -7052,7 +7070,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1536);
+        assert_eq!(Msg::ALL.len(), 1539);
     }
 
     #[test]

@@ -24,9 +24,8 @@ pub(crate) use media_grid::{MediaGrid, bind_media_keys};
 pub(crate) use media_items::{MediaItems, MediaUse};
 pub(crate) use media_properties::{MediaDetails, MediaJob};
 pub(crate) use presentations::PresentationsTab;
-#[cfg(test)]
-pub(crate) use scriptures::translation_label;
 pub(crate) use scriptures::{Mode as ScriptureMode, ScriptureTab, bind_scripture_keys};
+pub(crate) use scriptures::{mark_verses, missing_note, parse_note, read_error, translation_label};
 pub(super) use song_search::SongSearch;
 pub(super) use song_select::{SONG_ROW_H, SongSelection};
 use songs::search_field;

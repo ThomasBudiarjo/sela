@@ -6,6 +6,7 @@
 use super::books::Book;
 use super::model::{Inventory, VerseId};
 use super::reference::{Reference, Span};
+use crate::element;
 use crate::i18n::Language;
 use crate::scene::MAX_MARKED_NUMBERS;
 use crate::slides::{self, VerseFont};
@@ -590,6 +591,57 @@ pub fn paginate(
     slides
 }
 
+/// Verses as the words of a text box: all in one, with small raised numbers and
+/// the reference on lines of its own, where `options` has them. `None` when they
+/// are too many for one.
+pub fn boxed(
+    verses: &[(VerseId, String)],
+    options: &Options,
+    room: Room,
+    source: Source,
+) -> Option<String> {
+    // All words of a box have one size.
+    let mut one = Options {
+        flow: false,
+        apart: false,
+        indent: false,
+        ..options.clone()
+    };
+    one.number_font.percent = 100;
+    one.reference_font.percent = 100;
+    let mut slides = paginate(verses, &one, room, source).into_iter();
+    let (Some(slide), None) = (slides.next(), slides.next()) else {
+        return None;
+    };
+    let mut text = slide.text;
+    for at in slide.numbers.into_iter().rev() {
+        // There is no small colon. The reference has the chapters.
+        let verse = raised(text[at.clone()].rsplit(':').next().unwrap_or_default());
+        text.replace_range(at, &verse);
+    }
+    let gap = if options.spaced { "\n\n" } else { "\n" };
+    let text = match (slide.reference, options.place) {
+        (None, _) => text,
+        (Some(reference), Place::Before) => format!("{reference}{gap}{text}"),
+        (Some(reference), _) => format!("{text}{gap}{reference}"),
+    };
+    let fits = text.len() <= element::MAX_WORDS && text.split('\n').count() <= element::MAX_LINES;
+    fits.then_some(text)
+}
+
+const RAISED: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+
+fn raised(number: &str) -> String {
+    let digits = number.bytes().filter(u8::is_ascii_digit);
+    digits.map(|d| RAISED[usize::from(d - b'0')]).collect()
+}
+
+/// The digit a small raised one stands for, for a face without those.
+pub fn lowered(c: char) -> Option<char> {
+    let digit = RAISED.iter().position(|raised| *raised == c)?;
+    char::from_digit(digit as u32, 10)
+}
+
 /// `b` is the next verse after `a`, also across the end of a chapter.
 fn follows(a: VerseId, b: VerseId, inventory: &Inventory) -> bool {
     a.book == b.book
@@ -854,6 +906,66 @@ mod tests {
         let slides = laid(&list, plain);
         assert_eq!(flat(&slides[0]), "First. Last. Next chapter.");
         assert_eq!((slides[0].numbers.len(), &slides[0].reference), (0, &None));
+    }
+
+    #[test]
+    fn verses_in_a_text_box_are_one_text_with_raised_numbers() {
+        let room = Room {
+            width: 1536,
+            height: 636,
+            ..ROOM
+        };
+        let inventory = inventory();
+        let source = Source {
+            inventory: &inventory,
+            language: Language::Indonesian,
+            id: "TST",
+        };
+        let put =
+            |list: &[(VerseId, String)], options: &Options| boxed(list, options, room, source);
+        let flat = |text: &str| text.replace('\n', " ");
+        // Also verses that do not follow each other, and of two chapters.
+        let list = verses(&[
+            (v(43, 4, 1), "Next."),
+            (v(43, 3, 16), "First."),
+            (v(43, 3, 28), "Second."),
+        ]);
+        let default = Options::default();
+        let (words, reference) = ("¹⁶ First. ²⁸ Second. ¹ Next.", "3:16, 28; 4:1 (TST)");
+        let text = put(&list, &default).unwrap();
+        let (before, after) = text.split_once("\nYohanes ").unwrap();
+        assert_eq!([flat(before), flat(after)], [words, reference]);
+        let other = Options {
+            place: Place::Before,
+            spaced: true,
+            numbers: false,
+            abbreviated: true,
+            apart: true,
+            only: true,
+            ..Options::default()
+        };
+        let text = put(&list, &other).unwrap();
+        let (before, after) = text.split_once("\n\n").unwrap();
+        let shown = ["Yoh 3:16, 28; 4:1 (TST)", "First. Second. Next."];
+        assert_eq!([flat(before), flat(after)], shown);
+        // Long lines are broken, and what a box cannot hold is refused.
+        let long = put(&passage(1..=4, 30), &default).unwrap();
+        assert!(long.lines().count() > 6, "{long}");
+        assert_eq!(put(&passage(1..=8, 30), &default), None);
+        // Sizes of the parts and the indent are not of a box: its lines are those
+        // of one size.
+        let mut parts = Options {
+            indent: false,
+            ..default.clone()
+        };
+        assert_eq!(put(&passage(1..=4, 30), &parts), Some(long.clone()));
+        parts.number_font.percent = 30;
+        assert_eq!(put(&passage(1..=4, 30), &parts), Some(long.clone()));
+        parts.reference_font.percent = 30;
+        assert_eq!(put(&passage(1..=4, 30), &parts), Some(long));
+        assert_eq!(put(&[], &default), None);
+        assert_eq!(lowered('⁷'), Some('7'));
+        assert_eq!(lowered('7'), None);
     }
 
     #[test]

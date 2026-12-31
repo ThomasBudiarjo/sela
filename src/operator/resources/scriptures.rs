@@ -12,6 +12,7 @@
 //! tabs); the tab's inner layout is an UNOBSERVED best guess recorded in
 //! docs/reference-observations.md.
 use super::*;
+use crate::song_library::ScriptureUse;
 use gpui::{ListAlignment, ListState, WeakEntity, list};
 use sela::scripture::{
     self, Book, ParseError, Reference, Snapshot, VerseId,
@@ -329,6 +330,30 @@ impl ScriptureTab {
     }
 }
 
+/// Row `index` was chosen: plain selects it alone, Shift extends from the
+/// anchor (consecutive), Ctrl/Cmd toggles it (nonconsecutive).
+pub(crate) fn mark_verses(
+    rows: &[(VerseId, String)],
+    selection: &mut BTreeSet<VerseId>,
+    anchor: &mut Option<usize>,
+    index: usize,
+    modifiers: gpui::Modifiers,
+) {
+    let id = rows[index].0;
+    if modifiers.shift {
+        let from = anchor.unwrap_or(index);
+        let (from, to) = (from.min(index), from.max(index));
+        *selection = rows[from..=to].iter().map(|(id, _)| *id).collect();
+        return;
+    }
+    if !modifiers.secondary() {
+        *selection = BTreeSet::from([id]);
+    } else if !selection.remove(&id) {
+        selection.insert(id);
+    }
+    *anchor = Some(index);
+}
+
 /// The label of a translation row, shown and spoken: its id and name,
 /// then "(damaged)" for an unusable file or "(restricted)" for text whose
 /// rights do not allow redistribution (an import), in the UI language.
@@ -431,7 +456,7 @@ pub(crate) fn damage(why: &Damage) -> String {
 }
 
 /// A failed passage or search, phrased for the note under the box.
-fn read_error(error: &worker::Error, translation: &str) -> String {
+pub(crate) fn read_error(error: &worker::Error, translation: &str) -> String {
     match error {
         worker::Error::Unknown(id) => t!(Msg::ScriptureNotInstalled, translation = id),
         worker::Error::Unavailable(why) => t!(
@@ -626,6 +651,19 @@ impl Operator {
                 self.scripture.failure =
                     Some(t!(Msg::ScriptureUnavailable, error = error.to_string()));
             }
+        }
+    }
+
+    /// Tells the Song Editor's Scripture list what holds here.
+    pub(crate) fn share_scripture(&self, cx: &mut App) {
+        let settings = &self.settings.current;
+        let on = !settings.no_scripture_tab;
+        let used = ScriptureUse {
+            options: on.then(|| settings.scripture.clone()),
+            translation: self.scripture.current.clone(),
+        };
+        if cx.try_global::<ScriptureUse>() != Some(&used) {
+            cx.set_global(used);
         }
     }
 
@@ -1146,9 +1184,8 @@ impl Operator {
         self.scripture_text_changed(cx);
     }
 
-    /// A click on row `index`: plain selects it alone, Shift extends from
-    /// the anchor (consecutive), Ctrl/Cmd toggles it (nonconsecutive). A
-    /// double-click sends the selection live.
+    /// A click on row `index` (`mark_verses`). A double-click sends the
+    /// selection live.
     pub(crate) fn click_verse(
         &mut self,
         index: usize,
@@ -1172,19 +1209,8 @@ impl Operator {
             cx.notify();
             return;
         }
-        if modifiers.shift {
-            let anchor = tab.anchor.unwrap_or(index);
-            let (from, to) = (anchor.min(index), anchor.max(index));
-            tab.selection = tab.rows[from..=to].iter().map(|(id, _)| *id).collect();
-        } else if modifiers.secondary() {
-            if !tab.selection.remove(&id) {
-                tab.selection.insert(id);
-            }
-            tab.anchor = Some(index);
-        } else {
-            tab.selection = BTreeSet::from([id]);
-            tab.anchor = Some(index);
-        }
+        let (selection, anchor) = (&mut tab.selection, &mut tab.anchor);
+        mark_verses(&tab.rows, selection, anchor, index, modifiers);
         tab.cursor = Some(index);
         self.preview_scripture(cx);
         cx.notify();
@@ -1202,15 +1228,12 @@ impl Operator {
             (Some(cursor), step) => cursor.saturating_add_signed(step).min(count - 1),
             (None, _) => 0,
         };
-        let id = tab.rows[target].0;
-        if extend {
-            let anchor = tab.anchor.unwrap_or(target);
-            let (from, to) = (anchor.min(target), anchor.max(target));
-            tab.selection = tab.rows[from..=to].iter().map(|(id, _)| *id).collect();
-        } else {
-            tab.selection = BTreeSet::from([id]);
-            tab.anchor = Some(target);
-        }
+        let modifiers = gpui::Modifiers {
+            shift: extend,
+            ..Default::default()
+        };
+        let (selection, anchor) = (&mut tab.selection, &mut tab.anchor);
+        mark_verses(&tab.rows, selection, anchor, target, modifiers);
         tab.cursor = Some(target);
         tab.list_state.scroll_to_reveal_item(target);
         self.preview_scripture(cx);

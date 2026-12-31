@@ -31,11 +31,13 @@ mod element_pane;
 mod format_pane;
 pub(crate) use format_pane::palette;
 mod theme_mode;
+mod verse_pane;
 #[cfg(test)]
 pub(crate) use theme_mode::{
     COPYRIGHT as THEME_COPYRIGHT, MARGINS_DEFAULT as THEME_MARGINS_DEFAULT, RESET as THEME_RESET,
 };
 pub(crate) use theme_mode::{open_theme, theme_preview};
+pub(crate) use verse_pane::ScriptureUse;
 
 actions!(
     song_library,
@@ -777,7 +779,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 36],
+    buttons: [FocusHandle; 37],
     subscriptions: Vec<Subscription>,
     task: Option<Task<()>>,
     worker: Option<Worker>,
@@ -828,6 +830,7 @@ pub(crate) struct Library {
     format: bool,
     pane: format_pane::Pane,
     canvas: canvas::Canvas,
+    lookup: verse_pane::Lookup,
     /// Ctrl+A whole-song selection: every cell's text is selected, format
     /// changes apply to every slide and typing replaces the song text.
     all: bool,
@@ -914,6 +917,9 @@ impl Library {
                     10
                 } else if i == theme_mode::MARGINS_DEFAULT {
                     theme_mode::MARGINS_DEFAULT_TAB
+                } else if i == canvas::VERSES {
+                    // Beside Text, which is painted first.
+                    canvas::TEXT as isize + 1
                 } else {
                     i as isize + 1
                 })
@@ -956,6 +962,7 @@ impl Library {
             format: false,
             pane: format_pane::Pane::new(cx),
             canvas: canvas::Canvas::new(cx),
+            lookup: verse_pane::Lookup::new(cx),
             all: false,
             all_focus: None,
             layouts: false,
@@ -1167,6 +1174,8 @@ impl Library {
             return;
         }
         self.drag_end(cx);
+        // Not on the slide this one goes to.
+        self.lookup.no_enter();
         self.exit_all(cx);
         self.record(self.current(cx));
         if let Some(next) = self.history.step(
@@ -1321,6 +1330,8 @@ impl Library {
         self.pane.drag = None;
         self.pane.reload();
         self.set_chosen(None);
+        // Not on a slide of another song.
+        self.lookup.no_enter();
         self.canvas.nudged = None;
         self.draft = song.clone();
         self.baseline = song;
@@ -1357,8 +1368,11 @@ impl Library {
             .and_then(|w| w.submit(command));
         match result {
             Ok(_) => {
+                // What was refused during a save is still to be read after it.
+                if !(self.status_is_rejection && matches!(pending, Pending::Catalog)) {
+                    self.set_status("");
+                }
                 self.pending = Some(pending);
-                self.set_status("");
             }
             Err(e) => self.storage_error(e),
         }
@@ -1374,6 +1388,7 @@ impl Library {
         }
     }
     fn poll(&mut self, cx: &mut Context<Self>) {
+        self.poll_lookup(cx);
         if self.wait.follow(self.pending.is_some(), Instant::now()) {
             cx.notify();
         }
@@ -1388,7 +1403,9 @@ impl Library {
                     .map(|i| cx.focus_handle().tab_stop(true).tab_index(100 + i as isize))
                     .collect();
                 self.catalog = items;
-                self.set_status(t!(Msg::LibraryReady));
+                if !self.status_is_rejection {
+                    self.set_status(t!(Msg::LibraryReady));
+                }
                 if let Some(version) = self.open_version.take() {
                     self.select(version, cx);
                 }
@@ -1496,6 +1513,9 @@ impl Library {
             canvas::TEXT => self.add_text(window, cx),
             canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
             canvas::MEDIA => self.open_menu(format_pane::Menu::Insert, window, cx),
+            canvas::VERSES if verse_pane::scripture_options(cx).is_some() => {
+                self.open_menu(format_pane::Menu::Verses, window, cx)
+            }
             18 => {
                 self.format = !self.format;
                 if !self.format {
@@ -2932,7 +2952,7 @@ impl Render for Library {
                     )
                     .child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
                     .child(self.control(canvas::TEXT, t!(Msg::EditorText), elements, false, cx))
-                    .child(inert(t!(Msg::EditorScripture)))
+                    .child(self.verse_button(elements, cx))
                     .child(self.shape_button(elements, cx))
                     .child(self.media_button(elements, cx))
                     .child(div().flex_1())
@@ -3389,7 +3409,13 @@ impl Render for Library {
             )
             // The document stays in view while it loads or saves; until then
             // nothing in it takes input (`locked`).
-            .when(busy, |d| d.child(div().occlude().absolute().size_full()))
+            .when(busy, |d| {
+                // Verses that are dropped now are refused with a reason.
+                let refuse = cx.listener(|s, _: &verse_pane::VerseDrag, _, cx| {
+                    s.refuse_verses(t!(Msg::CollectionBusy).into(), cx);
+                });
+                d.child(div().occlude().absolute().size_full().on_drop(refuse))
+            })
             .when(self.confirm_close && !busy, |d| {
                 d.child(self.close_prompt(cx))
             })

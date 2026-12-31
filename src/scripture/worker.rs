@@ -16,7 +16,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread::JoinHandle,
@@ -269,8 +269,15 @@ struct Provider {
     damaged: BTreeMap<String, (TranslationInfo, Damage)>,
 }
 
+/// Held while files are checked, written or renamed. The operator and each
+/// Song Editor have a worker over the same folder, and a file that another
+/// connection has locked would be taken for a damaged one.
+static FILES: Mutex<()> = Mutex::new(());
+
 impl Provider {
     fn handle(&mut self, command: Command) -> Reply {
+        let reads = matches!(command, Command::Passage { .. } | Command::Search { .. });
+        let _alone = (!reads).then(|| FILES.lock().unwrap_or_else(|e| e.into_inner()));
         match command {
             Command::Catalog => {
                 let notes = self.refresh();
@@ -689,6 +696,28 @@ pub(crate) mod tests {
             .modified()
             .unwrap();
         assert_eq!(modified, again);
+    }
+
+    #[test]
+    fn several_workers_share_a_folder_from_the_first_start_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Scripture");
+        for _ in 0..3 {
+            let workers: Vec<_> = (0..4)
+                .map(|_| Worker::start(folder.clone(), synthetic_bundles()).unwrap())
+                .collect();
+            for worker in &workers {
+                worker.submit(Command::Catalog).unwrap();
+            }
+            for worker in &workers {
+                let Reply::Catalog { entries, notes } = wait(worker) else {
+                    panic!("a catalog");
+                };
+                assert_eq!(notes, []);
+                let ready = |e: &Entry| matches!(e.state, State::Ready { .. });
+                assert!(entries.len() == 2 && entries.iter().all(ready));
+            }
+        }
     }
 
     #[test]

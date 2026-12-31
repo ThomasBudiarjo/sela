@@ -206,8 +206,9 @@ with **Yes**, **No** and **Cancel**.
 > **Answer that prompt straight away.** While it is open the main window
 > ignores all input, including Black and the other safety controls.
 
-The toolbar items **Text**, **Scripture**, **Shape**, **Media**, **Animate**
-and **Presentation** are not built. The tick box "Apply changes to items in
+**Text**, **Scripture**, **Shape** and **Media** in the toolbar put things on a slide
+([how](#put-text-boxes-verses-shapes-pictures-and-videos-on-a-slide)). **Animate** and
+**Presentation** are not built. The tick box "Apply changes to items in
 schedule" does nothing yet. Use **Update items in Schedule** instead.
 
 ## Schedule
@@ -414,12 +415,15 @@ below. A theme has the same background controls.
 
 **Edit Slide Layouts** sets a background for the whole song.
 
-### Put text boxes, shapes, pictures and videos on a slide
+### Put text boxes, verses, shapes, pictures and videos on a slide
 
 1. In the Song Editor press **Text** for a text box and type its words, or press **Shape**
    and choose one from the list. Type in the list to search it. For a picture or a video press
    **Media**, pick **Images** or **Videos** and choose a file, or **Import…** a new one. A slide
    can have one video, besides a video behind it.
+   For Bible verses press **Scripture**, choose the translation at the left and type a reference
+   such as John 3:16-18, or words to look for. `Shift` and `Ctrl` select several verses. `Enter` or
+   a double-click adds them as a text box, or drag them onto the slide.
 2. Drag it to its place. The eight handles change its size, the round one turns it, and the
    yellow point, on some shapes, changes the form. Hold `Shift` to keep a drag straight, the
    proportions, or steps of 15 degrees.

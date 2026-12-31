@@ -429,7 +429,8 @@ backgrounds phase checked against preview and thumbnail pixels and SQLite.
 
 ## M4-01a — Elements of a slide
 
-Text boxes, shapes, pictures and videos that stand on a slide besides its words (EW8-OBS-116).
+Text boxes, Bible verses, shapes, pictures and videos that stand on a slide besides its words
+(EW8-OBS-116).
 What EasyWorship does where its manual is silent is PP-ED-08; the values below are Sela's choice until then.
 
 - **Text** adds a box and opens it for typing. **Shape** opens a list with a search, five
@@ -437,6 +438,21 @@ What EasyWorship does where its manual is silent is PP-ED-08; the values below a
   slide, 40 pixels aside when an element is there already. Themes and Layouts have none yet.
 - **Media** lists the images and the videos of the profile, with **Import…** under them. The
   chosen one lands in the middle in its own size, but no larger than 1280x720.
+- **Scripture** opens a list of verses: the translations at the left, one field for a reference
+  or for words, and the verses. A reference shows its chapter with its verses selected; anything
+  else is searched for from two letters on, also the name of a book until a chapter follows.
+  Shift and Ctrl select several. Enter or a double-click adds them, and a drag puts them where
+  they are dropped, all of the box on the slide; the list closes for it. The list begins with the
+  translation last chosen here, then that of the Scriptures tab, and keeps its verses until the
+  window closes. Another translation empties the rows until its own are read. While the song is
+  saved, Enter waits, and a double-click or a drop asks to try again.
+- Verses become the words of an ordinary text box of 1600x700, with small raised numbers and the
+  reference on a line of its own. Options › Main Output › Scripture says whether numbers and
+  reference are there, where the reference goes, abbreviated names, the empty line and the font,
+  style and color of the words. The box has one size and font for all of it, breaks its lines
+  once, and does not follow the options or the translation later. Verses that need more than a
+  text box may hold are refused with a message. Without Enable Scripture Support the button is
+  off.
 - A picture is an element without words. In the place of **Text** its pane has **Media**: the
   file's name, **Replace Media…** and **Aspect Ratio**, which begins with Maintain. Another file
   keeps the place, the size and the style. Style has no Fill for it. Its shadow is that of what
@@ -509,9 +525,14 @@ is resized in the editor the slide follows about five times a second: each size 
 GPUI at `a84689073d296dfd39987bc7dd478e43ef76d83a`: `crates/gpui/src/path_builder.rs` and
 `examples/painting.rs` (handles and outlines are paths), `elements/canvas.rs`.
 
-Checks: `element::*` in the library, `song_library::canvas::tests`, the element test in
+`song_library/verse_pane.rs` is the Scripture list. It has a scripture worker while it is open
+([scripture.md](scripture.md#installed-translations)); `passage::boxed` writes the words. The raised
+numbers are characters of the text, so nothing new is stored. A font that lacks one of them shows
+all of them as plain digits (`stage::covered`).
+
+Checks: `element::*` in the library, `song_library::canvas::tests`, `song_library::verse_pane::tests`, the element test in
 `src/audience/compositor.rs`, and `scripts/elements-x11.py`, which adds, drags, turns, locks,
-types, places a picture and a video and stores in the real editor, reads the output while the
+types, adds verses by Enter and by a drag, places a picture and a video and stores in the real editor, reads the output while the
 video plays, and goes live again without both files.
 
 ## Ownership and reference patterns

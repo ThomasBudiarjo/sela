@@ -20,13 +20,16 @@ the slide:
 6. A fourth slide has a copied star and a video from the same list, dragged
    to the lower right. Its Media tab turns Repeating on. A fifth one has that
    video, with a damaged file in its place, and a picture.
-7. Ctrl+S stores the elements for all slides but the second.
+7. A sixth slide has John 3:16 of the bundled KJV from the Scripture list,
+   typed and added with Enter, and the next verse, dragged out of the list.
+8. Ctrl+S stores the elements for all slides but the second.
 
 Then Sela starts again with the same library. Go Live shows the star and the box
 on the audience where the editor had them, Clear takes them away with the
 words, and Clear again brings them back. The slide without words goes live too.
 The video plays on the output where the editor had it, holds with Pause, and
-goes with Clear. The damaged file leaves only its own place empty.
+goes with Clear. The damaged file leaves only its own place empty. The verses
+are on the output where the editor had them.
 Last, both files are gone: Preview says so, and Go Live asks first.
 """
 
@@ -263,12 +266,30 @@ def body(session: nx.Session) -> str:
     control("media-images")
     nx.press(window, "Return")
     capture("20-broken-and-picture")
+    # Bible verses, by reference with Enter and by a drag.
+    click("editor-button-7")
+    click("editor-button-36")
+    nx.type_text(window, "John 3:16")
+    nx.press(window, "Return")
+    light_at = lambda image, y: ink(image, (960, y), light)
+    nx.wait_until(lambda: light_at(nx.capture(window), 540), 20, "John 3:16")
+    drag((960, 540), (960, 300))
+    image = capture("21-verse")
+    if not light_at(image, 300) or light_at(image, 800):
+        raise nx.Failure("the verse is not where it was dragged")
+    click("editor-button-36")
+    x, y = control("lookup-verse-16").center
+    capture("22-verse-list")
+    nx.drag(window, (x, y), at(960, 800))
+    image = capture("23-two-verses")
+    if app.controls(window).get("lookup-verse-16") or not light_at(image, 800):
+        raise nx.Failure("the second verse was not dropped on the slide")
     nx.click(window, 80, 20)
     nx.type_text(window, "Star Song")
     nx.press(window, "ctrl+s")
     stored = nx.wait_until(lambda: stored_elements(library), 10, "the stored elements")
     summary["stored"] = [(position, len(data)) for position, data in stored]
-    if [position for position, _ in stored] != [0, 2, 3, 4]:
+    if [position for position, _ in stored] != [0, 2, 3, 4, 5]:
         raise nx.Failure(f"elements stored for the slides {summary['stored']}")
     session.close_app(app)
 
@@ -368,6 +389,12 @@ def body(session: nx.Session) -> str:
     session.save(window, "operator-broken")
     if image.count(LIME, tolerance=40) or ink(image, middle, BLUE):
         raise nx.Failure("the slide before is still on the output")
+    nx.double_click(window, *control("preview-slide-5").center)
+    nx.wait_until(lambda: light_at(nx.capture(screen), 800), 10, "the verses")
+    image = session.save(nx.capture_stable(screen), "audience-verses")
+    session.save(window, "operator-verses")
+    if not light_at(image, 300) or image.count(GREEN, tolerance=6):
+        raise nx.Failure("the slide of the verses is not on the output")
     # Without the files, a new start knows nothing of them.
     session.close_app(app)
     leaf.unlink()
@@ -421,7 +448,8 @@ def body(session: nx.Session) -> str:
         "a star added, dragged, resized, turned, undone, locked; a text box typed "
         "and dragged; both stored, shown on the output "
         "and hidden by Clear; a slide of a star and a picture and one with a "
-        "video that plays went live, and without the files only after a question"
+        "video that plays went live, and without the files only after a question; "
+        "two Bible verses added from the list by Enter and by a drag went live"
     )
 
 

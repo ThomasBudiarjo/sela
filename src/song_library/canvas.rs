@@ -4,6 +4,7 @@
 //! run of arrow keys included. The slide itself is the preview the audience's
 //! renderer draws; what this adds is only the marks around the elements.
 use super::format_pane::{Drag, Menu};
+use super::verse_pane::VerseDrag;
 use super::*;
 use crate::text_input::{Copy, Cut, Paste};
 use crate::ui::theme::{self, ACCENT};
@@ -14,6 +15,7 @@ use std::{cell::Cell, rc::Rc};
 pub(super) const TEXT: usize = 33;
 pub(super) const SHAPE: usize = 34;
 pub(super) const MEDIA: usize = 35;
+pub(super) const VERSES: usize = 36;
 /// Between the slides and arrangement rows and the Format pane.
 const TAB: isize = 990;
 /// Handles, in pixels of the window.
@@ -117,16 +119,16 @@ pub(super) struct Canvas {
     /// The field for the words of the chosen element is open.
     writing: bool,
     /// Give the slide the keys with the next frame.
-    refocus: bool,
+    pub(super) refocus: bool,
     pub(super) words: Entity<TextInput>,
     /// Of the Shape list.
     pub(super) search: Entity<TextInput>,
     pub(super) shapes: ScrollHandle,
     /// Where the slide was painted last.
-    slide: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) slide: Rc<Cell<Bounds<Pixels>>>,
     /// The last record of the history when it is of an arrow key.
     pub(super) nudged: Option<(u64, (SectionId, usize))>,
-    subscriptions: Vec<Subscription>,
+    pub(super) subscriptions: Vec<Subscription>,
 }
 
 impl Canvas {
@@ -175,7 +177,7 @@ impl Canvas {
         f32::from(self.slide.get().size.width) / CANVAS.0 as f32
     }
 
-    fn place(&self, position: Point<Pixels>) -> Place {
+    pub(super) fn place(&self, position: Point<Pixels>) -> Place {
         let from = position - self.slide.get().origin;
         let scale = self.scale().max(f32::EPSILON);
         (f32::from(from.x) / scale, f32::from(from.y) / scale)
@@ -194,7 +196,7 @@ fn unseen(element: &Element) -> bool {
     !drawn || element.opacity == 0
 }
 
-fn middle(width: u32, height: u32) -> Frame {
+pub(super) fn middle(width: u32, height: u32) -> Frame {
     Frame {
         left: (CANVAS.0 as i32 - width as i32) / 2,
         top: (CANVAS.1 as i32 - height as i32) / 2,
@@ -377,7 +379,7 @@ impl Library {
     }
 
     /// The same without a window at hand: the slide gets the keys a frame later.
-    fn place_element(&mut self, mut element: Element, cx: &mut Context<Self>) -> bool {
+    pub(super) fn place_element(&mut self, mut element: Element, cx: &mut Context<Self>) -> bool {
         self.exit_all(cx);
         self.commit_typed(cx);
         let Some(elements) = self.elements() else {
@@ -692,12 +694,16 @@ impl Library {
             });
             self.canvas.subscriptions.push(left);
             let search = self.canvas.search.read(cx).focus_handle(cx);
-            for handle in [search, self.pane.menu_focus.clone()] {
+            let verses = self.lookup.field.read(cx).focus_handle(cx);
+            for handle in [search, verses, self.pane.menu_focus.clone()] {
                 let left = cx.on_focus_out(&handle, window, |s, _, w, cx| {
                     let search = s.canvas.search.read(cx).focus_handle(cx);
+                    let verses = s.lookup.field.read(cx).focus_handle(cx);
                     let open = s.pane.menu.as_ref().map(|open| open.menu);
-                    let gone = !search.is_focused(w) && !s.pane.menu_focus.is_focused(w);
-                    if matches!(open, Some(Menu::Shapes | Menu::Insert)) && gone {
+                    let own = [&search, &verses, &s.pane.menu_focus];
+                    let gone = !own.into_iter().any(|own| own.is_focused(w));
+                    let list = matches!(open, Some(Menu::Shapes | Menu::Insert | Menu::Verses));
+                    if list && gone {
                         s.pane.menu = None;
                         cx.notify();
                     }
@@ -710,7 +716,11 @@ impl Library {
             let contexts = window.context_stack();
             contexts.iter().any(|c| c.contains("SelaTextInput"))
         };
-        if std::mem::take(&mut self.canvas.refocus) && !typing(window) {
+        // The field of a list that closed is none to type in.
+        let closed = self.lookup.field.read(cx).focus_handle(cx);
+        if std::mem::take(&mut self.canvas.refocus)
+            && (closed.is_focused(window) || !typing(window))
+        {
             self.canvas.focus.focus(window, cx);
         }
         let locked = self.locked();
@@ -762,6 +772,10 @@ impl Library {
                 if !over && s.canvas.under.take().is_some() {
                     cx.notify();
                 }
+            }))
+            .on_drop(cx.listener(|s, _: &VerseDrag, window, cx| {
+                let at = s.canvas.place(window.mouse_position());
+                s.put_verses(Some(at), cx);
             }))
             .on_action(cx.listener(|s, _: &RemoveElement, _, cx| s.remove_element(cx)))
             .on_action(cx.listener(|s, _: &WriteElement, w, cx| s.write_element(w, cx)))

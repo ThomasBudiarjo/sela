@@ -99,8 +99,6 @@ use options::{RecentChange, SettingsState};
 pub(super) use profiles::{HeldProfiles, ProfileRegistry};
 #[cfg(test)]
 pub(crate) use resources::WANTED_PICTURES;
-#[cfg(test)]
-pub(crate) use resources::translation_label;
 use resources::{
     ClearSongSearch, DeleteSongRow, ExtendFirstSongRow, ExtendLastSongRow, ExtendNextSongRow,
     ExtendPreviousSongRow, FirstSongRow, LastSongRow, NextSongRow, PageDownSongRow, PageUpSongRow,
@@ -108,6 +106,7 @@ use resources::{
 };
 #[cfg(test)]
 pub(crate) use resources::{MediaUse, ScriptureTab};
+pub(crate) use resources::{mark_verses, missing_note, parse_note, read_error, translation_label};
 #[cfg(test)]
 pub(crate) use schedule_check::Action;
 pub(super) use stage::StageLauncher;
@@ -170,9 +169,9 @@ struct EntryDrag(EntryId);
 /// What is dragged, just below the pointer. GPUI draws a drag view as if it
 /// were the row it left, so `grabbed`, the pointer's place in that row, is
 /// added back; a wide row would otherwise put the label outside the window.
-struct DragLabel {
-    text: SharedString,
-    grabbed: Point<Pixels>,
+pub(super) struct DragLabel {
+    pub(super) text: SharedString,
+    pub(super) grabbed: Point<Pixels>,
 }
 
 impl Render for DragLabel {

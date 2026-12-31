@@ -397,22 +397,29 @@ pub fn covered<'a>(
     font: &[u8],
     face_index: u32,
 ) -> Option<std::borrow::Cow<'a, str>> {
-    use std::borrow::Cow;
     let face = ttf_parser::Face::parse(font, face_index).ok()?;
-    let has = |c: char| c == '\n' || draws(&face, c);
+    Some(cover(text, |c| c == '\n' || draws(&face, c)))
+}
+
+fn cover(text: &str, has: impl Fn(char) -> bool + Copy) -> std::borrow::Cow<'_, str> {
+    use crate::scripture::passage::lowered;
+    use std::borrow::Cow;
     if text.chars().all(has) {
-        return Some(Cow::Borrowed(text));
+        return Cow::Borrowed(text);
     }
     let stand_in = STAND_INS.into_iter().find(|c| has(*c));
-    Some(Cow::Owned(
+    // Many faces have only three of the raised digits: 4² is no 42.
+    let plain = text.chars().any(|c| lowered(c).is_some() && !has(c));
+    Cow::Owned(
         text.chars()
             .filter_map(|c| match c {
+                c if plain && lowered(c).is_some_and(has) => lowered(c),
                 c if has(c) => Some(c),
                 c if ignorable(c) => None,
                 _ => stand_in,
             })
             .collect(),
-    ))
+    )
 }
 
 /// The face has a real (non-`.notdef`) glyph for `c`.
@@ -548,6 +555,10 @@ mod tests {
         // A joiner or variation selector the face lacks is dropped.
         assert_eq!(covered("a\u{E0100}b", font, 0).unwrap(), "ab");
         assert!(covered("x", b"not a font", 0).is_none());
+        // A face with only three raised digits, as many have, shows none of them.
+        let few = |c: char| c.is_ascii() || "¹²³".contains(c);
+        assert_eq!(cover("¹² a ⁴² b", few), "12 a 42 b");
+        assert_eq!(cover("¹² a \u{4e2d}", few), "¹² a ?");
         assert!(
             fit(
                 &mixed,

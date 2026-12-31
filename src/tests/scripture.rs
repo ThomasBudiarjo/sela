@@ -561,7 +561,14 @@ fn scripture_support_off_takes_only_the_tab_away(cx: &mut TestAppContext) {
     };
     options(&mut cx, "dialog-cancel");
     assert!(cx.debug_bounds("Scriptures").is_some(), "canceled");
+    // The Scripture list of the Song Editor goes with it.
+    let used = |cx: &VisualTestContext| {
+        cx.read(|cx| cx.global::<crate::song_library::ScriptureUse>().clone())
+    };
+    assert_eq!(used(&cx).translation.as_deref(), Some("SYA"));
+    assert!(used(&cx).options.is_some());
     options(&mut cx, "dialog-confirm");
+    assert!(used(&cx).options.is_none());
     assert!(cx.debug_bounds("Scriptures").is_none());
     assert!(cx.debug_bounds("Media").is_some());
     assert_eq!(operator.read_with(&cx, |o, _| o.tab), 0);

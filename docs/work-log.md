@@ -11,8 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** the rest of M4-01a (scripture on a slide, record at the end), then
-M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
+**Resume here:** M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -6390,3 +6389,31 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, a real GPU, speakers, comparison with EW (PP-ED-08), and the frame pace of
   two large videos at once.
 - Next: scripture on a slide, or M1-03c.
+
+### M4-01a — Bible verses on a slide (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-116, THO-1005).
+- The Song Editor's Scripture button lists the installed Bibles and finds verses by reference or by
+  words. Enter, a double-click or a drag puts the selected ones on the slide as a text box with
+  raised numbers and the reference. Rules: `docs/song-library.md`.
+- Code: `src/song_library/verse_pane.rs`, `passage::boxed`, `mark_verses` shared with the
+  Scriptures tab, `ScriptureUse` (what the operator tells the editors), `worker::FILES`, and plain
+  digits in `stage::covered` for a font without the raised ones. No new stored form: schema 19 and
+  schedule file version 12 stay.
+- Decisions, best guesses until PP-ED-08: one field for references and words; the list closes when
+  verses are added; the box is 1600x700 and does not follow Options or the translation later; the
+  size and color that Options has for numbers and the reference alone do not apply, since a text box
+  has one look; a passage that is too long is refused, not divided into slides.
+- Review: two rounds. The first found rows of one translation that could be added under the name of
+  another, a lookup lost when the list closed, and a crash on a row that was gone; the second found
+  four ways in which a late reply or an undo changed what was added or where. All are fixed, each
+  with a test that fails without the fix.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1070 library and 722
+  program tests, the Windows cross-check, the build and all 28 X11 scripts. Removing a rule made a
+  test fail. Tried with the real Terjemahan Baru; captures inspected in English in a large window
+  and in Indonesian in a small one.
+- `elements-x11.py` failed once at its video step while another build ran, and passed in every run
+  on a quiet machine since. The cause is not proven.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
+- Next: M1-03c. Still open in M4-01a: Media as the fill of a shape, elements in themes and masters,
+  several elements at once.

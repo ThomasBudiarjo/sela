@@ -67,7 +67,9 @@ actions!(
         StepDown,
         StepUp,
         MenuPreviousCategory,
-        MenuNextCategory
+        MenuNextCategory,
+        MenuExtendUp,
+        MenuExtendDown
     ]
 );
 
@@ -75,6 +77,8 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", MenuUp, Some("SelaMenu")),
         KeyBinding::new("down", MenuDown, Some("SelaMenu")),
+        KeyBinding::new("shift-up", MenuExtendUp, Some("SelaMenu")),
+        KeyBinding::new("shift-down", MenuExtendDown, Some("SelaMenu")),
         KeyBinding::new("enter", MenuConfirm, Some("SelaMenu")),
         KeyBinding::new("escape", MenuDismiss, Some("SelaMenu")),
         // Select Media… categories (Videos, Images) from the keyboard.
@@ -366,6 +370,8 @@ pub(super) enum Menu {
     Mirror,
     /// The toolbar's Shape list (`element_pane`).
     Shapes,
+    /// The toolbar's Scripture list (`verse_pane`), which has its own rows.
+    Verses,
 }
 
 /// EW8-OBS-027: the Slide pane, and a Text tab beside it for the slide's
@@ -1738,7 +1744,7 @@ impl Library {
                     .map(|s| (shape_name(s).into(), true, false))
                     .collect()
             }
-            Menu::Color(_) => Vec::new(),
+            Menu::Color(_) | Menu::Verses => Vec::new(),
         }
     }
 
@@ -1794,6 +1800,8 @@ impl Library {
             });
             let search = self.canvas.search.read(cx).focus_handle(cx);
             search.focus(window, cx);
+        } else if menu == Menu::Verses {
+            self.open_lookup(window, cx);
         } else if let Menu::Color(_) = menu {
             self.pane.hex_shown = None;
             self.pane.hex.read(cx).focus_handle(cx).focus(window, cx);
@@ -1820,6 +1828,7 @@ impl Library {
     fn menu_step(&mut self, down: bool, cx: &mut Context<Self>) {
         match self.pane.menu.as_ref().map(|open| open.menu) {
             Some(Menu::Shapes) => self.move_shape(if down { ROW } else { -ROW }, cx),
+            Some(Menu::Verses) => self.step_verse(down, false, cx),
             _ => self.move_highlight(down, cx),
         }
     }
@@ -1974,7 +1983,7 @@ impl Library {
                 }
                 return;
             }
-            (Menu::Color(_), _) => {}
+            (Menu::Color(_) | Menu::Verses, _) => {}
         }
         self.close_menu(window, cx);
     }
@@ -2281,8 +2290,20 @@ impl Library {
                             .on_action(cx.listener(|s, _: &MenuUp, _, cx| s.menu_step(false, cx)))
                             .on_action(cx.listener(|s, _: &MenuDown, _, cx| s.menu_step(true, cx)))
                             .on_action(cx.listener(|s, _: &MenuConfirm, w, cx| {
-                                if let Some(open) = s.pane.menu.clone() {
-                                    s.choose(open.menu, open.highlight, w, cx);
+                                match s.pane.menu.clone() {
+                                    Some(open) if open.menu == Menu::Verses => s.add_verses(cx),
+                                    Some(open) => s.choose(open.menu, open.highlight, w, cx),
+                                    None => {}
+                                }
+                            }))
+                            .on_action(cx.listener(|s, _: &MenuExtendUp, _, cx| {
+                                if s.pane.menu.as_ref().is_some_and(|o| o.menu == Menu::Verses) {
+                                    s.step_verse(false, true, cx);
+                                }
+                            }))
+                            .on_action(cx.listener(|s, _: &MenuExtendDown, _, cx| {
+                                if s.pane.menu.as_ref().is_some_and(|o| o.menu == Menu::Verses) {
+                                    s.step_verse(true, true, cx);
                                 }
                             }))
                             .on_action(cx.listener(|s, _: &MenuDismiss, w, cx| s.close_menu(w, cx)))
@@ -2292,6 +2313,7 @@ impl Library {
                                         s.media_category(MediaKind::Videos, cx)
                                     }
                                     Some(Menu::Shapes) => s.move_shape(-1, cx),
+                                    Some(Menu::Verses) => s.step_bible(false, cx),
                                     _ => {}
                                 }
                             }))
@@ -2301,6 +2323,7 @@ impl Library {
                                         s.media_category(MediaKind::Images, cx)
                                     }
                                     Some(Menu::Shapes) => s.move_shape(1, cx),
+                                    Some(Menu::Verses) => s.step_bible(true, cx),
                                     _ => {}
                                 }
                             }))

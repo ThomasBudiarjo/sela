@@ -105,6 +105,11 @@ file that fails the checks is listed as damaged and refuses passages
 in a debug build. Replies carry the caller's generation; the tab applies
 only the newest.
 
+The Scripture list of the Song Editor ([song-library.md](song-library.md#m4-01a--elements-of-a-slide))
+has a worker of its own over the same folder while it is open, and none after that, so it holds no
+file a rename has to delete. Workers check, write and rename files one after another
+(`worker::FILES`).
+
 ## Versification and canon
 
 Every translation keeps its own numbering: `Inventory` is built from the

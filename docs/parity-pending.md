@@ -282,15 +282,22 @@ Common Windows prerequisites are listed once in
   output shows when the file is gone. Add a video and play it, also twice on one slide and over a
   video background: record whether it begins by itself, what Repeating Auto does, what
   the controls in Live are for, what its Volume and Media Usage do, and what goes on when the
-  next slide has the same file. Record whether its sound goes on under Clear, and whether a
+  next slide has the same file. Press Scripture, look up John 3:16-18, and add the verses with a
+  double-click, with Enter and by a drag: record the list (one field or two, which translation it
+  begins with, whether it stays open), the size of the box, whether numbers are small and raised,
+  where the reference is, whether Options › Scripture changes any of it, and what a whole chapter
+  does. Record whether its sound goes on under Clear, and whether a
   shadow follows the picture or the whole box when there are bars. Sela now: one video a slide, which begins by itself, plays once
   and begins again on the next slide; the controls are for the background when there are both.
+  Verses become one text box of 1600x700 with raised numbers and the reference below, as Options ›
+  Scripture has them, the list closes, and a chapter that is too long is refused.
   A picture has its own size up to 1280x720 and
   Maintain, no Fill, and keeps place and style when it is replaced; without its file the rest of
   the slide is shown, after a question; a text box is 960x200 and a shape 400x400 in the middle, blue; arrows move
   by 10 pixels, with Shift by 1; Shift keeps a drag straight, the proportions, or steps of 15
   degrees; joined slides keep all elements, a split leaves them on the first; Clear hides them
-  with the words. Re-run: `elements-x11.py`, `cargo test --bin sela song_library::canvas`.
+  with the words. Re-run: `elements-x11.py`, `cargo test --bin sela song_library::canvas`
+  and `song_library::verse_pane`.
 
 ## Songs library, search and sort
 
@@ -1454,7 +1461,9 @@ is a Sela best guess recorded in docs/reference-observations.md
   stands in the reference of a purchased and of an imported Bible, and whether it can be
   changed. Sela now: right-click an imported translation, Short Name…; an import drops a
   language before the name (IndTB is TB). On Windows also: rename while its verses are in
-  Preview, close and reopen Sela, and look in the profile's Scripture folder for one file.
+  Preview, close and reopen Sela, and look in the profile's Scripture folder for one file; and
+  rename while a Song Editor's Scripture list is open: it should be refused with a reason, and
+  work once the list is closed.
 - [ ] **PP-BIB-13 Fonts of verses** (M4-04b, EW8-OBS-056). Steps: in EW, open Scripture Font,
   Verse Font and Reference Font in Options › Main Output › Scripture; record every control and
   its default, and the unit of the size. Give each another font, color and size, then use a
