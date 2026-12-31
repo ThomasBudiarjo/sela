@@ -1,7 +1,10 @@
 use super::controls::chrome_button;
 use super::*;
 use crate::song_library::kind;
-use sela::{preparation::cue::LIVE_DEPTH, scene::Part, transition::Transitions};
+use sela::{
+    element::paint::Play, masks::SubmissionState, preparation::cue::LIVE_DEPTH, scene::Part,
+    transition::Transitions,
+};
 
 /// Thumbnails kept for tiles at once: every slide of the largest item.
 const MAX_THUMBNAILS: usize = sela::arrangement::MAX_SECTIONS;
@@ -809,7 +812,7 @@ impl Operator {
         self.preview_background_warning().or_else(|| {
             let item = self.preview.as_ref()?.version;
             let name = self.slide_images.missing(item, self.preview_slide)?;
-            Some(t!(Msg::ElementPictureMissing, name = name))
+            Some(sela::element::left_out(name))
         })
     }
 
@@ -871,7 +874,11 @@ impl Operator {
                     .is_some_and(|d| d.generation == generation && d.index == index);
             // The mask lifts only on the Applied receipt that carries this
             // exact submission (`sync_show`), whichever stage it is in.
-            if waiting || self.presented == Some((generation, index, true)) {
+            if waiting
+                || self.presented.is_some_and(|sent| {
+                    (sent.submission, sent.slide, sent.clean) == (generation, index, true)
+                })
+            {
                 self.unmask.arm(generation);
             }
         }
@@ -1291,6 +1298,23 @@ impl Operator {
                 }
             }
         };
+        // The one among its elements likewise; the slide goes without it.
+        let film = background::plan(slide.elements.film());
+        let play = if self.video.without_film == Some(generation) {
+            Play::Gone
+        } else if let Plan::Video(video, aspect, repeat, clip) = film {
+            match self.video_source(video, aspect, repeat, clip) {
+                Some(Ok(source)) => Play::Film(source),
+                Some(Err(_)) => Play::Gone,
+                None => {
+                    self.defer(index, generation, item.version, false);
+                    self.live_message = None;
+                    return;
+                }
+            }
+        } else {
+            Play::Still
+        };
         let label = format!("{} · {}", item.title, slide_name(index, slide));
         let options = &self.settings.current.copyright;
         let footer = copyright_footer(&item, options);
@@ -1308,6 +1332,7 @@ impl Operator {
             footer,
             footer_shown,
             pictures: self.pictures.clone(),
+            play,
         };
         let sizing = job.sizing;
         let mut given = views::Given {
@@ -1379,10 +1404,8 @@ impl Operator {
                     missing,
                     ..
                 } => {
-                    let warning = pending.warning.or_else(|| {
-                        let (image, _) = missing.first()?;
-                        Some(t!(Msg::ElementPictureMissing, name = image.name))
-                    });
+                    let left_out = || Some(sela::element::left_out(missing.first()?));
+                    let warning = pending.warning.or_else(left_out);
                     self.size_cap = Some((pending.item, pending.extent, pending.sizing, size_cap));
                     let Some(output) = self.output.as_mut() else {
                         self.unmask.drop_submission(pending.generation);
@@ -1391,6 +1414,14 @@ impl Operator {
                     #[cfg(test)]
                     self.presented_footers
                         .push((pending.index, cue.footer().map(|f| f.content().to_owned())));
+                    let background = matches!(cue.background(), PreparedBackground::Video { .. });
+                    let sent = Presented {
+                        submission: pending.generation,
+                        slide: pending.index,
+                        clean: warning.is_none(),
+                        background,
+                        film: cue.film().is_some(),
+                    };
                     match output.present_submission(cue, pending.generation, Instant::now()) {
                         Ok(()) => {
                             let version = slides::slide_version(pending.item, pending.index);
@@ -1410,9 +1441,8 @@ impl Operator {
                                 .filter(|live| live.version == pending.item);
                             self.on_air_slide = Some(pending.index);
                             self.views.sent(pending.generation, pending.given);
-                            let clean = warning.is_none();
-                            self.presented = Some((pending.generation, pending.index, clean));
-                            if !clean {
+                            self.presented = Some(sent);
+                            if !sent.clean {
                                 // A substituted background keeps the mask on.
                                 self.unmask.drop_submission(pending.generation);
                             }
@@ -1439,6 +1469,36 @@ impl Operator {
             changed = true;
         }
         changed
+    }
+
+    /// The renderer refused a slide with a video among its elements. Most
+    /// likely it cannot open that file, which must not hold back the rest of the
+    /// slide: it goes out once more without it.
+    pub(crate) fn retry_without_film(&mut self) -> bool {
+        let Some(sent) = self.presented else {
+            return false;
+        };
+        let output = self.output.as_ref();
+        if sent.submission != self.request_generation
+            || !self.pending_cues.is_empty()
+            || self.deferred_send.is_some()
+            || output.is_none_or(|o| o.submission(sent.submission) != SubmissionState::Failed)
+        {
+            return false;
+        }
+        if self.video.without_film == Some(sent.submission) {
+            // It was not that video, so nothing is shown without it.
+            self.video.without_film = None;
+            self.live_message = None;
+            return true;
+        }
+        if !sent.film {
+            return false;
+        }
+        self.video.without_film = Some(self.request_generation + 1);
+        self.send(sent.slide);
+        self.keep_chosen_slide();
+        true
     }
 
     /// Everything submitted for Live so far is stale (new item, session or

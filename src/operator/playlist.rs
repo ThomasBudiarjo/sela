@@ -192,13 +192,15 @@ impl Operator {
     // The next slide by itself
 
     /// `send` for a slide the operator or its time moves to: a video of its own
-    /// starts from the beginning, also when the slide before showed the same.
+    /// starts from the beginning, also when the slide before showed the same, and
+    /// so does one on a slide that has ended when that slide comes again.
     pub(crate) fn send_from_start(&mut self, index: usize) {
         let again = self
             .live
             .as_ref()
             .and_then(|item| item.slides.get(index))
-            .is_some_and(|slide| self.is_on_air_alone(slide));
+            .is_some_and(|slide| self.is_on_air_alone(slide))
+            || self.ended_on_air(index);
         self.send(index);
         if again {
             self.restart_video();
@@ -206,7 +208,8 @@ impl Operator {
     }
 
     fn timed(&self) -> Option<Timed> {
-        let (request, index, clean) = self.presented?;
+        let sent = self.presented?;
+        let (request, index) = (sent.submission, sent.slide);
         let (item, output) = (self.on_air.as_ref()?, self.output.as_ref()?);
         let live = self.live.as_ref()?;
         if live.projected() != item.projected() {
@@ -224,7 +227,7 @@ impl Operator {
         {
             return None;
         }
-        if failed || !clean {
+        if failed || (!sent.clean && video.is_none()) {
             // The renderer could not show it and keeps the slide before, or it
             // shows black for a file that is gone: one broken file does not
             // hold up the show (best guess).

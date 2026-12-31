@@ -269,9 +269,20 @@ fn elements() -> impl Strategy<Value = Elements> {
                 format,
             }
         });
-    (proptest::collection::vec(element, 1..4), any::<u8>()).prop_map(|(list, behind)| Elements {
-        behind: usize::from(behind) % (list.len() + 1),
-        list,
+    let media = backgrounds().prop_filter("a file", |b| {
+        b.image_ref().is_some() || b.video_ref().is_some()
+    });
+    let media = proptest::option::of(media);
+    let list = proptest::collection::vec(element, 1..4);
+    (list, media, any::<u8>()).prop_map(|(mut list, media, behind)| {
+        if let Some(with) = media {
+            list[0].reflection = list[0].reflection.filter(|_| with.video_ref().is_none());
+            list[0].fill = Some(Filling { with, opacity: 90 });
+        }
+        Elements {
+            behind: usize::from(behind) % (list.len() + 1),
+            list,
+        }
     })
 }
 

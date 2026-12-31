@@ -25,11 +25,14 @@ impl Operator {
                 && self.output_extent != Some(extent)
             {
                 self.output_extent = Some(extent);
-                // Same session, new surface: rebuild the newest request.
+                // Same session, new surface: rebuild the newest request, with
+                // a video that was perhaps only refused for the old one.
+                self.video.without_film = None;
                 self.refresh_live_request();
                 changed = true;
             }
         }
+        changed |= self.retry_without_film();
         self.prefetch_backgrounds();
         changed |= self.sync_show(Instant::now());
         changed |= self.poll_playlist(Instant::now());

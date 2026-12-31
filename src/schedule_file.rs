@@ -18,7 +18,7 @@
 //! version 9 the operator's own title and note of an item (`own_title`, `note`),
 //! version 10 themes of scriptures and presentations, on verses and on single
 //! slides of them (`theme_verses`), version 11 what stands on a slide besides its
-//! words (`elements` of a section).
+//! words (`elements` of a section), version 12 pictures and videos among them.
 //! Each is written only when the schedule has what it adds. Readers reject a
 //! version they do not know instead of guessing. Formats and backgrounds are
 //! embedded as hex of their own library codecs (`SlideFormat::encode`,
@@ -72,7 +72,7 @@ pub const LOOKS_VERSION: u32 = 10;
 /// First version whose slides may have elements (`elements` of a section,
 /// `element::Elements::encode`).
 pub const ELEMENTS_VERSION: u32 = 11;
-/// First version whose elements may be pictures.
+/// First version whose elements may be pictures and videos.
 pub const PICTURES_VERSION: u32 = 12;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
@@ -538,8 +538,10 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let verses = file.scripture.iter().map(|item| (&item.theme, true));
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
-    let picture = |s: &Section| s.elements.fills().any(|fill| fill.image_ref().is_some());
-    let version = if sections.clone().any(picture) {
+    let version = if sections
+        .clone()
+        .any(|s| s.elements.list.iter().any(|e| e.file().is_some()))
+    {
         PICTURES_VERSION
     } else if sections.any(|section| !section.elements.is_empty()) {
         ELEMENTS_VERSION

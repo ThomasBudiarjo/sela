@@ -444,6 +444,67 @@ impl Sheet {
     }
 }
 
+/// The video among a slide's elements, which the renderer plays between its
+/// sheets (M4-01a, `element::paint`): in front of the sheet of its side, under
+/// `over`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Film {
+    pub source: Arc<VideoSource>,
+    /// In front of the words, or behind them.
+    pub front: bool,
+    /// It is decoded to.
+    pub extent: Extent,
+    /// Where it is seen and how much of it there, as alpha.
+    pub mask: Sheet,
+    /// Its border and what is in front of it on its side.
+    pub over: Option<Sheet>,
+    /// From a point of the output to one of the film, both in pixels: x is
+    /// `[0] * x + [1] * y + [2]`, y the same with the last three. As bits, to be
+    /// comparable.
+    back: [u32; 6],
+}
+
+impl Film {
+    pub fn new(
+        source: Arc<VideoSource>,
+        front: bool,
+        extent: Extent,
+        back: [f32; 6],
+        mask: Sheet,
+        over: Option<Sheet>,
+    ) -> Self {
+        Self {
+            source,
+            front,
+            extent,
+            mask,
+            over,
+            back: back.map(f32::to_bits),
+        }
+    }
+
+    pub fn back(&self) -> [f32; 6] {
+        self.back.map(f32::from_bits)
+    }
+
+    fn is_valid(&self, output: Extent) -> bool {
+        let side = 1..=crate::media::decode::MAX_DIMENSION;
+        self.source.is_valid()
+            && side.contains(&self.extent.width)
+            && side.contains(&self.extent.height)
+            && u64::from(self.extent.width) * u64::from(self.extent.height)
+                <= (MAX_SCENE_BYTES / 4) as u64
+            && self.back().iter().all(|n| n.is_finite())
+            && self.mask.is_valid(output)
+            && self.over.as_ref().is_none_or(|over| over.is_valid(output))
+    }
+
+    fn bytes(&self) -> usize {
+        let over = self.over.as_ref().map_or(0, |over| over.rgba.len());
+        self.source.path.as_os_str().len() + self.mask.rgba.len() + over
+    }
+}
+
 pub struct PreparedCue {
     version: ContentVersion,
     extent: Extent,
@@ -453,6 +514,7 @@ pub struct PreparedCue {
     insets: Option<Insets>,
     /// Behind the words and in front of them.
     sheets: [Option<Sheet>; 2],
+    film: Option<Film>,
     /// Stage-only content (M3-02); only a stage renderer accepts such a cue.
     stage: Option<PreparedStage>,
     bytes: usize,
@@ -565,6 +627,7 @@ impl PreparedCue {
             footer: None,
             insets: None,
             sheets: [None, None],
+            film: None,
             stage: None,
             bytes,
         })
@@ -620,6 +683,7 @@ impl PreparedCue {
             }),
             insets: None,
             sheets: [None, None],
+            film: None,
             bytes,
         })
     }
@@ -637,7 +701,18 @@ impl PreparedCue {
         Ok(self)
     }
 
-    pub fn with_sheets(mut self, sheets: [Option<Sheet>; 2]) -> Result<Self, PrepareError> {
+    /// The elements of its slide.
+    pub fn with_sheets(
+        mut self,
+        sheets: [Option<Sheet>; 2],
+        film: Option<Film>,
+    ) -> Result<Self, PrepareError> {
+        if let Some(film) = &film {
+            if !film.is_valid(self.extent) {
+                return Err(PrepareError::InvalidScene);
+            }
+            self.bytes += film.bytes();
+        }
         for sheet in sheets.iter().flatten() {
             if !sheet.is_valid(self.extent) {
                 return Err(PrepareError::InvalidScene);
@@ -648,6 +723,7 @@ impl PreparedCue {
             return Err(PrepareError::TooLarge);
         }
         self.sheets = sheets;
+        self.film = film;
         Ok(self)
     }
 
@@ -683,6 +759,7 @@ impl PreparedCue {
             footer: None,
             insets: None,
             sheets: [None, None],
+            film: None,
             stage: None,
             bytes: 0,
         })
@@ -711,6 +788,10 @@ impl PreparedCue {
 
     pub fn sheets(&self) -> &[Option<Sheet>; 2] {
         &self.sheets
+    }
+
+    pub fn film(&self) -> Option<&Film> {
+        self.film.as_ref()
     }
 
     /// Stage-only content; `Some` only for a stage-output cue.

@@ -1,23 +1,35 @@
-//! Pictures that fill elements, read and fitted for the workers that draw them
+//! Pictures that fill elements, and stills of the videos that do, read and fitted for the workers that draw them
 //! (`paint`). The cue worker, the tiles and the editor of a profile share one of
 //! these, so what a tile has shown is ready when its slide goes live.
 use crate::{
-    background::{self, Aspect, ImageRef},
+    background::{self, Aspect, ImageRef, VideoRef},
     images::{self, Substitute},
     profile::find_in,
     scene::Extent,
+    videos,
 };
 use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 /// Fitted pictures kept, in bytes. The last one stays whatever it takes. On a 4K
 /// output it holds four that fill the slide: the live one and those around it.
 const BUDGET: usize = if cfg!(test) { 1 << 20 } else { 128 << 20 };
 
-type Key = (ImageRef, Aspect, Extent);
+/// A picture as it is asked for.
+#[derive(Clone, PartialEq)]
+enum Key {
+    Image(ImageRef, Aspect, Extent),
+    Still(VideoRef, Duration, Aspect, Extent),
+    /// The same before it is fitted: another size does not open the video again.
+    Frame(VideoRef, Duration),
+}
+
+/// With the size it has, which is the one asked for except for a `Frame`.
+type Kept = (Key, Extent, Arc<[u8]>);
 
 #[derive(Default)]
 pub struct Pictures {
@@ -25,7 +37,7 @@ pub struct Pictures {
     folders: Option<(PathBuf, Vec<PathBuf>)>,
     /// Least recently used first. What cannot be shown is not kept: its file
     /// may be back the next time.
-    kept: Mutex<VecDeque<(Key, Arc<[u8]>)>>,
+    kept: Mutex<VecDeque<Kept>>,
 }
 
 impl Pictures {
@@ -36,7 +48,7 @@ impl Pictures {
         }
     }
 
-    fn kept(&self) -> MutexGuard<'_, VecDeque<(Key, Arc<[u8]>)>> {
+    fn kept(&self) -> MutexGuard<'_, VecDeque<Kept>> {
         self.kept.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -53,34 +65,69 @@ impl Pictures {
         aspect: Aspect,
         size: Extent,
     ) -> Result<Arc<[u8]>, Substitute> {
-        let key = (image.clone(), aspect, size);
+        let read = || {
+            let (profile, others) = self.folders.as_ref().ok_or(Substitute::Missing)?;
+            let fitted = find_in(profile, others, |folder| {
+                let (from, rgba) = images::decode_background(folder, image)?;
+                background::fit_clear(rgba, from, size, aspect).ok_or(Substitute::Invalid)
+            })?;
+            Ok((size, fitted.into()))
+        };
+        self.keep(Key::Image(image.clone(), aspect, size), read)
+            .map(|(_, rgba)| rgba)
+    }
+
+    /// The same of a video: what it shows at `start`.
+    pub fn still(
+        &self,
+        video: &VideoRef,
+        start: Duration,
+        aspect: Aspect,
+        size: Extent,
+    ) -> Result<Arc<[u8]>, videos::Substitute> {
+        let fit = || {
+            let open = || {
+                let (profile, others) = self.folders.as_ref().ok_or(videos::Substitute::Missing)?;
+                let tools = videos::tools();
+                find_in(profile, others, |folder| {
+                    videos::still(folder, tools.as_ref(), video, start)
+                })
+            };
+            let (from, rgba) = self.keep(Key::Frame(video.clone(), start), open)?;
+            let fitted = background::fit_clear(rgba.to_vec(), from, size, aspect);
+            Ok((size, fitted.ok_or(videos::Substitute::Invalid)?.into()))
+        };
+        self.keep(Key::Still(video.clone(), start, aspect, size), fit)
+            .map(|(_, rgba)| rgba)
+    }
+
+    /// What is kept as `key`, else what `read` brings.
+    fn keep<E>(
+        &self,
+        key: Key,
+        read: impl FnOnce() -> Result<(Extent, Arc<[u8]>), E>,
+    ) -> Result<(Extent, Arc<[u8]>), E> {
         {
             let mut kept = self.kept();
-            if let Some(at) = kept.iter().position(|(k, _)| *k == key)
+            if let Some(at) = kept.iter().position(|(k, ..)| *k == key)
                 && let Some(found) = kept.remove(at)
             {
-                let rgba = found.1.clone();
+                let (_, size, rgba) = found.clone();
                 kept.push_back(found);
-                return Ok(rgba);
+                return Ok((size, rgba));
             }
         }
         // Not locked while it reads: another worker may need what is kept.
-        let (profile, others) = self.folders.as_ref().ok_or(Substitute::Missing)?;
-        let rgba: Arc<[u8]> = find_in(profile, others, |folder| {
-            let (from, rgba) = images::decode_background(folder, image)?;
-            background::fit_clear(rgba, from, size, aspect).ok_or(Substitute::Invalid)
-        })?
-        .into();
+        let (size, rgba) = read()?;
         let mut kept = self.kept();
-        kept.retain(|(k, _)| *k != key);
-        kept.push_back((key, rgba.clone()));
-        let bytes = |kept: &VecDeque<(Key, Arc<[u8]>)>| -> usize {
-            kept.iter().map(|(_, rgba)| rgba.len()).sum()
-        };
+        kept.retain(|(k, ..)| *k != key);
+        kept.push_back((key, size, rgba.clone()));
+        let bytes =
+            |kept: &VecDeque<Kept>| -> usize { kept.iter().map(|(.., rgba)| rgba.len()).sum() };
         while kept.len() > 1 && bytes(&kept) > BUDGET {
             kept.pop_front();
         }
-        Ok(rgba)
+        Ok((size, rgba))
     }
 }
 
@@ -144,7 +191,7 @@ mod tests {
         let kept: Vec<_> = pictures
             .kept()
             .iter()
-            .map(|(k, _)| 256 - k.2.height)
+            .map(|(_, size, _)| 256 - size.height)
             .collect();
         assert_eq!(kept, [2, 3, 0, 4]);
         // One that is over it alone is still kept, for the next drawing.

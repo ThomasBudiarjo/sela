@@ -734,17 +734,20 @@ pub fn cue(
         version, slide, None, resolved, extent, caps, cap, background,
     )?;
     let none = Pictures::default();
-    let cue = with_elements(cue, slide, resolved, &none, &AtomicBool::new(false));
+    let go = AtomicBool::new(false);
+    let cue = with_elements(cue, slide, resolved, &none, &paint::Play::Still, &go);
     cue.map(|(cue, _)| cue)
 }
 
 /// `cue` with the elements of its slide, drawn here unless `cancel` is set, and
-/// the pictures among them that cannot be shown. Reads their files.
+/// the files among them that cannot be shown. Reads those of pictures, and that
+/// of a video which stands still.
 pub fn with_elements(
     cue: PreparedCue,
     slide: &Slide,
     resolved: &Resolved,
     pictures: &Pictures,
+    play: &paint::Play,
     cancel: &AtomicBool,
 ) -> Result<(PreparedCue, paint::Missing), PrepareError> {
     if slide.elements.is_empty() {
@@ -752,12 +755,19 @@ pub fn with_elements(
     }
     let room = MAX_SCENE_BYTES - cue.resource_bytes();
     let output = cue.extent();
-    let (sheets, missing) =
-        paint::sheets(&slide.elements, resolved, pictures, output, room, cancel);
+    let drawn = paint::sheets(
+        &slide.elements,
+        resolved,
+        pictures,
+        play,
+        output,
+        room,
+        cancel,
+    );
     if cancel.load(Ordering::Acquire) {
         return Err(PrepareError::Cancelled);
     }
-    Ok((cue.with_sheets(sheets)?, missing))
+    Ok((cue.with_sheets(drawn.sheets, drawn.film)?, drawn.missing))
 }
 
 /// The words of `cue`, still without elements, plus the copyright strip `footer` (`copyright_strip`) drawn centred

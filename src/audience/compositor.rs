@@ -1,7 +1,7 @@
 //! Opt-in synchronous offscreen diagnostic, never a live-frame API.
 use sela::{
     light::{linear, srgb},
-    scene::{Extent, MAX_SCENE_BYTES, Part, PreparedCue, Sheet, TextStyle},
+    scene::{Extent, Film, MAX_SCENE_BYTES, Part, PreparedCue, Sheet, TextStyle},
     transition::{Direction, Kind, Transition},
 };
 use std::{error::Error, time::Duration};
@@ -49,6 +49,8 @@ pub struct Blend {
     pub number: [f32; 3],
     pub reference: [f32; 3],
     pub sheets: [Option<Sheet>; 2],
+    /// The video between them. The CPU twin has none: what it draws is still.
+    pub film: Option<Film>,
 }
 
 impl Blend {
@@ -61,6 +63,7 @@ impl Blend {
             number: Layer::WHITE.rgb,
             reference: Layer::WHITE.rgb,
             sheets: [None, None],
+            film: None,
         }
     }
 
@@ -82,6 +85,7 @@ impl Blend {
             number: style.color.map(linear),
             reference: style.color.map(linear),
             sheets: [None, None],
+            film: None,
         }
     }
 
@@ -89,10 +93,11 @@ impl Blend {
     /// cue's elements.
     #[allow(dead_code)] // Cues; offscreen examples share this module.
     pub fn of(cue: &PreparedCue) -> Self {
-        let sheets = cue.sheets().clone();
+        let (sheets, film) = (cue.sheets().clone(), cue.film().cloned());
         let Some(text) = cue.text() else {
             return Self {
                 sheets,
+                film,
                 ..Self::plain()
             };
         };
@@ -103,6 +108,7 @@ impl Blend {
             number: own(marks.number_look.color).unwrap_or(plain.number),
             reference: own(marks.reference_look.color).unwrap_or(plain.reference),
             sheets,
+            film,
             ..plain
         }
     }
@@ -393,23 +399,25 @@ const SHADER: &str = r#"
 struct Placement {
     rect: vec4f, fill: vec4f, outline: vec4f, shadow: vec4f, number: vec4f, reference: vec4f,
     // Left, top, width and height of the elements; no width, none.
-    behind: vec4f, front: vec4f
+    behind: vec4f, front: vec4f,
+    // The video among them: where it is seen, what is over it, and from the
+    // output to its pixels (`Film::back`), with 1 behind the words, 2 in front.
+    seen: vec4f, over: vec4f, back_x: vec4f, back_y: vec4f
 }
 @group(0) @binding(2) var<uniform> placement: Placement;
 @group(0) @binding(3) var behind: texture_2d<f32>;
 @group(0) @binding(4) var front: texture_2d<f32>;
+@group(0) @binding(5) var film: texture_2d<f32>;
+@group(0) @binding(6) var film_seen: texture_2d<f32>;
+@group(0) @binding(7) var film_over: texture_2d<f32>;
 fn weighed(source: texture_2d<f32>, at: vec2i) -> vec4f {
     let color = textureLoad(source, at, 0);
     return vec4f(color.rgb * color.a, color.a);
 }
-// `sheet_at`: premultiplied, so what is empty has no color to give.
-fn sheet(source: texture_2d<f32>, place: vec4f, p: vec2f) -> vec4f {
-    let inside = p - place.xy;
-    if any(inside < vec2f(0)) || any(inside >= place.zw) {
-        return vec4f(0);
-    }
+// The color between four texels, `at` counted from the middle of the first.
+fn between(source: texture_2d<f32>, place: vec2f) -> vec4f {
     let last = vec2f(textureDimensions(source)) - 1;
-    let at = clamp(inside / place.zw * (last + 1) - 0.5, vec2f(0), last);
+    let at = clamp(place, vec2f(0), last);
     let first = vec2i(floor(at + 0.001));
     let next = min(first + 1, vec2i(last));
     let share = max(at - vec2f(first), vec2f(0));
@@ -417,6 +425,32 @@ fn sheet(source: texture_2d<f32>, place: vec4f, p: vec2f) -> vec4f {
         mix(weighed(source, first), weighed(source, vec2i(next.x, first.y)), share.x),
         mix(weighed(source, vec2i(first.x, next.y)), weighed(source, next), share.x),
         share.y);
+}
+// `sheet_at`: premultiplied, so what is empty has no color to give.
+fn sheet(source: texture_2d<f32>, place: vec4f, p: vec2f) -> vec4f {
+    let inside = p - place.xy;
+    if any(inside < vec2f(0)) || any(inside >= place.zw) {
+        return vec4f(0);
+    }
+    return between(source, inside / place.zw * vec2f(textureDimensions(source)) - 0.5);
+}
+fn cover(below: vec4f, top: vec4f) -> vec4f {
+    return below * (1 - top.a) + top;
+}
+// The elements of one side, 1 or 2, over what is there.
+fn elements(below: vec4f, source: texture_2d<f32>, place: vec4f, side: f32, p: vec2f) -> vec4f {
+    var out = cover(below, sheet(source, place, p));
+    if placement.back_x.w == side {
+        let seen = sheet(film_seen, placement.seen, p).a;
+        if seen > 0 {
+            let at = vec2f(
+                dot(placement.back_x.xyz, vec3f(p, 1)),
+                dot(placement.back_y.xyz, vec3f(p, 1)));
+            out = cover(out, between(film, at - 0.5) * seen);
+        }
+        out = cover(out, sheet(film_over, placement.over, p));
+    }
+    return out;
 }
 // The fill of a pixel by the part of the text it belongs to (`Blend::fill_of`).
 fn fill_of(part: f32) -> vec4f {
@@ -441,8 +475,7 @@ fn fill_of(part: f32) -> vec4f {
         let color = textureLoad(background, vec2i(at), 0);
         rgb = color.rgb * color.a;
     }
-    let below = sheet(behind, placement.behind, p.xy);
-    rgb = rgb * (1 - below.a) + below.rgb;
+    rgb = elements(vec4f(rgb, 1), behind, placement.behind, 1, p.xy).rgb;
     // Coverage mask: r=fill, g=outline, b=shadow, a=part. Shadow blends under
     // outline under fill; each layer's own color and opacity apply here.
     let m = textureLoad(mask, vec2i(p.xy), 0);
@@ -450,8 +483,7 @@ fn fill_of(part: f32) -> vec4f {
     rgb = mix(rgb, placement.outline.rgb, m.g * placement.outline.a);
     let fill = fill_of(m.a);
     rgb = mix(rgb, fill.rgb, m.r * fill.a);
-    let above = sheet(front, placement.front, p.xy);
-    rgb = rgb * (1 - above.a) + above.rgb;
+    rgb = elements(vec4f(rgb, 1), front, placement.front, 2, p.xy).rgb;
 
     return vec4f(rgb, 1);
 }
@@ -462,12 +494,11 @@ fn over(below: vec4f, layer: vec4f, covered: f32) -> vec4f {
 }
 @fragment fn text(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let m = textureLoad(mask, vec2i(p.xy), 0);
-    var out = sheet(behind, placement.behind, p.xy);
+    var out = elements(vec4f(0), behind, placement.behind, 1, p.xy);
     out = over(out, placement.shadow, m.b);
     out = over(out, placement.outline, m.g);
     out = over(out, fill_of(m.a), m.r);
-    let above = sheet(front, placement.front, p.xy);
-    return out * (1 - above.a) + above;
+    return elements(out, front, placement.front, 2, p.xy);
 }
 "#;
 
@@ -662,7 +693,9 @@ impl Compositor {
             min_binding_size: None,
         };
         // One layout for both: a composition is drawn whole or as text alone.
-        let layout = layout(&device, &[picture, picture, numbers, picture, picture]);
+        let elements = [picture; 5];
+        let bindings = [&[picture, picture, numbers][..], &elements].concat();
+        let layout = layout(&device, &bindings);
         let fullscreen = |shader: &wgpu::ShaderModule,
                           layout: &wgpu::PipelineLayout,
                           entry: &str,
@@ -870,6 +903,7 @@ impl Compositor {
     }
 
     /// Validation/allocation/upload only; invoke on a bounded worker. No readback.
+    /// `film` is what a playback writes the video of `blend` into.
     #[allow(dead_code)] // Native entry point, unused by offscreen examples.
     pub fn prepare_native(
         &self,
@@ -877,6 +911,7 @@ impl Compositor {
         background: Image<'_>,
         coverage: &[u8],
         blend: &Blend,
+        film: Option<&wgpu::Texture>,
         fit: Fit,
     ) -> Result<ReadyComposition> {
         validate(
@@ -905,7 +940,7 @@ impl Compositor {
         let mask_view = mask.create_view(&Default::default());
         let rect = rectangle(size, image_size, fit);
 
-        let sheets = self.upload_sheets(blend);
+        let sheets = self.upload_sheets(blend, film)?;
         let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
 
         // write_texture stages until submit. Flush and bound this worker's
@@ -962,6 +997,7 @@ impl Compositor {
         video: &wgpu::Texture,
         coverage: &[u8],
         blend: &Blend,
+        film: Option<&wgpu::Texture>,
     ) -> Result<ReadyComposition> {
         let bytes = byte_len(size, self.device.limits().max_texture_dimension_2d)?;
         if coverage.len() != bytes || video.width() != size.width || video.height() != size.height {
@@ -976,7 +1012,7 @@ impl Compositor {
         let image_view = video.create_view(&Default::default());
         let mask_view = mask.create_view(&Default::default());
         let rect = rectangle(size, size, Fit::Contain);
-        let sheets = self.upload_sheets(blend);
+        let sheets = self.upload_sheets(blend, film)?;
         let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
         let upload = self.queue.submit([]);
         self.device.poll(wgpu::PollType::Wait {
@@ -990,9 +1026,21 @@ impl Compositor {
         })
     }
 
-    /// The elements on the GPU, an empty pixel for a side without any.
-    fn upload_sheets(&self, blend: &Blend) -> [wgpu::TextureView; 2] {
-        blend.sheets.each_ref().map(|sheet| {
+    /// The elements on the GPU: behind the words, in front of them, the video,
+    /// where it is seen and what is over it. An empty pixel for what is not there.
+    fn upload_sheets(
+        &self,
+        blend: &Blend,
+        film: Option<&wgpu::Texture>,
+    ) -> Result<[wgpu::TextureView; 5]> {
+        let extent = |texture: &wgpu::Texture| Extent {
+            width: texture.width(),
+            height: texture.height(),
+        };
+        if blend.film.as_ref().map(|film| film.extent) != film.map(extent) {
+            return Err("video texture does not match the cue".into());
+        }
+        let upload = |sheet: Option<&Sheet>| {
             let one = Extent {
                 width: 1,
                 height: 1,
@@ -1005,7 +1053,18 @@ impl Compositor {
             let texture = self.texture(extent, wgpu::TextureFormat::Rgba8UnormSrgb, usage);
             self.upload(&texture, rgba, extent.width * 4);
             texture.create_view(&Default::default())
-        })
+        };
+        let own = blend.film.as_ref();
+        Ok([
+            upload(blend.sheets[0].as_ref()),
+            upload(blend.sheets[1].as_ref()),
+            match film {
+                Some(texture) => texture.create_view(&Default::default()),
+                None => upload(None),
+            },
+            upload(own.map(|film| &film.mask)),
+            upload(own.and_then(|film| film.over.as_ref())),
+        ])
     }
 
     fn bind(
@@ -1014,12 +1073,12 @@ impl Compositor {
         mask: &wgpu::TextureView,
         rect: [f32; 4],
         blend: &Blend,
-        sheets: &[wgpu::TextureView; 2],
+        sheets: &[wgpu::TextureView; 5],
         master: f32,
     ) -> wgpu::BindGroup {
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 128,
+            size: 192,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: true,
         });
@@ -1049,42 +1108,40 @@ impl Compositor {
                     write(base + offset, value);
                 }
             }
-            for (sheet, base) in blend.sheets.iter().zip([24, 28]) {
-                let place = sheet
-                    .as_ref()
-                    .filter(|_| master > 0.)
-                    .map(|sheet| sheet.place);
+            let film = blend.film.as_ref().filter(|_| master > 0.);
+            let sheets = blend.sheets.each_ref().map(Option::as_ref);
+            let sheets = sheets.map(|sheet| sheet.filter(|_| master > 0.));
+            let others = [
+                film.map(|film| &film.mask),
+                film.and_then(|film| film.over.as_ref()),
+            ];
+            for (sheet, base) in sheets.into_iter().chain(others).zip([24, 28, 32, 36]) {
+                let place = sheet.map(|sheet| sheet.place);
                 for (offset, value) in place.unwrap_or_default().into_iter().enumerate() {
                     write(base + offset, value as f32);
                 }
             }
+            let [a, b, c, d, e, f] = film.map_or([0.; 6], Film::back);
+            let side = film.map_or(0., |film| if film.front { 2. } else { 1. });
+            for (offset, value) in [a, b, c, side, d, e, f, 0.].into_iter().enumerate() {
+                write(40 + offset, value);
+            }
         }
         uniform.unmap();
+        let resources = [
+            wgpu::BindingResource::TextureView(image),
+            wgpu::BindingResource::TextureView(mask),
+            uniform.as_entire_binding(),
+        ];
+        let sheets = sheets.iter().map(wgpu::BindingResource::TextureView);
+        let entries: Vec<_> = (0..)
+            .zip(resources.into_iter().chain(sheets))
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(image),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(mask),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&sheets[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&sheets[1]),
-                },
-            ],
+            entries: &entries,
         })
     }
 
@@ -1375,7 +1432,7 @@ impl Compositor {
         let rect = rectangle(size, image_size, fit);
 
         let target_view = target.create_view(&Default::default());
-        let sheets = self.upload_sheets(blend);
+        let sheets = self.upload_sheets(blend, None)?;
         let bindings = self.bind(&image_view, &mask_view, rect, blend, &sheets, 1.0);
 
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1525,6 +1582,7 @@ impl Compositor {
             number: [1., 1., 0.],
             reference: [0., 0.5, 0.5],
             sheets: [None, None],
+            film: None,
         };
         let wide = Extent {
             width: 4,
@@ -1967,7 +2025,7 @@ mod tests {
         };
         let plain = Blend::plain();
         let ready = compositor
-            .prepare_native(SMALL, image, &coverage, &plain, Fit::Contain)
+            .prepare_native(SMALL, image, &coverage, &plain, None, Fit::Contain)
             .unwrap();
         (rgba, ready)
     }
@@ -1977,14 +2035,195 @@ mod tests {
         draw: Draw<'_>,
         change: Option<(&Canvas, Change<'_>)>,
     ) -> Vec<u8> {
+        drawn_on(compositor, SMALL, draw, change)
+    }
+
+    fn drawn_on(
+        compositor: &Compositor,
+        surface: Extent,
+        draw: Draw<'_>,
+        change: Option<(&Canvas, Change<'_>)>,
+    ) -> Vec<u8> {
         let target = compositor.texture(
-            SMALL,
+            surface,
             wgpu::TextureFormat::Rgba8UnormSrgb,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
         let view = target.create_view(&Default::default());
-        compositor.submit_native(&view, SMALL, draw, change, &[]);
+        compositor.submit_native(&view, surface, draw, change, &[]);
         compositor.read_texture(&target).unwrap()
+    }
+
+    /// A video that plays looks like the picture of the same pixels which the
+    /// previews draw: turned, mirrored, cut to a shape, under its border and
+    /// between other elements, on either side of the words.
+    #[test]
+    fn a_video_among_the_elements_looks_as_its_still_does() {
+        use sela::{
+            background::{Aspect, Background, Fill, VideoRef},
+            element::{Border, Element, Elements, Frame, Pictures, Shape, paint},
+            fonts::Resolved,
+            format::{Shadow, SlideFormat},
+            scene::VideoSource,
+        };
+        let Some(compositor) = gpu() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = sela::images::images_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = image::RgbaImage::from_fn(60, 40, |x, y| {
+            image::Rgba([(x * 4) as u8, (y * 6) as u8, ((x + y) * 2) as u8, 255])
+        });
+        picture.save(folder.join("still.png")).unwrap();
+        let still = sela::images::image_ref(dir.path(), "still.png").unwrap();
+        let pictures = Pictures::of(dir.path().into(), Vec::new());
+        let output = Extent {
+            width: 192,
+            height: 108,
+        };
+        let source = std::sync::Arc::new(VideoSource {
+            path: if cfg!(windows) {
+                "C:\\film.mp4".into()
+            } else {
+                "/film.mp4".into()
+            },
+            aspect: Aspect::Maintain,
+            repeat: false,
+            clip: Default::default(),
+        });
+        let frame = |left, top, width, height| Frame {
+            left,
+            top,
+            width,
+            height,
+        };
+        let shape = |color, frame| {
+            let mut shape = Element::shape(Shape::Ellipse, frame);
+            shape.fill.as_mut().unwrap().with = Background::color(color);
+            shape.opacity = 70;
+            shape
+        };
+        let plain = Element::picture(still.clone(), frame(400, 300, 900, 500));
+        let border = |opacity| {
+            Some(Border {
+                color: [250, 240, 0],
+                size: 60,
+                opacity,
+            })
+        };
+        let mut framed = plain.clone();
+        (framed.border, framed.opacity) = (border(80), 60);
+        framed.fill.as_mut().unwrap().opacity = 70;
+        framed.fill.as_mut().unwrap().with.aspect = Aspect::Zoom;
+        framed.shadow = Some(Shadow {
+            enabled: true,
+            color: [0, 0, 200],
+            angle: 315,
+            offset: 40,
+            blur: 10,
+            opacity: 80,
+        });
+        let mut turned = plain.clone();
+        (turned.shape, turned.rotate, turned.flip) = (Shape::Hexagon, 25, (true, false));
+        turned.border = border(100);
+        turned.words = "Words".into();
+        // Neither fills whole pixels: a mask of one value would show too much.
+        let mut tilted = plain.clone();
+        tilted.rotate = 25;
+        let mut uneven = plain.clone();
+        uneven.frame = frame(403, 306, 905, 502);
+        let places = output.width * output.height;
+        let background: Vec<u8> = (0..places)
+            .flat_map(|at| [(at % 251) as u8, (at * 7 % 256) as u8, 90, 255])
+            .collect();
+        let coverage: Vec<u8> = (0..places)
+            .flat_map(|at| [if at % 9 == 0 { 255 } else { 0 }, 0, 0, 255])
+            .collect();
+        let faces = Resolved::bundled(&SlideFormat::default());
+        let go = std::sync::atomic::AtomicBool::new(false);
+        let draw = |elements: &Elements, play: &paint::Play| {
+            assert!(elements.is_valid());
+            paint::sheets(elements, &faces, &pictures, play, output, usize::MAX, &go)
+        };
+        for element in [plain, framed, turned, tilted, uneven] {
+            for behind in [0, 3] {
+                let around = |element| Elements {
+                    list: vec![
+                        shape([200, 0, 0], frame(300, 200, 500, 500)),
+                        element,
+                        shape([0, 200, 0], frame(900, 400, 600, 500)),
+                    ],
+                    behind,
+                };
+                let drawn = draw(&around(element.clone()), &paint::Play::Still);
+                let blend = Blend {
+                    sheets: drawn.sheets,
+                    ..Blend::plain()
+                };
+                let mut twin = blend_over(&background, &coverage, &blend, output.width).unwrap();
+                for pixel in twin.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                // The same with the picture as a video that shows it.
+                let mut film = element.clone();
+                let with = &mut film.fill.as_mut().unwrap().with;
+                let aspect = with.aspect;
+                with.fill = Fill::Video {
+                    video: VideoRef {
+                        name: "film.mp4".into(),
+                        bytes: 1,
+                        fingerprint: [1; 32],
+                    },
+                    repeat: false,
+                    clip: Default::default(),
+                };
+                let drawn = draw(&around(film), &paint::Play::Film(source.clone()));
+                let extent = drawn.film.as_ref().unwrap().extent;
+                let texture = compositor.video_texture(extent);
+                let shown = pictures.get(&still, aspect, extent).unwrap();
+                compositor.upload_frame(&texture, &shown).unwrap();
+                let blend = Blend {
+                    sheets: drawn.sheets,
+                    film: drawn.film,
+                    ..Blend::plain()
+                };
+                let image = Image {
+                    width: output.width,
+                    height: output.height,
+                    rgba: &background,
+                };
+                let ready = compositor
+                    .prepare_native(
+                        output,
+                        image,
+                        &coverage,
+                        &blend,
+                        Some(&texture),
+                        Fit::Contain,
+                    )
+                    .unwrap();
+                let shown = drawn_on(&compositor, output, Draw::Scene(&ready), None);
+                let far = shown.iter().zip(&twin).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(far <= Some(3), "{far:?}, {:?} {behind}", element.shape);
+                // Clear takes it away, and a locked change shows it with the words.
+                let clear = drawn_on(&compositor, output, Draw::Background(&ready), None);
+                assert_eq!(clear, background);
+                let canvas = compositor.canvas(output);
+                let change = Change {
+                    from: Some(Draw::Background(&ready)),
+                    transition: Transition::default().with_kind(Kind::Blend),
+                    progress: 1.,
+                    lock: true,
+                };
+                let locked = drawn_on(
+                    &compositor,
+                    output,
+                    Draw::Scene(&ready),
+                    Some((&canvas, change)),
+                );
+                let far = locked.iter().zip(&shown).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(far <= Some(2), "{far:?}");
+            }
+        }
     }
 
     /// The output and the previews mix elements, words and background alike, also
@@ -2034,7 +2273,7 @@ mod tests {
                 ..Blend::plain()
             };
             let ready = compositor
-                .prepare_native(SMALL, image(), &coverage, &blend, Fit::Contain)
+                .prepare_native(SMALL, image(), &coverage, &blend, None, Fit::Contain)
                 .unwrap();
             let shown = drawn(&compositor, Draw::Scene(&ready), None);
             let mut twin = blend_over(&background, &coverage, &blend, SMALL.width).unwrap();

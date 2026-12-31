@@ -1,17 +1,20 @@
 //! Draws the elements of a slide into at most two pictures: what is behind the
-//! slide's words and what is in front of them. The output, Preview, the tiles and
+//! slide's words and what is in front of them. A video that plays divides that of
+//! its side; the renderer puts its pictures between the two. The output, Preview, the tiles and
 //! the editor all show these, so they cannot differ. Preparation workers only.
 use super::{Element, Elements, INSET, Pictures, Shape};
 use crate::{
-    background::{Fill, ImageRef},
+    background::Fill,
     fonts::Resolved,
     format::Margins,
-    images::Substitute,
     light::{linear, srgb},
-    scene::{Extent, ShadowStyle, Sheet},
+    scene::{Extent, Film, ShadowStyle, Sheet, VideoSource},
     slides, text,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tiny_skia::{FillRule, Mask, Path, Stroke, Transform};
 
 /// How canvas pixels become output pixels.
@@ -126,8 +129,41 @@ const MAX_AREA: usize = 16 * 1024 * 1024;
 /// Pixels a picture is fitted to; a larger box shows it that much coarser.
 const MAX_PICTURE: f32 = 8. * 1024. * 1024.;
 
-/// Pictures that could not be shown, and why. Their elements are drawn without.
-pub type Missing = Vec<(ImageRef, Substitute)>;
+/// Files that could not be shown, by name. Their elements are drawn without.
+pub type Missing = Vec<String>;
+
+/// What becomes of the video among the elements.
+#[derive(Clone, Default)]
+pub enum Play {
+    /// Its first picture, for tiles and the editor.
+    #[default]
+    Still,
+    /// The renderer plays it.
+    Film(Arc<VideoSource>),
+    /// It cannot be played.
+    Gone,
+}
+
+pub struct Drawn {
+    /// Behind the words and in front of them.
+    pub sheets: [Option<Sheet>; 2],
+    pub film: Option<Film>,
+    pub missing: Missing,
+}
+
+/// What a picture or a video in the box of `element` is fitted to.
+fn decoded(canvas: Canvas, element: &Element) -> Extent {
+    let (width, height) = canvas.size(element);
+    let smaller = (width * height / MAX_PICTURE).sqrt().max(1.);
+    let side = |side: f32| {
+        let most = crate::media::decode::MAX_DIMENSION as f32;
+        (side / smaller).round().clamp(1., most) as u32
+    };
+    Extent {
+        width: side(width),
+        height: side(height),
+    }
+}
 
 /// Whole output pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +175,16 @@ struct Area {
 }
 
 impl Area {
+    /// On an output `coarse` times as large.
+    fn place(&self, coarse: u32) -> [u32; 4] {
+        let sides = [
+            self.left as u32,
+            self.top as u32,
+            self.width() as u32,
+            self.height() as u32,
+        ];
+        sides.map(|side| side * coarse)
+    }
     fn width(&self) -> usize {
         (self.right - self.left) as usize
     }
@@ -505,35 +551,59 @@ impl Placed<'_> {
         }
     }
 
-    fn draw(&self, canvas: Canvas, pictures: &Pictures, missing: &mut Missing, onto: &mut Picture) {
+    /// What fills it, onto `own`. Returns the ink it left.
+    fn fill(
+        &self,
+        canvas: Canvas,
+        pictures: &Pictures,
+        play: &Play,
+        missing: &mut Missing,
+        own: &mut Picture,
+    ) -> Vec<u8> {
         let element = self.element;
-        let size = (self.area.width(), self.area.height());
-        let mut own = Picture::new(self.area);
-        let mut body = vec![0; size.0 * size.1];
+        let mut body = vec![0; self.area.width() * self.area.height()];
         if let Some(fill) = &element.fill {
+            let size = decoded(canvas, element);
+            let mut show = |shown: &[u8]| {
+                let (ink, to) = (self.ink(&self.path), self.hang(canvas, size));
+                own.show(&ink, shown, size, to, share(fill.opacity))
+            };
             match &fill.with.fill {
                 Fill::Color(color) => {
                     body = self.ink(&self.path);
                     own.paint(&body, *color, share(fill.opacity));
                 }
-                Fill::Media(Some(image)) => {
-                    let (width, height) = canvas.size(element);
-                    let smaller = (width * height / MAX_PICTURE).sqrt().max(1.);
-                    let size = Extent {
-                        width: (width / smaller).round().max(1.) as u32,
-                        height: (height / smaller).round().max(1.) as u32,
-                    };
-                    match pictures.get(image, fill.with.aspect, size) {
-                        Ok(shown) => {
-                            let (ink, to) = (self.ink(&self.path), self.hang(canvas, size));
-                            body = own.show(&ink, &shown, size, to, share(fill.opacity));
+                Fill::Media(Some(image)) => match pictures.get(image, fill.with.aspect, size) {
+                    Ok(shown) => body = show(&shown),
+                    Err(_) => missing.push(image.name.clone()),
+                },
+                Fill::Video { video, clip, .. } => {
+                    let still = match play {
+                        Play::Still => {
+                            let still = pictures.still(video, clip.start(), fill.with.aspect, size);
+                            still.ok()
                         }
-                        Err(why) => missing.push((image.clone(), why)),
+                        Play::Film(_) | Play::Gone => None,
+                    };
+                    match still {
+                        Some(shown) => {
+                            show(&shown);
+                            // Its shadow is that of its shape, as in `part`.
+                            body = self.ink(&self.path);
+                        }
+                        None => missing.push(video.name.clone()),
                     }
                 }
-                Fill::None | Fill::Media(None) | Fill::Video { .. } => {}
+                Fill::None | Fill::Media(None) => {}
             }
         }
+        body
+    }
+
+    /// Its border and its words, onto `own`, and the border's ink onto `body`.
+    fn trim(&self, canvas: Canvas, own: &mut Picture, body: &mut [u8]) {
+        let element = self.element;
+        let size = (self.area.width(), self.area.height());
         if let Some(border) = &element.border
             && let Some(line) = self.line(f32::from(border.size) * canvas.scale)
         {
@@ -564,17 +634,134 @@ impl Placed<'_> {
             }
             own.paint(&fill, format.color.unwrap_or([255; 3]), 1.);
         }
-        let opacity = share(element.opacity);
-        if let Some(style) = element.shadow.filter(|s| s.enabled) {
+    }
+
+    /// The shadow of `body`.
+    fn cast(&self, canvas: Canvas, body: &[u8], onto: &mut Picture) {
+        if let Some(style) = self.element.shadow.filter(|s| s.enabled) {
             let mut below = Picture::new(self.area);
-            let shadow = self.shadow(&body, &slides::shadow_style(&style), canvas.scale);
+            let shadow = self.shadow(body, &slides::shadow_style(&style), canvas.scale);
             below.paint(&shadow, style.color, share(style.opacity));
-            onto.add(&below, opacity);
+            onto.add(&below, share(self.element.opacity));
         }
+    }
+
+    fn draw(
+        &self,
+        canvas: Canvas,
+        pictures: &Pictures,
+        play: &Play,
+        missing: &mut Missing,
+        onto: &mut Picture,
+    ) {
+        let mut own = Picture::new(self.area);
+        let mut body = self.fill(canvas, pictures, play, missing, &mut own);
+        self.trim(canvas, &mut own, &mut body);
+        self.cast(canvas, &body, onto);
+        let opacity = share(self.element.opacity);
         if let Some(mirrored) = self.reflection(&own, canvas.scale) {
             onto.add(&mirrored, opacity);
         }
         onto.add(&own, opacity);
+    }
+
+    /// From the output, `coarse` times as large as `canvas`, to a picture `size`
+    /// large that fills the box.
+    fn back(&self, canvas: Canvas, size: Extent, coarse: u32) -> Option<[f32; 6]> {
+        let coarse = coarse as f32;
+        let back = self
+            .hang(canvas, size)
+            .post_translate(self.area.left as f32, self.area.top as f32)
+            .post_scale(coarse, coarse)
+            .invert()?;
+        Some([back.sx, back.kx, back.tx, back.ky, back.sy, back.ty])
+    }
+
+    fn has_shadow(&self) -> bool {
+        self.element.shadow.is_some_and(|s| s.enabled)
+    }
+
+    fn has_trim(&self) -> bool {
+        self.element.border.is_some() || !self.element.words.trim().is_empty()
+    }
+
+    /// The pixels it fills when it fills each of them whole: a mask of those is
+    /// a single value.
+    fn whole(&self) -> Option<Area> {
+        let element = self.element;
+        if element.shape != Shape::Rectangle
+            || !element.rotate.is_multiple_of(90)
+            || self.has_trim()
+        {
+            return None;
+        }
+        let b = self.path.bounds();
+        let sides = [b.left(), b.top(), b.right(), b.bottom()];
+        if sides.iter().any(|side| (side - side.round()).abs() > 0.01) {
+            return None;
+        }
+        let [left, top, right, bottom] = sides.map(|side| side.round() as i32);
+        let area = Area {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        area.shared(self.seen)
+    }
+
+    /// The parts of one whose video the renderer plays: its shadow goes onto
+    /// `below`, its border and words onto `over`, and the sheet says how much of
+    /// the video is seen where.
+    fn part(
+        &self,
+        canvas: Canvas,
+        below: Option<&mut Picture>,
+        over: Option<&mut Picture>,
+        coarse: u32,
+    ) -> Sheet {
+        let element = self.element;
+        let filled = element.fill.as_ref().map_or(0., |fill| share(fill.opacity));
+        let opacity = share(element.opacity);
+        let alone = |alpha: f32| [255, 255, 255, (alpha * 255.).round() as u8];
+        if let Some(area) = self.whole()
+            && !self.has_shadow()
+        {
+            return Sheet {
+                place: area.place(coarse),
+                extent: Extent {
+                    width: 1,
+                    height: 1,
+                },
+                rgba: alone(filled * opacity).into(),
+            };
+        }
+        let mut body = self.ink(&self.path);
+        let mut mask = Picture::new(self.area);
+        let mut own = Picture::new(self.area);
+        let ink = body.clone();
+        self.trim(canvas, &mut own, &mut body);
+        let pixels = mask.rgba.as_chunks_mut::<4>().0.iter_mut();
+        for ((pixel, ink), trim) in pixels.zip(ink).zip(own.rgba.as_chunks::<4>().0) {
+            // As if the trim was laid over it before both were made less opaque.
+            let trim = f32::from(trim[3]) / 255.;
+            let left = 1. - trim * opacity;
+            let seen = f32::from(ink) / 255. * filled * opacity * (1. - trim);
+            *pixel = alone(if left > 0. { seen / left } else { 0. });
+        }
+        if let Some(below) = below {
+            self.cast(canvas, &body, below);
+        }
+        if let Some(over) = over {
+            over.add(&own, opacity);
+        }
+        let mut seen = Picture::new(self.seen);
+        for y in self.seen.top..self.seen.bottom {
+            let from = mask.row(self.seen, y);
+            let to = seen.row(self.seen, y);
+            seen.rgba[to].copy_from_slice(&mask.rgba[from]);
+        }
+        seen.sheet(coarse)
     }
 
     /// The lower part of `own` upside down below it, fading out downwards.
@@ -608,6 +795,17 @@ impl Placed<'_> {
 }
 
 impl Picture {
+    fn sheet(self, coarse: u32) -> Sheet {
+        Sheet {
+            place: self.area.place(coarse),
+            extent: Extent {
+                width: self.area.width() as u32,
+                height: self.area.height() as u32,
+            },
+            rgba: self.rgba.into(),
+        }
+    }
+
     fn blur(&mut self, radius: usize) {
         let (width, height) = (self.area.width(), self.area.height());
         let pixels = self.rgba.as_chunks::<4>().0;
@@ -634,7 +832,36 @@ impl Picture {
     }
 }
 
-/// The pictures of a slide's elements on `output`, together at most `room`
+/// What of one side of the words becomes a sheet of its own.
+struct Parts {
+    /// Without a video that plays, all of it.
+    below: Option<Area>,
+    /// Where that is seen; none when its mask is a single value.
+    mask: Option<Area>,
+    over: Option<Area>,
+}
+
+impl Parts {
+    fn of(side: &[Placed], film: Option<usize>) -> Self {
+        let whole = |side: &[Placed]| side.iter().map(|p| p.seen).reduce(Area::union);
+        let Some(at) = film else {
+            return Self {
+                below: whole(side),
+                mask: None,
+                over: None,
+            };
+        };
+        let own = &side[at];
+        let single = own.whole().is_some() && !own.has_shadow();
+        Self {
+            below: whole(&side[..at + usize::from(own.has_shadow())]),
+            mask: (!single).then_some(own.seen),
+            over: whole(&side[at + usize::from(!own.has_trim())..]),
+        }
+    }
+}
+
+/// The elements of a slide on `output`, their pictures together at most `room`
 /// bytes: where they do not fit, or an element is larger than `MAX_AREA` with
 /// what is beside the output, they are drawn coarser. Once `cancel` is set the
 /// rest is left out.
@@ -642,12 +869,12 @@ pub fn sheets(
     elements: &Elements,
     faces: &Resolved,
     pictures: &Pictures,
+    play: &Play,
     output: Extent,
     room: usize,
     cancel: &AtomicBool,
-) -> ([Option<Sheet>; 2], Missing) {
+) -> Drawn {
     let mut coarse = 1;
-    let mut missing = Missing::new();
     loop {
         let drawn = Extent {
             width: output.width.div_ceil(coarse),
@@ -661,42 +888,53 @@ pub fn sheets(
                 .filter_map(|e| place(e, faces.next(), canvas, drawn));
             placed.collect::<Vec<Placed>>()
         });
-        let areas = sides
-            .each_ref()
-            .map(|side| side.iter().map(|p| p.seen).reduce(Area::union));
-        let bytes = |area: &Area| area.width() * area.height() * 4;
+        let films = sides.each_ref().map(|side| match play {
+            Play::Film(_) => side.iter().position(|p| p.element.video().is_some()),
+            Play::Still | Play::Gone => None,
+        });
+        let parts = [0, 1].map(|n| Parts::of(&sides[n], films[n]));
+        let areas = parts.iter().flat_map(|p| [p.below, p.mask, p.over]);
+        let bytes = |area: Area| area.width() * area.height() * 4;
         let large = |p: &Placed| p.area.width() * p.area.height() > MAX_AREA;
-        let much = areas.iter().flatten().map(bytes).sum::<usize>() > room;
+        let much = areas.flatten().map(bytes).sum::<usize>() > room;
         if (much || sides.iter().flatten().any(large)) && coarse < 16 {
             coarse *= 2;
             continue;
         }
-        let mut areas = areas.into_iter();
-        let sheets = sides.map(|side| {
-            let area = areas.next()??;
-            let mut all = Picture::new(area);
-            for placed in &side {
+        let mut missing = Missing::new();
+        let sides = [0, 1].map(|n| {
+            let [mut below, mut over] =
+                [parts[n].below, parts[n].over].map(|a| a.map(Picture::new));
+            let mut film = None;
+            for (at, placed) in sides[n].iter().enumerate() {
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
-                placed.draw(canvas, pictures, &mut missing, &mut all);
+                if let (true, Play::Film(source)) = (films[n] == Some(at), play) {
+                    let mask = placed.part(canvas, below.as_mut(), over.as_mut(), coarse);
+                    let extent = decoded(Canvas::on(output), placed.element);
+                    film = placed
+                        .back(canvas, extent, coarse)
+                        .map(|back| (source.clone(), extent, back, mask));
+                    continue;
+                }
+                let after = films[n].is_some_and(|film| at > film);
+                if let Some(onto) = if after { &mut over } else { &mut below } {
+                    placed.draw(canvas, pictures, play, &mut missing, onto);
+                }
             }
-            let place = [
-                area.left as u32,
-                area.top as u32,
-                area.width() as u32,
-                area.height() as u32,
-            ];
-            Some(Sheet {
-                place: place.map(|side| side * coarse),
-                extent: Extent {
-                    width: area.width() as u32,
-                    height: area.height() as u32,
-                },
-                rgba: all.rgba.into(),
-            })
+            let [below, over] = [below, over].map(|part| part.map(|p| p.sheet(coarse)));
+            let film = film.map(|(source, extent, back, mask)| {
+                Film::new(source, n == 1, extent, back, mask, over)
+            });
+            (below, film)
         });
-        return (sheets, missing);
+        let [(behind, one), (front, other)] = sides;
+        return Drawn {
+            sheets: [behind, front],
+            film: one.or(other),
+            missing,
+        };
     }
 }
 
@@ -739,10 +977,13 @@ mod tests {
         let boxes = elements.list.iter().map(|e| Resolved::bundled(&e.format));
         let faces = Resolved::bundled(&SlideFormat::default()).with_boxes(boxes.collect());
         let go = AtomicBool::new(false);
-        let (sheets, missing) = sheets(
+        let Drawn {
+            sheets, missing, ..
+        } = sheets(
             &elements,
             &faces,
             &Pictures::default(),
+            &Play::Still,
             output,
             usize::MAX,
             &go,
@@ -964,8 +1205,9 @@ mod tests {
         let room = 40 * 1024 * 1024;
         let go = AtomicBool::new(false);
         let none = Pictures::default();
-        let (sheets, _) = sheets(&elements, &faces, &none, output, room, &go);
-        let sheets = sheets.map(Option::unwrap);
+        let still = Play::Still;
+        let drawn = sheets(&elements, &faces, &none, &still, output, room, &go);
+        let sheets = drawn.sheets.map(Option::unwrap);
         assert!(sheets.iter().map(|s| s.rgba.len()).sum::<usize>() <= room);
         for sheet in &sheets {
             assert_eq!(sheet.place, [0, 0, 3840, 2160]);
@@ -986,7 +1228,7 @@ mod tests {
             blur: 50,
             opacity: 100,
         });
-        let [_, front] = drawn(vec![huge], 0, output);
+        let [_, front] = self::drawn(vec![huge], 0, output);
         assert_eq!(front.unwrap().extent.width, 1920);
         // Far outside there is nothing to draw.
         let away = Elements {
@@ -994,7 +1236,7 @@ mod tests {
             behind: 0,
         };
         assert_eq!(
-            super::sheets(&away, &faces, &none, output, room, &go).0,
+            super::sheets(&away, &faces, &none, &still, output, room, &go).sheets,
             [None, None]
         );
     }
@@ -1145,9 +1387,18 @@ mod tests {
             assert!(elements.is_valid());
             let faces = Resolved::bundled(&SlideFormat::default());
             let go = AtomicBool::new(false);
-            let ([_, front], missing) =
-                sheets(&elements, &faces, &pictures, OUTPUT, usize::MAX, &go);
-            (front, missing)
+            let still = Play::Still;
+            let drawn = sheets(
+                &elements,
+                &faces,
+                &pictures,
+                &still,
+                OUTPUT,
+                usize::MAX,
+                &go,
+            );
+            let [_, front] = drawn.sheets;
+            (front, drawn.missing)
         };
         (dir, draw)
     }
@@ -1247,16 +1498,199 @@ mod tests {
             width: 600,
             height: 300,
         };
-        let mut element = Element::picture(image.clone(), frame);
+        let mut element = Element::picture(image, frame);
         element.border = Some(Border {
             color: RED,
             size: 30,
             opacity: 100,
         });
         let (front, missing) = draw(&element);
-        assert_eq!(missing, [(image, Substitute::Missing)]);
+        assert_eq!(missing, ["four.png"]);
         assert_eq!(at(&front, 200, 300), solid(RED));
         assert_eq!(at(&front, 400, 300)[3], 0);
+    }
+
+    fn source() -> Arc<VideoSource> {
+        Arc::new(VideoSource {
+            path: "/media/waves.mp4".into(),
+            aspect: crate::background::Aspect::Maintain,
+            repeat: false,
+            clip: Default::default(),
+        })
+    }
+
+    /// The same list with its video played, not played, and standing still in a
+    /// profile that has no files.
+    fn played(list: Vec<Element>, behind: usize, output: Extent, room: usize) -> [Drawn; 3] {
+        let elements = Elements { list, behind };
+        assert!(elements.is_valid());
+        let faces = Resolved::bundled(&SlideFormat::default());
+        let (none, go) = (Pictures::default(), AtomicBool::new(false));
+        [Play::Film(source()), Play::Gone, Play::Still]
+            .map(|play| sheets(&elements, &faces, &none, &play, output, room, &go))
+    }
+
+    #[test]
+    fn a_video_divides_its_side_and_one_that_is_gone_is_named() {
+        let mut film = crate::element::tests::film("Waves.mp4");
+        film.frame = Frame {
+            left: 300,
+            top: 300,
+            width: 600,
+            height: 300,
+        };
+        let below = boxed(Shape::Rectangle, [0, 0, 1920, 1080]);
+        let above = boxed(Shape::Rectangle, [600, 300, 300, 300]);
+        let other = boxed(Shape::Rectangle, [0, 0, 150, 150]);
+        let list = vec![below, film.clone(), above, other];
+        let [on, gone, still] = played(list, 3, OUTPUT, usize::MAX);
+        assert!(on.missing.is_empty());
+        let shown = on.film.unwrap();
+        assert!(!shown.front);
+        // A whole rectangle needs one value, however large it is.
+        assert_eq!(shown.mask.place, [200, 200, 400, 200]);
+        assert_eq!(&shown.mask.rgba[..], [255; 4]);
+        assert_eq!((shown.extent.width, shown.extent.height), (400, 200));
+        assert_eq!(shown.back(), [1., 0., -200., 0., 1., -200.]);
+        assert_eq!(at(&shown.over, 500, 300), solid(RED));
+        assert_eq!(at(&shown.over, 300, 300)[3], 0, "only what is over it");
+        assert_eq!(at(&on.sheets[0], 300, 300), solid(RED));
+        assert_eq!(at(&on.sheets[1], 50, 50), solid(RED), "of the other side");
+        for drawn in [gone, still] {
+            assert!(drawn.film.is_none());
+            assert_eq!(drawn.missing, ["Waves.mp4"]);
+            assert_eq!(at(&drawn.sheets[0], 300, 300), solid(RED));
+        }
+        // Alone it has no sheet, and beside the slide nothing is played.
+        let [on, ..] = played(vec![film.clone()], 0, OUTPUT, usize::MAX);
+        assert_eq!(on.sheets, [None, None]);
+        assert!(
+            on.film
+                .is_some_and(|film| film.front && film.over.is_none())
+        );
+        film.frame.left = 1950;
+        let [on, ..] = played(vec![film], 0, OUTPUT, usize::MAX);
+        assert!(on.film.is_none());
+    }
+
+    #[test]
+    fn a_cue_refuses_a_video_that_cannot_be_drawn() {
+        use crate::scene::{ContentVersion, PreparedCue, RendererCapabilities};
+        let [on, ..] = played(
+            vec![crate::element::tests::film("Waves.mp4")],
+            0,
+            OUTPUT,
+            usize::MAX,
+        );
+        let film = on.film.unwrap();
+        let taken = |change: &dyn Fn(&mut Film)| {
+            let caps = RendererCapabilities {
+                max_texture_dimension: 8192,
+            };
+            let version = ContentVersion { id: 1, revision: 1 };
+            let cue = PreparedCue::diagnostic_color(version, OUTPUT, [0, 0, 0, 255], caps);
+            let mut film = film.clone();
+            change(&mut film);
+            cue.unwrap().with_sheets([None, None], Some(film)).is_ok()
+        };
+        assert!(taken(&|_| ()));
+        let size = |width, height| Extent { width, height };
+        for extent in [
+            size(0, 90),
+            size(160, 0),
+            size(100_000, 1),
+            size(16_000, 16_000),
+        ] {
+            assert!(!taken(&|film| film.extent = extent), "{extent:?}");
+        }
+        assert!(!taken(&|film| film.mask.rgba = Arc::from([255; 3])));
+        assert!(!taken(&|film| {
+            let mut over = film.mask.clone();
+            over.extent = size(0, 0);
+            film.over = Some(over);
+        }));
+        assert!(!taken(&|film| {
+            film.source = Arc::new(VideoSource {
+                path: "waves.mp4".into(),
+                ..(*film.source).clone()
+            });
+        }));
+        assert!(!taken(&|film| {
+            let [a, b, _, d, e, f] = film.back();
+            let (source, mask) = (film.source.clone(), film.mask.clone());
+            let back = [a, b, f32::NAN, d, e, f];
+            *film = Film::new(source, film.front, film.extent, back, mask, None);
+        }));
+    }
+
+    #[test]
+    fn a_video_and_its_still_have_the_same_shadow_beside_clear_bars() {
+        let name = "a_video_and_its_still_have_the_same_shadow_beside_clear_bars";
+        let Some(tools) = crate::videos::tests::tools(name) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = crate::videos::videos_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        crate::videos::tests::clip(&tools, &folder.join("Waves.mp4"), "320x90", "1");
+        let video = crate::videos::video_ref(dir.path(), "Waves.mp4").unwrap();
+        let frame = Frame {
+            left: 300,
+            top: 300,
+            width: 600,
+            height: 600,
+        };
+        let mut film = Element::film(video, frame);
+        film.shadow = Some(Shadow {
+            enabled: true,
+            color: [0, 0, 255],
+            angle: 315,
+            offset: 90,
+            blur: 0,
+            opacity: 100,
+        });
+        let elements = Elements {
+            list: vec![film],
+            behind: 0,
+        };
+        let faces = Resolved::bundled(&SlideFormat::default());
+        let pictures = Pictures::of(dir.path().into(), Vec::new());
+        let go = AtomicBool::new(false);
+        let drawn = [Play::Still, Play::Film(source())].map(|play| {
+            let drawn = sheets(&elements, &faces, &pictures, &play, OUTPUT, usize::MAX, &go);
+            assert!(drawn.missing.is_empty());
+            // Right of the box beside a bar, and on the lower bar itself.
+            let side = &drawn.sheets[1];
+            [(610, 300), (500, 580)].map(|(x, y)| at(side, x, y))
+        });
+        assert_eq!(drawn, [[solid([0, 0, 255]); 2]; 2]);
+    }
+
+    #[test]
+    fn a_video_is_decoded_at_full_size_where_the_rest_is_drawn_coarser() {
+        let mut film = crate::element::tests::film("Waves.mp4");
+        film.frame = Frame {
+            left: 0,
+            top: 0,
+            width: 960,
+            height: 540,
+        };
+        film.shape = Shape::Ellipse;
+        let output = Extent {
+            width: 3840,
+            height: 2160,
+        };
+        let list = vec![boxed(Shape::Rectangle, [0, 0, 1920, 1080]), film];
+        let [on, ..] = played(list, 0, output, 36 * 1024 * 1024);
+        let shown = on.film.unwrap();
+        assert_eq!((shown.extent.width, shown.extent.height), (1920, 1080));
+        assert_eq!(on.sheets[1].as_ref().unwrap().extent.width, 1920);
+        let [_, _, width, height] = shown.mask.place;
+        assert_eq!(shown.mask.extent.width * 2, width);
+        assert!(width >= 1920 && height >= 1080);
+        let [sx, _, tx, _, sy, ty] = shown.back();
+        assert!((sx - 1.).abs() < 1e-4 && (sy - 1.).abs() < 1e-4);
+        assert!(tx.abs() < 1e-3 && ty.abs() < 1e-3);
     }
 
     #[test]
@@ -1279,7 +1713,9 @@ mod tests {
             let bare =
                 slides::cue_with_footer(version, &slide, None, &faces, OUTPUT, caps, None, black);
             let none = Pictures::default();
-            slides::with_elements(bare.unwrap(), &slide, &faces, &none, &cancel).map(|(cue, _)| cue)
+            let still = Play::Still;
+            slides::with_elements(bare.unwrap(), &slide, &faces, &none, &still, &cancel)
+                .map(|(cue, _)| cue)
         };
         assert!(with(AtomicBool::new(false)).unwrap().sheets()[0].is_some());
         assert_eq!(

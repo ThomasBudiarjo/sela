@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux/X11 native check: text boxes, shapes and pictures on a slide (M4-01a, THO-1005).
+"""Linux/X11 native check: text boxes, shapes, pictures and videos on a slide (M4-01a, THO-1005).
 
 Usage: python3 scripts/elements-x11.py [--display :100 | --kind xvfb|dual]
        [--binary target/debug/sela] [--out DIR] [--build] [--language en|id]
@@ -17,17 +17,23 @@ the slide:
    to the bottom.
 5. A third slide has no words, only a copied star and a picture. Media lists
    the picture, Enter puts it in the middle, and it is dragged to the right.
-6. Ctrl+S stores the elements for the first and the third slide only.
+6. A fourth slide has a copied star and a video from the same list, dragged
+   to the lower right. Its Media tab turns Repeating on. A fifth one has that
+   video, with a damaged file in its place, and a picture.
+7. Ctrl+S stores the elements for all slides but the second.
 
 Then Sela starts again with the same library. Go Live shows the star and the box
 on the audience where the editor had them, Clear takes them away with the
 words, and Clear again brings them back. The slide without words goes live too.
-Last, its picture's file is gone: Preview says so, and Go Live asks first.
+The video plays on the output where the editor had it, holds with Pause, and
+goes with Clear. The damaged file leaves only its own place empty.
+Last, both files are gone: Preview says so, and Go Live asks first.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import sys
 import time
 from pathlib import Path
@@ -37,6 +43,17 @@ import native_x11 as nx
 
 BLUE = (68, 114, 196)
 GREEN = (20, 160, 60)
+NAVY = (0x20, 0x30, 0x60)
+LIME = (0, 255, 0)
+
+
+def moving_clip(out: Path) -> None:
+    """640x360 of navy with a lime box that goes right for eight seconds."""
+    file = Path(__file__).with_name("video-x11.py")
+    spec = importlib.util.spec_from_file_location("video_x11", file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.make_clip(out)
 
 
 def body(session: nx.Session) -> str:
@@ -46,6 +63,10 @@ def body(session: nx.Session) -> str:
     leaf = scratch / "Resources" / "Images" / "Leaf.png"
     leaf.parent.mkdir(parents=True)
     nx.solid_png(leaf, 320, 180, GREEN)
+    waves = scratch / "Resources" / "Videos" / "Waves.webm"
+    waves.parent.mkdir(parents=True)
+    moving_clip(waves)
+    waves.with_name("Zero.webm").write_bytes(b"not a video" * 100)
     (scratch / "settings.txt").write_text(
         f"sela-settings 1\nlanguage={session.args.language}\n"
     )
@@ -202,12 +223,52 @@ def body(session: nx.Session) -> str:
     image = capture("15-picture-moved")
     if not ink(image, (1400, 300), GREEN) or ink(image, (960, 640), GREEN):
         raise nx.Failure("the picture did not follow the pointer")
+    # The star and a video on one more slide.
+    nx.click(window, *at(*middle))
+    nx.press(window, "ctrl+c")
+    click("editor-button-7")
+    nx.click(window, *at(200, 900))
+    nx.press(window, "ctrl+v")
+    click("editor-button-35")
+    control("media-images")
+    nx.press(window, "Left")
+    control("media-videos")
+    capture("16-videos")
+    nx.press(window, "Return")
+    image = capture("17-video")
+    # Its left edge is the lime box's: some points of the star are as navy.
+    box = (color_box(image, LIME)[0], *color_box(image, NAVY)[2:])
+    corners = (at(640, 360)[0], *at(1280, 720))
+    if any(abs(a - b) > 3 for a, b in zip(box, corners)):
+        raise nx.Failure(f"the video is at {box}, not at {corners}")
+    drag((1100, 600), (1500, 760))
+    click("format-TabMedia")
+    click("format-Repeat")
+    image = capture("18-video-moved")
+    if not ink(image, (1500, 760), NAVY) or not ink(image, middle, BLUE):
+        raise nx.Failure("the video did not follow the pointer")
+    # The video and a picture on the last slide; another file takes the place
+    # of the video, which no FFmpeg can open.
+    nx.click(window, *at(1500, 760))
+    nx.press(window, "ctrl+c")
+    click("editor-button-7")
+    nx.click(window, *at(200, 900))
+    nx.press(window, "ctrl+v")
+    click("format-SelectMedia")
+    nx.wait_until(lambda: app.controls(window).get("media-videos"), 10, "the list")
+    nx.press(window, "Down")
+    nx.press(window, "Return")
+    capture("19-broken-video")
+    click("editor-button-35")
+    control("media-images")
+    nx.press(window, "Return")
+    capture("20-broken-and-picture")
     nx.click(window, 80, 20)
     nx.type_text(window, "Star Song")
     nx.press(window, "ctrl+s")
     stored = nx.wait_until(lambda: stored_elements(library), 10, "the stored elements")
     summary["stored"] = [(position, len(data)) for position, data in stored]
-    if [position for position, _ in stored] != [0, 2]:
+    if [position for position, _ in stored] != [0, 2, 3, 4]:
         raise nx.Failure(f"elements stored for the slides {summary['stored']}")
     session.close_app(app)
 
@@ -256,9 +317,61 @@ def body(session: nx.Session) -> str:
         raise nx.Failure("the star of the slide without words is not on the output")
     if not ink(image, (1400, 300), GREEN):
         raise nx.Failure("the picture is not on the output")
-    # Without the file, a new start knows nothing of it.
+
+    # The video: 640x360 of the slide from (1040, 520) on.
+    def lime(name: str | None = None) -> int | None:
+        """How far right the box in the video is, in pixels of the slide."""
+        image = nx.capture(screen)
+        if name:
+            session.save(image, name)
+        box = image.box(LIME, tolerance=40, step=1)
+        if box is None:
+            return None
+        (left, top), (right, bottom) = (at(1040, 540), at(1680, 640))
+        if box[0] < left - 2 or box[2] > right + 2 or not top <= box[1] <= bottom:
+            raise nx.Failure(f"the video is not where the editor had it: {box}")
+        return round((box[0] - left) * 1920 / image.width)
+
+    nx.double_click(window, *control("preview-slide-3").center)
+    nx.wait_until(lambda: lime() is not None, 10, "the video on the output")
+    control("video-play-pause")
+    first = lime("audience-video")
+    time.sleep(1.5)
+    second = lime()
+    summary["video_moved"] = [first, second]
+    if not 50 < second - first < 200:
+        raise nx.Failure(f"the video went from {first} to {second} in 1.5 s")
+    image = nx.capture(screen)
+    if not ink(image, (1500, 760), NAVY) or not ink(image, middle, BLUE):
+        raise nx.Failure("the video or the star is not on the output")
+    click("video-play-pause")
+    time.sleep(0.5)
+    held = nx.capture_stable(screen).digest()
+    time.sleep(1.0)
+    if nx.digest(screen) != held:
+        raise nx.Failure("the video goes on after Pause")
+    session.save(window, "operator-video")
+    click("video-play-pause")
+    click("mask-clear")
+    nx.wait_until(lambda: lime() is None, 5, "Clear")
+    time.sleep(0.5)
+    if nx.capture_stable(screen).colors() > 1:
+        raise nx.Failure("Clear left something of the video on the output")
+    click("mask-clear")
+    nx.wait_until(lambda: lime() is not None, 5, "Clear off")
+    # The file that cannot be opened leaves only its own place empty.
+    nx.double_click(window, *control("preview-slide-4").center)
+    nx.wait_until(
+        lambda: ink(nx.capture(screen), (960, 540), GREEN), 10, "the slide without it"
+    )
+    image = session.save(nx.capture_stable(screen), "audience-broken")
+    session.save(window, "operator-broken")
+    if image.count(LIME, tolerance=40) or ink(image, middle, BLUE):
+        raise nx.Failure("the slide before is still on the output")
+    # Without the files, a new start knows nothing of them.
     session.close_app(app)
     leaf.unlink()
+    waves.unlink()
     app = session.app(["--operator-library", library], name="missing", scratch=scratch)
     window = app.window()
     nx.activate(window)
@@ -287,11 +400,28 @@ def body(session: nx.Session) -> str:
     session.save(window, "operator-without")
     if not ink(image, middle, BLUE) or image.count(GREEN, tolerance=6):
         raise nx.Failure("the rest of the slide is not on the output")
+    shown = image.digest()
+    click("preview-slide-3")
+    time.sleep(1.0)
+    click("go-live")
+    control("dialog-confirm")
+    session.save(window, "operator-asks-video")
+    if nx.digest(screen) != shown:
+        raise nx.Failure("the output changed before the answer about the video")
+    click("dialog-confirm")
+    nx.wait_until(
+        lambda: app.controls(window).get("dialog-confirm") is None, 5, "the answer"
+    )
+    time.sleep(1.5)
+    image = session.save(nx.capture_stable(screen), "audience-missing-video")
+    session.save(window, "operator-without-video")
+    if not ink(image, middle, BLUE) or ink(image, (1500, 760), NAVY):
+        raise nx.Failure("the rest of the slide of the video is not on the output")
     return (
         "a star added, dragged, resized, turned, undone, locked; a text box typed "
         "and dragged; both stored, shown on the output "
-        "and hidden by Clear; a slide of a star and a picture went live, "
-        "and without the file only after a question"
+        "and hidden by Clear; a slide of a star and a picture and one with a "
+        "video that plays went live, and without the files only after a question"
     )
 
 

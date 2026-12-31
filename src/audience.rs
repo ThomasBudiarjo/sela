@@ -21,7 +21,9 @@ use sela::{
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
     masks::Layer,
     playback::{MediaStatus, PlayState},
-    scene::{Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle},
+    scene::{
+        Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle, VideoSource,
+    },
     stage::{StagePanel, Times},
     text,
     transition::Transitions,
@@ -135,16 +137,12 @@ struct Audience {
     completions: Option<Receiver<Completion>>,
     caps: RendererCapabilities,
     /// Accepted commands in session order; masks carry no composition. A
-    /// video scene also carries its primed playback.
-    ready: VecDeque<(
-        Stamp,
-        Option<compositor::ReadyComposition>,
-        Option<Arc<video::Playback>>,
-    )>,
+    /// scene also carries its primed videos.
+    ready: VecDeque<(Stamp, Option<compositor::ReadyComposition>, Videos)>,
     applied_ready: Option<Applied>,
-    /// The applied scene's video; dropping it (a scene without that video
-    /// applied) stops the decoder.
-    applied_video: Option<Arc<video::Playback>>,
+    /// The applied scene's videos; dropping one (a scene without that video
+    /// applied) stops its decoder.
+    applied_videos: Videos,
     /// Set by a playback thread after it wrote a new frame.
     video_dirty: Arc<AtomicBool>,
     /// How loud videos play (M2-04); every audio output reads it.
@@ -292,8 +290,29 @@ type Prepared = (
     Command,
     compositor::ReadyComposition,
     Option<Arc<StageFrame>>,
-    Option<Arc<video::Playback>>,
+    Videos,
 );
+/// The videos of a scene.
+#[derive(Default)]
+struct Videos {
+    background: Option<Arc<video::Playback>>,
+    /// The one among its elements.
+    film: Option<Arc<video::Playback>>,
+}
+impl Videos {
+    fn all(&self) -> impl Iterator<Item = &Arc<video::Playback>> {
+        self.background.iter().chain(&self.film)
+    }
+    /// The one the operator's transport is for.
+    fn controlled(&self) -> Option<&Arc<video::Playback>> {
+        self.all().next()
+    }
+    /// Whether one plays, and the frames they skipped since the last call.
+    fn pace(&self) -> Option<(bool, u32)> {
+        let both = self.all().map(|video| video.pace());
+        both.reduce(|(a, n), (b, m)| (a || b, n + m))
+    }
+}
 /// Video report cadence while a video plays (and at once on a change).
 const MEDIA_STATUS_INTERVAL: Duration = Duration::from_millis(250);
 /// What a video cue's preparation needs besides the compositor.
@@ -445,22 +464,23 @@ fn prepare_frame(
     if stage_role {
         let cue = cue.clone();
         let (ready, frame) = prepare_stage(cue, compositor)?;
-        return Ok((command, ready, Some(frame), None));
+        return Ok((command, ready, Some(frame), Videos::default()));
     }
     let size = cue.extent();
     let coverage = text::layers(cue)
         .map_err(|_| PreparationFailure::Resource)?
         .coverage();
     let blend = compositor::Blend::of(cue);
-    if let PreparedBackground::Video { version, source } = cue.background() {
-        // The first frame must be on the texture before the cue can be
-        // accepted; a failure rejects it and the live scene stays.
+    // The first frame must be on the texture before the cue can be accepted; a
+    // failure rejects it and the live scene stays.
+    let prime = |source: &VideoSource, extent, element, version| {
         let key = video::Key {
-            source: (**source).clone(),
-            extent: size,
-            version: *version,
+            source: source.clone(),
+            extent,
+            element,
+            version,
         };
-        let playback = video::prime(
+        video::prime(
             &videos.tools,
             &videos.registry,
             compositor,
@@ -476,11 +496,24 @@ fn prepare_frame(
                 failure.describe()
             ));
             PreparationFailure::Resource
-        })?;
+        })
+    };
+    // It begins again on every slide: the version is the slide's.
+    let film = cue
+        .film()
+        .map(|film| prime(&film.source, film.extent, true, cue.version()))
+        .transpose()?;
+    let shown = film.as_ref().map(|film| film.texture());
+    if let PreparedBackground::Video { version, source } = cue.background() {
+        let background = prime(source, size, false, *version)?;
         let ready = compositor
-            .prepare_native_video(size, playback.texture(), &coverage, &blend)
+            .prepare_native_video(size, background.texture(), &coverage, &blend, shown)
             .map_err(|_| PreparationFailure::Upload)?;
-        return Ok((command, ready, None, Some(playback)));
+        let videos = Videos {
+            background: Some(background),
+            film,
+        };
+        return Ok((command, ready, None, videos));
     }
     let background = match cue.background() {
         PreparedBackground::Video { .. } => unreachable!("handled above"),
@@ -501,6 +534,7 @@ fn prepare_frame(
             background,
             &coverage,
             &blend,
+            shown,
             match cue.background() {
                 PreparedBackground::Color(_) => compositor::Fit::Cover,
                 PreparedBackground::Image { .. } | PreparedBackground::Video { .. } => {
@@ -509,7 +543,11 @@ fn prepare_frame(
             },
         )
         .map_err(|_| PreparationFailure::Upload)?;
-    Ok((command, ready, None, None))
+    let videos = Videos {
+        background: None,
+        film,
+    };
+    Ok((command, ready, None, videos))
 }
 /// Draws the texts of alert lists. Keeps the texts of the last list, so a
 /// change of one alert draws only that one.
@@ -815,6 +853,7 @@ fn upload_stage(
             },
             &coverage,
             &stage::blend(),
+            None,
             compositor::Fit::Cover,
         )
         .map_err(|_| PreparationFailure::Upload)
@@ -1256,7 +1295,7 @@ impl ApplicationHandler for Audience {
                     let stamp = self.session.pending().unwrap().stamp();
                     // A mask can be presented ahead of transport commands
                     // accepted before it, so take its entry by stamp.
-                    let Some((_, ready, playback)) = self
+                    let Some((_, ready, videos)) = self
                         .ready
                         .iter()
                         .position(|(s, _, _)| *s == stamp)
@@ -1273,7 +1312,7 @@ impl ApplicationHandler for Audience {
                     let mut applied = None;
                     let (scene, logo) = (&mut self.applied_ready, &mut self.logo_ready);
                     let (alerts, changes) = (&mut self.alerts, &mut self.changes);
-                    let (video, gain) = (self.applied_video.as_ref(), &self.gain);
+                    let (video, gain) = (self.applied_videos.controlled(), &self.gain);
                     let alerts_ready = &mut self.alerts_ready;
                     let alert_slot = &self.alert_slot;
                     if let Some(ack) = self.session.present(now, |payload| {
@@ -1288,7 +1327,11 @@ impl ApplicationHandler for Audience {
                                     ready: ready.ok_or(DeliveryError::RenderFailed)?,
                                     version: cue.version(),
                                     words: change::words(cue),
-                                    backdrop: Backdrop::of(cue.background(), playback.as_ref()),
+                                    backdrop: Backdrop::of(
+                                        cue.background(),
+                                        videos.background.as_ref(),
+                                    ),
+                                    film: videos.film.clone().map(Backdrop::Video),
                                 };
                                 let is_logo = matches!(payload, Payload::Logo(_));
                                 *(if is_logo { &mut *logo } else { &mut *scene }) = Some(new);
@@ -1350,23 +1393,21 @@ impl ApplicationHandler for Audience {
                         Ok(())
                     }) {
                         if sent {
-                            let video = self.applied_video.as_ref().map(|v| v.pace());
+                            let video = self.applied_videos.pace();
                             self.timing.shown(Instant::now(), video);
                         } else {
                             self.timing.not_shown();
                         }
                         if ack.outcome == Outcome::Applied && applied == Some(false) {
-                            // The video starts with its scene; the one replaced
-                            // ends unless this scene shares it.
-                            if let Some(before) = &self.applied_video
-                                && !playback.as_ref().is_some_and(|p| Arc::ptr_eq(p, before))
-                            {
-                                before.leave();
+                            // The videos start with their scene; those replaced
+                            // end unless this scene shares them.
+                            for before in self.applied_videos.all() {
+                                if !videos.all().any(|video| Arc::ptr_eq(video, before)) {
+                                    before.leave();
+                                }
                             }
-                            if let Some(playback) = &playback {
-                                playback.start();
-                            }
-                            self.applied_video = playback;
+                            videos.all().for_each(|video| video.start());
+                            self.applied_videos = videos;
                             self.reported_media = None;
                             self.apply_stage(ack.stamp);
                         }
@@ -1402,7 +1443,7 @@ impl ApplicationHandler for Audience {
                         sent = false;
                     }
                     if sent {
-                        let video = self.applied_video.as_ref().map(|v| v.pace());
+                        let video = self.applied_videos.pace();
                         self.timing.shown(Instant::now(), video);
                     } else {
                         self.timing.not_shown();
@@ -1435,7 +1476,9 @@ impl ApplicationHandler for Audience {
             return;
         }
         self.report_surface(el);
-        if self.video_dirty.swap(false, Ordering::AcqRel) && self.applied_video.is_some() {
+        if self.video_dirty.swap(false, Ordering::AcqRel)
+            && self.applied_videos.controlled().is_some()
+        {
             self.redraw_wanted = true;
             self.timing.video_frame();
         }
@@ -1487,7 +1530,8 @@ impl Audience {
         if self.detached {
             return;
         }
-        let (Some(video), Some(scene)) = (&self.applied_video, self.session.applied()) else {
+        let (Some(video), Some(scene)) = (self.applied_videos.controlled(), self.session.applied())
+        else {
             return;
         };
         let status = video.status(scene.version());
@@ -1583,7 +1627,7 @@ impl Audience {
                 if ack.outcome == Outcome::Accepted
                     && !self.ready.iter().any(|(s, _, _)| *s == ack.stamp)
                 {
-                    self.ready.push_back((ack.stamp, None, None));
+                    self.ready.push_back((ack.stamp, None, Videos::default()));
                 }
                 ack
             }
@@ -1629,7 +1673,7 @@ impl Audience {
                 if ack.outcome == Outcome::Accepted
                     && !self.ready.iter().any(|(s, _, _)| *s == ack.stamp)
                 {
-                    self.ready.push_back((ack.stamp, None, None));
+                    self.ready.push_back((ack.stamp, None, Videos::default()));
                     self.alerts_ready = Some((ack.stamp, drawn));
                 }
                 ack
@@ -1654,12 +1698,12 @@ impl Audience {
                 Ok(completion) => {
                     self.timing.prepared(completion.took);
                     let ack = match completion.result {
-                        Ok((command, ready, frame, playback)) => {
+                        Ok((command, ready, frame, videos)) => {
                             let ack = self.session.accept(command, Instant::now());
                             if ack.outcome == Outcome::Accepted
                                 && !self.ready.iter().any(|(s, _, _)| *s == ack.stamp)
                             {
-                                self.ready.push_back((ack.stamp, Some(ready), playback));
+                                self.ready.push_back((ack.stamp, Some(ready), videos));
                                 if let Some(frame) = frame {
                                     // Bounded like `ready`: one per accepted command.
                                     let ready = &self.ready;
@@ -1818,7 +1862,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         },
         ready: VecDeque::with_capacity(4),
         applied_ready: None,
-        applied_video: None,
+        applied_videos: Videos::default(),
         video_dirty: Arc::default(),
         gain: audio::gain(1.),
         reported_media: None,

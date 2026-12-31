@@ -120,6 +120,51 @@ fn seeds() -> Vec<Vec<u8>> {
         )
         .unwrap(),
     ));
+    // A slide with a video among its elements (tag 4), between two sheets.
+    let sheet = |side: u32| crate::scene::Sheet {
+        place: [1, 2, side, side],
+        extent: Extent {
+            width: 1,
+            height: 1,
+        },
+        rgba: Arc::from([9, 9, 9, 200]),
+    };
+    let film = crate::scene::Film::new(
+        Arc::new(crate::scene::VideoSource {
+            path: if cfg!(windows) {
+                "C:\\Media\\clip.mp4".into()
+            } else {
+                "/media/clip.mp4".into()
+            },
+            aspect: crate::background::Aspect::Maintain,
+            repeat: false,
+            clip: Default::default(),
+        }),
+        true,
+        Extent {
+            width: 64,
+            height: 36,
+        },
+        [1., 0., -3.5, 0., 1., -2.],
+        sheet(8),
+        Some(sheet(9)),
+    );
+    let color = crate::scene::PreparedBackground::Color([1, 2, 3, 255]);
+    let filmed = PreparedCue::from_owned(version, extent, color, None, CAPS)
+        .and_then(|cue| cue.with_sheets([Some(sheet(3)), Some(sheet(4))], Some(film)))
+        .unwrap();
+    seeds.push(encoded(
+        &Frame::command(
+            &Command::from_wire(
+                stamp(),
+                Lane::Cue,
+                Payload::Scene(Arc::new(filmed)),
+                deadline,
+            ),
+            now,
+        )
+        .unwrap(),
+    ));
     // video-playback: a video cue (background tag 2), a transport command
     // (kind 8) and the renderer's status report (kind 9).
     let video = PreparedCue::from_owned(
@@ -318,6 +363,9 @@ fn check(bytes: &[u8]) {
                 }
                 if let crate::scene::PreparedBackground::Video { source, .. } = cue.background() {
                     assert!(source.is_valid(), "only playable local paths become cues");
+                }
+                if let Some(film) = cue.film() {
+                    assert!(film.source.is_valid() && film.back().iter().all(|n| n.is_finite()));
                 }
             }
             if let Payload::Alerts(list) = command.payload() {

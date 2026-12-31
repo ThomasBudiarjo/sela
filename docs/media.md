@@ -515,6 +515,29 @@ playback best guesses") and parity-pending.md (Stream: video-playback).
    version), so Next keeps the video running; a slide with another
    background drops it, which kills its FFmpeg child without waiting.
 
+### A video on a slide
+
+A video among the elements of a slide (M4-01a) goes the same way: the pin is checked for the
+cue, and its first frame is on a texture before the cue is accepted. A cue has at most two
+videos, the background and this one (`audience::Videos`), each with its own decoder, clock and
+sound. It differs in this:
+
+- It is decoded in the size of its box on the output (`scene::Film.extent`), and the bars of
+  Maintain are clear (`decode::Fit::Clear`).
+- Its key has the version of the cue, so it begins again on another slide, also when both have
+  the same file. The same slide sent again goes on playing.
+- When it cannot be played the slide goes live without it, and a message names it. A background
+  turns black instead. A file with a valid pin that the renderer cannot open, since it is
+  damaged or not ready in 3 seconds, makes it refuse the cue; the operator then sends the same
+  slide once more without the video (`Operator::retry_without_film`). A new surface tries it with
+  the video again. A damaged background still leaves the slide before it on the output.
+- The transport in Live is for the background when the slide has both, and for this one when it
+  has no other. A timed slide waits for the same one. Both ask what the cue had, not what the
+  slide has (`Presented`), since a video may be left out or lie wholly beside the slide.
+- One that has ended begins again when its slide is sent again by the loop, a time or Go Live.
+- Nothing in Live pauses this one while there is a background video, and Clear hides it but does
+  not silence it.
+
 ### A part of a video, and its own volume
 
 Set per file (EW8-OBS-104, `playback::Clip`, 2026-12-29) and carried by the item made

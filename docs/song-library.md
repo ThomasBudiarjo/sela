@@ -429,18 +429,23 @@ backgrounds phase checked against preview and thumbnail pixels and SQLite.
 
 ## M4-01a — Elements of a slide
 
-Text boxes, shapes and pictures that stand on a slide besides its words (EW8-OBS-116). What EasyWorship
-does where its manual is silent is PP-ED-08; the values below are Sela's choice until then.
+Text boxes, shapes, pictures and videos that stand on a slide besides its words (EW8-OBS-116).
+What EasyWorship does where its manual is silent is PP-ED-08; the values below are Sela's choice until then.
 
 - **Text** adds a box and opens it for typing. **Shape** opens a list with a search, five
   groups and about 50 shapes; arrows and Enter choose one. Both land in the middle of the
   slide, 40 pixels aside when an element is there already. Themes and Layouts have none yet.
-- **Media** lists the images of the profile, with **Import…** under them. The chosen one lands
-  in the middle in its own size, but no larger than 1280x720. Videos cannot be elements yet.
+- **Media** lists the images and the videos of the profile, with **Import…** under them. The
+  chosen one lands in the middle in its own size, but no larger than 1280x720.
 - A picture is an element without words. In the place of **Text** its pane has **Media**: the
   file's name, **Replace Media…** and **Aspect Ratio**, which begins with Maintain. Another file
   keeps the place, the size and the style. Style has no Fill for it. Its shadow is that of what
   is seen, so a cut-out picture has the shadow of its outline.
+- A video is such an element too, with **Repeating** and **Volume** in its Media tab. It plays
+  once unless Repeating is on, and holds its last frame. The editor, Preview and the tiles show
+  its first frame. A slide has at most one, besides a video behind it; a second one is refused.
+  It has no reflection, and its shadow is that of its whole shape. Its bars are clear, so what is
+  below it shows there. Another file keeps Repeating and the volume.
 - The slide is 1920x1080 for elements, whatever the output is (`element::CANVAS`). A drag moves,
   eight handles resize, the round one turns, the yellow point changes the form. Shift keeps a
   move straight, the proportions, or steps of 15 degrees. One drag is one undo step, and a
@@ -465,10 +470,10 @@ does where its manual is silent is PP-ED-08; the values below are Sela's choice 
 A picture is stored by name and hash, as a background is. A file that is gone, changed or
 damaged leaves only its own place empty: the rest of the slide is drawn, Preview and the editor
 name the file, and Go Live asks before it goes on without it, first about pictures and then
-about a video behind them. The files are looked at again when the image list is read. A picture
+about videos. The files are looked at again when the image or video list is read. A file
 on the live slide cannot be deleted. One that was chosen in the editor and read late goes only to
 the slide or element it was chosen for, waits for a save, and leaves the caret where it is. Preflight, bundles, Locate and
-"used by" in the Media tab count these pictures too.
+"used by" in the Media tab count these files too.
 
 `src/element.rs` has the model and its bytes, `element/shapes.rs` the outlines,
 `element/pictures.rs` the files that were read, at most 128 MiB of them in the size they are
@@ -478,7 +483,15 @@ drawn, `element/edit.rs` what a drag or a button does to an element, `element/pa
 A preparation worker draws the elements into at most two pictures, `scene::Sheet`: one behind
 the slide's words and one in front. The output, Preview, the tiles and the editor all use these
 two, and the renderer only blends them. A shadow or a mirror image of what is beside the slide is
-on it too, and a cancelled cue stops drawing at the next element. Clear hides them with the
+on it too, and a cancelled cue stops drawing at the next element.
+
+A video that plays is not in these pictures. `scene::Film` has its file, how large it is decoded
+(`Drawn.film`), a mask with its shape and opacity, its place, size and turn as six numbers, and
+one more picture with its border and what is in front of it on its side of the words. The
+renderer plays it as it plays a video background ([media.md](media.md#a-video-on-a-slide)) and
+lays it between the two. Its shadow and all below it are in the picture of its side.
+
+Clear hides all of it with the
 words. Words in a flipped element turn with it but are never mirrored.
 
 Drawing at 1920x1080 in a release build on the 4-core orb: 19 ms for a shape of 700x500 with
@@ -498,8 +511,8 @@ GPUI at `a84689073d296dfd39987bc7dd478e43ef76d83a`: `crates/gpui/src/path_builde
 
 Checks: `element::*` in the library, `song_library::canvas::tests`, the element test in
 `src/audience/compositor.rs`, and `scripts/elements-x11.py`, which adds, drags, turns, locks,
-types, places a picture and stores in the real editor, reads the output, and goes live again
-without the picture's file.
+types, places a picture and a video and stores in the real editor, reads the output while the
+video plays, and goes live again without both files.
 
 ## Ownership and reference patterns
 

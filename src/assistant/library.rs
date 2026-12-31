@@ -63,8 +63,8 @@ pub fn tools() -> Vec<Tool> {
              out stay as they are, and `slides`, if given, replaces every slide. Each entry of \
              `slides` is one slide on the screen; a label such as \"Verse 1\" or \"Chorus\" \
              starts a group and following slides of that group have an empty label. Text boxes, \
-             shapes and pictures, `elements` in get_song, cannot be changed here; they stay on the slide \
-             with the same lyrics, or else on the one in the same place.",
+             shapes, pictures and videos, `elements` in get_song, cannot be changed here; they stay \
+             on the slide with the same lyrics, or else on the one in the same place.",
             object(
                 json!({
                     "song_id": { "type": "string" },
@@ -595,9 +595,10 @@ impl Library {
                     slide["background"] = show_background(background);
                 }
                 if !s.elements.is_empty() {
-                    let shown = |e: &Element| match e.image() {
-                        Some(image) => json!({ "picture": image.name }),
-                        None => json!({ "shape": format!("{:?}", e.shape), "words": e.words }),
+                    let shown = |e: &Element| match (e.image(), e.video()) {
+                        (Some(image), _) => json!({ "picture": image.name }),
+                        (_, Some(video)) => json!({ "video": video.name }),
+                        _ => json!({ "shape": format!("{:?}", e.shape), "words": e.words }),
                     };
                     slide["elements"] = s.elements.list.iter().map(shown).collect();
                 }

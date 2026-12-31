@@ -65,6 +65,7 @@ impl Look {
             footer: self.strip.clone(),
             footer_shown: self.options.shown_on(index),
             pictures: self.pictures.clone(),
+            play: Default::default(),
         })
     }
 }
@@ -75,7 +76,7 @@ type Picture = Option<Arc<gpui::RenderImage>>;
 struct Drawn {
     /// `None` when the slide cannot be drawn.
     picture: Picture,
-    /// The first picture on the slide that was left out.
+    /// The first file on the slide that was left out.
     missing: Option<String>,
 }
 
@@ -120,7 +121,7 @@ impl SlideImages {
         pictures.get(&index)?.picture.clone()
     }
 
-    /// The picture a slide of this item was drawn without.
+    /// The file a slide of this item was drawn without.
     pub(crate) fn missing(&self, item: Version, index: usize) -> Option<&str> {
         let looks = self.drawn.iter().filter(|(look, _)| look.item == item);
         looks
@@ -174,8 +175,7 @@ impl SlideImages {
         for (look, pictures) in &mut self.drawn {
             pictures.retain(|index, drawn| {
                 let slide = look.slides.get(*index);
-                let keep =
-                    slide.is_none_or(|s| s.elements.list.iter().all(|e| e.image().is_none()));
+                let keep = slide.is_none_or(|s| s.elements.list.iter().all(|e| e.file().is_none()));
                 if !keep {
                     stale.extend(drawn.picture.take());
                 }
@@ -279,7 +279,7 @@ fn draw(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Drawn {
     };
     Drawn {
         picture: picture(&built.cue, output, size),
-        missing: built.missing.into_iter().next().map(|(i, _)| i.name),
+        missing: built.missing.into_iter().next(),
     }
 }
 
@@ -529,6 +529,7 @@ mod tests {
             footer: None,
             footer_shown: false,
             pictures: Default::default(),
+            play: Default::default(),
         }
     }
 

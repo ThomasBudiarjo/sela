@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** the rest of M4-01a (videos as elements, record at the end), then
+**Resume here:** the rest of M4-01a (scripture on a slide, record at the end), then
 M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
@@ -6358,3 +6358,35 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   test fail. Captures inspected in both languages in a large and a small window.
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
 - Next: videos as elements.
+
+### M4-01a — A video on a slide (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-116, THO-1005).
+- The Song Editor's Media button also lists videos. One on a slide is moved, turned, cut by its
+  shape, ordered and styled as a picture is, plays on the output when its slide goes live, and has
+  Repeating and Volume in the Media tab. Rules: `docs/song-library.md` and `docs/media.md`.
+- Code: `Element::film`, `scene::Film`, `paint::Play` and `Drawn` in `src/element/paint.rs`,
+  `Pictures::still`, `decode::Fit::Clear`, the film in `src/audience/compositor.rs`,
+  `audience::Videos`, `Operator::video_source` and `videos_of`. Schema 19 and schedule file
+  version 12 cover it, since no Sela with only the pictures was released.
+- Decisions, best guesses until PP-ED-08: at most one video a slide besides the background, so
+  that a slide never needs more than two decoders; no reflection on it; it plays once and begins
+  again on every slide; the controls in Live and a timed slide are for the background when there
+  are both; the slide goes live without a video that cannot be played.
+- An independent review found no blocker. Fixed with tests: a damaged video kept its whole slide
+  off the output; Live had no controls for a background video under a lost one, and a timed slide
+  waited for ever for a video beside the slide; the shadow of a still with bars differed from that
+  of the video; a video that ended did not begin again in a loop of one slide. A second review found
+  four small faults in sending such a slide again, also fixed with tests: a resize could leave a good
+  video out, a damaged background put the blame on the video over it, the choice in the combined
+  view jumped back, and quick arrows could begin a video again.
+- Known: a damaged file costs one refused cue before its slide shows, up to 3 seconds if it is only
+  slow; the sound of a video goes on under Clear.
+- Rules without a test: that a slide of a video is drawn again when the video list is read or after
+  Locate, that its Media tab lists videos, and the sum of its bytes in a cue.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1068 library and 712
+  program tests, the Windows cross-check, the build and all 28 X11 scripts. Removing a rule made a
+  test fail. Captures inspected in English in a large window and in Indonesian in a small one.
+- Not run: Windows, a real GPU, speakers, comparison with EW (PP-ED-08), and the frame pace of
+  two large videos at once.
+- Next: scripture on a slide, or M1-03c.

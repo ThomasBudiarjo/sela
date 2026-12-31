@@ -329,6 +329,19 @@ pub(super) struct PendingCue {
     pub(super) given: views::Given,
 }
 
+/// What a cue went to the renderer with.
+#[derive(Clone, Copy, Debug)]
+struct Presented {
+    submission: u64,
+    slide: usize,
+    /// Nothing was left out or replaced.
+    clean: bool,
+    /// Its background is a video.
+    background: bool,
+    /// So is one of its elements.
+    film: bool,
+}
+
 /// A cue held back until fonts or a background land. It is submitted only
 /// while it is still the newest request for the same live item and session.
 #[derive(Clone, Copy, Debug)]
@@ -480,8 +493,8 @@ pub(super) struct Operator {
     /// monotonic, never reused across output sessions and independent of
     /// `ContentVersion`. Retries of a deferred or refreshed request reuse it.
     pub(super) request_generation: u64,
-    /// The newest presented cue: (submission, slide, clean outcome).
-    presented: Option<(u64, usize, bool)>,
+    /// The newest presented cue.
+    presented: Option<Presented>,
     /// Counts output start/stop cycles; deferred cues never cross one.
     output_session: u64,
     pub(super) logo: Option<images::Logo>,

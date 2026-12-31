@@ -11,8 +11,8 @@ use crate::{
     masks::Layer,
     playback::{AudioState, Clip, Level, MediaAction, MediaStatus, PlayState},
     scene::{
-        ContentVersion, Extent, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
-        RendererCapabilities, VideoSource,
+        ContentVersion, Extent, Film, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
+        RendererCapabilities, Sheet, VideoSource,
     },
     services::{self, Moment, Part},
     transition::Transitions,
@@ -64,7 +64,7 @@ const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
 const MAX_BODY: usize = 65;
 /// The fields beside the resources: the marks of a text take the most.
 pub const MAX_RESOURCE_BODY: usize =
-    crate::scene::MAX_SCENE_BYTES + 512 + 8 * crate::scene::MAX_MARKED_NUMBERS;
+    crate::scene::MAX_SCENE_BYTES + 640 + 8 * crate::scene::MAX_MARKED_NUMBERS;
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid cue protocol frame")
@@ -195,6 +195,7 @@ impl Frame {
         if cue.text().is_some()
             || cue.footer().is_some()
             || cue.sheets().iter().any(Option::is_some)
+            || cue.film().is_some()
             || matches!(
                 cue.background(),
                 PreparedBackground::Image { .. } | PreparedBackground::Video { .. }
@@ -391,7 +392,7 @@ impl Frame {
     ) -> io::Result<Self> {
         let budget = budget(command, now)?;
         let mut f = Self::new(COMMAND);
-        f.bytes.reserve_exact(cue.resource_bytes() + 160);
+        f.bytes.reserve_exact(cue.resource_bytes() + 320);
         f.bytes[4] = 2;
         f.bytes[5] = kind;
         f.bytes[6..8].fill(0);
@@ -420,17 +421,10 @@ impl Frame {
                 f.bytes.extend_from_slice(&extent.height.to_le_bytes());
                 put_blob(&mut f.bytes, rgba);
             }
-            // Tag 2: version, aspect, repeat, clip, UTF-8 path.
             PreparedBackground::Video { version, source } => {
-                let Some(path) = source.path.to_str().filter(|_| source.is_valid()) else {
-                    return Err(invalid());
-                };
                 f.bytes.push(2);
                 put_version(&mut f.bytes, *version);
-                f.bytes.push(source.aspect as u8);
-                f.bytes.push(u8::from(source.repeat));
-                f.bytes.extend_from_slice(&source.clip.to_bytes());
-                put_blob(&mut f.bytes, path.as_bytes());
+                put_source(&mut f.bytes, source)?;
             }
         }
         if kind == STAGE {
@@ -444,7 +438,8 @@ impl Frame {
             put_text(&mut f.bytes, cue.text());
             put_text(&mut f.bytes, cue.footer());
             // Then what the cue has besides, by rising tags: 1 the lyrics box,
-            // 2 the elements behind the words, 3 those in front of them.
+            // 2 the elements behind the words, 3 those in front of them, 4 the
+            // video among them.
             if let Some(insets) = cue.insets() {
                 f.bytes.push(1);
                 for side in [insets.left, insets.right, insets.top, insets.bottom] {
@@ -454,11 +449,22 @@ impl Frame {
             for (tag, sheet) in (2..).zip(cue.sheets()) {
                 let Some(sheet) = sheet else { continue };
                 f.bytes.push(tag);
-                let extent = [sheet.extent.width, sheet.extent.height];
-                for side in sheet.place.into_iter().chain(extent) {
+                put_sheet(&mut f.bytes, sheet);
+            }
+            if let Some(film) = cue.film() {
+                f.bytes.push(4);
+                put_source(&mut f.bytes, &film.source)?;
+                let flags = [film.front, film.over.is_some()].map(u8::from);
+                f.bytes.extend_from_slice(&flags);
+                for side in [film.extent.width, film.extent.height] {
                     f.bytes.extend_from_slice(&side.to_le_bytes());
                 }
-                put_blob(&mut f.bytes, &sheet.rgba);
+                for number in film.back() {
+                    f.bytes.extend_from_slice(&number.to_le_bytes());
+                }
+                for sheet in [&film.mask].into_iter().chain(&film.over) {
+                    put_sheet(&mut f.bytes, sheet);
+                }
             }
         }
         f.len = f.bytes.len();
@@ -587,31 +593,10 @@ impl Frame {
                     },
                     rgba: payload.blob(crate::scene::MAX_SCENE_BYTES)?.into(),
                 },
-                2 => {
-                    let version = payload.version()?;
-                    let aspect = match payload.byte()? {
-                        0 => crate::background::Aspect::Maintain,
-                        1 => crate::background::Aspect::Stretch,
-                        2 => crate::background::Aspect::Zoom,
-                        _ => return Err(invalid()),
-                    };
-                    let repeat = match payload.byte()? {
-                        0 => false,
-                        1 => true,
-                        _ => return Err(invalid()),
-                    };
-                    let clip = Clip::from_bytes(payload.take(Clip::BYTES)?).ok_or_else(invalid)?;
-                    let path = payload.string(MAX_VIDEO_PATH)?;
-                    PreparedBackground::Video {
-                        version,
-                        source: Arc::new(VideoSource {
-                            path: path.into(),
-                            aspect,
-                            repeat,
-                            clip,
-                        }),
-                    }
-                }
+                2 => PreparedBackground::Video {
+                    version: payload.version()?,
+                    source: payload.source()?,
+                },
                 _ => return Err(invalid()),
             };
             if self.bytes[5] == STAGE {
@@ -628,6 +613,7 @@ impl Frame {
                 let footer = payload.text()?;
                 let mut insets = None;
                 let mut sheets = [None, None];
+                let mut film = None;
                 let mut last = 0;
                 while !payload.0.is_empty() {
                     let tag = payload.byte()?;
@@ -645,6 +631,7 @@ impl Frame {
                             });
                         }
                         2 | 3 => sheets[usize::from(tag - 2)] = Some(payload.sheet()?),
+                        4 => film = Some(payload.film()?),
                         _ => return Err(invalid()),
                     }
                 }
@@ -657,7 +644,7 @@ impl Frame {
                     Some(insets) => cue.and_then(|cue| cue.with_insets(insets)),
                     None => cue,
                 };
-                cue.and_then(|cue| cue.with_sheets(sheets))
+                cue.and_then(|cue| cue.with_sheets(sheets, film))
             }
         } else {
             PreparedCue::diagnostic_color(version, extent, b[61..65].try_into().unwrap(), caps)
@@ -801,16 +788,69 @@ fn put_blob(bytes: &mut Vec<u8>, blob: &[u8]) {
     bytes.extend_from_slice(&(blob.len() as u32).to_le_bytes());
     bytes.extend_from_slice(blob);
 }
+/// Aspect, repeat, clip, UTF-8 path.
+fn put_source(bytes: &mut Vec<u8>, source: &VideoSource) -> io::Result<()> {
+    let Some(path) = source.path.to_str().filter(|_| source.is_valid()) else {
+        return Err(invalid());
+    };
+    bytes.extend_from_slice(&[source.aspect as u8, u8::from(source.repeat)]);
+    bytes.extend_from_slice(&source.clip.to_bytes());
+    put_blob(bytes, path.as_bytes());
+    Ok(())
+}
+fn put_sheet(bytes: &mut Vec<u8>, sheet: &Sheet) {
+    let extent = [sheet.extent.width, sheet.extent.height];
+    for side in sheet.place.into_iter().chain(extent) {
+        bytes.extend_from_slice(&side.to_le_bytes());
+    }
+    put_blob(bytes, &sheet.rgba);
+}
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
-    fn sheet(&mut self) -> io::Result<crate::scene::Sheet> {
+    fn flag(&mut self) -> io::Result<bool> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(invalid()),
+        }
+    }
+    fn source(&mut self) -> io::Result<Arc<VideoSource>> {
+        let aspect = match self.byte()? {
+            0 => crate::background::Aspect::Maintain,
+            1 => crate::background::Aspect::Stretch,
+            2 => crate::background::Aspect::Zoom,
+            _ => return Err(invalid()),
+        };
+        Ok(Arc::new(VideoSource {
+            aspect,
+            repeat: self.flag()?,
+            clip: Clip::from_bytes(self.take(Clip::BYTES)?).ok_or_else(invalid)?,
+            path: self.string(MAX_VIDEO_PATH)?.into(),
+        }))
+    }
+    fn film(&mut self) -> io::Result<Film> {
+        let source = self.source()?;
+        let (front, covered) = (self.flag()?, self.flag()?);
+        let extent = Extent {
+            width: self.u32()?,
+            height: self.u32()?,
+        };
+        let mut back = [0.; 6];
+        for number in &mut back {
+            *number = f32::from_bits(self.u32()?);
+        }
+        let mask = self.sheet()?;
+        let over = covered.then(|| self.sheet()).transpose()?;
+        Ok(Film::new(source, front, extent, back, mask, over))
+    }
+    fn sheet(&mut self) -> io::Result<Sheet> {
         let place = [self.u32()?, self.u32()?, self.u32()?, self.u32()?];
         let extent = Extent {
             width: self.u32()?,
             height: self.u32()?,
         };
         let rgba = self.blob(crate::scene::MAX_SCENE_BYTES)?.into();
-        Ok(crate::scene::Sheet {
+        Ok(Sheet {
             place,
             extent,
             rgba,

@@ -342,6 +342,7 @@ impl Operator {
                         // are stale; the Media list and the report refresh.
                         self.video.forget_checks();
                         self.video.rescan();
+                        self.forget_pictures();
                         self.recheck_schedule();
                     }
                 }
@@ -441,14 +442,12 @@ impl Operator {
         let mut refs: Vec<ImageRef> = Vec::new();
         let mut videos: Vec<VideoRef> = Vec::new();
         if let Some(slide) = item.slides.get(index) {
-            let behind = match background::plan(slide.background.as_ref()) {
-                Plan::Image(image, _) => Some(image),
-                Plan::Video(video, ..) => {
+            for (video, ..) in super::video::videos_of(slide) {
+                if !videos.contains(video) {
                     videos.push(video.clone());
-                    None
                 }
-                Plan::Color(_) => None,
-            };
+            }
+            let behind = slide.background.as_ref().and_then(|b| b.image_ref());
             for image in slide.elements.list.iter().filter_map(|e| e.image()) {
                 if !refs.contains(image) {
                     refs.push(image.clone());
@@ -483,7 +482,7 @@ impl Operator {
         true
     }
 
-    /// The pictures of a held slide are settled: next is the video behind them.
+    /// The pictures of a held slide are settled: next are its videos.
     fn check_held_video(&mut self) -> bool {
         let Some(held) = &mut self.assets.held else {
             return false;

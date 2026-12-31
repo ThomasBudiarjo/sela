@@ -57,7 +57,8 @@ Files:
   interrupted push, Black in the middle of one and a clip that leaves, and switches to a
   profile with other transitions.
   `elements-x11.py` (M4-01a, no Windows counterpart yet): adds a star and a text box in the
-  Song Editor, drags, turns, locks and stores them, and reads them on the audience, also
+  Song Editor, drags, turns, locks and stores them, adds a picture and a video, and reads them on
+  the audience while the video plays, also
   with `--language id` and `--size 760x460`.
   `schedule-items-x11.py` (M1-09a, no Windows counterpart yet): changes the words of one of
   two copies of a song, gives it a title and a note, moves, cuts and pastes it, and compares

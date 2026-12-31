@@ -279,7 +279,13 @@ Common Windows prerequisites are listed once in
   Go Live, then Clear. Record also the numbers that Fill, Border, Shadow and Reflection begin
   with. Add a small and a very large picture with Media: record their size, the Aspect Ratio
   they begin with, whether Style has a Fill for them, what Replace Media keeps, and what the
-  output shows when the file is gone. Sela now: a picture has its own size up to 1280x720 and
+  output shows when the file is gone. Add a video and play it, also twice on one slide and over a
+  video background: record whether it begins by itself, what Repeating Auto does, what
+  the controls in Live are for, what its Volume and Media Usage do, and what goes on when the
+  next slide has the same file. Record whether its sound goes on under Clear, and whether a
+  shadow follows the picture or the whole box when there are bars. Sela now: one video a slide, which begins by itself, plays once
+  and begins again on the next slide; the controls are for the background when there are both.
+  A picture has its own size up to 1280x720 and
   Maintain, no Fill, and keeps place and style when it is replaced; without its file the rest of
   the slide is shown, after a question; a text box is 960x200 and a shape 400x400 in the middle, blue; arrows move
   by 10 pixels, with Shift by 1; Shift keeps a drag straight, the proportions, or steps of 15

@@ -887,6 +887,8 @@ pub enum Msg {
     ElementsFull,
     ElementRefused,
     ElementPictureMissing,
+    ElementVideoMissing,
+    ElementOneVideo,
     PictureNotPlaced,
     ReplaceMedia,
     ElementWords,
@@ -2431,6 +2433,8 @@ impl Msg {
         Msg::ElementsFull,
         Msg::ElementRefused,
         Msg::ElementPictureMissing,
+        Msg::ElementVideoMissing,
+        Msg::ElementOneVideo,
         Msg::PictureNotPlaced,
         Msg::ReplaceMedia,
         Msg::ElementWords,
@@ -4098,6 +4102,10 @@ impl Msg {
             Self::ElementRefused => "Not changed: the words of an element are too long.",
             Self::ElementPictureMissing => {
                 "Picture ‘{name}’ on this slide cannot be shown; the slide is shown without it"
+            }
+            Self::ElementOneVideo => "Not changed: a slide plays one video besides its background.",
+            Self::ElementVideoMissing => {
+                "Video ‘{name}’ on this slide cannot be played; the slide is shown without it"
             }
             Self::PictureNotPlaced => {
                 "‘{name}’ was not placed: the slide or the element is another one now. Choose it again."
@@ -5987,6 +5995,10 @@ impl Msg {
             Self::ElementPictureMissing => {
                 "Gambar ‘{name}’ di slide ini tidak dapat ditampilkan; slide tampil tanpanya"
             }
+            Self::ElementOneVideo => "Tidak diubah: satu slide memutar satu video selain latarnya.",
+            Self::ElementVideoMissing => {
+                "Video ‘{name}’ di slide ini tidak dapat diputar; slide tampil tanpanya"
+            }
             Self::PictureNotPlaced => {
                 "‘{name}’ tidak dipasang: slide atau elemennya sudah berganti. Pilih sekali lagi."
             }
@@ -7040,7 +7052,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1534);
+        assert_eq!(Msg::ALL.len(), 1536);
     }
 
     #[test]

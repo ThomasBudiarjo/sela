@@ -351,6 +351,19 @@ pub fn video_ref(profile: &Path, name: &str) -> Result<VideoRef, Error> {
     })
 }
 
+/// Its size as it is shown. Runs ffprobe: workers only.
+pub fn size(profile: &Path, name: &str, tools: Option<&Tools>) -> Result<Extent, Error> {
+    let tools = tools.ok_or(Error::Unavailable)?;
+    let path = path(profile, name);
+    let info =
+        probe::probe(&tools.ffprobe, &path, IMPORT_PROBE_TIMEOUT).map_err(Error::NotVideo)?;
+    let video = info.video.ok_or(Error::NotVideo(MediaError::NoVideo))?;
+    Ok(Extent {
+        width: video.display_width,
+        height: video.display_height,
+    })
+}
+
 /// Why a background video shows black instead (the image rule of M1-05h,
 /// extended to videos).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +427,29 @@ pub fn poster(
     )
     .map(|(_, frame)| frame.rgba)
     .map_err(|_| Substitute::Invalid)
+}
+
+/// Largest side of a [`still`].
+const STILL: Extent = Extent {
+    width: 1920,
+    height: 1920,
+};
+
+/// The pinned video's first frame from `start` on with its size, for a video
+/// that is an element of a slide: whoever draws it fits it. Workers only, as
+/// [`poster`].
+pub fn still(
+    profile: &Path,
+    tools: Option<&Tools>,
+    video: &VideoRef,
+    start: Duration,
+) -> Result<(Extent, Arc<[u8]>), Substitute> {
+    let path = verify(profile, video)?;
+    let tools = tools.ok_or(Substitute::Unavailable)?;
+    let fit = decode::Fit::Within(STILL);
+    decode::first_frame_fit(tools, &path, fit, start, THUMB_TIMEOUT)
+        .map(|(_, frame)| (frame.extent, frame.rgba))
+        .map_err(|_| Substitute::Invalid)
 }
 
 /// Identity of a video cue background: the video's fingerprint, the fit,
@@ -1201,4 +1237,4 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

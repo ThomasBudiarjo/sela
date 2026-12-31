@@ -7,7 +7,6 @@ use super::format_pane::{Drag, Menu};
 use super::*;
 use crate::text_input::{Copy, Cut, Paste};
 use crate::ui::theme::{self, ACCENT};
-use sela::background::ImageRef;
 use sela::element::{CANVAS, Element, Elements, Frame, MAX_ELEMENTS, Order, Place, Shape, Side};
 use std::{cell::Cell, rc::Rc};
 
@@ -28,7 +27,7 @@ const STILL: f32 = 3.;
 /// Arrow keys, in canvas pixels, and with Shift.
 const NUDGE: f32 = 10.;
 const SMALL_NUDGE: f32 = 1.;
-/// A new picture is at most this large.
+/// A new picture or video is at most this large.
 const PICTURE: (f32, f32) = (1280., 720.);
 /// Between an element and a copy of it.
 const APART: f32 = 40.;
@@ -226,9 +225,9 @@ impl Library {
         Some(self.draft.sections.get(self.section)?.id)
     }
 
-    /// The chosen element, when it is a picture.
-    pub(super) fn shown_picture(&self) -> Option<&Element> {
-        self.element().filter(|element| element.image().is_some())
+    /// The chosen element, when it is a picture or a video.
+    pub(super) fn shown_media(&self) -> Option<&Element> {
+        self.element().filter(|element| element.file().is_some())
     }
 
     pub(super) fn element(&self) -> Option<&Element> {
@@ -289,7 +288,9 @@ impl Library {
         let mut song = self.current(cx);
         let elements = &mut song.sections[self.section].elements;
         let chosen = change(elements);
-        let refused = if !elements.is_valid() {
+        let refused = if elements.videos() > 1 {
+            Some(t!(Msg::ElementOneVideo))
+        } else if !elements.is_valid() {
             Some(t!(Msg::ElementRefused))
         } else if !valid_draft(&song) {
             Some(t!(Msg::SongWouldExceed))
@@ -401,15 +402,17 @@ impl Library {
 
     /// A file from the Media button, in the middle of the slide: as large as it
     /// is, where that is not too large to handle.
-    pub(super) fn add_picture(&mut self, image: ImageRef, size: Extent, cx: &mut Context<Self>) {
+    pub(super) fn add_media(
+        &mut self,
+        size: Extent,
+        shown: impl FnOnce(Frame) -> Element,
+        cx: &mut Context<Self>,
+    ) {
         let (width, height) = (size.width.max(1) as f32, size.height.max(1) as f32);
         let (most_wide, most_high) = PICTURE;
         let scale = (most_wide / width).min(most_high / height).min(1.);
         let side = |side: f32| ((side * scale).round() as u32).max(sela::element::MIN_SIDE);
-        self.place_element(
-            Element::picture(image, middle(side(width), side(height))),
-            cx,
-        );
+        self.place_element(shown(middle(side(width), side(height))), cx);
     }
 
     /// The Text button: an empty text box, ready to be written in.
@@ -444,8 +447,8 @@ impl Library {
 
     /// Opens the field for the words of the chosen element.
     fn write_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A picture has no words (EW8-OBS-116: Media stands in the place of Text).
-        let written = self.element().filter(|element| element.image().is_none());
+        // A file has no words (EW8-OBS-116: Media stands in the place of Text).
+        let written = self.element().filter(|element| element.file().is_none());
         let Some(words) = written.map(|element| element.words.clone()) else {
             return;
         };
@@ -874,7 +877,7 @@ impl Library {
         )
     }
 
-    /// The toolbar's Media button with the pictures of the profile.
+    /// The toolbar's Media button with the files of the profile.
     pub(super) fn media_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
         let open = self.pane.menu.as_ref().map(|open| open.menu) == Some(Menu::Insert);
         let button = self.control(MEDIA, t!(Msg::EditorMedia), enabled, false, cx);
@@ -973,6 +976,7 @@ impl Marks<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::format_pane::{MediaKind, Tab};
     use super::super::tests::{action, caret, fixture, focused, wait};
     use super::*;
     use core::prelude::v1::test;
@@ -1428,7 +1432,6 @@ mod tests {
 
     #[gpui::test]
     fn a_picture_from_the_list_is_added_replaced_and_stored(cx: &mut TestAppContext) {
-        use super::super::format_pane::Tab;
         use sela::background::Aspect;
         let (dir, path, mut cx, view) = editor(cx);
         let folder = sela::images::images_dir(dir.path());
@@ -1655,10 +1658,7 @@ mod tests {
 
     /// The file of each element, or its words.
     fn shown(cx: &VisualTestContext, view: &Entity<Library>) -> Vec<String> {
-        let of = |e: &Element| {
-            e.image()
-                .map_or(e.words.clone(), |image| image.name.clone())
-        };
+        let of = |e: &Element| e.file().map_or(e.words.clone(), str::to_owned);
         elements(cx, view).list.iter().map(of).collect()
     }
 
@@ -1747,7 +1747,6 @@ mod tests {
 
     #[gpui::test]
     fn the_pane_of_a_picture_has_media_for_text_and_no_fill(cx: &mut TestAppContext) {
-        use super::super::format_pane::Tab;
         let (dir, _, mut cx, view) = editor(cx);
         two_pictures(dir.path());
         add(&mut cx, &view, &[Shape::Sun]);
@@ -1769,14 +1768,145 @@ mod tests {
         assert!(has(0, Tab::Media, "format-Font"), "words again");
         assert!(has(0, Tab::Style, "format-ElementFill"));
         assert!(!has(1, Tab::Style, "format-ElementFill"));
-        // Videos cannot be elements: their list has none.
         cx.update(|w, cx| view.update(cx, |v, cx| v.open_menu(Menu::Insert, w, cx)));
         settled(&mut cx);
-        assert!(cx.debug_bounds("media-images").is_some());
-        assert!(cx.debug_bounds("media-videos").is_none());
+        let kind = |cx: &VisualTestContext| view.read_with(cx, |v, _| v.pane.media.kind);
+        assert_eq!(kind(&cx), MediaKind::Images, "pictures first");
         keys(&mut cx, "left");
-        assert!(view.read_with(&cx, |v, _| {
-            v.pane.media.kind == super::super::format_pane::MediaKind::Images
-        }));
+        assert_eq!(kind(&cx), MediaKind::Videos);
+    }
+
+    #[gpui::test]
+    fn the_one_video_of_a_slide_is_added_set_replaced_and_stored(cx: &mut TestAppContext) {
+        use sela::background::Fill;
+        let Some(tools) = sela::videos::tools() else {
+            let message = "SKIPPED the_one_video_of_a_slide_is_added_set_replaced_and_stored";
+            let must = std::env::var_os("SELA_REQUIRE_FFMPEG").is_some_and(|v| v == "1");
+            assert!(!must, "{message}: no FFmpeg");
+            eprintln!("{message}: no FFmpeg");
+            return;
+        };
+        let (dir, path, mut cx, view) = editor(cx);
+        two_pictures(dir.path());
+        let folder = sela::videos::videos_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, color) in [("Fire.mkv", "red"), ("Waves.mkv", "blue")] {
+            let source = format!("color=c={color}:size=320x180:rate=10:duration=1");
+            let made = std::process::Command::new(&tools.ffmpeg)
+                .args(["-loglevel", "error", "-nostdin", "-f", "lavfi", "-i"])
+                .args([&source, "-c:v", "ffv1"])
+                .arg(folder.join(name))
+                .status();
+            assert!(made.unwrap().success());
+        }
+        let choose = |cx: &mut VisualTestContext, menu, kind, row| {
+            cx.update(|w, cx| {
+                view.update(cx, |v, cx| {
+                    v.open_menu(menu, w, cx);
+                    v.media_category(kind, cx);
+                })
+            });
+            settled(cx);
+            cx.update(|w, cx| view.update(cx, |v, cx| v.choose(menu, row, w, cx)));
+            settled(cx);
+        };
+        let middle = |cx: &VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let preview = v.preview.as_ref().unwrap();
+                assert_eq!(preview.warning, None);
+                let image = preview.image.clone().unwrap();
+                let width = image.size(0).width.0 as usize;
+                let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+                let [b, _, r, _] = pixels[pixels.len() / 2 + width / 2];
+                (r > 200, b > 200)
+            })
+        };
+        choose(&mut cx, Menu::Insert, MediaKind::Videos, 1);
+        let waves = chosen(&cx, &view).unwrap();
+        assert_eq!(waves.file(), Some("Waves.mkv"));
+        assert_eq!(place(&waves), [800, 450, 320, 180], "as large as it is");
+        assert_eq!(middle(&cx), (false, true), "its first frame");
+
+        // No second one, by the list, by copying or by replacing a picture.
+        let refused = |cx: &VisualTestContext, wanted: &[&str]| {
+            assert_eq!(shown(cx, &view), wanted);
+            view.read_with(cx, |v, _| {
+                assert!(v.status_is_rejection);
+                assert_eq!(v.status, t!(Msg::ElementOneVideo));
+            })
+        };
+        choose(&mut cx, Menu::Insert, MediaKind::Videos, 0);
+        refused(&cx, &["Waves.mkv"]);
+        cx.update(|_, cx| view.update(cx, |v, cx| v.choose_element(Some(0), cx)));
+        keys(&mut cx, "ctrl-c ctrl-v");
+        refused(&cx, &["Waves.mkv"]);
+        choose(&mut cx, Menu::Insert, MediaKind::Images, 0);
+        assert_eq!(shown(&cx, &view), ["Waves.mkv", "A.png"]);
+        choose(&mut cx, Menu::Media, MediaKind::Videos, 0);
+        refused(&cx, &["Waves.mkv", "A.png"]);
+
+        // It has no words, and joining keeps to one as well.
+        cx.update(|_, cx| view.update(cx, |v, cx| v.choose_element(Some(0), cx)));
+        keys(&mut cx, "enter");
+        assert!(!view.read_with(&cx, |v, _| v.canvas.writing));
+        caret(&mut cx, &view, 0, LYRICS, 7);
+        keys(&mut cx, "ctrl-enter");
+        choose(&mut cx, Menu::Insert, MediaKind::Videos, 0);
+        assert_eq!(shown(&cx, &view), ["Fire.mkv"]);
+        caret(&mut cx, &view, 1, LYRICS, 0);
+        keys(&mut cx, "backspace");
+        view.read_with(&cx, |v, _| {
+            assert_eq!(v.draft.sections.len(), 2);
+            assert_eq!(v.status, t!(Msg::ElementOneVideo));
+        });
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.select_section(0, w, cx);
+                v.canvas.focus.focus(w, cx);
+            })
+        });
+        settled(&mut cx);
+
+        // How it is played stays with another file.
+        let played = |cx: &VisualTestContext| {
+            let video = elements(cx, &view).list[0].clone();
+            match video.fill.unwrap().with.fill {
+                Fill::Video { repeat, clip, .. } => (repeat, clip.level.percent),
+                _ => panic!("no video"),
+            }
+        };
+        assert_eq!(played(&cx), (false, 100));
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.format = true;
+                v.pane.element_tab = Tab::Media;
+                v.choose_element(Some(0), cx);
+                cx.notify();
+            })
+        });
+        settled(&mut cx);
+        super::super::tests::click(&mut cx, "format-repeat");
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.change_element(cx, |e| {
+                    super::super::format_pane::Num::Volume.put(e, 40, false)
+                });
+            })
+        });
+        choose(&mut cx, Menu::Media, MediaKind::Videos, 0);
+        assert_eq!(shown(&cx, &view), ["Fire.mkv", "A.png"]);
+        assert_eq!(played(&cx), (true, 40));
+        assert_eq!(undone(&mut cx, &view).list[0].file(), Some("Waves.mkv"));
+
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title.update(cx, |f, cx| f.set_text("Waves", cx)).unwrap();
+        });
+        action(&mut cx, &view, 1);
+        wait(&mut cx, &view);
+        let version = view.read_with(&cx, |v, _| v.version.unwrap());
+        let stored = Repository::open(&path).unwrap().song(version).unwrap();
+        assert_eq!(stored.sections[0].elements, elements(&cx, &view));
+        assert_eq!(played(&cx), (true, 40));
     }
 }

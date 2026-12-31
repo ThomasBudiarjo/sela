@@ -414,20 +414,22 @@ below. A theme has the same background controls.
 
 **Edit Slide Layouts** sets a background for the whole song.
 
-### Put text boxes, shapes and pictures on a slide
+### Put text boxes, shapes, pictures and videos on a slide
 
 1. In the Song Editor press **Text** for a text box and type its words, or press **Shape**
-   and choose one from the list. Type in the list to search it. For a picture press **Media**
-   and choose a file, or **Import…** a new one.
+   and choose one from the list. Type in the list to search it. For a picture or a video press
+   **Media**, pick **Images** or **Videos** and choose a file, or **Import…** a new one. A slide
+   can have one video, besides a video behind it.
 2. Drag it to its place. The eight handles change its size, the round one turns it, and the
    yellow point, on some shapes, changes the form. Hold `Shift` to keep a drag straight, the
    proportions, or steps of 15 degrees.
 3. In the Format pane, **Style** has the fill, border, shadow, reflection and opacity, **Text**
    the font, and **Arrange** the order, the place and size in numbers, and **Lock**. A picture
-   has **Media** instead of **Text**: there you replace the file or set its **Aspect Ratio**.
+   or a video has **Media** instead of **Text**: there you replace the file or set its **Aspect
+   Ratio**, and for a video **Repeating** and **Volume**. A video begins when its slide goes live.
 4. Double-click an element to change its words. Press `Esc` when you are done.
 
-To put a shape or a picture behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
+To put a shape, a picture or a video behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
 the elements together with the words. Themes and **Edit Slide Layouts** cannot have elements yet.
 
 ### Play images and videos one after another

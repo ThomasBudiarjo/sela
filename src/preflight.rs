@@ -293,9 +293,9 @@ pub fn check(
             .and_then(|b| b.video_ref())
             .map(|video| (Use::Master, video))
             .into_iter()
-            .chain(song.sections.iter().enumerate().filter_map(|(i, s)| {
-                let video = s.background.as_ref()?.video_ref()?;
-                Some((Use::Slide(i), video))
+            .chain(song.sections.iter().enumerate().flat_map(|(i, s)| {
+                let videos = s.fills().filter_map(Background::video_ref);
+                videos.map(move |video| (Use::Slide(i), video))
             }));
         for (at, video) in video_uses {
             if cancelled() {
@@ -310,6 +310,7 @@ pub fn check(
                 Some(Err(problem)) => problem,
             };
             match item.videos.iter_mut().find(|i| i.video == *video) {
+                Some(issue) if issue.uses.last() == Some(&at) => {}
                 Some(issue) => issue.uses.push(at),
                 None => item.videos.push(VideoIssue {
                     video: video.clone(),
@@ -808,6 +809,22 @@ mod tests {
         let images: Vec<_> = images.map(|i| (&i.image, &i.uses[..])).collect();
         let second = [Use::Slide(1)];
         assert_eq!(images, [(&f.moved, &second[..]), (&f.edited, &second[..])]);
+    }
+
+    #[test]
+    fn preflight_reports_the_video_on_a_slide_once() {
+        let f = fixture();
+        let film = crate::element::tests::film("Lost.mp4");
+        let lost = film.video().unwrap().clone();
+        let mut full = slide(None, None);
+        full.elements.list = vec![film];
+        let mut both = full.clone();
+        both.background = Some(Background::video(lost.clone()));
+        let songs = [song("Videos", None, vec![full, both])];
+        let report = check(&f.profile, &songs, &f.fonts, &|| false).unwrap();
+        let videos = report.items[0].videos.iter();
+        let videos: Vec<_> = videos.map(|v| (&v.video, &v.uses[..])).collect();
+        assert_eq!(videos, [(&lost, &[Use::Slide(0), Use::Slide(1)][..])]);
     }
 
     #[test]

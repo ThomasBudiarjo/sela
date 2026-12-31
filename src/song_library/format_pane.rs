@@ -115,8 +115,10 @@ pub(super) enum Num {
     Width,
     Height,
     Rotate,
+    /// Of a video.
+    Volume,
 }
-const COUNT: usize = 24;
+const COUNT: usize = 25;
 pub(super) const NUMS: [Num; COUNT] = [
     Num::Size,
     Num::OutlineSize,
@@ -142,6 +144,7 @@ pub(super) const NUMS: [Num; COUNT] = [
     Num::Width,
     Num::Height,
     Num::Rotate,
+    Num::Volume,
 ];
 
 impl Num {
@@ -168,6 +171,7 @@ impl Num {
             Num::Blur | Num::DropBlur | Num::MirrorBlur => (0, MAX_SHADOW_BLUR.into()),
             Num::BorderSize => (1, MAX_BORDER.into()),
             Num::MirrorSize => (1, 100),
+            Num::Volume => (0, 100),
             Num::MirrorDistance => (0, MAX_DISTANCE.into()),
             Num::Left | Num::Top => (-MAX_PLACE, MAX_PLACE),
             Num::Width | Num::Height => (MIN_SIDE as i32, MAX_SIDE as i32),
@@ -195,6 +199,7 @@ impl Num {
             Num::Width => t!(Msg::ElementWidth),
             Num::Height => t!(Msg::ElementHeight),
             Num::Rotate => t!(Msg::ElementRotate),
+            Num::Volume => t!(Msg::OutputVolume),
         }
     }
     /// The shown value: the slide's own, else what the setting would turn on
@@ -286,6 +291,7 @@ impl Num {
             Num::Top => ELEMENT + 44,
             Num::Height => ELEMENT + 46,
             Num::Rotate => ELEMENT + 49,
+            Num::Volume => -3,
         };
         (TAB + base, TAB + base + 1)
     }
@@ -349,8 +355,8 @@ pub(super) enum Menu {
     Shadow,
     Fill,
     Aspect,
-    /// Select Media…: the profile's images and Import…. With a picture chosen,
-    /// Replace Media….
+    /// Select Media…: the profile's files and Import…. With one of them chosen
+    /// on the slide, Replace Media….
     Media,
     /// The toolbar's Media button: the same list for a new element.
     Insert,
@@ -369,7 +375,7 @@ pub(super) enum Tab {
     Slide,
     Text,
     Style,
-    /// In the place of Text, for a picture.
+    /// In the place of Text, for a picture or a video.
     Media,
     Arrange,
 }
@@ -482,6 +488,42 @@ pub(super) enum MediaKind {
     #[default]
     Videos,
     Images,
+}
+
+/// A file from the list, read.
+enum Picked {
+    Image(ImageRef),
+    Video(VideoRef),
+}
+
+impl Picked {
+    fn fill(self) -> Fill {
+        match self {
+            Self::Image(image) => Fill::Media(Some(image)),
+            Self::Video(video) => Fill::Video {
+                video,
+                repeat: false,
+                clip: Default::default(),
+            },
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Image(image) => &image.name,
+            Self::Video(video) => &video.name,
+        }
+    }
+}
+
+impl MediaKind {
+    /// Of a file on a slide.
+    pub(super) fn of(element: &sela::element::Element) -> Self {
+        match element.video() {
+            Some(_) => Self::Videos,
+            None => Self::Images,
+        }
+    }
 }
 
 /// What the operator calls a file: its title in the Media tab (M2-06).
@@ -1119,24 +1161,27 @@ impl Library {
         self.apply_background(cx, |b| *b = Some(Background::video(video.clone())));
     }
 
-    /// The Slide pane's Repeating checkbox for a video fill.
+    /// Repeating of the chosen video, or of the slide's background.
     pub(super) fn toggle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.apply_background(cx, |b| {
+        let turn = |shown: Option<&mut Background>| {
             if let Some(Background {
                 fill: Fill::Video { repeat, .. },
                 ..
-            }) = b
+            }) = shown
             {
                 *repeat = !*repeat;
             }
-        });
+        };
+        if self.element().is_some() {
+            self.change_element(cx, |e| turn(e.fill.as_mut().map(|fill| &mut fill.with)));
+        } else {
+            self.apply_background(cx, |b| turn(b.as_mut()));
+        }
     }
 
     /// Switches Select Media… to another category and lists it.
     pub(super) fn media_category(&mut self, kind: MediaKind, cx: &mut Context<Self>) {
-        let menu = self.pane.menu.as_ref().map(|open| open.menu);
-        let element = menu.and_then(|menu| self.media_target(menu));
-        if self.pane.media.kind == kind || element != Some(Target::Background) {
+        if self.pane.media.kind == kind {
             return;
         }
         self.pane.media.kind = kind;
@@ -1161,30 +1206,28 @@ impl Library {
         }
     }
 
-    /// A picture that was read, for what it was chosen for.
-    fn put_picture(
-        &mut self,
-        image: ImageRef,
-        size: Extent,
-        target: Target,
-        cx: &mut Context<Self>,
-    ) {
+    /// A file that was read, for what it was chosen for.
+    fn put_media(&mut self, media: Picked, size: Extent, target: Target, cx: &mut Context<Self>) {
         match target {
-            Target::Background => self.choose_image(image, cx),
-            Target::New(slide) if self.slide_key() == Some(slide) => {
-                self.add_picture(image, size, cx)
-            }
+            Target::Background => match media {
+                Picked::Image(image) => self.choose_image(image, cx),
+                Picked::Video(video) => self.choose_video(video, cx),
+            },
+            Target::New(slide) if self.slide_key() == Some(slide) => self.add_media(
+                size,
+                |frame| match media {
+                    Picked::Image(image) => sela::element::Element::picture(image, frame),
+                    Picked::Video(video) => sela::element::Element::film(video, frame),
+                },
+                cx,
+            ),
             Target::Element(slide, was)
                 if self.slide_key() == Some(slide) && self.element() == Some(&was) =>
             {
-                self.change_element(cx, |element| {
-                    if let Some(fill) = &mut element.fill {
-                        fill.with.fill = Fill::Media(Some(image));
-                    }
-                });
+                self.change_element(cx, |element| element.replace(media.fill()));
             }
             _ => {
-                self.reject_status(t!(Msg::PictureNotPlaced, name = image.name));
+                self.reject_status(t!(Msg::PictureNotPlaced, name = media.name()));
                 cx.notify();
             }
         }
@@ -1301,40 +1344,33 @@ impl Library {
         }));
     }
 
-    /// Pins the image's current bytes off the UI thread, then sets it.
+    /// Pins the file's current bytes off the UI thread, then puts it there.
     fn pick_media(&mut self, name: String, target: Target, cx: &mut Context<Self>) {
         let Some(profile) = self.backdrops.profile.clone() else {
             return;
         };
-        if sela::videos::valid_name(&name) {
-            let pinned = cx.background_executor().spawn({
-                let name = name.clone();
-                async move { sela::videos::video_ref(&profile, &name) }
-            });
-            cx.spawn(async move |this, cx| {
-                let pinned = pinned.await;
-                let _ = this.update(cx, |this, cx| match pinned {
-                    Ok(video) => this.choose_video(video, cx),
-                    Err(e) => {
-                        this.reject_status(t!(Msg::ImageUnusable, name = name, error = e));
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-            return;
-        }
-        // A new element is as large as its picture.
+        // A new element is as large as its file is shown.
         let sized = matches!(target, Target::New(_));
         let pinned = cx.background_executor().spawn({
             let name = name.clone();
             async move {
-                let image = sela::images::image_ref(&profile, &name)?;
+                if sela::videos::valid_name(&name) {
+                    let video = sela::videos::video_ref(&profile, &name);
+                    let size = || {
+                        let tools = sela::videos::tools();
+                        sela::videos::size(&profile, &name, tools.as_ref())
+                    };
+                    let size = if sized { size() } else { Ok(PREVIEW) };
+                    let both = video.and_then(|video| Ok((Picked::Video(video), size?)));
+                    return both.map_err(|e| e.to_string());
+                }
+                let image = sela::images::image_ref(&profile, &name);
                 let size = match sized {
-                    true => sela::images::size(&profile, &name)?,
-                    false => PREVIEW,
+                    true => sela::images::size(&profile, &name),
+                    false => Ok(PREVIEW),
                 };
-                Ok::<_, sela::images::Error>((image, size))
+                let both = image.and_then(|image| Ok((Picked::Image(image), size?)));
+                both.map_err(|e| e.to_string())
             }
         });
         cx.spawn(async move |this, cx| {
@@ -1345,7 +1381,7 @@ impl Library {
                 cx.background_executor().timer(soon).await;
             }
             let _ = this.update(cx, |this, cx| match pinned {
-                Ok((image, size)) => this.put_picture(image, size, target, cx),
+                Ok((media, size)) => this.put_media(media, size, target, cx),
                 Err(e) => {
                     this.reject_status(t!(Msg::ImageUnusable, name = name, error = e));
                     cx.notify();
@@ -1356,8 +1392,8 @@ impl Library {
     }
 
     /// Import… copies a chosen PNG or JPEG, or a video FFmpeg can play,
-    /// into the profile (as the Media tab's import does) and sets it as the
-    /// background. While one runs the row is Cancel import (a video) or
+    /// into the profile (as the Media tab's import does) and puts it on the
+    /// slide. While one runs the row is Cancel import (a video) or
     /// shows the import (an image); a second import is refused.
     pub(super) fn import_media(
         &mut self,
@@ -1647,7 +1683,7 @@ impl Library {
                     .collect()
             }
             Menu::Aspect => {
-                let picture = self.shown_picture().and_then(|e| e.fill.as_ref());
+                let picture = self.shown_media().and_then(|e| e.fill.as_ref());
                 let shown = match (picture, self.pane_background()) {
                     (Some(fill), _) => Some(fill.with.aspect),
                     (_, Shown::Own(Some(b))) => Some(b.aspect),
@@ -1662,8 +1698,8 @@ impl Library {
                 let chosen = match self.pane_background() {
                     _ if menu == Menu::Insert => None,
                     _ if self.element().is_some() => {
-                        let image = self.shown_picture().and_then(|element| element.image());
-                        image.map(|image| image.name.clone())
+                        let file = self.element().and_then(|element| element.file());
+                        file.map(str::to_owned)
                     }
                     Shown::Own(Some(b)) => b
                         .image_ref()
@@ -1738,9 +1774,10 @@ impl Library {
         });
         if matches!(menu, Menu::Media | Menu::Insert) {
             // Opens on the chosen media's category; Videos first otherwise.
-            // An element is a picture (THO-1005: videos follow).
+            // A new element is a picture more often than a video.
             let kind = match self.pane_background() {
-                _ if self.media_target(menu) != Some(Target::Background) => MediaKind::Images,
+                _ if menu == Menu::Insert => MediaKind::Images,
+                _ if self.element().is_some() => self.element().map_or_default(MediaKind::of),
                 Shown::Own(Some(b)) if b.image_ref().is_some() => MediaKind::Images,
                 _ => MediaKind::Videos,
             };
@@ -1891,7 +1928,7 @@ impl Library {
                     self.choose_fill(choice, cx);
                 }
             }
-            (Menu::Aspect, i) if self.shown_picture().is_some() => {
+            (Menu::Aspect, i) if self.shown_media().is_some() => {
                 let aspect = ASPECTS[i.min(ASPECTS.len() - 1)];
                 self.change_element(cx, |element| {
                     if let Some(fill) = &mut element.fill {
@@ -2725,6 +2762,7 @@ impl Library {
                 Num::OutlineSize | Num::BorderSize | Num::MirrorSize => t!(Msg::NumSize),
                 Num::Offset | Num::DropOffset => t!(Msg::OffsetLabel),
                 Num::MirrorDistance => t!(Msg::DistanceLabel),
+                Num::Volume => t!(Msg::OutputVolume),
                 Num::Blur | Num::DropBlur | Num::MirrorBlur => t!(Msg::BlurLabel),
                 _ => t!(Msg::OpacityLabel),
             }))
@@ -2745,12 +2783,12 @@ impl Library {
     ) -> AnyElement {
         self.sync_pane(window, cx);
         let element = self.element().is_some();
-        let picture = self.shown_picture().is_some();
+        let has_file = self.shown_media().is_some();
         let tab = if self.layouts {
             Tab::Slide
         } else if element {
             // One tab for what is in the element, whatever that is.
-            match (self.pane.element_tab, picture) {
+            match (self.pane.element_tab, has_file) {
                 (Tab::Text, true) => Tab::Media,
                 (Tab::Media, false) => Tab::Text,
                 (tab, _) => tab,
@@ -2795,10 +2833,10 @@ impl Library {
                     .when(element, |d| {
                         d.child(self.tab_button(Ctl::TabStyle, Tab::Style, tab, cx))
                     })
-                    .when(!self.layouts && !picture, |d| {
+                    .when(!self.layouts && !has_file, |d| {
                         d.child(self.tab_button(Ctl::TabText, Tab::Text, tab, cx))
                     })
-                    .when(picture, |d| {
+                    .when(has_file, |d| {
                         d.child(self.tab_button(Ctl::TabMedia, Tab::Media, tab, cx))
                     })
                     .when(element, |d| {
@@ -2984,29 +3022,7 @@ impl Library {
                     // EW8-OBS-032: Repeating, enabled for a video (disabled for
                     // an image, so not shown for one here).
                     .when_some(video.as_ref().map(|(_, repeat)| *repeat), |d, repeat| {
-                        d.child(
-                            div()
-                                .mt_1()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(div().w(px(80.)).child(label(t!(Msg::RepeatingLabel))))
-                                .child(
-                                    self.pane_button(
-                                        Ctl::Repeat,
-                                        if repeat {
-                                            t!(Msg::RepeatingOn)
-                                        } else {
-                                            t!(Msg::RepeatingOff)
-                                        },
-                                        repeat,
-                                        true,
-                                        cx,
-                                        |s, _, cx| s.toggle_repeat(cx),
-                                    )
-                                    .debug_selector(|| "format-repeat".into()),
-                                ),
-                        )
+                        d.child(self.repeat_row(repeat, true, cx))
                     })
             })
             .when(!self.layouts && self.theme.is_none(), |d| {
@@ -3070,6 +3086,23 @@ impl Library {
         div().mt_1().flex().child(list)
     }
 
+    pub(super) fn repeat_row(&self, on: bool, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let state = if on {
+            t!(Msg::RepeatingOn)
+        } else {
+            t!(Msg::RepeatingOff)
+        };
+        let turn = |s: &mut Library, _: &mut Window, cx: &mut Context<Library>| s.toggle_repeat(cx);
+        let button = self.pane_button(Ctl::Repeat, state, on, enabled, cx, turn);
+        div()
+            .mt_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().w(px(80.)).child(label(t!(Msg::RepeatingLabel))))
+            .child(button.debug_selector(|| "format-repeat".into()))
+    }
+
     pub(super) fn aspect_row(&self, aspect: Aspect, enabled: bool, cx: &mut Context<Self>) -> Div {
         let shown = aspect_label(aspect);
         let trigger = self.trigger(Ctl::Aspect, Menu::Aspect, shown, enabled, cx);
@@ -3086,7 +3119,6 @@ impl Library {
         const COLUMNS: usize = 3;
         let highlight = self.pane.menu.as_ref().map_or(0, |o| o.highlight);
         let rows = self.menu_rows(menu, cx);
-        let behind = self.media_target(menu) == Some(Target::Background);
         let count = rows.len() - 1;
         let import_enabled = rows[count].1;
         let import_label = rows[count].0.clone();
@@ -3198,7 +3230,6 @@ impl Library {
                         (MediaKind::Images, Msg::ImagesHeader, "media-images"),
                     ]
                     .into_iter()
-                    .filter(|(kind, ..)| behind || *kind == MediaKind::Images)
                     .map(|(kind, msg, id)| {
                         let active = self.pane.media.kind == kind;
                         div()

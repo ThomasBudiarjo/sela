@@ -467,7 +467,7 @@ fn render_preview(slide: &sela::slides::Slide, backdrops: &Backdrops) -> Preview
     let raster = pixels(slide, &resolved, background, backdrops);
     let faces = std::iter::once(&resolved).chain(resolved.boxes());
     let left_out = raster.as_ref().and_then(|raster| raster.missing.first());
-    let left_out = left_out.map(|(image, _)| t!(Msg::ElementPictureMissing, name = image.name));
+    let left_out = left_out.map(|name| sela::element::left_out(name));
     let warning = [substituted.as_deref(), left_out.as_deref()]
         .into_iter()
         .chain(faces.map(|face| face.warning()))
@@ -680,7 +680,8 @@ fn pixels(
     .ok()?;
     let go = std::sync::atomic::AtomicBool::new(false);
     let pictures = &backdrops.pictures;
-    let drawn = sela::slides::with_elements(cue, slide, resolved, pictures, &go);
+    let play = sela::element::paint::Play::Still;
+    let drawn = sela::slides::with_elements(cue, slide, resolved, pictures, &play, &go);
     let (cue, missing) = drawn.ok()?;
     let coverage = sela::text::layers(&cue).ok()?.coverage();
     let blend = crate::audience::compositor::Blend::of(&cue);
@@ -711,7 +712,7 @@ struct Raster {
     bgra: Vec<u8>,
     /// The laid-out font size in 1080-reference px, `None` without text.
     fitted: Option<u16>,
-    /// Pictures among the elements that could not be shown.
+    /// Files among the elements that could not be shown.
     missing: sela::element::paint::Missing,
 }
 
@@ -1839,8 +1840,12 @@ impl Library {
         for variant in &mut candidate.variants {
             variant.occurrences.retain(|o| o.section != removed.id);
         }
-        if !valid_draft(&candidate) || !editable(&candidate) {
-            self.set_status(t!(Msg::JoinExceedsLimits));
+        let videos = candidate.sections[index - 1].elements.videos();
+        if videos > 1 || !valid_draft(&candidate) || !editable(&candidate) {
+            self.set_status(match videos {
+                0 | 1 => t!(Msg::JoinExceedsLimits),
+                _ => t!(Msg::ElementOneVideo),
+            });
             cx.notify();
             return;
         }
@@ -4763,7 +4768,7 @@ mod tests {
         cx.run_until_parked();
         (cx, view)
     }
-    fn click(cx: &mut VisualTestContext, selector: &str) {
+    pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
         let bounds = cx
             .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
             .unwrap_or_else(|| panic!("{selector} is not rendered"));

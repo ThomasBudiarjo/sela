@@ -43,6 +43,7 @@ fn job(tag: u64) -> CueJob {
         footer: None,
         footer_shown: true,
         pictures: Default::default(),
+        play: Default::default(),
     }
 }
 

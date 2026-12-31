@@ -1,5 +1,5 @@
 //! What stands on a slide besides its words (M4-01a, EW8-OBS-116): text boxes,
-//! shapes and pictures, each with a place, an order and a style. No GPUI types.
+//! shapes, pictures and a video, each with a place, an order and a style. No GPUI types.
 //!
 //! Places are pixels of a canvas of 1920 by 1080, as in EasyWorship's Arrange
 //! tab. On an output of another shape the canvas is centered and as large as
@@ -10,8 +10,11 @@ mod pictures;
 mod shapes;
 
 use crate::{
-    background::{Aspect, Background, Fill, ImageRef},
+    background::{Aspect, Background, Fill, ImageRef, VideoRef},
     format::{self, MAX_OPACITY, SlideFormat},
+    i18n::Msg,
+    playback::Clip,
+    t, videos,
 };
 pub use edit::{Align, Order, Place, Side};
 pub use pictures::Pictures;
@@ -159,16 +162,65 @@ impl Element {
         }
     }
 
-    /// The file it shows.
+    /// A video as the Media button puts it on a slide: whole, in its frame, and
+    /// played once.
+    pub fn film(video: VideoRef, frame: Frame) -> Self {
+        let mut element = Self::shape(Shape::Rectangle, frame);
+        element.fill = Some(Filling {
+            with: Background {
+                fill: Fill::Video {
+                    video,
+                    repeat: false,
+                    clip: Clip::default(),
+                },
+                aspect: Aspect::Maintain,
+            },
+            opacity: MAX_OPACITY,
+        });
+        element
+    }
+
+    /// The video it shows.
+    pub fn video(&self) -> Option<&VideoRef> {
+        self.fill.as_ref()?.with.video_ref()
+    }
+
+    /// Another file in the place of its own: the style stays, and how a video was
+    /// played.
+    pub fn replace(&mut self, mut with: Fill) {
+        let Some(filling) = &mut self.fill else {
+            return;
+        };
+        if let Fill::Video { repeat, clip, .. } = &mut with {
+            if let Fill::Video {
+                repeat: before,
+                clip: part,
+                ..
+            } = &filling.with.fill
+            {
+                (*repeat, clip.level) = (*before, part.level);
+            }
+            // A video has none.
+            self.reflection = None;
+        }
+        filling.with.fill = with;
+    }
+
+    /// The name of the file it shows.
+    pub fn file(&self) -> Option<&str> {
+        let image = self.image().map(|image| image.name.as_str());
+        image.or_else(|| Some(self.video()?.name.as_str()))
+    }
+
+    /// The picture it shows.
     pub fn image(&self) -> Option<&ImageRef> {
         self.fill.as_ref()?.with.image_ref()
     }
 
     pub fn is_valid(&self) -> bool {
         let fill = self.fill.as_ref().is_none_or(|fill| {
-            // Videos come with their own slice (THO-1005).
-            let known = matches!(fill.with.fill, Fill::Color(_) | Fill::Media(Some(_)));
-            known && fill.with.is_valid() && fill.opacity <= MAX_OPACITY
+            let empty = matches!(fill.with.fill, Fill::None | Fill::Media(None));
+            !empty && fill.with.is_valid() && fill.opacity <= MAX_OPACITY
         });
         let border = self
             .border
@@ -190,6 +242,8 @@ impl Element {
             && border
             && shadow.is_valid()
             && reflection
+            // Its mirror image would have to be played too.
+            && (self.reflection.is_none() || self.video().is_none())
             && self.opacity <= MAX_OPACITY
             && self.words.len() <= MAX_WORDS
             && self.words.split('\n').count() <= MAX_LINES
@@ -316,6 +370,14 @@ impl Element {
     }
 }
 
+/// Says that a slide is shown without this file of an element.
+pub fn left_out(name: &str) -> String {
+    match videos::extension(name) {
+        Some(_) => t!(Msg::ElementVideoMissing, name = name),
+        None => t!(Msg::ElementPictureMissing, name = name),
+    }
+}
+
 /// The elements of a slide, the hindmost first.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub struct Elements {
@@ -332,13 +394,25 @@ impl Elements {
     pub fn is_valid(&self) -> bool {
         self.list.len() <= MAX_ELEMENTS
             && self.behind <= self.list.len()
+            // One decoder beside that of the background.
+            && self.videos() <= 1
             && self.list.iter().all(Element::is_valid)
             && self.encode().len() <= MAX_ENCODED
     }
 
+    /// How many are videos. A slide plays one.
+    pub fn videos(&self) -> usize {
+        self.list.iter().filter(|e| e.video().is_some()).count()
+    }
+
+    /// What fills the one that is a video.
+    pub fn film(&self) -> Option<&Background> {
+        self.fills().find(|fill| fill.video_ref().is_some())
+    }
+
     /// About what they take in memory.
     pub fn bytes(&self) -> usize {
-        let name = |e: &Element| e.image().map_or(0, |image| image.name.len());
+        let name = |e: &Element| e.file().map_or(0, str::len);
         let of = |e: &Element| std::mem::size_of_val(e) + e.words.len() + name(e);
         self.list.iter().map(of).sum()
     }
@@ -509,6 +583,11 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn film(name: &str) -> Element {
+        let video = crate::background::tests::video(name, true);
+        Element::film(video.video_ref().unwrap().clone(), FRAME)
+    }
+
     pub(crate) fn picture(name: &str) -> Element {
         let image = ImageRef {
             name: name.into(),
@@ -518,7 +597,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_picture_is_stored_and_a_video_or_an_unsafe_name_is_not() {
+    fn a_video_in_the_place_of_a_picture_has_no_reflection() {
+        let mut element = picture("Sun.png");
+        element.reflection = Some(Reflection::default());
+        element.replace(film("Waves.mp4").fill.unwrap().with.fill);
+        assert_eq!(element.file(), Some("Waves.mp4"));
+        assert!(element.is_valid());
+    }
+
+    #[test]
+    fn pictures_and_one_video_are_stored_and_unsafe_names_are_not() {
         let one = |element: Element| Elements {
             list: vec![element],
             behind: 0,
@@ -529,9 +617,19 @@ pub(crate) mod tests {
         let mut empty = picture("a.png");
         empty.fill.as_mut().unwrap().with.fill = Fill::Media(None);
         assert!(!empty.is_valid());
-        let mut video = picture("a.png");
-        video.fill.as_mut().unwrap().with = crate::background::tests::video("a.mp4", true);
-        assert!(!video.is_valid());
+        let mut waves = film("Waves.mp4");
+        if let Fill::Video { repeat, clip, .. } = &mut waves.fill.as_mut().unwrap().with.fill {
+            (*repeat, clip.level.percent) = (true, 30);
+        }
+        let mut both = one(waves.clone());
+        both.list.push(picture("Sun.png"));
+        assert_eq!(Elements::decode(&both.encode()), Some(both.clone()));
+        assert_eq!(both.film(), both.list[0].fill.as_ref().map(|f| &f.with));
+        both.list.push(film("Fire.mp4"));
+        assert!(!both.is_valid(), "one is played");
+        waves.reflection = Some(Reflection::default());
+        assert!(!waves.is_valid());
+        assert!(!film("../waves.mp4").is_valid());
         // As many as a slide holds, with the longest names.
         let long = picture(&format!("{}.png", "a".repeat(251)));
         let full = Elements {
@@ -553,7 +651,7 @@ pub(crate) mod tests {
             |e| e.words = "a".repeat(MAX_WORDS + 1),
             |e| e.words = "\n".repeat(MAX_LINES),
             |e| e.fill.as_mut().unwrap().opacity = 101,
-            |e| e.fill.as_mut().unwrap().with = crate::background::tests::video("a.mp4", true),
+            |e| e.fill.as_mut().unwrap().with.fill = Fill::None,
             |e| {
                 e.border = Some(Border {
                     color: [0; 3],

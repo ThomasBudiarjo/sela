@@ -8,6 +8,7 @@ use crate::ui::theme::{self, ACCENT};
 use sela::background::{Background, Fill};
 use sela::element::{Align, Border, Element, Filling, Group, Order, Shape};
 use sela::format::{MAX_OPACITY, Shadow, SlideFormat};
+use sela::playback::Level;
 
 /// What a shape and a new Color Fill have at first.
 const FILL: [u8; 3] = [68, 114, 196];
@@ -138,6 +139,11 @@ impl Num {
             Num::Width => element.frame.width as i32,
             Num::Height => element.frame.height as i32,
             Num::Rotate => element.rotate.into(),
+            Num::Volume => match element.fill.as_ref().map(|fill| &fill.with.fill) {
+                Some(Fill::Video { clip, .. }) if clip.level.muted => 0,
+                Some(Fill::Video { clip, .. }) => clip.level.percent.into(),
+                _ => 100,
+            },
             _ => element.opacity.into(),
         }
     }
@@ -178,6 +184,15 @@ impl Num {
             Num::Width => element.frame = element.sized(Some(value as u32), None, keep),
             Num::Height => element.frame = element.sized(None, Some(value as u32), keep),
             Num::Rotate => element.rotate = value as u16,
+            Num::Volume => {
+                let fill = element.fill.as_mut().map(|fill| &mut fill.with.fill);
+                if let Some(Fill::Video { clip, .. }) = fill {
+                    clip.level = Level {
+                        percent: byte,
+                        muted: false,
+                    };
+                }
+            }
             _ => element.opacity = byte,
         }
     }
@@ -417,14 +432,15 @@ impl Library {
                 .flex()
                 .child(self.color_dropdown(ctl, pick, cx))
         };
-        // What is off shows only that it is off. A picture is its own fill: the
-        // Media tab changes it.
+        let file = element.file().is_some();
+        // What is off shows only that it is off. A picture or a video is its own
+        // fill: the Media tab changes it.
         div()
-            .when(element.image().is_none(), |d| {
+            .when(!file, |d| {
                 d.child(section(t!(Msg::SectionFill)))
                     .child(self.style_menu(Ctl::ElementFill, Menu::ElementFill, free, cx))
             })
-            .when(element.fill.is_some() && element.image().is_none(), |d| {
+            .when(element.fill.is_some() && !file, |d| {
                 d.child(color(Ctl::FillColor, Pick::Fill, cx))
                     .child(slider(Num::FillOpacity, cx))
             })
@@ -444,8 +460,11 @@ impl Library {
                     .child(slider(Num::DropBlur, cx))
                     .child(slider(Num::DropOpacity, cx))
             })
-            .child(section(t!(Msg::SectionReflection)))
-            .child(self.style_menu(Ctl::Mirror, Menu::Mirror, free, cx))
+            // A mirror image of a video is not built.
+            .when(element.video().is_none(), |d| {
+                d.child(section(t!(Msg::SectionReflection)))
+                    .child(self.style_menu(Ctl::Mirror, Menu::Mirror, free, cx))
+            })
             .when(element.reflection.is_some(), |d| {
                 d.child(slider(Num::MirrorSize, cx))
                     .child(slider(Num::MirrorDistance, cx))
@@ -456,21 +475,29 @@ impl Library {
             .child(slider(Num::Opacity, cx))
     }
 
-    /// The file of a picture, another one, and how it fills its frame.
+    /// The file of a picture or a video, another one, and how it fills its
+    /// frame; then how a video is played.
     pub(super) fn media_tab(&mut self, cx: &mut Context<Self>) -> Div {
-        let Some(element) = self.shown_picture() else {
+        let Some(element) = self.shown_media().cloned() else {
             return div();
         };
         let free = !element.locked;
-        let name = element.image().map(|image| image.name.clone());
-        let name = name.unwrap_or_default();
+        let kind = MediaKind::of(&element);
         let aspect = element.fill.as_ref().map(|fill| fill.with.aspect);
-        self.list_kind(MediaKind::Images, cx);
+        let repeat = element.fill.as_ref().and_then(|fill| match fill.with.fill {
+            Fill::Video { repeat, .. } => Some(repeat),
+            _ => None,
+        });
+        self.list_kind(kind, cx);
         div()
             .mt_3()
-            .child(self.media_shown(Some(&name), MediaKind::Images, cx))
+            .child(self.media_shown(element.file(), kind, cx))
             .child(self.media_picker(t!(Msg::ReplaceMedia), free, cx))
             .child(self.aspect_row(aspect.unwrap_or_default(), free, cx))
+            .when_some(repeat, |d, repeat| {
+                d.child(self.repeat_row(repeat, free, cx))
+                    .child(self.slider_row(Num::Volume, free, cx))
+            })
     }
 
     fn angle_row(&self, name: &'static str, num: Num, on: bool, cx: &mut Context<Self>) -> Div {
@@ -833,7 +860,8 @@ mod tests {
     #[test]
     fn each_number_changes_what_it_shows_and_nothing_else() {
         let nums = super::super::format_pane::NUMS;
-        let nums = || nums.into_iter().filter(|num| num.of_element());
+        let of_shape = |num: &Num| num.of_element() && !matches!(num, Num::Volume);
+        let nums = || nums.into_iter().filter(of_shape);
         let frame = sela::element::Frame {
             left: 0,
             top: 0,
@@ -859,6 +887,23 @@ mod tests {
             }
             assert!(new.is_valid());
         }
+        // A shape has no volume; a video has one, and moving it turns Mute off.
+        Num::Volume.put(&mut element, 40, false);
+        assert_eq!(Num::Volume.of(&element), 100);
+        let video = sela::background::VideoRef {
+            name: "Waves.mp4".into(),
+            bytes: 4,
+            fingerprint: [7; 32],
+        };
+        let mut film = Element::film(video, frame);
+        Num::Volume.put(&mut film, 40, false);
+        assert_eq!(Num::Volume.of(&film), 40);
+        if let Some(Fill::Video { clip, .. }) = film.fill.as_mut().map(|f| &mut f.with.fill) {
+            clip.level.muted = true;
+        }
+        assert_eq!(Num::Volume.of(&film), 0);
+        Num::Volume.put(&mut film, 30, false);
+        assert_eq!(Num::Volume.of(&film), 30);
         // The dial of the rotation goes clockwise, that of a shadow does not.
         assert_eq!([0, 90, 359].map(|a| Num::Rotate.dialed(a)), [0, 270, 1]);
         assert_eq!(Num::DropAngle.dialed(90), 90);

@@ -14,7 +14,10 @@
 //! jobs are dropped, a running job is told to stop, and any result at or below
 //! the fence is discarded even if it completes later.
 use crate::{
-    element::{Pictures, paint::Missing},
+    element::{
+        Pictures,
+        paint::{Missing, Play},
+    },
     fonts::Resolved,
     scene::RendererCapabilities,
     scene::{ContentVersion, Extent, PrepareError, PreparedBackground, PreparedCue},
@@ -72,12 +75,14 @@ pub struct CueJob {
     pub footer_shown: bool,
     /// Where the pictures among the slide's elements are.
     pub pictures: Arc<Pictures>,
+    /// What becomes of the video among them.
+    pub play: Play,
 }
 
 pub struct Built {
     pub cue: PreparedCue,
     pub size_cap: Option<u16>,
-    /// Pictures among the elements the cue had to leave out.
+    /// Files among the elements the cue had to leave out.
     pub missing: Missing,
 }
 
@@ -387,7 +392,8 @@ impl CueJob {
             size_cap,
             self.background,
         )?;
-        let (cue, missing) = slides::with_elements(cue, slide, face, &self.pictures, cancel)?;
+        let (cue, missing) =
+            slides::with_elements(cue, slide, face, &self.pictures, &self.play, cancel)?;
         Ok(Built {
             cue,
             size_cap,

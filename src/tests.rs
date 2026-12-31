@@ -60,6 +60,18 @@ const FAKE_EXTENT: Extent = Extent {
     height: 360,
 };
 
+/// The video the renderer's transport is for: behind the slide, else on it.
+fn video_of(
+    cue: &sela::scene::PreparedCue,
+) -> Option<(sela::scene::ContentVersion, Arc<sela::scene::VideoSource>)> {
+    match cue.background() {
+        sela::scene::PreparedBackground::Video { version, source } => {
+            Some((*version, source.clone()))
+        }
+        _ => Some((cue.version(), cue.film()?.source.clone())),
+    }
+}
+
 /// Renderer protocol stand-in: Ready, one surface report, then Accepted and
 /// Applied (or a renderer failure in `reject` mode) for every cue. No GPU.
 /// Extra modes: `reject-scene:<n>` fails only the nth scene payload (1-based),
@@ -252,22 +264,22 @@ fn fake_audience_child() {
                     // A video that cannot open never replaces the scene
                     // (the renderer's first-frame gate).
                     Payload::Scene(cue)
-                        if matches!(
-                            cue.background(),
-                            sela::scene::PreparedBackground::Video { source, .. }
-                                if !source.path.exists()
-                        ) =>
+                        if video_of(cue).is_some_and(|(_, source)| {
+                            let read = std::fs::read(&source.path);
+                            read.is_ok_and(|bytes| bytes.starts_with(b"damaged"))
+                                || !source.path.exists()
+                        }) =>
                     {
                         Err(DeliveryError::RenderFailed)
                     }
-                    Payload::Scene(cue)
-                        if let sela::scene::PreparedBackground::Video { version, source } =
-                            cue.background() =>
-                    {
+                    Payload::Scene(cue) if let Some(shown) = video_of(cue) => {
                         scenes += 1;
+                        if reject_scene_at == Some(scenes) {
+                            return Err(DeliveryError::RenderFailed);
+                        }
                         // Mirrors the renderer: a video that two cues share
                         // stays as it is, paused or not.
-                        let next = Some((*version, source.clone()));
+                        let next = Some(shown);
                         let (state, place) = match video {
                             Some((_, state, place)) if playing == next => (state, place),
                             _ => (sela::playback::PlayState::Playing, Duration::ZERO),
@@ -297,12 +309,7 @@ fn fake_audience_child() {
                 .unwrap();
             Frame::acknowledgment(ack).write(out()).unwrap();
             if ack.outcome == Outcome::Applied
-                && session.applied().is_some_and(|cue| {
-                    !matches!(
-                        cue.background(),
-                        sela::scene::PreparedBackground::Video { .. }
-                    )
-                })
+                && session.applied().is_some_and(|cue| video_of(cue).is_none())
             {
                 video = None;
             }

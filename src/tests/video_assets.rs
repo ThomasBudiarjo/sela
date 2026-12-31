@@ -3,7 +3,8 @@
 //! M1-13). Theme snapshot backgrounds are checked like song masters. The
 //! files are fingerprinted, never decoded, so no FFmpeg is needed here.
 use super::video_playback::{
-    MOTION, STILL, library_with_video_song, live_version, located, open_with, preview, ready,
+    MOTION, STILL, library_with_video_song, live_version, located, open_with, open_with_renderer,
+    preview, ready,
 };
 use super::*;
 use crate::operator::Dialog;
@@ -649,4 +650,343 @@ fn a_picture_on_a_live_slide_is_not_deleted(cx: &mut TestAppContext) {
     assert_eq!(delete(&mut cx), None);
     let message = operator.read_with(&cx, |o, _| o.media_message.clone());
     assert!(message.unwrap().contains("is live"));
+}
+
+/// "A Filmed Hymn": `motion.mp4` on its first slide, `gone.mp4` on the second,
+/// which also has it behind it, and nothing on the third.
+fn filmed(
+    cx: &mut TestAppContext,
+    dir: &tempfile::TempDir,
+) -> (VisualTestContext, Entity<Operator>) {
+    filmed_on(cx, dir, "apply")
+}
+
+/// `filmed` with a fake renderer in `mode`.
+fn filmed_on(
+    cx: &mut TestAppContext,
+    dir: &tempfile::TempDir,
+    mode: &'static str,
+) -> (VisualTestContext, Entity<Operator>) {
+    use sela::element::{Element, Frame};
+    let (library, video) = library_with_video_song(dir);
+    let gone = VideoRef {
+        name: "gone.mp4".into(),
+        ..video.clone()
+    };
+    let mut song = song("A Filmed Hymn", None, None);
+    let first = song.sections[0].clone();
+    let frame = Frame {
+        left: 0,
+        top: 0,
+        width: 640,
+        height: 360,
+    };
+    let slides = [
+        (Some(&video), None),
+        (Some(&gone), Some(gone.clone())),
+        (None, None),
+    ];
+    song.sections = slides
+        .into_iter()
+        .map(|(film, behind)| {
+            let mut section = first.clone();
+            section.id = SectionId::allocate();
+            let film = film.map(|film| Element::film(film.clone(), frame));
+            section.elements.list = film.into_iter().collect();
+            section.background = behind.map(Background::video);
+            section
+        })
+        .collect();
+    let mut repository = Repository::open(&library).unwrap();
+    repository.save_song(None, song).unwrap();
+    drop(repository);
+    let (mut cx, operator) = open_with_renderer(cx, library, Arc::new(|| Ok(located())), mode);
+    settle(&mut cx, &operator, "located", ready);
+    preview(&mut cx, &operator, "A Filmed Hymn");
+    (cx, operator)
+}
+
+#[gpui::test]
+fn a_video_on_a_slide_plays_has_the_transport_and_is_not_deleted(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    click(&mut cx, "Media");
+    settle(&mut cx, &operator, "listed", |o| o.video.listed.len() == 1);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "playing", |o| {
+        o.live_slide == Some(0) && media_state(o) == Some(PlayState::Playing)
+    });
+    let live = operator.read_with(&cx, |o, _| o.live_video());
+    let (video, _, repeat, _) = live.expect("Live has its controls");
+    assert_eq!((video.name.as_str(), repeat), ("motion.mp4", false));
+    click(&mut cx, "video-play-pause");
+    settle(&mut cx, &operator, "paused", |o| {
+        media_state(o) == Some(PlayState::Paused)
+    });
+    operator.update(&mut cx, |o, _| {
+        o.video.category = crate::operator::Category::Videos;
+        o.video.selected = Some("motion.mp4".into());
+    });
+    cx.update(|w, cx| operator.update(cx, |o, cx| o.delete_media(w, cx)));
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.dialog, None);
+        assert!(o.media_message.as_ref().unwrap().contains("is live"));
+    });
+    // The next slide with none has no controls.
+    click(&mut cx, "preview-slide-2");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "without a video", |o| {
+        o.live_slide == Some(2) && o.live_video().is_none() && media_state(o).is_none()
+    });
+}
+
+#[gpui::test]
+fn a_lost_video_on_a_slide_is_asked_about_once_and_left_out(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| {
+        o.live_slide == Some(0) && live_version(o).is_some()
+    });
+    // Preview says so before.
+    operator.update(&mut cx, |o, cx| {
+        o.slide_images.enabled = true;
+        let item = o.preview.as_mut().unwrap();
+        let mut slides = item.slides.to_vec();
+        slides[2] = slides[1].clone();
+        slides[2].background = None;
+        item.slides = slides.into();
+        cx.notify();
+    });
+    click(&mut cx, "preview-slide-2");
+    settle(&mut cx, &operator, "a warning in Preview", |o| {
+        o.preview_warning()
+            .is_some_and(|w| w.contains("‘gone.mp4’"))
+    });
+    operator.update(&mut cx, |o, _| o.slide_images.enabled = false);
+    // Behind the slide and on it: one question about the one file.
+    click(&mut cx, "preview-slide-1");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the lost video", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    operator.read_with(&cx, |o, _| {
+        let problems = o.assets.held_video_problems.iter();
+        let names: Vec<_> = problems.map(|(video, _)| video.name.as_str()).collect();
+        assert_eq!(names, ["gone.mp4"]);
+        assert_eq!(o.live_slide, Some(0), "the audience scene is unchanged");
+    });
+    click(&mut cx, "dialog-cancel");
+    click(&mut cx, "preview-slide-2");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the lost video again", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "live without it", |o| {
+        o.live_slide == Some(2) && o.live_message.is_some()
+    });
+    operator.read_with(&cx, |o, _| {
+        assert!(o.live_message.as_ref().unwrap().contains("‘gone.mp4’"));
+        assert_eq!(o.live_video(), None);
+    });
+}
+
+/// Changes the slides of the previewed item as the editor would.
+fn edit(
+    cx: &mut VisualTestContext,
+    operator: &Entity<Operator>,
+    change: impl FnOnce(&mut Vec<sela::slides::Slide>),
+) {
+    operator.update(cx, |o, _| {
+        let item = o.preview.as_mut().unwrap();
+        let mut slides = item.slides.to_vec();
+        change(&mut slides);
+        item.slides = slides.into();
+    });
+}
+
+#[gpui::test]
+fn a_video_the_renderer_cannot_open_does_not_hold_back_its_slide(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    let file = sela::videos::videos_dir(dir.path()).join("damaged.mp4");
+    std::fs::write(&file, b"damaged clip").unwrap();
+    let damaged = sela::videos::video_ref(dir.path(), "damaged.mp4").unwrap();
+    edit(&mut cx, &operator, |slides| {
+        let film = &mut slides[2].elements;
+        film.list = vec![sela::element::Element::film(
+            damaged.clone(),
+            sela::element::Frame {
+                left: 0,
+                top: 0,
+                width: 640,
+                height: 360,
+            },
+        )];
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.live_video().is_some());
+    click(&mut cx, "preview-slide-2");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live without it", |o| {
+        let version = o.on_air.as_ref().map(|item| item.version);
+        let shown = version.and_then(|v| sela::slides::slide_version(v, 2));
+        shown.is_some() && live_version(o) == shown
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_eq!((o.live_slide, o.dialog.clone()), (Some(2), None));
+        let message = o.live_message.as_ref().expect("a message names it");
+        assert!(message.contains("‘damaged.mp4’"), "{message}");
+        assert_eq!(o.live_video(), None);
+        assert!(o.output.as_ref().unwrap().rejected().is_none());
+    });
+    // One that is behind the slide is no reason to try again, and with a good
+    // one on the slide too that one is not blamed.
+    for (film, attempts) in [(false, 1), (true, 2)] {
+        edit(&mut cx, &operator, |slides| {
+            slides[1].elements = Default::default();
+            if film {
+                slides[1].elements = slides[0].elements.clone();
+            }
+            slides[1].background = Some(Background::video(damaged.clone()));
+        });
+        let before = operator.read_with(&cx, |o, _| o.request_generation);
+        click(&mut cx, "preview-slide-1");
+        click(&mut cx, "go-live");
+        settle(&mut cx, &operator, "refused", |o| {
+            o.request_generation == before + attempts
+                && o.output.as_ref().unwrap().rejected().is_some()
+        });
+        for _ in 0..80 {
+            operator.update(&mut cx, |o, cx| o.poll(cx));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        operator.read_with(&cx, |o, _| {
+            assert_eq!(o.request_generation, before + attempts);
+            assert!(o.output.as_ref().unwrap().rejected().is_some());
+            assert_eq!(o.live_message, None);
+        });
+    }
+}
+
+#[gpui::test]
+fn a_new_surface_brings_back_a_video_refused_for_the_old_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed_on(cx, &dir, "reject-scene:1");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "without it", |o| {
+        o.live_message.is_some() && live_version(o).is_some()
+    });
+    operator.update(&mut cx, |o, _| o.resurface());
+    settle(&mut cx, &operator, "with it", |o| {
+        o.live_message.is_none() && o.live_video().is_some()
+    });
+}
+
+#[gpui::test]
+fn the_controls_are_for_the_video_that_plays(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    use sela::timing::{Advance, Timing};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    let automatic = Some(Timing {
+        advance: Advance::Automatic,
+        delay: 0,
+    });
+    edit(&mut cx, &operator, |slides| {
+        // The lost video over the one that is there, then the latter beside
+        // the slide, where nobody sees it.
+        let there = slides[0].elements.film().cloned();
+        slides[1].background = there;
+        slides[1].format.timing = automatic;
+        slides[0].elements.list[0].frame.left = 1950;
+        slides[0].format.timing = automatic;
+        slides.swap(0, 1);
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the lost video", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "the background", |o| {
+        media_state(o) == Some(PlayState::Playing)
+    });
+    operator.read_with(&cx, |o, _| {
+        let name = o.live_video().map(|(video, ..)| video.name);
+        assert_eq!(name.as_deref(), Some("motion.mp4"));
+    });
+    // It is not over, so the next slide does not come by itself.
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        operator.update(&mut cx, |o, cx| o.poll(cx));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(operator.read_with(&cx, |o, _| o.live_slide), Some(0));
+    // Ended, it does; and a video that is not on the slide holds nothing up.
+    operator.update(&mut cx, |o, _| o.live_message = None);
+    cx.update(|_, cx| {
+        operator.update(cx, |o, _| {
+            o.send_media(sela::playback::MediaAction::Seek(Duration::from_secs(20)))
+        })
+    });
+    settle(&mut cx, &operator, "the slide with nothing to see", |o| {
+        o.live_slide == Some(1) && live_version(o).is_some()
+    });
+    settle(&mut cx, &operator, "the last slide", |o| {
+        o.live_slide == Some(2)
+    });
+}
+
+#[gpui::test]
+fn a_video_that_ended_begins_again_when_its_slide_comes_again(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "playing", |o| {
+        media_state(o) == Some(PlayState::Playing)
+    });
+    operator.update(&mut cx, |o, _| {
+        o.send_media(sela::playback::MediaAction::Seek(Duration::from_secs(20)))
+    });
+    settle(&mut cx, &operator, "ended", |o| {
+        media_state(o) == Some(PlayState::Ended)
+    });
+    operator.update(&mut cx, |o, _| o.send_from_start(0));
+    settle(&mut cx, &operator, "playing again", |o| {
+        media_state(o) == Some(PlayState::Playing)
+    });
+}
+
+#[gpui::test]
+fn a_slide_chosen_while_one_goes_out_again_stays_chosen(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed_on(cx, &dir, "reject-scene:1");
+    let combined = sela::settings::WindowView::Combined;
+    cx.update(|w, cx| operator.update(cx, |o, cx| o.set_view(combined, w, cx)));
+    operator.update(&mut cx, |o, cx| {
+        o.start_go_live(false);
+        cx.notify();
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    while operator.read_with(&cx, |o, _| o.presented_footers.is_empty()) {
+        assert!(Instant::now() < end, "bounded wait for the first cue");
+        operator.update(&mut cx, |o, cx| o.poll(cx));
+        cx.run_until_parked();
+    }
+    operator.update(&mut cx, |o, cx| {
+        o.choose_in_preview(2);
+        cx.notify();
+    });
+    settle(&mut cx, &operator, "without its video", |o| {
+        o.live_message.is_some() && live_version(o).is_some()
+    });
+    cx.run_until_parked();
+    let slides = operator.read_with(&cx, |o, _| (o.live_slide, o.preview_slide));
+    assert_eq!(slides, (Some(0), 2));
 }

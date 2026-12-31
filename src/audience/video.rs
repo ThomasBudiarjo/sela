@@ -1,4 +1,5 @@
-//! Background video playback inside the renderer process (M2-02/M2-03).
+//! Video playback inside the renderer process (M2-02/M2-03): the background of a
+//! slide, and the video among its elements (M4-01a).
 //!
 //! [`prime`] runs on the preparation worker: it starts a supervised FFmpeg
 //! decoder for the cue's video, waits (bounded by the cue's deadline) for
@@ -127,6 +128,8 @@ impl ToolsCell {
 pub struct Key {
     pub source: VideoSource,
     pub extent: Extent,
+    /// An element of a slide: bars of Maintain let through what is below.
+    pub element: bool,
     pub version: ContentVersion,
 }
 
@@ -314,7 +317,10 @@ impl Source {
         let frame_bytes = key.extent.width as usize * key.extent.height as usize * 4;
         let start = key.source.clip.start();
         let options = DecodeOptions {
-            fit: Fit::for_aspect(key.source.aspect, key.extent),
+            fit: match key.element {
+                true => Fit::for_element(key.source.aspect, key.extent),
+                false => Fit::for_aspect(key.source.aspect, key.extent),
+            },
             queue_frames: QUEUE_FRAMES,
             frame_budget: frame_bytes * QUEUE_FRAMES,
             looping: key.source.repeat && !key.repeats_part(),
@@ -782,6 +788,7 @@ mod tests {
                 clip: Clip::default(),
             },
             extent: EXTENT,
+            element: false,
             version: ContentVersion { id: 1, revision: 1 },
         }
     }
@@ -932,6 +939,30 @@ mod tests {
         assert_eq!(registry.live(), 2);
         drop((first, again, other));
         assert_eq!(registry.live(), 0);
+    }
+
+    #[test]
+    fn the_bars_of_a_video_on_a_slide_are_clear() {
+        let Some((compositor, tools)) = setup("the_bars_of_a_video_on_a_slide_are_clear") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = clip(&tools, dir.path(), "1");
+        let (registry, cell) = (Registry::default(), ToolsCell::ready(Some(tools)));
+        let alpha = |element: bool| {
+            let mut key = key(&path, false);
+            key.source.aspect = Aspect::Maintain;
+            key.extent.height = 180;
+            key.element = element;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let sound = speaker(null_audio);
+            let playback =
+                prime(&cell, &registry, &compositor, key, deadline, noop(), &sound).unwrap();
+            let rgba = compositor.read_texture(playback.texture()).unwrap();
+            [10, 90, 170].map(|y| rgba[y * EXTENT.width as usize * 4 + 3])
+        };
+        assert_eq!(alpha(true), [0, 255, 0], "what is below shows beside it");
+        assert_eq!(alpha(false), [255; 3], "behind the slide they are black");
     }
 
     #[test]

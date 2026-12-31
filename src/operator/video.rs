@@ -23,6 +23,7 @@ use sela::{
     collections::Shelf,
     media::backend::Availability,
     playback::{AudioState, Clip, MediaAction, MediaStatus, PlayState, clock_text},
+    scene::VideoSource,
     videos::{self, Checked, Listed, Lru, Substitute, ThumbKey},
 };
 
@@ -73,6 +74,9 @@ pub(crate) struct VideoState {
     /// a video cue only uses a pin check whose read started since, so a
     /// file deleted or replaced after an earlier check is caught.
     pub(crate) cue_request: Instant,
+    /// The request whose slide goes out without the video among its elements,
+    /// since the renderer refused it with that.
+    pub(crate) without_film: Option<u64>,
     pub(crate) seek_track: gpui::ScrollHandle,
     /// Where the pointer holds the position slider; the video goes there once
     /// it is released, so the audience never sees the way.
@@ -108,6 +112,7 @@ impl VideoState {
             checked: Lru::new(usize::MAX, CHECKS),
             wanted_checks: Vec::new(),
             cue_request: Instant::now(),
+            without_film: None,
             seek_track: gpui::ScrollHandle::new(),
             held: None,
             sought: None,
@@ -244,10 +249,18 @@ pub(crate) fn moved(level: Level, event: SliderEvent) -> Option<Level> {
     })
 }
 
+/// The videos a slide plays: its background, then the one among its elements.
+pub(crate) fn videos_of(slide: &Slide) -> impl Iterator<Item = (&VideoRef, Aspect, bool, Clip)> {
+    let shown = slide.background.iter().chain(slide.elements.film());
+    shown.filter_map(|shown| match background::plan(Some(shown)) {
+        Plan::Video(video, aspect, repeat, clip) => Some((video, aspect, repeat, clip)),
+        _ => None,
+    })
+}
+
 impl Operator {
-    /// The video of the slide the renderer acknowledged. A video that could
-    /// not be played went out as black (a warning substituted it), so it has
-    /// no transport.
+    /// The video of the slide the renderer acknowledged. One that could not be
+    /// played did not go out (a warning says so), so it has no transport.
     pub(crate) fn live_video(&self) -> Option<(VideoRef, Aspect, bool, Clip)> {
         let item = self.on_air.as_ref()?;
         let index = self.on_air_slide?;
@@ -259,17 +272,35 @@ impl Operator {
         if slides::slide_version(item.version, index) != Some(confirmed) {
             return None;
         }
-        if !self
-            .presented
-            .is_some_and(|(_, presented, clean)| clean && presented == index)
-        {
-            return None;
-        }
+        let sent = self.presented.filter(|sent| sent.slide == index)?;
         let slide = item.slides.get(index)?;
-        match background::plan(slide.background.as_ref()) {
+        // As `Videos::controlled` of the renderer, and only what the cue had.
+        let shown = match sent {
+            Presented {
+                background: true, ..
+            } => slide.background.as_ref(),
+            Presented { film: true, .. } => slide.elements.film(),
+            _ => None,
+        };
+        match background::plan(shown) {
             Plan::Video(video, aspect, repeat, clip) => Some((video.clone(), aspect, repeat, clip)),
             _ => None,
         }
+    }
+
+    /// The slide at `index` is on screen, and stays there, and the video among
+    /// its elements played to the end.
+    pub(crate) fn ended_on_air(&self, index: usize) -> bool {
+        let same = self.live.as_ref().map(Item::projected);
+        let status = self.output.as_ref().and_then(Supervisor::media_status);
+        self.on_air_slide == Some(index)
+            && self.requested_slide() == Some(index)
+            && self
+                .presented
+                .is_some_and(|sent| sent.film && !sent.background)
+            && same == self.on_air.as_ref().map(Item::projected)
+            && self.live_video().is_some()
+            && status.is_some_and(|status| status.state == PlayState::Ended)
     }
 
     /// `slide` is a video of its own, and the one on screen. The renderer keeps
@@ -303,10 +334,10 @@ impl Operator {
                 let Some(slide) = near.and_then(|i| item.slides.get(i)) else {
                     continue;
                 };
-                if let Plan::Video(video, ..) = background::plan(slide.background.as_ref())
-                    && !wanted.contains(video)
-                {
-                    wanted.push(video.clone());
+                for (video, ..) in videos_of(slide) {
+                    if !wanted.contains(video) {
+                        wanted.push(video.clone());
+                    }
                 }
             }
         }
@@ -370,13 +401,9 @@ impl Operator {
         self.video.picture(&ThumbKey::File(listed.clone()))
     }
 
-    /// The cue background for a video slide: the playable path once its pin
-    /// was checked for this cue, black with the substitution warning when it
-    /// cannot play (the image rule), or `None` while a check or the FFmpeg
-    /// lookup is still running (the cue is deferred and retried when it
-    /// lands). A check older than the cue request is never used: the file
-    /// may have been deleted or replaced since, and the renderer opens it
-    /// only when the cue arrives.
+    /// The cue background for a video slide, black with the substitution
+    /// warning when it cannot play (the image rule), or `None` while
+    /// `video_source` is not known.
     pub(crate) fn video_background(
         &mut self,
         video: &VideoRef,
@@ -384,37 +411,55 @@ impl Operator {
         repeat: bool,
         clip: Clip,
     ) -> Option<(PreparedBackground, Option<String>)> {
-        let black = |why: Substitute| {
-            Some((
+        Some(match self.video_source(video, aspect, repeat, clip)? {
+            Ok(source) => (
+                PreparedBackground::Video {
+                    version: videos::background_version(video, aspect, repeat, clip),
+                    source,
+                },
+                None,
+            ),
+            Err(why) => (
                 slides::color_background(background::BLACK),
                 Some(why.warning(&video.name)),
-            ))
-        };
+            ),
+        })
+    }
+
+    /// What the renderer plays for a video of a slide: the path once its pin was
+    /// checked for this cue, or `None` while a check or the FFmpeg
+    /// lookup is still running (the cue is deferred and retried when it
+    /// lands). A check older than the cue request is never used: the file
+    /// may have been deleted or replaced since, and the renderer opens it
+    /// only when the cue arrives.
+    pub(crate) fn video_source(
+        &mut self,
+        video: &VideoRef,
+        aspect: Aspect,
+        repeat: bool,
+        clip: Clip,
+    ) -> Option<Result<Arc<VideoSource>, Substitute>> {
         match self.media_backend.availability {
             Availability::Checking => return None,
-            Availability::Unavailable(_) => return black(Substitute::Unavailable),
+            Availability::Unavailable(_) => return Some(Err(Substitute::Unavailable)),
             Availability::Ready(_) => {}
         }
         if self.profile.is_none() || self.video.checks.is_none() {
-            return black(Substitute::Missing);
+            return Some(Err(Substitute::Missing));
         }
         let cue_request = self.video.cue_request;
         match self.video.checked.get(video).cloned() {
-            Some(checked) if checked.fresh_for(cue_request) => match checked.result {
-                Ok(path) => Some((
-                    PreparedBackground::Video {
-                        version: videos::background_version(video, aspect, repeat, clip),
-                        source: Arc::new(sela::scene::VideoSource {
-                            path,
-                            aspect,
-                            repeat,
-                            clip,
-                        }),
-                    },
-                    None,
-                )),
-                Err(why) => black(why),
-            },
+            Some(checked) if checked.fresh_for(cue_request) => {
+                let source = |path| {
+                    Arc::new(VideoSource {
+                        path,
+                        aspect,
+                        repeat,
+                        clip,
+                    })
+                };
+                Some(checked.result.map(source))
+            }
             stale => {
                 if stale.is_some() {
                     // Checked again for this cue: missing, so the next poll
@@ -501,6 +546,7 @@ impl Operator {
                     self.video.wanted_checks.clear();
                     self.video.listed = listed;
                     self.list_media();
+                    self.forget_pictures();
                     retry = true;
                 }
                 Ok(videos::Reply::Videos(Err(error))) => {
@@ -790,7 +836,7 @@ impl Operator {
             })
     }
 
-    fn send_media(&mut self, action: MediaAction) {
+    pub(crate) fn send_media(&mut self, action: MediaAction) {
         self.video.sought = None;
         if self.live_video().is_none() {
             self.live_message = Some(t!(Msg::NoVideoLive).into());

@@ -394,7 +394,7 @@ PRAGMA user_version=17;";
 // something, by `element::Elements::encode`.
 const SCHEMA18: &str = "CREATE TABLE section_elements(song BLOB NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL, elements BLOB NOT NULL CHECK(length(elements)<=32768), PRIMARY KEY(song,revision,position), FOREIGN KEY(song,revision,position) REFERENCES section_ids(song,revision,position));
 PRAGMA user_version=18;";
-// The first schema whose elements may be pictures: an older Sela would call
+// The first schema whose elements may be pictures and videos: an older Sela would call
 // them damaged.
 const SCHEMA19: &str = "PRAGMA user_version=19;";
 // The first schema whose search index has the current shape (`SEARCH`); a

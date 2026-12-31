@@ -57,7 +57,7 @@ pub enum Fill {
     /// loops until something else goes live (SRC-10); off, it plays once and
     /// holds its last frame. New video fills repeat (UNOBSERVED best guess
     /// for EW's "Auto" on a background). `clip` is only ever set for a video
-    /// shown on its own.
+    /// shown on its own, and its volume for one that is an element of a slide.
     Video {
         video: VideoRef,
         repeat: bool,

@@ -164,8 +164,9 @@ Sela does not know, make the read fail as corrupt; nothing is dropped. In a `.se
 they are the field `elements` of a section and make it version 11, which is written only when
 a slide has some.
 
-Schema 19 changes no table. It is the first whose elements may be pictures (name and hash of
-the file), which a Sela of schema 18 would call damaged. A schedule with one is version 12.
+Schema 19 changes no table. It is the first whose elements may be pictures or videos (name and
+hash of the file, for a video also Repeating, its part and its volume), which a Sela of schema 18
+would call damaged. A schedule with one is version 12.
 
 ## Alert templates (schema 11, M3-04)
 

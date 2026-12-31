@@ -154,6 +154,10 @@ fn elements_round_trip_as_version_11_and_only_they_raise_it() {
         .push(crate::element::tests::picture("Sun.png"));
     assert_eq!(value(&pictured)["version"], 12);
     assert_eq!(decode(&encode(&pictured).unwrap()).unwrap(), pictured);
+    let elements = &mut pictured.items[1].song.sections[0].elements;
+    elements.list = vec![crate::element::tests::film("Waves.mp4")];
+    assert_eq!(value(&pictured)["version"], 12);
+    assert_eq!(decode(&encode(&pictured).unwrap()).unwrap(), pictured);
 }
 
 #[test]

@@ -56,6 +56,8 @@ pub struct Applied<R = ReadyComposition> {
     pub version: ContentVersion,
     pub words: Arc<str>,
     pub backdrop: Option<Backdrop>,
+    /// The video among its elements, for the same reasons.
+    pub film: Option<Backdrop>,
 }
 
 /// The text of a cue without its line breaks, which move with its size.
@@ -123,7 +125,8 @@ impl<R: Clone + PartialEq> Picture<R> {
                 self.backdrop().is_some() && self.backdrop() == other.backdrop()
             }
             (_, Some(a), Some(b)) => {
-                a.version == b.version && a.words == b.words && a.backdrop == b.backdrop
+                (a.version, &a.words) == (b.version, &b.words)
+                    && (&a.backdrop, &a.film) == (&b.backdrop, &b.film)
             }
             (_, None, None) => true,
             _ => false,
@@ -352,6 +355,7 @@ mod tests {
             },
             words: "".into(),
             backdrop: Some(Backdrop::Color(color)),
+            film: None,
         }
     }
 
@@ -501,7 +505,17 @@ mod tests {
             ready: 7,
             ..one.clone()
         };
-        for (next, changes) in [(themed, true), (arranged, true), (resized, false)] {
+        // Its video was exchanged; the color stands for one.
+        let replayed = Applied {
+            film: Some(Backdrop::Color(RED)),
+            ..one.clone()
+        };
+        for (next, changes) in [
+            (themed, true),
+            (arranged, true),
+            (replayed, true),
+            (resized, false),
+        ] {
             let mut course = course(picture(Layer::None, &one));
             let next = picture(Layer::None, &next);
             course.turn(next.clone(), &rows(), EXTENT, now);

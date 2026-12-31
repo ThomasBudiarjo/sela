@@ -64,6 +64,8 @@ pub enum Fit {
     /// Exactly this extent: scaled to fit, aspect kept, centered on black
     /// (letterbox or pillarbox). Matches a cue's output extent.
     Exact(Extent),
+    /// The same on nothing: for a video that is itself an element of a slide.
+    Clear(Extent),
     /// Exactly this extent, covered: scaled up or down until both sides
     /// cover it, aspect kept, the overflow cropped evenly (a background's
     /// Zoom, `background::Aspect::Zoom`).
@@ -80,6 +82,15 @@ impl Fit {
             crate::background::Aspect::Maintain => Self::Exact(extent),
             crate::background::Aspect::Zoom => Self::Cover(extent),
             crate::background::Aspect::Stretch => Self::Stretch(extent),
+        }
+    }
+
+    /// `for_aspect` as `background::fit_clear` does it: bars let through what
+    /// is below.
+    pub fn for_element(aspect: crate::background::Aspect, extent: Extent) -> Self {
+        match Self::for_aspect(aspect, extent) {
+            Self::Exact(extent) => Self::Clear(extent),
+            fit => fit,
         }
     }
 }
@@ -477,7 +488,11 @@ pub fn output_extent(video: &VideoInfo, fit: Fit) -> Result<(Extent, Extent), Me
             let picture = within(ceiling);
             Ok((picture, picture))
         }
-        Fit::Within(max) | Fit::Exact(max) | Fit::Cover(max) | Fit::Stretch(max)
+        Fit::Within(max)
+        | Fit::Exact(max)
+        | Fit::Clear(max)
+        | Fit::Cover(max)
+        | Fit::Stretch(max)
             if max.width == 0
                 || max.height == 0
                 || max.width > MAX_DIMENSION
@@ -489,7 +504,7 @@ pub fn output_extent(video: &VideoInfo, fit: Fit) -> Result<(Extent, Extent), Me
             let picture = within(max);
             Ok((picture, picture))
         }
-        Fit::Exact(frame) => {
+        Fit::Exact(frame) | Fit::Clear(frame) => {
             let factor = (f64::from(frame.width) / width).min(f64::from(frame.height) / height);
             Ok((scaled(factor, frame), frame))
         }
@@ -508,7 +523,7 @@ pub fn output_extent(video: &VideoInfo, fit: Fit) -> Result<(Extent, Extent), Me
 
 /// The `-vf` chain: scale and pad to the output size, RGBA, then `showinfo`
 /// last so it reports exactly the frames written to stdout.
-fn filter_chain(picture: Extent, frame: Extent) -> String {
+fn filter_chain(picture: Extent, frame: Extent, clear: bool) -> String {
     let mut chain = format!(
         "scale={}:{}:flags=bicubic,setsar=1",
         picture.width, picture.height
@@ -522,8 +537,13 @@ fn filter_chain(picture: Extent, frame: Extent) -> String {
             (picture.height - frame.height) / 2
         );
     } else if picture != frame {
+        // Without a channel for it a bar cannot be clear.
+        let (before, bars) = match clear {
+            true => (",format=rgba", "black@0"),
+            false => ("", "black"),
+        };
         chain += &format!(
-            ",pad={}:{}:{}:{}:color=black",
+            "{before},pad={}:{}:{}:{}:color={bars}",
             frame.width,
             frame.height,
             (frame.width - picture.width) / 2,
@@ -533,14 +553,14 @@ fn filter_chain(picture: Extent, frame: Extent) -> String {
     chain + ",format=rgba,showinfo=checksum=0"
 }
 
-/// The full `ffmpeg` command line for one decode; `looping` repeats the
+/// The full `ffmpeg` command line for one decode through the `-vf` chain
+/// `filter`; `looping` repeats the
 /// input forever (`-stream_loop -1`, an input option before `-i`), and
 /// `start` skips to that place, `length` ends it that long after.
 pub fn decode_args(
     input: &Path,
     stream: u32,
-    picture: Extent,
-    frame: Extent,
+    filter: &str,
     looping: bool,
     start: Duration,
     length: Option<Duration>,
@@ -555,7 +575,6 @@ pub fn decode_args(
     args.extend(ffmpeg::part_args(start, length));
     args.extend(ffmpeg::input_args(input).map_err(MediaError::Input)?);
     let map = format!("0:{stream}");
-    let filter = filter_chain(picture, frame);
     args.extend(
         [
             "-map",
@@ -564,7 +583,7 @@ pub fn decode_args(
             "-sn",
             "-dn",
             "-vf",
-            filter.as_str(),
+            filter,
             "-fps_mode",
             "passthrough",
             "-f",
@@ -745,8 +764,7 @@ impl Job {
         let args = decode_args(
             &self.input,
             video.index,
-            picture,
-            frame,
+            &filter_chain(picture, frame, matches!(self.options.fit, Fit::Clear(_))),
             self.options.looping,
             self.options.start,
             self.options.length,
@@ -1240,7 +1258,7 @@ mod tests {
             output_extent(&video(320, 240), Fit::Exact(extent(640, 360))).unwrap();
         assert_eq!((picture, frame), (extent(480, 360), extent(640, 360)));
         assert_eq!(
-            filter_chain(picture, frame),
+            filter_chain(picture, frame, false),
             "scale=480:360:flags=bicubic,setsar=1,pad=640:360:80:0:color=black,\
              format=rgba,showinfo=checksum=0"
         );
@@ -1248,8 +1266,16 @@ mod tests {
             output_extent(&video(1920, 1080), Fit::Exact(extent(1280, 720))).unwrap();
         assert_eq!(picture, frame);
         assert_eq!(
-            filter_chain(picture, frame),
+            filter_chain(picture, frame, false),
             "scale=1280:720:flags=bicubic,setsar=1,format=rgba,showinfo=checksum=0"
+        );
+        // On a slide the bars let through what is below them.
+        let maintain = Fit::for_element(crate::background::Aspect::Maintain, extent(640, 360));
+        let (picture, frame) = output_extent(&video(320, 240), maintain).unwrap();
+        assert_eq!(
+            filter_chain(picture, frame, maintain == Fit::Clear(extent(640, 360))),
+            "scale=480:360:flags=bicubic,setsar=1,format=rgba,pad=640:360:80:0:color=black@0,\
+             format=rgba,showinfo=checksum=0"
         );
     }
 
@@ -1273,8 +1299,7 @@ mod tests {
         let args = decode_args(
             Path::new("/media/clip.mkv"),
             1,
-            extent(64, 36),
-            extent(64, 36),
+            "scale=64:36",
             false,
             Duration::ZERO,
             None,
@@ -1297,8 +1322,7 @@ mod tests {
             decode_args(
                 Path::new("http://x/y.mp4"),
                 0,
-                extent(1, 1),
-                extent(1, 1),
+                "scale=1:1",
                 false,
                 Duration::ZERO,
                 None
@@ -1308,8 +1332,7 @@ mod tests {
         let looping = decode_args(
             Path::new("/media/clip.mkv"),
             1,
-            extent(64, 36),
-            extent(64, 36),
+            "scale=64:36",
             true,
             Duration::ZERO,
             None,
@@ -1327,8 +1350,7 @@ mod tests {
         let part = decode_args(
             Path::new("/media/clip.mkv"),
             1,
-            extent(64, 36),
-            extent(64, 36),
+            "scale=64:36",
             false,
             Duration::from_millis(1_500),
             Some(Duration::from_millis(2_250)),
@@ -1344,7 +1366,7 @@ mod tests {
             output_extent(&video(320, 240), Fit::Cover(extent(640, 360))).unwrap();
         assert_eq!((picture, frame), (extent(640, 480), extent(640, 360)));
         assert_eq!(
-            filter_chain(picture, frame),
+            filter_chain(picture, frame, false),
             "scale=640:480:flags=bicubic,setsar=1,crop=640:360:0:60,\
              format=rgba,showinfo=checksum=0"
         );
@@ -1368,7 +1390,7 @@ mod tests {
             output_extent(&video(320, 240), Fit::Stretch(extent(640, 360))).unwrap();
         assert_eq!((picture, frame), (extent(640, 360), extent(640, 360)));
         assert_eq!(
-            filter_chain(picture, frame),
+            filter_chain(picture, frame, false),
             "scale=640:360:flags=bicubic,setsar=1,format=rgba,showinfo=checksum=0"
         );
         assert_eq!(
