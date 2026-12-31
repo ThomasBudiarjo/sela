@@ -723,7 +723,9 @@ pub(crate) fn theme_preview(
         format: theme.format.clone(),
         background: theme.background.clone(),
     };
-    let image = pixels(&slide, &resolved, background).and_then(|(bgra, _)| {
+    // A theme has no elements, so no pictures of its own.
+    let none = Backdrops::new(None);
+    let image = pixels(&slide, &resolved, background, &none).and_then(|Raster { bgra, .. }| {
         let (scale, width) = (THUMB_SCALE as usize, PREVIEW.width as usize);
         let n = (scale * scale) as u32;
         let mut small = Vec::with_capacity(bgra.len() / (scale * scale));

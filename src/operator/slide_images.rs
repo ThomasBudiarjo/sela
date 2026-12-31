@@ -11,7 +11,7 @@ use super::*;
 use crate::audience::compositor;
 use sela::light::{linear, srgb};
 use sela::preparation::cue::CapCache;
-use sela::scene::RendererCapabilities;
+use sela::scene::{PreparedCue, RendererCapabilities};
 use sela::text;
 use std::sync::{Mutex, atomic::AtomicBool};
 
@@ -27,6 +27,7 @@ pub(crate) struct Look {
     resolved: Arc<[fonts::Resolved]>,
     strip: Option<Arc<str>>,
     options: slides::CopyrightOptions,
+    pictures: Arc<sela::element::Pictures>,
     sizing: Sizing,
     /// The output, or the monitor it will open on.
     output: Extent,
@@ -63,19 +64,29 @@ impl Look {
             background: slides::color_background(background::BLACK),
             footer: self.strip.clone(),
             footer_shown: self.options.shown_on(index),
+            pictures: self.pictures.clone(),
         })
     }
 }
 
 type Picture = Option<Arc<gpui::RenderImage>>;
 
+#[derive(Default)]
+struct Drawn {
+    /// `None` when the slide cannot be drawn.
+    picture: Picture,
+    /// The first picture on the slide that was left out.
+    missing: Option<String>,
+}
+
 pub(crate) struct SlideImages {
-    /// Drawn pictures by look, at most Preview's and Live's; `None` marks a
-    /// slide whose text cannot be drawn.
-    drawn: Vec<(Look, HashMap<usize, Picture>)>,
+    /// By look, at most Preview's and Live's.
+    drawn: Vec<(Look, HashMap<usize, Drawn>)>,
     /// What the panes showed in the last frame, most urgent first per pane.
     wanted: Vec<(Look, Vec<usize>)>,
     task: Option<gpui::Task<()>>,
+    /// Taken back by `forget_files`, to be dropped with the next frame.
+    stale: Vec<Arc<gpui::RenderImage>>,
     cap: Arc<Mutex<CapCache>>,
     scale: f32,
     /// Off in tests that do not look at pictures: an unoptimized build takes
@@ -89,6 +100,7 @@ impl Default for SlideImages {
             drawn: Vec::new(),
             wanted: Vec::new(),
             task: None,
+            stale: Vec::new(),
             cap: Default::default(),
             scale: 1.,
             enabled: !cfg!(test),
@@ -105,7 +117,15 @@ impl SlideImages {
 
     pub(crate) fn get(&self, look: Option<&Look>, index: usize) -> Picture {
         let (_, pictures) = self.drawn.iter().find(|(l, _)| Some(l) == look)?;
-        pictures.get(&index)?.clone()
+        pictures.get(&index)?.picture.clone()
+    }
+
+    /// The picture a slide of this item was drawn without.
+    pub(crate) fn missing(&self, item: Version, index: usize) -> Option<&str> {
+        let looks = self.drawn.iter().filter(|(look, _)| look.item == item);
+        looks
+            .filter_map(|(_, pictures)| pictures.get(&index))
+            .find_map(|drawn| drawn.missing.as_deref())
     }
 
     /// Asks for the slides `shown` of a look, `current` first.
@@ -128,17 +148,17 @@ impl SlideImages {
 
     /// Drops pictures no pane needs any more and returns them.
     fn prune(&mut self) -> Vec<Arc<gpui::RenderImage>> {
-        let mut dropped = Vec::new();
+        let mut dropped = std::mem::take(&mut self.stale);
         let wanted = &self.wanted;
         self.drawn.retain_mut(|(look, pictures)| {
             let keep = wanted.iter().any(|(l, _)| l == look);
             if !keep {
-                dropped.extend(pictures.drain().filter_map(|(_, picture)| picture));
+                dropped.extend(pictures.drain().filter_map(|(_, drawn)| drawn.picture));
             } else if pictures.len() > KEPT {
-                pictures.retain(|index, picture| {
+                pictures.retain(|index, drawn| {
                     let shown = wanted.iter().any(|(l, o)| l == look && o.contains(index));
                     if !shown {
-                        dropped.extend(picture.take());
+                        dropped.extend(drawn.picture.take());
                     }
                     shown
                 });
@@ -148,12 +168,28 @@ impl SlideImages {
         dropped
     }
 
-    fn store(&mut self, look: Look, index: usize, picture: Picture) {
+    /// Slides with pictures on them are drawn again.
+    fn forget_files(&mut self) {
+        let stale = &mut self.stale;
+        for (look, pictures) in &mut self.drawn {
+            pictures.retain(|index, drawn| {
+                let slide = look.slides.get(*index);
+                let keep =
+                    slide.is_none_or(|s| s.elements.list.iter().all(|e| e.image().is_none()));
+                if !keep {
+                    stale.extend(drawn.picture.take());
+                }
+                keep
+            });
+        }
+    }
+
+    fn store(&mut self, look: Look, index: usize, drawn: Drawn) {
         match self.drawn.iter_mut().find(|(l, _)| *l == look) {
             Some((_, pictures)) => {
-                pictures.insert(index, picture);
+                pictures.insert(index, drawn);
             }
-            None => self.drawn.push((look, HashMap::from([(index, picture)]))),
+            None => self.drawn.push((look, HashMap::from([(index, drawn)]))),
         }
     }
 }
@@ -232,14 +268,24 @@ fn shrink(coverage: &[u8], from: Extent, to: Extent) -> Vec<u8> {
 }
 
 /// A slide's text and elements as they go to the output, `size` large on nothing.
-fn picture(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Picture {
+fn draw(job: CueJob, cap: &Mutex<CapCache>, size: Extent) -> Drawn {
     let output = job.extent;
-    let cue = {
+    let built = {
         let mut cap = cap.lock().unwrap_or_else(|e| e.into_inner());
-        job.build(&mut cap, &AtomicBool::new(false)).ok()?.cue
+        job.build(&mut cap, &AtomicBool::new(false))
     };
-    let coverage = text::layers(&cue).ok()?.coverage();
-    let blend = compositor::Blend::of(&cue);
+    let Ok(built) = built else {
+        return Drawn::default();
+    };
+    Drawn {
+        picture: picture(&built.cue, output, size),
+        missing: built.missing.into_iter().next().map(|(i, _)| i.name),
+    }
+}
+
+fn picture(cue: &PreparedCue, output: Extent, size: Extent) -> Picture {
+    let coverage = text::layers(cue).ok()?.coverage();
+    let blend = compositor::Blend::of(cue);
     let pixels = if cue.sheets().iter().any(Option::is_some) {
         let whole = compositor::blend_clear(&coverage, &blend, output.width);
         shrink_colors(&whole, output, size)
@@ -290,6 +336,7 @@ impl Operator {
             resolved: item.resolved.clone()?,
             strip: copyright_footer(item, options),
             options: options.clone(),
+            pictures: self.pictures.clone(),
             sizing,
             output: self.slide_extent(),
             size: Extent {
@@ -300,6 +347,13 @@ impl Operator {
     }
 
     /// Asks for the pictures of a pane's tiles in view and returns their look.
+    /// Files of the profile came, went or are others now: what is on slides is
+    /// read again.
+    pub(crate) fn forget_pictures(&mut self) {
+        self.pictures.forget();
+        self.slide_images.forget_files();
+    }
+
     pub(crate) fn want_slide_images(
         &mut self,
         look: Option<Look>,
@@ -326,13 +380,13 @@ impl Operator {
         let size = look.size;
         let drawing = cx
             .background_executor()
-            .spawn(async move { job.and_then(|job| picture(job, &cap, size)) });
+            .spawn(async move { job.map(|job| draw(job, &cap, size)).unwrap_or_default() });
         self.slide_images.task = Some(cx.spawn(async move |this, cx| {
-            let picture = drawing.await;
+            let drawn = drawing.await;
             let _ = this.update(cx, |this, cx| {
                 let images = &mut this.slide_images;
                 images.task = None;
-                images.store(look, index, picture);
+                images.store(look, index, drawn);
                 // Outside any window update: `None` reaches every window.
                 for old in this.slide_images.prune() {
                     cx.drop_image(old, None);
@@ -407,7 +461,7 @@ mod tests {
             width: 640,
             height: 360,
         };
-        let drawn = picture(job, &Mutex::default(), size).unwrap();
+        let drawn = draw(job, &Mutex::default(), size).picture.unwrap();
         // BGRA: the most of each color that is not hidden.
         let pixels = drawn.as_bytes(0).unwrap().as_chunks::<4>().0;
         let count = |color: [u8; 4]| pixels.iter().filter(|p| **p == color).count();
@@ -440,7 +494,7 @@ mod tests {
             width: 320,
             height: 180,
         };
-        let drawn = picture(job, &Mutex::default(), size).unwrap();
+        let drawn = draw(job, &Mutex::default(), size).picture.unwrap();
         let pixels = drawn.as_bytes(0).unwrap().as_chunks::<4>().0;
         // Blue, green, red: a quarter of the slide.
         assert_eq!(pixels[20 * 320 + 20], [196, 114, 68, 255]);
@@ -474,6 +528,7 @@ mod tests {
             background: slides::color_background(background::BLACK),
             footer: None,
             footer_shown: false,
+            pictures: Default::default(),
         }
     }
 
@@ -513,7 +568,8 @@ mod tests {
                 .cue;
             let coverage = text::layers(&cue).unwrap().coverage();
             let shown = ink(|x, y| coverage[((y * width + x) * 4) as usize], output);
-            let picture = picture(job(lines, output), &Default::default(), size).unwrap();
+            let picture = draw(job(lines, output), &Default::default(), size);
+            let picture = picture.picture.unwrap();
             let pixels = picture.as_bytes(0).unwrap();
             let drawn = ink(|x, y| pixels[((y * size.width + x) * 4 + 3) as usize], size);
             for (a, b) in shown.into_iter().zip(drawn) {
@@ -539,7 +595,7 @@ mod tests {
                 .map(|_| {
                     let job = job(4, output);
                     let started = Instant::now();
-                    assert!(picture(job, &Default::default(), size).is_some());
+                    assert!(draw(job, &Default::default(), size).picture.is_some());
                     started.elapsed().as_secs_f64() * 1000.
                 })
                 .collect();

@@ -1,7 +1,7 @@
 //! The Format pane of a chosen element, Style and Arrange, and the toolbar's
 //! list of shapes (M4-01a, EW8-OBS-116). Its Text tab is that of the slide's
 //! words (`format_pane`).
-use super::format_pane::{Ctl, Menu, Num, Pick, SHADOW, label, section};
+use super::format_pane::{Ctl, MediaKind, Menu, Num, Pick, SHADOW, label, section};
 use super::*;
 use crate::operator::{StatusHint, check_box};
 use crate::ui::theme::{self, ACCENT};
@@ -417,11 +417,14 @@ impl Library {
                 .flex()
                 .child(self.color_dropdown(ctl, pick, cx))
         };
-        // What is off shows only that it is off.
+        // What is off shows only that it is off. A picture is its own fill: the
+        // Media tab changes it.
         div()
-            .child(section(t!(Msg::SectionFill)))
-            .child(self.style_menu(Ctl::ElementFill, Menu::ElementFill, free, cx))
-            .when(element.fill.is_some(), |d| {
+            .when(element.image().is_none(), |d| {
+                d.child(section(t!(Msg::SectionFill)))
+                    .child(self.style_menu(Ctl::ElementFill, Menu::ElementFill, free, cx))
+            })
+            .when(element.fill.is_some() && element.image().is_none(), |d| {
                 d.child(color(Ctl::FillColor, Pick::Fill, cx))
                     .child(slider(Num::FillOpacity, cx))
             })
@@ -451,6 +454,23 @@ impl Library {
             })
             .child(section(t!(Msg::SectionOpacity)))
             .child(slider(Num::Opacity, cx))
+    }
+
+    /// The file of a picture, another one, and how it fills its frame.
+    pub(super) fn media_tab(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(element) = self.shown_picture() else {
+            return div();
+        };
+        let free = !element.locked;
+        let name = element.image().map(|image| image.name.clone());
+        let name = name.unwrap_or_default();
+        let aspect = element.fill.as_ref().map(|fill| fill.with.aspect);
+        self.list_kind(MediaKind::Images, cx);
+        div()
+            .mt_3()
+            .child(self.media_shown(Some(&name), MediaKind::Images, cx))
+            .child(self.media_picker(t!(Msg::ReplaceMedia), free, cx))
+            .child(self.aspect_row(aspect.unwrap_or_default(), free, cx))
     }
 
     fn angle_row(&self, name: &'static str, num: Num, on: bool, cx: &mut Context<Self>) -> Div {

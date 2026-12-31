@@ -3775,6 +3775,7 @@ fn gated_preparer(
         .map(|cue| Built {
             cue,
             size_cap: None,
+            missing: Vec::new(),
         })
     })
     .unwrap();

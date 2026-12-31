@@ -147,7 +147,8 @@ impl Assets {
     }
 }
 
-/// Queues the Go Live check of one slide: its image, else its video.
+/// Queues the Go Live check of one slide: its images, or else its video. With
+/// both the video follows once the images are fine.
 fn submit_go_live_check(
     worker: &mut preflight::Worker,
     refs: &[ImageRef],
@@ -392,6 +393,7 @@ impl Operator {
                         // The file is back: shown backgrounds and the list
                         // must be rebuilt, and the report refreshed.
                         self.backgrounds.forget_substitutes();
+                        self.forget_pictures();
                         // A thumbnail that failed while the file was gone
                         // is never requested again unless it is dropped.
                         self.tile_images.retain(|(_, found)| found.is_some());
@@ -407,6 +409,9 @@ impl Operator {
                         continue;
                     }
                     if problems.is_empty() {
+                        if self.check_held_video() {
+                            continue;
+                        }
                         if let Some(held) = self.assets.held.take() {
                             self.go_live_item(held.item, held.index, held.advance);
                             self.assets.focus_live_pending = true;
@@ -436,11 +441,20 @@ impl Operator {
         let mut refs: Vec<ImageRef> = Vec::new();
         let mut videos: Vec<VideoRef> = Vec::new();
         if let Some(slide) = item.slides.get(index) {
-            match background::plan(slide.background.as_ref()) {
-                Plan::Image(image, _) => refs.push(image.clone()),
-                Plan::Video(video, ..) => videos.push(video.clone()),
-                Plan::Color(_) => {}
+            let behind = match background::plan(slide.background.as_ref()) {
+                Plan::Image(image, _) => Some(image),
+                Plan::Video(video, ..) => {
+                    videos.push(video.clone());
+                    None
+                }
+                Plan::Color(_) => None,
+            };
+            for image in slide.elements.list.iter().filter_map(|e| e.image()) {
+                if !refs.contains(image) {
+                    refs.push(image.clone());
+                }
             }
+            refs.extend(behind.filter(|image| !refs.contains(image)).cloned());
         }
         let Some(worker) = &mut self.assets.worker else {
             return false;
@@ -469,6 +483,20 @@ impl Operator {
         true
     }
 
+    /// The pictures of a held slide are settled: next is the video behind them.
+    fn check_held_video(&mut self) -> bool {
+        let Some(held) = &mut self.assets.held else {
+            return false;
+        };
+        if held.refs.is_empty() || held.videos.is_empty() {
+            return false;
+        }
+        held.refs.clear();
+        held.generation = None;
+        self.retry_held_check();
+        true
+    }
+
     /// Submits a held check that found the queue full. True when it queued.
     fn retry_held_check(&mut self) -> bool {
         let assets = &mut self.assets;
@@ -492,6 +520,9 @@ impl Operator {
     pub(crate) fn go_live_anyway(&mut self) {
         self.assets.held_problems.clear();
         self.assets.held_video_problems.clear();
+        if self.check_held_video() {
+            return;
+        }
         if let Some(held) = self.assets.held.take() {
             self.go_live_item(held.item, held.index, held.advance);
             self.assets.focus_live_pending = true;
@@ -509,6 +540,8 @@ impl Operator {
     }
 
     pub(crate) fn go_live_missing_body(&self) -> gpui::AnyElement {
+        const NAMED: usize = 4;
+        let count = self.assets.held_problems.len() + self.assets.held_video_problems.len();
         div()
             .debug_selector(|| "go-live-missing".into())
             .flex()
@@ -529,11 +562,14 @@ impl Operator {
                                 (video.name.as_str(), video_problem_label(*problem))
                             }),
                     )
-                    .take(4)
+                    .take(NAMED)
                     .map(|(name, problem)| {
                         div().child(t!(Msg::GoLiveMissingBody, name = name, problem = problem))
                     }),
             )
+            .when(count > NAMED, |d| {
+                d.child(t!(Msg::GoLiveMissingMore, count = count - NAMED))
+            })
             .into_any_element()
     }
 

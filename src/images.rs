@@ -929,6 +929,20 @@ pub fn image_ref(profile: &Path, name: &str) -> Result<ImageRef, Error> {
     })
 }
 
+/// How large an image is, as it is shown.
+pub fn size(profile: &Path, name: &str) -> Result<Extent, Error> {
+    if !valid_name(name) {
+        return Err(Error::InvalidName);
+    }
+    let bytes = read_bounded(&images_dir(profile).join(name))?;
+    let go = AtomicBool::new(false);
+    match scene::decode_image(&bytes, SOURCE_CAPS, MAX_SCENE_BYTES, &go) {
+        Ok((size, _)) => Ok(size),
+        Err(PrepareError::TooLarge) => Err(Error::TooLarge),
+        Err(_) => Err(Error::Unsupported),
+    }
+}
+
 /// A media picker thumbnail: the image zoomed to cover `extent`, as RGBA.
 pub fn thumbnail(profile: &Path, name: &str, extent: Extent) -> Result<Vec<u8>, Error> {
     if !valid_name(name) {

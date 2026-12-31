@@ -429,12 +429,18 @@ backgrounds phase checked against preview and thumbnail pixels and SQLite.
 
 ## M4-01a — Elements of a slide
 
-Text boxes and shapes that stand on a slide besides its words (EW8-OBS-116). What EasyWorship
+Text boxes, shapes and pictures that stand on a slide besides its words (EW8-OBS-116). What EasyWorship
 does where its manual is silent is PP-ED-08; the values below are Sela's choice until then.
 
 - **Text** adds a box and opens it for typing. **Shape** opens a list with a search, five
   groups and about 50 shapes; arrows and Enter choose one. Both land in the middle of the
   slide, 40 pixels aside when an element is there already. Themes and Layouts have none yet.
+- **Media** lists the images of the profile, with **Import…** under them. The chosen one lands
+  in the middle in its own size, but no larger than 1280x720. Videos cannot be elements yet.
+- A picture is an element without words. In the place of **Text** its pane has **Media**: the
+  file's name, **Replace Media…** and **Aspect Ratio**, which begins with Maintain. Another file
+  keeps the place, the size and the style. Style has no Fill for it. Its shadow is that of what
+  is seen, so a cut-out picture has the shadow of its outline.
 - The slide is 1920x1080 for elements, whatever the output is (`element::CANVAS`). A drag moves,
   eight handles resize, the round one turns, the yellow point changes the form. Shift keeps a
   move straight, the proportions, or steps of 15 degrees. One drag is one undo step, and a
@@ -456,8 +462,17 @@ does where its manual is silent is PP-ED-08; the values below are Sela's choice 
   on an item leaves a slide of a picture alone, with or without text boxes on it.
 - Limits: 32 elements a slide, 2,048 bytes and 32 lines of words in each.
 
+A picture is stored by name and hash, as a background is. A file that is gone, changed or
+damaged leaves only its own place empty: the rest of the slide is drawn, Preview and the editor
+name the file, and Go Live asks before it goes on without it, first about pictures and then
+about a video behind them. The files are looked at again when the image list is read. A picture
+on the live slide cannot be deleted. One that was chosen in the editor and read late goes only to
+the slide or element it was chosen for, waits for a save, and leaves the caret where it is. Preflight, bundles, Locate and
+"used by" in the Media tab count these pictures too.
+
 `src/element.rs` has the model and its bytes, `element/shapes.rs` the outlines,
-`element/edit.rs` what a drag or a button does to an element, `element/paint.rs` the drawing,
+`element/pictures.rs` the files that were read, at most 128 MiB of them in the size they are
+drawn, `element/edit.rs` what a drag or a button does to an element, `element/paint.rs` the drawing,
 `song_library/canvas.rs` the slide in the editor and `song_library/element_pane.rs` its tabs.
 
 A preparation worker draws the elements into at most two pictures, `scene::Sheet`: one behind
@@ -473,12 +488,18 @@ At 3840x2160 one element with the largest border, shadow and reflection takes up
 about 270 MB while it is drawn. An element that would need more than 16 million pixels with
 what is beside the slide makes all of the slide's elements half as fine (`paint::MAX_AREA`).
 
+Pictures of 16 megapixels in an optimized build on the busy orb: one that fills a 4K slide 1.1 s,
+and 0.5 s when it was read before; eight of 480x270 at 1080p 1.9 s, then 0.1 s; eight that each
+fill a 4K slide 8 s every time, since they do not all fit in what is kept. While a large picture
+is resized in the editor the slide follows about five times a second: each size is read again.
+
 GPUI at `a84689073d296dfd39987bc7dd478e43ef76d83a`: `crates/gpui/src/path_builder.rs` and
 `examples/painting.rs` (handles and outlines are paths), `elements/canvas.rs`.
 
 Checks: `element::*` in the library, `song_library::canvas::tests`, the element test in
 `src/audience/compositor.rs`, and `scripts/elements-x11.py`, which adds, drags, turns, locks,
-types and stores in the real editor and reads the output.
+types, places a picture and stores in the real editor, reads the output, and goes live again
+without the picture's file.
 
 ## Ownership and reference patterns
 

@@ -6,7 +6,7 @@
 use crate::{
     arrangement::{SectionId, Variant, VariantId},
     background::{self, Background, Fill},
-    element::{Elements, paint},
+    element::{Elements, Pictures, paint},
     fonts::Resolved,
     format::{Align, Shadow, Size, SlideFormat, VAlign},
     scene::{
@@ -733,25 +733,31 @@ pub fn cue(
     let cue = cue_with_footer(
         version, slide, None, resolved, extent, caps, cap, background,
     )?;
-    with_elements(cue, slide, resolved, &AtomicBool::new(false))
+    let none = Pictures::default();
+    let cue = with_elements(cue, slide, resolved, &none, &AtomicBool::new(false));
+    cue.map(|(cue, _)| cue)
 }
 
-/// `cue` with the elements of its slide, drawn here unless `cancel` is set.
+/// `cue` with the elements of its slide, drawn here unless `cancel` is set, and
+/// the pictures among them that cannot be shown. Reads their files.
 pub fn with_elements(
     cue: PreparedCue,
     slide: &Slide,
     resolved: &Resolved,
+    pictures: &Pictures,
     cancel: &AtomicBool,
-) -> Result<PreparedCue, PrepareError> {
+) -> Result<(PreparedCue, paint::Missing), PrepareError> {
     if slide.elements.is_empty() {
-        return Ok(cue);
+        return Ok((cue, Vec::new()));
     }
     let room = MAX_SCENE_BYTES - cue.resource_bytes();
-    let sheets = paint::sheets(&slide.elements, resolved, cue.extent(), room, cancel);
+    let output = cue.extent();
+    let (sheets, missing) =
+        paint::sheets(&slide.elements, resolved, pictures, output, room, cancel);
     if cancel.load(Ordering::Acquire) {
         return Err(PrepareError::Cancelled);
     }
-    cue.with_sheets(sheets)
+    Ok((cue.with_sheets(sheets)?, missing))
 }
 
 /// The words of `cue`, still without elements, plus the copyright strip `footer` (`copyright_strip`) drawn centred

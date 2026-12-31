@@ -49,7 +49,7 @@ neither paths nor SQLite messages nor lyric payloads; don't log Commands/Replies
 
 ## Schema and durable meaning
 
-Current schema 18 uses `application_id=0x53454c41`, `user_version=18`, foreign keys on,
+Current schema 19 uses `application_id=0x53454c41`, `user_version=19`, foreign keys on,
 default rollback journal and synchronous FULL. `songs` tracks head/tombstone;
 `song_revisions` stores immutable original UTF-8 payloads. Encoding is repeated
 little-endian u32 byte-length + UTF-8: title, authors, copyright, license, then
@@ -163,6 +163,9 @@ place is in `section_ids`, as for formats and backgrounds. Damaged bytes, or an 
 Sela does not know, make the read fail as corrupt; nothing is dropped. In a `.selaschedule`
 they are the field `elements` of a section and make it version 11, which is written only when
 a slide has some.
+
+Schema 19 changes no table. It is the first whose elements may be pictures (name and hash of
+the file), which a Sela of schema 18 would call damaged. A schedule with one is version 12.
 
 ## Alert templates (schema 11, M3-04)
 

@@ -387,6 +387,123 @@ fn go_live_on_a_missing_video_asks_and_cancel_keeps_the_scene(cx: &mut TestAppCo
     });
 }
 
+/// Slides with pictures on them (M4-01a): one of a picture that is there, one of
+/// a picture that is not, and one of both a picture and a missing video behind it.
+fn pictured(
+    cx: &mut TestAppContext,
+    dir: &tempfile::TempDir,
+) -> (VisualTestContext, Entity<Operator>) {
+    use sela::element::{Element, Frame};
+    let (library, video) = library_with_video_song(dir);
+    let folder = sela::images::images_dir(dir.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("sun.png"), png(64, 36, [30, 110, 210, 255])).unwrap();
+    let sun = sela::images::image_ref(dir.path(), "sun.png").unwrap();
+    let gone = ImageRef {
+        name: "lost.png".into(),
+        ..sun.clone()
+    };
+    let lost_video = VideoRef {
+        name: "gone.mp4".into(),
+        ..video
+    };
+    let mut song = song("A Pictured Hymn", None, None);
+    let first = song.sections[0].clone();
+    song.sections = [(&sun, None), (&gone, None), (&sun, Some(lost_video))]
+        .into_iter()
+        .map(|(image, behind)| {
+            let frame = Frame {
+                left: 0,
+                top: 0,
+                width: 640,
+                height: 360,
+            };
+            let mut section = first.clone();
+            section.id = SectionId::allocate();
+            section.elements.list = vec![Element::picture(image.clone(), frame)];
+            section.background = behind.map(Background::video);
+            section
+        })
+        .collect();
+    let mut repository = Repository::open(&library).unwrap();
+    repository.save_song(None, song).unwrap();
+    drop(repository);
+    let (mut cx, operator) = open_with(cx, library, Arc::new(|| Ok(located())));
+    settle(&mut cx, &operator, "located", ready);
+    preview(&mut cx, &operator, "A Pictured Hymn");
+    (cx, operator)
+}
+
+#[gpui::test]
+fn go_live_checks_the_pictures_on_a_slide_and_then_its_video(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = pictured(cx, &dir);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "a slide with its picture", |o| {
+        o.live_slide == Some(0) && live_version(o).is_some()
+    });
+    assert_eq!(operator.read_with(&cx, |o, _| o.live_message.clone()), None);
+
+    // Preview says it before that slide goes live.
+    operator.update(&mut cx, |o, cx| {
+        o.slide_images.enabled = true;
+        cx.notify();
+    });
+    assert_eq!(operator.read_with(&cx, |o, _| o.preview_warning()), None);
+    click(&mut cx, "preview-slide-1");
+    settle(&mut cx, &operator, "a warning in Preview", |o| {
+        o.preview_warning()
+            .is_some_and(|w| w.contains("‘lost.png’"))
+    });
+    operator.update(&mut cx, |o, _| o.slide_images.enabled = false);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the lost picture", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    operator.read_with(&cx, |o, _| {
+        let problems = o.assets.held_problems.iter();
+        let names: Vec<_> = problems.map(|(image, _)| image.name.as_str()).collect();
+        assert_eq!(names, ["lost.png"]);
+        assert_eq!(o.live_slide, Some(0), "the audience scene is unchanged");
+    });
+    // Anyway: the slide without it, and a note that says so.
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "live without it", |o| {
+        o.live_slide == Some(1) && o.live_message.is_some()
+    });
+    let message = operator.read_with(&cx, |o, _| o.live_message.clone());
+    assert!(message.unwrap().contains("‘lost.png’"));
+
+    // The file is back: Preview has nothing to say any more. Without it, it has.
+    operator.update(&mut cx, |o, _| o.slide_images.enabled = true);
+    let folder = sela::images::images_dir(dir.path());
+    let scan = |cx: &mut VisualTestContext, warns: bool| {
+        operator.update(cx, |o, cx| {
+            o.submit_image_job(sela::images::Job::Scan);
+            cx.notify();
+        });
+        settle(cx, &operator, "looked at again", |o| {
+            o.preview_warning().is_some() == warns
+        });
+    };
+    std::fs::copy(folder.join("sun.png"), folder.join("lost.png")).unwrap();
+    scan(&mut cx, false);
+    std::fs::remove_file(folder.join("lost.png")).unwrap();
+    scan(&mut cx, true);
+    operator.update(&mut cx, |o, _| o.slide_images.enabled = false);
+
+    // Its picture is fine, the video behind it is not.
+    click(&mut cx, "preview-slide-2");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the lost video", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    operator.read_with(&cx, |o, _| {
+        assert!(o.assets.held_problems.is_empty());
+        assert_eq!(o.assets.held_video_problems[0].0.name, "gone.mp4");
+    });
+}
+
 #[gpui::test]
 fn without_ffmpeg_go_live_on_a_video_asks_before_showing_black(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -469,4 +586,67 @@ fn a_full_check_queue_holds_a_video_go_live_until_the_check_answers(cx: &mut Tes
         operator.read_with(&cx, |o, _| o.assets.held_video_problems.clone()),
         [(gone, Substitute::Missing)]
     );
+}
+
+#[gpui::test]
+fn go_live_asks_about_each_lost_file_once_and_then_about_the_video(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = pictured(cx, &dir);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| {
+        o.live_slide == Some(0) && live_version(o).is_some()
+    });
+    // The lost picture three times, and the lost video behind it.
+    operator.update(&mut cx, |o, _| {
+        let item = o.preview.as_mut().unwrap();
+        let mut slides = item.slides.to_vec();
+        slides[1].background = slides[2].background.clone();
+        let lost = slides[1].elements.list[0].clone();
+        slides[1].elements.list.extend([lost.clone(), lost]);
+        item.slides = slides.into();
+    });
+    click(&mut cx, "preview-slide-1");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the picture", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing)
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.assets.held_problems.len(), 1);
+        assert!(o.assets.held_video_problems.is_empty());
+    });
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "the video", |o| {
+        o.dialog == Some(Dialog::GoLiveMissing) && !o.assets.held_video_problems.is_empty()
+    });
+    operator.read_with(&cx, |o, _| {
+        assert!(o.assets.held_problems.is_empty());
+        assert_eq!(o.live_slide, Some(0), "the audience scene is unchanged");
+    });
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "live anyway", |o| {
+        o.live_slide == Some(1) && o.dialog.is_none()
+    });
+}
+
+#[gpui::test]
+fn a_picture_on_a_live_slide_is_not_deleted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = pictured(cx, &dir);
+    let delete = |cx: &mut VisualTestContext| {
+        operator.update(cx, |o, _| {
+            o.video.category = crate::operator::Category::Images;
+            o.selected_image = Some("sun.png".into());
+        });
+        cx.update(|w, cx| operator.update(cx, |o, cx| o.delete_media(w, cx)));
+        operator.read_with(cx, |o, _| o.dialog.clone())
+    };
+    click(&mut cx, "Media");
+    settle(&mut cx, &operator, "listed", |o| o.images.len() == 1);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| {
+        o.live_slide == Some(0) && live_version(o).is_some()
+    });
+    assert_eq!(delete(&mut cx), None);
+    let message = operator.read_with(&cx, |o, _| o.media_message.clone());
+    assert!(message.unwrap().contains("is live"));
 }

@@ -86,6 +86,7 @@ impl Operator {
                 Ok(images::Reply::Images(Ok(listed))) => {
                     // The folder changed: a missing image may be back.
                     self.backgrounds.forget_substitutes();
+                    self.forget_pictures();
                     if self
                         .selected_image
                         .as_ref()

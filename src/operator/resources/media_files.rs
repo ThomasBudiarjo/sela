@@ -311,10 +311,9 @@ impl Operator {
     fn media_kept(&self, file: &MediaFile) -> Option<String> {
         let shows = |item: &Item| {
             let mut slides = item.slides.iter();
-            slides.any(|slide| match background::plan(slide.background.as_ref()) {
-                Plan::Image(image, _) => *file == MediaFile::Image(image.name.clone()),
-                Plan::Video(video, ..) => *file == MediaFile::Video(video.name.clone()),
-                _ => false,
+            slides.any(|slide| {
+                let fills = slide.background.iter().chain(slide.elements.fills());
+                fills.into_iter().any(|fill| file.is_shown_by(fill))
             })
         };
         let logo = self.logo.as_ref().map(|logo| &logo.name);

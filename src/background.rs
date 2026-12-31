@@ -266,6 +266,32 @@ pub fn plan(background: Option<&Background>) -> Plan<'_> {
 /// centered on opaque black bars. `None` for empty extents or a length that
 /// does not match `from`.
 pub fn fit(src: &[u8], from: Extent, to: Extent, aspect: Aspect) -> Option<Vec<u8>> {
+    fit_on(src, from, to, aspect, Rgba([0, 0, 0, 255]))
+}
+
+/// The same on nothing: for a picture that is itself an element of a slide.
+/// Clear pixels have no color that could bleed into their neighbours.
+pub fn fit_clear(mut src: Vec<u8>, from: Extent, to: Extent, aspect: Aspect) -> Option<Vec<u8>> {
+    let clear = Rgba([0; 4]);
+    if src.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
+        return fit_on(&src, from, to, aspect, clear);
+    }
+    for [r, g, b, a] in src.as_chunks_mut::<4>().0 {
+        for color in [r, g, b] {
+            *color = ((u16::from(*color) * u16::from(*a) + 127) / 255) as u8;
+        }
+    }
+    let mut out = fit_on(&src, from, to, aspect, clear)?;
+    for [r, g, b, a] in out.as_chunks_mut::<4>().0 {
+        let whole = u16::from(*a).max(1);
+        for color in [r, g, b] {
+            *color = ((u16::from(*color) * 255 + whole / 2) / whole).min(255) as u8;
+        }
+    }
+    Some(out)
+}
+
+fn fit_on(src: &[u8], from: Extent, to: Extent, aspect: Aspect, bars: Rgba<u8>) -> Option<Vec<u8>> {
     if [from.width, from.height, to.width, to.height].contains(&0)
         || src.len() as u64 != u64::from(from.width) * u64::from(from.height) * 4
     {
@@ -289,7 +315,7 @@ pub fn fit(src: &[u8], from: Extent, to: Extent, aspect: Aspect) -> Option<Vec<u
             let w = ((fw * scale).round() as u32).clamp(1, to.width);
             let h = ((fh * scale).round() as u32).clamp(1, to.height);
             let inner = scaled(&source, w, h);
-            let mut out = RgbaImage::from_pixel(to.width, to.height, Rgba([0, 0, 0, 255]));
+            let mut out = RgbaImage::from_pixel(to.width, to.height, bars);
             imageops::replace(
                 &mut out,
                 &inner,
@@ -429,6 +455,29 @@ pub(crate) mod tests {
     fn pixel(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let at = ((y * width + x) * 4) as usize;
         rgba[at..at + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn a_picture_on_nothing_has_clear_bars_and_no_dark_edges() {
+        const CLEAR: [u8; 4] = [0; 4];
+        // A clear pixel that says black beside a red one.
+        let half = raster(&[&[R, CLEAR]]);
+        let wide = fit_clear(half, extent(2, 1), extent(8, 8), Aspect::Maintain).unwrap();
+        assert_eq!(pixel(&wide, 8, 0, 0), CLEAR, "a bar");
+        assert_eq!(pixel(&wide, 8, 0, 4), R);
+        let seen = wide.as_chunks::<4>().0.iter().filter(|p| p[3] > 8);
+        for [r, g, b, a] in seen {
+            assert!(*r > 240 && (*g, *b) == (0, 0), "{r} {g} {b} {a}");
+        }
+        // What is solid is fitted as a background is, but for the bars.
+        let solid = raster(&[&[R, G], &[B, R]]);
+        for aspect in [Aspect::Stretch, Aspect::Zoom] {
+            let (from, to) = (extent(2, 2), extent(5, 3));
+            assert_eq!(
+                fit_clear(solid.clone(), from, to, aspect),
+                fit(&solid, from, to, aspect)
+            );
+        }
     }
 
     #[test]

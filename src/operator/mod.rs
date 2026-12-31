@@ -593,6 +593,8 @@ pub(super) struct Operator {
     pub(super) cue_failed: bool,
     /// Slide backgrounds fitted to the output extent (M1-05h).
     pub(super) backgrounds: images::BackgroundCache,
+    /// Pictures among the elements of slides, for the workers that draw them.
+    pub(super) pictures: Arc<sela::element::Pictures>,
     /// At most one background job with the image worker, so an import still
     /// finds a free slot in its two-job queue.
     pub(super) background_job: Option<images::BackgroundKey>,
@@ -680,6 +682,10 @@ impl Operator {
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf);
         let assets = Assets::start(profile.as_deref(), visited.clone());
+        let pictures = Arc::new(match profile.clone() {
+            Some(profile) => sela::element::Pictures::of(profile, visited.clone()),
+            None => Default::default(),
+        });
         let bundles = bundles::Bundles::start(profile.as_deref());
         let profile_for_video = profile.clone();
         let autosave = autosave::AutosaveState::start(profile.as_deref(), cx);
@@ -873,6 +879,7 @@ impl Operator {
             deferred_send: None,
             cue_failed: false,
             backgrounds: images::BackgroundCache::new(images::BACKGROUND_BUDGET),
+            pictures,
             background_job: None,
             slide_images: Default::default(),
             tile_images: Vec::new(),

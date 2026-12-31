@@ -48,7 +48,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -72,6 +72,8 @@ pub const LOOKS_VERSION: u32 = 10;
 /// First version whose slides may have elements (`elements` of a section,
 /// `element::Elements::encode`).
 pub const ELEMENTS_VERSION: u32 = 11;
+/// First version whose elements may be pictures.
+pub const PICTURES_VERSION: u32 = 12;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -536,7 +538,10 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let verses = file.scripture.iter().map(|item| (&item.theme, true));
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
-    let version = if sections.any(|section| !section.elements.is_empty()) {
+    let picture = |s: &Section| s.elements.fills().any(|fill| fill.image_ref().is_some());
+    let version = if sections.clone().any(picture) {
+        PICTURES_VERSION
+    } else if sections.any(|section| !section.elements.is_empty()) {
         ELEMENTS_VERSION
     } else if verses
         .chain(songs)

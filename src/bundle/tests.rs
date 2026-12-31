@@ -845,6 +845,11 @@ fn pictures_and_fonts_behind_verses_go_along() {
     // Its text boxes name a font that its words do not.
     let mut boxed = self::item(1, song("Boxes", None, None));
     boxed.song.sections[0].elements = crate::element::tests::rich();
+    // And one is a picture, of which the other machine has another by its name.
+    let sun = put_image(&source.profile, "Sun.png", &png([200, 9, 9]));
+    put_image(&target.profile, "Sun.png", &png([9, 200, 9]));
+    let sun = crate::element::Element::picture(sun, crate::element::tests::FRAME);
+    boxed.song.sections[0].elements.list.push(sun);
     let mut item = verses("SYN", true, 0);
     let verse = item.snapshot.verses[0].0;
     let all = crate::schedule::ItemTheme::new(look("All.png", 40), false);
@@ -856,13 +861,22 @@ fn pictures_and_fonts_behind_verses_go_along() {
     };
     let package = source.profile.join("Verses.selapackage");
     let summary = export(&source, &file, &package);
-    assert_eq!(summary.embedded, ["All.png", "One.png"]);
+    assert_eq!(summary.embedded, ["Sun.png", "All.png", "One.png"]);
     let fonts = summary.fonts.iter().map(|font| font.family.as_str());
     let fonts: Vec<&str> = fonts.collect();
     assert_eq!(fonts, ["Inter", "Font of All.png", "Font of One.png"]);
     let imported = import_schedule(&target.profile, &package, &no()).unwrap();
     assert_eq!(imported.added, ["All.png", "One.png"]);
-    assert_eq!(schedule_file::read(&imported.schedule).unwrap(), file);
+    let mut opened = schedule_file::read(&imported.schedule).unwrap();
+    let section = &mut opened.items[0].song.sections[0];
+    let picture = section.fills_mut().last().unwrap();
+    let stored = picture.image_ref().unwrap().clone();
+    assert_ne!(stored.name, "Sun.png");
+    assert!(images::decode_background(&target.profile, &stored).is_ok());
+    if let Fill::Media(Some(image)) = &mut picture.fill {
+        image.name = "Sun.png".into();
+    }
+    assert_eq!(opened, file);
 }
 
 /// A schedule pinning a video on a song master and one on a theme snapshot.

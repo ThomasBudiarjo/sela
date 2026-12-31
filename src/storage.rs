@@ -165,6 +165,13 @@ impl Section {
         let boxes = boxes.filter(|element| !element.words.trim().is_empty());
         std::iter::once(&self.format).chain(boxes.map(|element| &element.format))
     }
+    /// What fills the slide and its elements: each may name a file.
+    pub fn fills(&self) -> impl Iterator<Item = &Background> {
+        self.background.iter().chain(self.elements.fills())
+    }
+    pub fn fills_mut(&mut self) -> impl Iterator<Item = &mut Background> {
+        self.background.iter_mut().chain(self.elements.fills_mut())
+    }
 }
 impl Song {
     pub fn arrangement(&self, version: Version) -> Result<Arrangement> {
@@ -366,10 +373,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 18] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+const SCHEMA_VERSIONS: [i64; 19] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 ];
-const CURRENT: i64 = 18;
+const CURRENT: i64 = 19;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -387,6 +394,9 @@ PRAGMA user_version=17;";
 // something, by `element::Elements::encode`.
 const SCHEMA18: &str = "CREATE TABLE section_elements(song BLOB NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL, elements BLOB NOT NULL CHECK(length(elements)<=32768), PRIMARY KEY(song,revision,position), FOREIGN KEY(song,revision,position) REFERENCES section_ids(song,revision,position));
 PRAGMA user_version=18;";
+// The first schema whose elements may be pictures: an older Sela would call
+// them damaged.
+const SCHEMA19: &str = "PRAGMA user_version=19;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -858,6 +868,7 @@ impl Repository {
             tx.execute_batch(SCHEMA16)?;
             tx.execute_batch(SCHEMA17)?;
             tx.execute_batch(SCHEMA18)?;
+            tx.execute_batch(SCHEMA19)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1057,6 +1068,9 @@ impl Repository {
             if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA18").is_some() {
                 std::process::abort();
             }
+        }
+        if version < 19 && upgrade {
+            tx.execute_batch(SCHEMA19)?;
         }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
@@ -3198,7 +3212,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        repo.db.execute_batch("PRAGMA user_version=19").unwrap();
+        repo.db.execute_batch("PRAGMA user_version=99").unwrap();
         drop(repo);
         let before = std::fs::read(&p).unwrap();
         assert_eq!(
@@ -3456,7 +3470,7 @@ mod tests {
     }
     #[test]
     fn rejects_newer_foreign_corrupt_without_replacement() {
-        for sql in ["PRAGMA user_version=19", "PRAGMA application_id=42"] {
+        for sql in ["PRAGMA user_version=99", "PRAGMA application_id=42"] {
             let (_d, p, r) = fixture();
             r.db.execute_batch(sql).unwrap();
             drop(r);
@@ -5870,6 +5884,21 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_eq!(schema_of(&backup), 17);
         let old = Repository::open_internal(&backup, false).unwrap();
         assert_eq!(old.song(v).unwrap(), titled("Seventeen"));
+    }
+    #[test]
+    fn schema18_elements_stay_behind_a_verified_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let mut song = titled("Eighteen");
+        song.sections[0].elements = crate::element::tests::rich();
+        let mut repo = Repository::open(&path).unwrap();
+        let v = repo.save_song(None, song.clone()).unwrap();
+        repo.db.execute_batch("PRAGMA user_version=18;").unwrap();
+        drop(repo);
+        let repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.song(v).unwrap(), song);
+        assert_eq!(schema_of(&d.path().join("library.schema18-backup")), 18);
     }
     #[test]
     fn schema17_migration_abort_keeps_schema17_and_the_verified_backup() {

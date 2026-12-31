@@ -4,7 +4,7 @@
 //! so it runs on `Worker`, never on the UI thread. Policy and limits:
 //! `docs/images.md`, `docs/media.md`.
 use crate::{
-    background::{ImageRef, VideoRef},
+    background::{Background, ImageRef, VideoRef},
     fonts::{self, Fonts},
     format::SlideFormat,
     images::{self, Relinked, Substitute},
@@ -264,9 +264,9 @@ pub fn check(
             .and_then(|b| b.image_ref())
             .map(|image| (Use::Master, image))
             .into_iter()
-            .chain(song.sections.iter().enumerate().filter_map(|(i, s)| {
-                let image = s.background.as_ref()?.image_ref()?;
-                Some((Use::Slide(i), image))
+            .chain(song.sections.iter().enumerate().flat_map(|(i, s)| {
+                let images = s.fills().filter_map(Background::image_ref);
+                images.map(move |image| (Use::Slide(i), image))
             }));
         for (at, image) in uses {
             let problem = match verdicts.judge(profile, image) {
@@ -278,6 +278,7 @@ pub fn check(
                 Verdict::Problem(problem) => problem,
             };
             match item.images.iter_mut().find(|i| i.image == *image) {
+                Some(issue) if issue.uses.last() == Some(&at) => {}
                 Some(issue) => issue.uses.push(at),
                 None => item.images.push(ImageIssue {
                     image: image.clone(),
@@ -791,6 +792,22 @@ mod tests {
         let fonts = report.items[0].fonts.iter();
         let fonts: Vec<_> = fonts.map(|f| (&f.family[..], &f.slides[..])).collect();
         assert_eq!(fonts, [("Lost Font", &[1][..]), ("Gone Font", &[1][..])]);
+    }
+
+    #[test]
+    fn preflight_reports_the_pictures_on_a_slide_once_each() {
+        let f = fixture();
+        let picture = |image: &ImageRef| {
+            crate::element::Element::picture(image.clone(), crate::element::tests::FRAME)
+        };
+        let mut full = slide(Some(&f.moved), None);
+        full.elements.list = vec![picture(&f.moved), picture(&f.edited), picture(&f.edited)];
+        let songs = [song("Pictures", None, vec![slide(None, None), full])];
+        let report = check(&f.profile, &songs, &f.fonts, &|| false).unwrap();
+        let images = report.items[0].images.iter();
+        let images: Vec<_> = images.map(|i| (&i.image, &i.uses[..])).collect();
+        let second = [Use::Slide(1)];
+        assert_eq!(images, [(&f.moved, &second[..]), (&f.edited, &second[..])]);
     }
 
     #[test]

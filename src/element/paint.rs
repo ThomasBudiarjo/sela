@@ -1,11 +1,12 @@
 //! Draws the elements of a slide into at most two pictures: what is behind the
 //! slide's words and what is in front of them. The output, Preview, the tiles and
 //! the editor all show these, so they cannot differ. Preparation workers only.
-use super::{Element, Elements, INSET, Shape};
+use super::{Element, Elements, INSET, Pictures, Shape};
 use crate::{
-    background::Fill,
+    background::{Fill, ImageRef},
     fonts::Resolved,
     format::Margins,
+    images::Substitute,
     light::{linear, srgb},
     scene::{Extent, ShadowStyle, Sheet},
     slides, text,
@@ -121,6 +122,12 @@ pub fn sizes(elements: &Elements, faces: &Resolved) -> Vec<Option<u16>> {
 /// Pixels one element may be drawn on, which takes about 18 bytes for each. A
 /// 4K output with its shadows and mirror images fits.
 const MAX_AREA: usize = 16 * 1024 * 1024;
+
+/// Pixels a picture is fitted to; a larger box shows it that much coarser.
+const MAX_PICTURE: f32 = 8. * 1024. * 1024.;
+
+/// Pictures that could not be shown, and why. Their elements are drawn without.
+pub type Missing = Vec<(ImageRef, Substitute)>;
 
 /// Whole output pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +275,68 @@ impl Picture {
         for (pixel, ink) in self.rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
             over(pixel, color, f32::from(*ink) / 255. * opacity);
         }
+    }
+
+    /// `shown`, `size` large and brought here by `to`, where `mask` has ink.
+    /// Returns the ink it left.
+    fn show(
+        &mut self,
+        mask: &[u8],
+        shown: &[u8],
+        size: Extent,
+        to: Transform,
+        opacity: f32,
+    ) -> Vec<u8> {
+        let mut ink = vec![0; mask.len()];
+        let Some(back) = to.invert() else {
+            return ink;
+        };
+        let pixels = shown.as_chunks::<4>().0;
+        let (right, bottom) = (size.width as i32 - 1, size.height as i32 - 1);
+        // Beyond its edge a picture goes on as it ends; the mask ends it.
+        let at = |x: i32, y: i32| {
+            let (x, y) = (x.clamp(0, right) as usize, y.clamp(0, bottom) as usize);
+            pixels[y * size.width as usize + x]
+        };
+        let width = self.area.width();
+        let own = self.rgba.as_chunks_mut::<4>().0;
+        for (n, (pixel, (mask, ink))) in own.iter_mut().zip(mask.iter().zip(&mut ink)).enumerate() {
+            if *mask == 0 {
+                continue;
+            }
+            let (x, y) = ((n % width) as f32, (n / width) as f32);
+            let mut point = tiny_skia::Point::from_xy(x + 0.5, y + 0.5);
+            back.map_point(&mut point);
+            let (px, py) = (point.x - 0.5, point.y - 0.5);
+            let (fx, fy) = (px - px.floor(), py - py.floor());
+            let (x, y) = (px.floor() as i32, py.floor() as i32);
+            let mut sum = [0_f32; 4];
+            for (x, y, part) in [
+                (x, y, (1. - fx) * (1. - fy)),
+                (x + 1, y, fx * (1. - fy)),
+                (x, y + 1, (1. - fx) * fy),
+                (x + 1, y + 1, fx * fy),
+            ] {
+                if part <= 0. {
+                    continue;
+                }
+                let [r, g, b, a] = at(x, y);
+                let alpha = f32::from(a) / 255. * part;
+                for (sum, color) in sum.iter_mut().zip([r, g, b]) {
+                    *sum += f32::from(color) * alpha;
+                }
+                sum[3] += alpha;
+            }
+            let [r, g, b, alpha] = sum;
+            if alpha <= 0. {
+                continue;
+            }
+            let color = [r, g, b].map(|color| (color / alpha).round() as u8);
+            let seen = alpha.min(1.) * f32::from(*mask) / 255.;
+            *ink = (seen * 255.).round() as u8;
+            over(pixel, color, seen * opacity);
+        }
+        ink
     }
 
     /// The pixels of `area`, which is inside this one's, in its row `y`.
@@ -419,17 +488,51 @@ impl Placed<'_> {
         out
     }
 
-    fn draw(&self, canvas: Canvas, onto: &mut Picture) {
+    /// From a picture `size` large that fills the box to this one's area.
+    fn hang(&self, canvas: Canvas, size: Extent) -> Transform {
+        let (width, height) = canvas.size(self.element);
+        let to = Transform::from_scale(width / size.width as f32, height / size.height as f32)
+            .post_concat(canvas.place(self.element))
+            .post_translate(-self.area.left as f32, -self.area.top as f32);
+        match self.element.rotate {
+            // On whole pixels it stays as sharp as it was fitted.
+            0 => Transform {
+                tx: to.tx.round(),
+                ty: to.ty.round(),
+                ..to
+            },
+            _ => to,
+        }
+    }
+
+    fn draw(&self, canvas: Canvas, pictures: &Pictures, missing: &mut Missing, onto: &mut Picture) {
         let element = self.element;
         let size = (self.area.width(), self.area.height());
         let mut own = Picture::new(self.area);
         let mut body = vec![0; size.0 * size.1];
-        if let Some(fill) = &element.fill
-            && let Fill::Color(color) = fill.with.fill
-        {
-            let ink = self.ink(&self.path);
-            own.paint(&ink, color, share(fill.opacity));
-            body = ink;
+        if let Some(fill) = &element.fill {
+            match &fill.with.fill {
+                Fill::Color(color) => {
+                    body = self.ink(&self.path);
+                    own.paint(&body, *color, share(fill.opacity));
+                }
+                Fill::Media(Some(image)) => {
+                    let (width, height) = canvas.size(element);
+                    let smaller = (width * height / MAX_PICTURE).sqrt().max(1.);
+                    let size = Extent {
+                        width: (width / smaller).round().max(1.) as u32,
+                        height: (height / smaller).round().max(1.) as u32,
+                    };
+                    match pictures.get(image, fill.with.aspect, size) {
+                        Ok(shown) => {
+                            let (ink, to) = (self.ink(&self.path), self.hang(canvas, size));
+                            body = own.show(&ink, &shown, size, to, share(fill.opacity));
+                        }
+                        Err(why) => missing.push((image.clone(), why)),
+                    }
+                }
+                Fill::None | Fill::Media(None) | Fill::Video { .. } => {}
+            }
         }
         if let Some(border) = &element.border
             && let Some(line) = self.line(f32::from(border.size) * canvas.scale)
@@ -538,11 +641,13 @@ impl Picture {
 pub fn sheets(
     elements: &Elements,
     faces: &Resolved,
+    pictures: &Pictures,
     output: Extent,
     room: usize,
     cancel: &AtomicBool,
-) -> [Option<Sheet>; 2] {
+) -> ([Option<Sheet>; 2], Missing) {
     let mut coarse = 1;
+    let mut missing = Missing::new();
     loop {
         let drawn = Extent {
             width: output.width.div_ceil(coarse),
@@ -567,14 +672,14 @@ pub fn sheets(
             continue;
         }
         let mut areas = areas.into_iter();
-        return sides.map(|side| {
+        let sheets = sides.map(|side| {
             let area = areas.next()??;
             let mut all = Picture::new(area);
             for placed in &side {
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
-                placed.draw(canvas, &mut all);
+                placed.draw(canvas, pictures, &mut missing, &mut all);
             }
             let place = [
                 area.left as u32,
@@ -591,6 +696,7 @@ pub fn sheets(
                 rgba: all.rgba.into(),
             })
         });
+        return (sheets, missing);
     }
 }
 
@@ -632,13 +738,17 @@ mod tests {
         assert!(elements.is_valid());
         let boxes = elements.list.iter().map(|e| Resolved::bundled(&e.format));
         let faces = Resolved::bundled(&SlideFormat::default()).with_boxes(boxes.collect());
-        sheets(
+        let go = AtomicBool::new(false);
+        let (sheets, missing) = sheets(
             &elements,
             &faces,
+            &Pictures::default(),
             output,
             usize::MAX,
-            &AtomicBool::new(false),
-        )
+            &go,
+        );
+        assert!(missing.is_empty());
+        sheets
     }
 
     /// The pixel a sheet has at a place of the output.
@@ -853,7 +963,9 @@ mod tests {
         };
         let room = 40 * 1024 * 1024;
         let go = AtomicBool::new(false);
-        let sheets = sheets(&elements, &faces, output, room, &go).map(Option::unwrap);
+        let none = Pictures::default();
+        let (sheets, _) = sheets(&elements, &faces, &none, output, room, &go);
+        let sheets = sheets.map(Option::unwrap);
         assert!(sheets.iter().map(|s| s.rgba.len()).sum::<usize>() <= room);
         for sheet in &sheets {
             assert_eq!(sheet.place, [0, 0, 3840, 2160]);
@@ -882,7 +994,7 @@ mod tests {
             behind: 0,
         };
         assert_eq!(
-            super::sheets(&away, &faces, output, room, &go),
+            super::sheets(&away, &faces, &none, output, room, &go).0,
             [None, None]
         );
     }
@@ -1006,6 +1118,147 @@ mod tests {
         assert!(shadow[2] > outline[2] + 30 && shadow[1] >= outline[1]);
     }
 
+    /// A profile with a picture of four colors, 40 by 20, its lower right corner
+    /// clear, and what draws one element that shows it.
+    fn colors() -> (
+        tempfile::TempDir,
+        impl Fn(&Element) -> (Option<Sheet>, Missing),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = crate::images::images_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = image::RgbaImage::from_fn(40, 20, |x, y| {
+            image::Rgba(match (x < 20, y < 10) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [0, 0, 0, 0],
+            })
+        });
+        picture.save(folder.join("four.png")).unwrap();
+        let pictures = Pictures::of(dir.path().into(), Vec::new());
+        let draw = move |element: &Element| {
+            let elements = Elements {
+                list: vec![element.clone()],
+                behind: 0,
+            };
+            assert!(elements.is_valid());
+            let faces = Resolved::bundled(&SlideFormat::default());
+            let go = AtomicBool::new(false);
+            let ([_, front], missing) =
+                sheets(&elements, &faces, &pictures, OUTPUT, usize::MAX, &go);
+            (front, missing)
+        };
+        (dir, draw)
+    }
+
+    #[test]
+    fn a_picture_fills_its_frame_turns_with_it_and_keeps_its_clear_parts() {
+        use crate::background::Aspect;
+        let (dir, draw) = colors();
+        let image = crate::images::image_ref(dir.path(), "four.png").unwrap();
+        // On the output 400 by 200, its corner at 200, 200.
+        let frame = Frame {
+            left: 300,
+            top: 300,
+            width: 600,
+            height: 300,
+        };
+        let mut element = Element::picture(image, frame);
+        let green = [0, 255, 0];
+        let blue = [0, 0, 255];
+        // The middles of its quarters, from the upper left by rows.
+        let quarters = |element: &Element, (dx, dy): (u32, u32)| {
+            let (front, missing) = draw(element);
+            assert!(missing.is_empty());
+            [(-1, -1), (1, -1), (-1, 1), (1, 1)].map(|(x, y): (i32, i32)| {
+                let x = 400 + x * dx as i32;
+                at(&front, x as u32, (300 + y * dy as i32) as u32)
+            })
+        };
+        let whole = [solid(RED), solid(green), solid(blue), [0; 4]];
+        assert_eq!(quarters(&element, (100, 50)), whole);
+        assert_eq!(quarters(&element, (195, 95)), whole, "to its edges");
+        element.flip.0 = true;
+        let [a, b, c, d] = whole;
+        assert_eq!(quarters(&element, (100, 50)), [b, a, d, c]);
+        element.flip = (false, true);
+        assert_eq!(quarters(&element, (100, 50)), [c, d, a, b]);
+        element.flip = (false, false);
+        element.rotate = 90;
+        assert_eq!(quarters(&element, (50, 100)), [c, a, d, b]);
+        element.rotate = 0;
+
+        // Whole in a square frame it leaves bars, through which one sees.
+        element.frame.height = 600;
+        element.frame.top = 150;
+        assert_eq!(at(&draw(&element).0, 400, 120)[3], 0);
+        element.fill.as_mut().unwrap().with.aspect = Aspect::Stretch;
+        assert_eq!(at(&draw(&element).0, 250, 120), solid(RED));
+        element.fill.as_mut().unwrap().with.aspect = Aspect::Zoom;
+        assert_eq!(quarters(&element, (195, 195)), whole);
+        element.fill.as_mut().unwrap().opacity = 50;
+        assert_eq!(at(&draw(&element).0, 250, 120), [255, 0, 0, 128]);
+        element.fill.as_mut().unwrap().opacity = 100;
+        // Another shape cuts it off.
+        element.shape = Shape::Ellipse;
+        assert_eq!(quarters(&element, (195, 195)), [[0; 4]; 4]);
+        assert_eq!(quarters(&element, (60, 60)), whole);
+    }
+
+    #[test]
+    fn a_picture_casts_the_shadow_of_what_is_seen_of_it() {
+        let (dir, draw) = colors();
+        let image = crate::images::image_ref(dir.path(), "four.png").unwrap();
+        let frame = Frame {
+            left: 300,
+            top: 300,
+            width: 600,
+            height: 300,
+        };
+        let mut element = Element::picture(image, frame);
+        element.shadow = Some(Shadow {
+            enabled: true,
+            color: [9, 9, 9],
+            // To the right.
+            angle: 0,
+            offset: 60,
+            blur: 0,
+            opacity: 100,
+        });
+        let (front, _) = draw(&element);
+        assert_eq!(at(&front, 620, 250), solid([9, 9, 9]));
+        assert_eq!(
+            at(&front, 420, 350),
+            solid([9, 9, 9]),
+            "under the clear part"
+        );
+        assert_eq!(at(&front, 620, 350)[3], 0, "it has no shadow itself");
+    }
+
+    #[test]
+    fn a_picture_that_is_gone_is_named_and_the_rest_is_drawn() {
+        let (dir, draw) = colors();
+        let image = crate::images::image_ref(dir.path(), "four.png").unwrap();
+        std::fs::remove_file(crate::images::images_dir(dir.path()).join("four.png")).unwrap();
+        let frame = Frame {
+            left: 300,
+            top: 300,
+            width: 600,
+            height: 300,
+        };
+        let mut element = Element::picture(image.clone(), frame);
+        element.border = Some(Border {
+            color: RED,
+            size: 30,
+            opacity: 100,
+        });
+        let (front, missing) = draw(&element);
+        assert_eq!(missing, [(image, Substitute::Missing)]);
+        assert_eq!(at(&front, 200, 300), solid(RED));
+        assert_eq!(at(&front, 400, 300)[3], 0);
+    }
+
     #[test]
     fn a_cancelled_slide_is_not_drawn() {
         let slide = slides::Slide {
@@ -1025,7 +1278,8 @@ mod tests {
             let black = slides::color_background([0; 3]);
             let bare =
                 slides::cue_with_footer(version, &slide, None, &faces, OUTPUT, caps, None, black);
-            slides::with_elements(bare.unwrap(), &slide, &faces, &cancel)
+            let none = Pictures::default();
+            slides::with_elements(bare.unwrap(), &slide, &faces, &none, &cancel).map(|(cue, _)| cue)
         };
         assert!(with(AtomicBool::new(false)).unwrap().sheets()[0].is_some());
         assert_eq!(

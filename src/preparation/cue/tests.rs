@@ -42,6 +42,7 @@ fn job(tag: u64) -> CueJob {
         background: slides::color_background([0, 0, 0]),
         footer: None,
         footer_shown: true,
+        pictures: Default::default(),
     }
 }
 

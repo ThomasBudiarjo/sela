@@ -277,7 +277,11 @@ Common Windows prerequisites are listed once in
   Shift, and what Shift does while an element is dragged, resized and turned. Double-click
   each; join, split and replace slides that have elements; put a text box behind the words;
   Go Live, then Clear. Record also the numbers that Fill, Border, Shadow and Reflection begin
-  with. Sela now: a text box is 960x200 and a shape 400x400 in the middle, blue; arrows move
+  with. Add a small and a very large picture with Media: record their size, the Aspect Ratio
+  they begin with, whether Style has a Fill for them, what Replace Media keeps, and what the
+  output shows when the file is gone. Sela now: a picture has its own size up to 1280x720 and
+  Maintain, no Fill, and keeps place and style when it is replaced; without its file the rest of
+  the slide is shown, after a question; a text box is 960x200 and a shape 400x400 in the middle, blue; arrows move
   by 10 pixels, with Shift by 1; Shift keeps a drag straight, the proportions, or steps of 15
   degrees; joined slides keep all elements, a split leaves them on the first; Clear hides them
   with the words. Re-run: `elements-x11.py`, `cargo test --bin sela song_library::canvas`.

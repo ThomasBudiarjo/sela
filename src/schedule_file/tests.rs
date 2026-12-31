@@ -146,6 +146,14 @@ fn elements_round_trip_as_version_11_and_only_they_raise_it() {
     v["items"][0]["song"]["sections"][0]["elements"] = "0100".into();
     let damaged = decode(v.to_string().as_bytes());
     assert_eq!(damaged, Err(ReadError::Corrupt));
+    // An older Sela says that the file is newer, not that it is damaged.
+    let mut pictured = original;
+    let elements = &mut pictured.items[1].song.sections[0].elements;
+    elements
+        .list
+        .push(crate::element::tests::picture("Sun.png"));
+    assert_eq!(value(&pictured)["version"], 12);
+    assert_eq!(decode(&encode(&pictured).unwrap()).unwrap(), pictured);
 }
 
 #[test]

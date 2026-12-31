@@ -6,13 +6,15 @@
 //! fits, so nothing falls off.
 mod edit;
 pub mod paint;
+mod pictures;
 mod shapes;
 
 use crate::{
-    background::{Background, Fill},
+    background::{Aspect, Background, Fill, ImageRef},
     format::{self, MAX_OPACITY, SlideFormat},
 };
 pub use edit::{Align, Order, Place, Side};
+pub use pictures::Pictures;
 pub use shapes::{Group, Shape};
 
 pub const CANVAS: (u32, u32) = (1920, 1080);
@@ -143,10 +145,30 @@ impl Element {
         }
     }
 
+    /// A picture as the Media button puts it on a slide: whole, in its frame.
+    pub fn picture(image: ImageRef, frame: Frame) -> Self {
+        Self {
+            fill: Some(Filling {
+                with: Background {
+                    fill: Fill::Media(Some(image)),
+                    aspect: Aspect::Maintain,
+                },
+                opacity: MAX_OPACITY,
+            }),
+            ..Self::shape(Shape::Rectangle, frame)
+        }
+    }
+
+    /// The file it shows.
+    pub fn image(&self) -> Option<&ImageRef> {
+        self.fill.as_ref()?.with.image_ref()
+    }
+
     pub fn is_valid(&self) -> bool {
         let fill = self.fill.as_ref().is_none_or(|fill| {
-            // Pictures and videos come with their own slice (THO-1005).
-            matches!(fill.with.fill, Fill::Color(_)) && fill.opacity <= MAX_OPACITY
+            // Videos come with their own slice (THO-1005).
+            let known = matches!(fill.with.fill, Fill::Color(_) | Fill::Media(Some(_)));
+            known && fill.with.is_valid() && fill.opacity <= MAX_OPACITY
         });
         let border = self
             .border
@@ -316,7 +338,8 @@ impl Elements {
 
     /// About what they take in memory.
     pub fn bytes(&self) -> usize {
-        let of = |e: &Element| std::mem::size_of_val(e) + e.words.len();
+        let name = |e: &Element| e.image().map_or(0, |image| image.name.len());
+        let of = |e: &Element| std::mem::size_of_val(e) + e.words.len() + name(e);
         self.list.iter().map(of).sum()
     }
 
@@ -334,6 +357,18 @@ impl Elements {
     pub fn sides(&self) -> [&[Element]; 2] {
         let (behind, front) = self.list.split_at(self.behind.min(self.list.len()));
         [behind, front]
+    }
+
+    /// What fills them, for whoever looks after the files of a slide.
+    pub fn fills(&self) -> impl Iterator<Item = &Background> {
+        self.list
+            .iter()
+            .filter_map(|e| Some(&e.fill.as_ref()?.with))
+    }
+
+    pub fn fills_mut(&mut self) -> impl Iterator<Item = &mut Background> {
+        let list = self.list.iter_mut();
+        list.filter_map(|e| Some(&mut e.fill.as_mut()?.with))
     }
 
     /// Canonical bytes. Callers store nothing for a slide without elements.
@@ -472,6 +507,38 @@ pub(crate) mod tests {
             bytes[at] = bad;
             assert_eq!(Elements::decode(&bytes), None, "{at}");
         }
+    }
+
+    pub(crate) fn picture(name: &str) -> Element {
+        let image = ImageRef {
+            name: name.into(),
+            sha256: [7; 32],
+        };
+        Element::picture(image, FRAME)
+    }
+
+    #[test]
+    fn a_picture_is_stored_and_a_video_or_an_unsafe_name_is_not() {
+        let one = |element: Element| Elements {
+            list: vec![element],
+            behind: 0,
+        };
+        let sun = one(picture("Sun ☀.png"));
+        assert_eq!(Elements::decode(&sun.encode()), Some(sun.clone()));
+        assert!(!one(picture("../sun.png")).is_valid());
+        let mut empty = picture("a.png");
+        empty.fill.as_mut().unwrap().with.fill = Fill::Media(None);
+        assert!(!empty.is_valid());
+        let mut video = picture("a.png");
+        video.fill.as_mut().unwrap().with = crate::background::tests::video("a.mp4", true);
+        assert!(!video.is_valid());
+        // As many as a slide holds, with the longest names.
+        let long = picture(&format!("{}.png", "a".repeat(251)));
+        let full = Elements {
+            list: vec![long; MAX_ELEMENTS],
+            behind: 3,
+        };
+        assert!(full.is_valid());
     }
 
     #[test]

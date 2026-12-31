@@ -384,7 +384,7 @@ from the start.
 To delete a file, open **Images** or **Videos**, right-click it and choose **Delete**, or
 press `Delete`. Sela first
 tells you which songs, presentations and themes show it, and whether the open schedule
-does. They show black afterwards. The file that is live and the logo cannot be deleted.
+does. Afterwards a background is black in its place, and a picture on a slide is left out. The file that is live and the logo cannot be deleted.
 **Open File Location** shows the file in its folder. **Refresh** reads the folder again.
 
 To give a file its own name, right-click it, choose **Edit Image Properties…** or **Edit
@@ -414,18 +414,20 @@ below. A theme has the same background controls.
 
 **Edit Slide Layouts** sets a background for the whole song.
 
-### Put text boxes and shapes on a slide
+### Put text boxes, shapes and pictures on a slide
 
 1. In the Song Editor press **Text** for a text box and type its words, or press **Shape**
-   and choose one from the list. Type in the list to search it.
+   and choose one from the list. Type in the list to search it. For a picture press **Media**
+   and choose a file, or **Import…** a new one.
 2. Drag it to its place. The eight handles change its size, the round one turns it, and the
    yellow point, on some shapes, changes the form. Hold `Shift` to keep a drag straight, the
    proportions, or steps of 15 degrees.
 3. In the Format pane, **Style** has the fill, border, shadow, reflection and opacity, **Text**
-   the font, and **Arrange** the order, the place and size in numbers, and **Lock**.
+   the font, and **Arrange** the order, the place and size in numbers, and **Lock**. A picture
+   has **Media** instead of **Text**: there you replace the file or set its **Aspect Ratio**.
 4. Double-click an element to change its words. Press `Esc` when you are done.
 
-To put a shape behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
+To put a shape or a picture behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
 the elements together with the words. Themes and **Edit Slide Layouts** cannot have elements yet.
 
 ### Play images and videos one after another
@@ -937,7 +939,8 @@ projector is dark, so trust the room as well as the screen.
 
 1. If the picture on screen is wrong, press **Black**. If it is fine, leave it.
 2. If **Go Live with a missing file?** opens, press **Cancel**. The audience
-   keeps the current scene. **Go Live anyway** shows black behind the text.
+   keeps the current scene. **Go Live anyway** shows the slide without it, on black if it was the
+   background.
 3. If the Live pane says "Last cue not shown: …", the audience kept the previous
    slide. Move on with **Next ›** or another item.
 4. If it says "Video stopped; the last picture stays. Restart to try again",

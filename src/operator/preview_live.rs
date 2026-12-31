@@ -806,6 +806,14 @@ impl Operator {
     /// The previewed slide's background substitution, if its image could
     /// not be prepared (owner rule: black plus this warning).
     pub(crate) fn preview_warning(&self) -> Option<String> {
+        self.preview_background_warning().or_else(|| {
+            let item = self.preview.as_ref()?.version;
+            let name = self.slide_images.missing(item, self.preview_slide)?;
+            Some(t!(Msg::ElementPictureMissing, name = name))
+        })
+    }
+
+    fn preview_background_warning(&self) -> Option<String> {
         let slide = self.preview.as_ref()?.slides.get(self.preview_slide)?;
         let (image, aspect) = match background::plan(slide.background.as_ref()) {
             Plan::Image(image, aspect) => (image, aspect),
@@ -1299,6 +1307,7 @@ impl Operator {
             background,
             footer,
             footer_shown,
+            pictures: self.pictures.clone(),
         };
         let sizing = job.sizing;
         let mut given = views::Given {
@@ -1364,7 +1373,16 @@ impl Operator {
                 continue;
             };
             match event {
-                CueEvent::Ready { cue, size_cap, .. } => {
+                CueEvent::Ready {
+                    cue,
+                    size_cap,
+                    missing,
+                    ..
+                } => {
+                    let warning = pending.warning.or_else(|| {
+                        let (image, _) = missing.first()?;
+                        Some(t!(Msg::ElementPictureMissing, name = image.name))
+                    });
                     self.size_cap = Some((pending.item, pending.extent, pending.sizing, size_cap));
                     let Some(output) = self.output.as_mut() else {
                         self.unmask.drop_submission(pending.generation);
@@ -1392,13 +1410,13 @@ impl Operator {
                                 .filter(|live| live.version == pending.item);
                             self.on_air_slide = Some(pending.index);
                             self.views.sent(pending.generation, pending.given);
-                            let clean = pending.warning.is_none();
+                            let clean = warning.is_none();
                             self.presented = Some((pending.generation, pending.index, clean));
                             if !clean {
                                 // A substituted background keeps the mask on.
                                 self.unmask.drop_submission(pending.generation);
                             }
-                            self.live_message = pending.warning;
+                            self.live_message = warning;
                         }
                         Err(refusal) => {
                             self.unmask.drop_submission(pending.generation);

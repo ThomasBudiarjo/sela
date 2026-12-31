@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** the rest of M4-01a (pictures and videos as elements, record at the end), then
+**Resume here:** the rest of M4-01a (videos as elements, record at the end), then
 M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
@@ -6326,3 +6326,35 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   test fail. Captures inspected in both languages in a large and a small window.
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
 - Next: pictures and videos as elements, with the Media button and tab.
+
+### M4-01a — Pictures on a slide (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-116, THO-1005).
+- The Song Editor's Media button puts an image of the profile on a slide as an element. It turns,
+  flips, is cut by its shape, and has border, shadow, reflection and opacity as the others have.
+  The Media tab replaces the file and sets the Aspect Ratio. Rules: `docs/song-library.md`.
+- Code: `src/element/pictures.rs`, `Element::picture`, `background::fit_clear`,
+  `Library::add_picture` and `media_tab`; `Built::missing` in `src/preparation/cue.rs`;
+  schema 19 and schedule file version 12, both only so that an older Sela refuses the file by its
+  number and does not call it damaged.
+- Decisions: files are read and fitted by the workers that draw, never on the UI thread or in a
+  frame, and at most 128 MiB of them are kept; a picture that cannot be shown leaves the rest of the
+  slide as it is, since a black slide would hide the words too; Go Live asks about the pictures
+  first and then about the video behind them; Media as the fill of a shape with words stays
+  disabled, since such an element would need both the Text and the Media tab.
+- Fixed on the way: the focus went back to the words when the list closed, which let go of the
+  new picture; the list stayed open when the focus left it with the Format pane closed.
+- An independent review found no blocker. Fixed with tests: the picture of a live slide could be
+  deleted; after "Go Live anyway" for a picture nothing asked about the lost video behind it; a
+  picture read late could land on another element; it took the keys from who was typing, and was
+  lost during a save; the question named one file several times and hid others; a deleted file was
+  shown from memory without a warning; Locate did not always clear the warning in Preview.
+- Known: resizing a very large picture in the editor is not smooth, and a deck of several pictures
+  that each fill a 4K slide is read again for every slide (numbers in `docs/song-library.md`).
+- Rules without a test: a picture that is not turned sits on whole pixels, how it ends at its edge,
+  its limit of 8 million pixels, and pictures looked up in the profiles opened earlier.
+- Checked: the full `scripts/gate.sh` in the orb ended in PASS: fmt, clippy, 1062 library and 702
+  program tests, the Windows cross-check, the build and all 28 X11 scripts. Removing a rule made a
+  test fail. Captures inspected in both languages in a large and a small window.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
+- Next: videos as elements.

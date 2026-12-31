@@ -62,8 +62,8 @@ pub fn tools() -> Vec<Tool> {
             "Creates a song, or changes the one named by song_id. When changing, fields left \
              out stay as they are, and `slides`, if given, replaces every slide. Each entry of \
              `slides` is one slide on the screen; a label such as \"Verse 1\" or \"Chorus\" \
-             starts a group and following slides of that group have an empty label. Text boxes \
-             and shapes, `elements` in get_song, cannot be changed here; they stay on the slide \
+             starts a group and following slides of that group have an empty label. Text boxes, \
+             shapes and pictures, `elements` in get_song, cannot be changed here; they stay on the slide \
              with the same lyrics, or else on the one in the same place.",
             object(
                 json!({
@@ -595,7 +595,10 @@ impl Library {
                     slide["background"] = show_background(background);
                 }
                 if !s.elements.is_empty() {
-                    let shown = |e: &Element| json!({ "shape": format!("{:?}", e.shape), "words": e.words });
+                    let shown = |e: &Element| match e.image() {
+                        Some(image) => json!({ "picture": image.name }),
+                        None => json!({ "shape": format!("{:?}", e.shape), "words": e.words }),
+                    };
                     slide["elements"] = s.elements.list.iter().map(shown).collect();
                 }
                 slide
@@ -934,6 +937,30 @@ mod tests {
 
         run(&mut library, "delete_songs", json!({ "song_ids": [id] })).unwrap();
         assert!(run(&mut library, "get_song", json!({ "song_id": id })).is_err());
+    }
+
+    #[test]
+    fn a_song_names_what_stands_on_its_slides() {
+        let (_dir, mut library) = library();
+        let song = json!({ "title": "A", "slides": [{ "lyrics": "x" }] });
+        let id = run(&mut library, "save_song", song).unwrap()["song_id"].clone();
+        let (version, mut song) = library.one(id.as_str().unwrap()).unwrap();
+        let mut words = Element::text(crate::element::tests::FRAME);
+        words.words = "Hi".into();
+        let image = crate::background::ImageRef {
+            name: "sun.png".into(),
+            sha256: [7; 32],
+        };
+        let picture = Element::picture(image, crate::element::tests::FRAME);
+        song.sections[0].elements.list = vec![words, picture];
+        library
+            .with(|db| db.save_song(Some(version), song.clone()))
+            .unwrap();
+        let shown = run(&mut library, "get_song", json!({ "song_id": id })).unwrap();
+        assert_eq!(
+            shown["slides"][0]["elements"],
+            json!([{ "shape": "Rectangle", "words": "Hi" }, { "picture": "sun.png" }])
+        );
     }
 
     #[test]

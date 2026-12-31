@@ -117,7 +117,8 @@ pub struct MediaUsers {
     pub scheduled: bool,
 }
 
-const BACKGROUNDS: &str = "(SELECT song,revision,background FROM song_backgrounds UNION ALL SELECT song,revision,background FROM section_backgrounds)";
+/// `many` are the elements of a slide, each with a fill of its own.
+const BACKGROUNDS: &str = "(SELECT song,revision,background,0 AS many FROM song_backgrounds UNION ALL SELECT song,revision,background,0 FROM section_backgrounds UNION ALL SELECT song,revision,elements,1 FROM section_elements)";
 
 impl Repository {
     /// The files that have a title or settings of their own.
@@ -195,14 +196,14 @@ impl Repository {
     pub fn media_users(&self, media: &MediaFile, schedule: &[Version]) -> Result<MediaUsers> {
         // `instr` finds the few rows worth decoding.
         let mut statement = self.db.prepare(&format!(
-            "SELECT s.id,f.title,b.background FROM songs s JOIN {BACKGROUNDS} b ON b.song=s.id AND b.revision=s.head JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 AND instr(b.background,?)>0 ORDER BY f.title COLLATE NOCASE,s.id"
+            "SELECT s.id,f.title,b.background,b.many FROM songs s JOIN {BACKGROUNDS} b ON b.song=s.id AND b.revision=s.head JOIN search_rows m ON m.song=s.id JOIN song_search f ON f.rowid=m.row WHERE s.deleted=0 AND instr(b.background,?)>0 ORDER BY f.title COLLATE NOCASE,s.id"
         ))?;
         let mut rows = statement.query([media.name().as_bytes()])?;
         let mut users = MediaUsers::default();
         let mut last = None;
         while let Some(row) = rows.next()? {
             let id = read_id(row.get(0)?)?;
-            if last != Some(id) && media.is_shown_by(&background(row, 2)?) {
+            if last != Some(id) && shown(media, row, 2)? {
                 users.titles.push(row.get(1)?);
                 last = Some(id);
             }
@@ -216,22 +217,28 @@ impl Repository {
         let themes = self.themes()?.themes.into_iter().filter(shows);
         users.titles.extend(themes.map(|theme| theme.name));
         let mut statement = self.db.prepare(&format!(
-            "SELECT background FROM {BACKGROUNDS} WHERE song=? AND revision=? AND instr(background,?)>0"
+            "SELECT background,many FROM {BACKGROUNDS} WHERE song=? AND revision=? AND instr(background,?)>0"
         ))?;
         for version in schedule {
             let item = params![&version.id.0[..], version.revision, media.name().as_bytes()];
             let mut rows = statement.query(item)?;
             while let Some(row) = rows.next()? {
-                users.scheduled |= media.is_shown_by(&background(row, 0)?);
+                users.scheduled |= shown(media, row, 0)?;
             }
         }
         Ok(users)
     }
 }
 
-fn background(row: &rusqlite::Row<'_>, column: usize) -> Result<Background> {
+/// Whether the row of `BACKGROUNDS` that begins at `column` shows the file.
+fn shown(media: &MediaFile, row: &rusqlite::Row<'_>, column: usize) -> Result<bool> {
     let encoded = row.get_ref(column)?.as_blob().map_err(|_| Error::Corrupt)?;
-    Background::decode(encoded).ok_or(Error::Corrupt)
+    if row.get(column + 1)? {
+        let elements = Elements::decode(encoded).ok_or(Error::Corrupt)?;
+        return Ok(elements.fills().any(|fill| media.is_shown_by(fill)));
+    }
+    let background = Background::decode(encoded).ok_or(Error::Corrupt)?;
+    Ok(media.is_shown_by(&background))
 }
 
 #[cfg(test)]
@@ -292,6 +299,12 @@ mod tests {
         };
         repo.save_song(None, song("Moving", Some(video("sun.mp4")), None))
             .unwrap();
+        // On a slide, beside a shape.
+        let mut boxed = song("Boxed", None, None);
+        let pictures = ["my sun.png", "sun.png"].map(crate::element::tests::picture);
+        boxed.sections[0].elements = crate::element::tests::rich();
+        boxed.sections[0].elements.list.extend(pictures);
+        repo.save_song(None, boxed).unwrap();
         // Before its last edit, or deleted.
         let old = repo.save_song(None, song("Edited", sun(), None)).unwrap();
         let new = repo
@@ -306,7 +319,7 @@ mod tests {
         let users = |file| repo.media_users(&file, &[]).unwrap().titles;
         assert_eq!(
             users(MediaFile::Image("sun.png".into())),
-            ["Announcements", "Twice", "Morning"]
+            ["Announcements", "Boxed", "Twice", "Morning"]
         );
         assert_eq!(users(MediaFile::Video("sun.mp4".into())), ["Moving"]);
         assert!(users(MediaFile::Video("sun.png".into())).is_empty());

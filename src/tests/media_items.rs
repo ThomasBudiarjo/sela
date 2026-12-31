@@ -276,7 +276,7 @@ fn deleting_a_file_says_what_shows_it_and_spares_what_is_on_screen(cx: &mut Test
     operator.read_with(&cx, |o, _| {
         let notes = o.delete_media_notes();
         assert_eq!(notes.len(), 3, "{notes:?}");
-        assert_eq!(notes[1], format!("“{MOTION}” will show black instead."));
+        assert_eq!(notes[1], format!("“{MOTION}” will be shown without it."));
         assert_eq!(notes[2], "The open schedule uses it too.");
     });
     cx.simulate_keystrokes("enter");

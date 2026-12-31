@@ -14,6 +14,7 @@
 //! jobs are dropped, a running job is told to stop, and any result at or below
 //! the fence is discarded even if it completes later.
 use crate::{
+    element::{Pictures, paint::Missing},
     fonts::Resolved,
     scene::RendererCapabilities,
     scene::{ContentVersion, Extent, PrepareError, PreparedBackground, PreparedCue},
@@ -69,11 +70,15 @@ pub struct CueJob {
     pub footer: Option<Arc<str>>,
     /// This slide draws `footer` (`CopyrightOptions::shown_on`).
     pub footer_shown: bool,
+    /// Where the pictures among the slide's elements are.
+    pub pictures: Arc<Pictures>,
 }
 
 pub struct Built {
     pub cue: PreparedCue,
     pub size_cap: Option<u16>,
+    /// Pictures among the elements the cue had to leave out.
+    pub missing: Missing,
 }
 
 pub enum CueEvent {
@@ -81,6 +86,7 @@ pub enum CueEvent {
         ticket: Ticket,
         cue: Arc<PreparedCue>,
         size_cap: Option<u16>,
+        missing: Missing,
     },
     Failed {
         ticket: Ticket,
@@ -299,10 +305,15 @@ fn run(shared: Arc<Shared>, mut builder: Builder) {
             continue;
         }
         state.done.push_back(match result {
-            Ok(Built { cue, size_cap }) => CueEvent::Ready {
+            Ok(Built {
+                cue,
+                size_cap,
+                missing,
+            }) => CueEvent::Ready {
                 ticket,
                 cue: Arc::new(cue),
                 size_cap,
+                missing,
             },
             Err(error) => CueEvent::Failed { ticket, error },
         });
@@ -376,8 +387,12 @@ impl CueJob {
             size_cap,
             self.background,
         )?;
-        let cue = slides::with_elements(cue, slide, face, cancel)?;
-        Ok(Built { cue, size_cap })
+        let (cue, missing) = slides::with_elements(cue, slide, face, &self.pictures, cancel)?;
+        Ok(Built {
+            cue,
+            size_cap,
+            missing,
+        })
     }
 }
 

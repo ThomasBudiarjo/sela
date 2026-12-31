@@ -464,18 +464,21 @@ fn groups<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<Range<usize>> {
 fn render_preview(slide: &sela::slides::Slide, backdrops: &Backdrops) -> Preview {
     let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
     let (background, substituted) = backdrops.prepare(slide);
-    let raster = pixels(slide, &resolved, background);
-    let missing = std::iter::once(&resolved).chain(resolved.boxes());
-    let warning = std::iter::once(substituted.as_deref())
-        .chain(missing.map(|face| face.warning()))
+    let raster = pixels(slide, &resolved, background, backdrops);
+    let faces = std::iter::once(&resolved).chain(resolved.boxes());
+    let left_out = raster.as_ref().and_then(|raster| raster.missing.first());
+    let left_out = left_out.map(|(image, _)| t!(Msg::ElementPictureMissing, name = image.name));
+    let warning = [substituted.as_deref(), left_out.as_deref()]
+        .into_iter()
+        .chain(faces.map(|face| face.warning()))
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
     Preview {
         key: slide_key(slide),
-        fitted: raster.as_ref().and_then(|(_, size)| *size),
+        fitted: raster.as_ref().and_then(|raster| raster.fitted),
         sizes: sela::element::paint::sizes(&slide.elements, &resolved),
-        image: raster.and_then(|(bgra, _)| image_from(&bgra, PREVIEW)),
+        image: raster.and_then(|raster| image_from(&raster.bgra, PREVIEW)),
         warning: (!warning.is_empty()).then_some(warning),
     }
 }
@@ -489,7 +492,7 @@ fn render_thumbnail(
 ) -> Option<Arc<RenderImage>> {
     let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
     let (background, _) = backdrops.prepare(slide);
-    let (bgra, _) = pixels(slide, &resolved, background)?;
+    let bgra = pixels(slide, &resolved, background, backdrops)?.bgra;
     let (scale, width) = (THUMBNAIL_SCALE as usize, PREVIEW.width as usize);
     let n = (scale * scale) as u32;
     let mut small = Vec::with_capacity(bgra.len() / (scale * scale));
@@ -528,11 +531,17 @@ struct Backdrops {
     fitted: Mutex<VecDeque<Backdrop>>,
     /// Video posters (first frames) at the preview size, same bound.
     posters: Mutex<VecDeque<Poster>>,
+    /// Those that are elements of a slide.
+    pictures: sela::element::Pictures,
 }
 
 impl Backdrops {
     fn new(profile: Option<PathBuf>) -> Self {
         Self {
+            pictures: match profile.clone() {
+                Some(profile) => sela::element::Pictures::of(profile, Vec::new()),
+                None => Default::default(),
+            },
             profile,
             fitted: Mutex::new(VecDeque::new()),
             posters: Mutex::new(VecDeque::new()),
@@ -649,16 +658,17 @@ impl Backdrops {
 
 /// One slide's preview pixels, as BGRA: the cue's fill, outline and shadow
 /// coverage layers blended in linear light over the background color or
-/// fitted image, the CPU twin of the audience compositor's shader. Also
-/// returns the laid-out font size in 1080-reference px (`None` without text).
+/// fitted image, the CPU twin of the audience compositor's shader.
 fn pixels(
     slide: &sela::slides::Slide,
     resolved: &sela::fonts::Resolved,
     background: PreparedBackground,
-) -> Option<(Vec<u8>, Option<u16>)> {
-    let cue = sela::slides::cue(
+    backdrops: &Backdrops,
+) -> Option<Raster> {
+    let cue = sela::slides::cue_with_footer(
         ContentVersion { id: 0, revision: 0 },
         slide,
+        None,
         resolved,
         PREVIEW,
         RendererCapabilities {
@@ -668,25 +678,41 @@ fn pixels(
         background,
     )
     .ok()?;
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let pictures = &backdrops.pictures;
+    let drawn = sela::slides::with_elements(cue, slide, resolved, pictures, &go);
+    let (cue, missing) = drawn.ok()?;
     let coverage = sela::text::layers(&cue).ok()?.coverage();
     let blend = crate::audience::compositor::Blend::of(&cue);
-    let size = cue.text().map(|text| {
+    let fitted = cue.text().map(|text| {
         (f32::from(text.font_size()) * sela::slides::REFERENCE_HEIGHT as f32
             / PREVIEW.height as f32)
             .round() as u16
     });
-    match *cue.background() {
-        PreparedBackground::Color(background) => Some((
-            crate::audience::compositor::blend_pixels(background, &coverage, &blend, PREVIEW.width),
-            size,
-        )),
-        PreparedBackground::Image { ref rgba, .. } => Some((
-            crate::audience::compositor::blend_over(rgba, &coverage, &blend, PREVIEW.width)?,
-            size,
-        )),
+    let width = PREVIEW.width;
+    let bgra = match *cue.background() {
+        PreparedBackground::Color(background) => {
+            crate::audience::compositor::blend_pixels(background, &coverage, &blend, width)
+        }
+        PreparedBackground::Image { ref rgba, .. } => {
+            crate::audience::compositor::blend_over(rgba, &coverage, &blend, width)?
+        }
         // Previews receive posters as images; a video cue never comes here.
-        PreparedBackground::Video { .. } => None,
-    }
+        PreparedBackground::Video { .. } => return None,
+    };
+    Some(Raster {
+        bgra,
+        fitted,
+        missing,
+    })
+}
+
+struct Raster {
+    bgra: Vec<u8>,
+    /// The laid-out font size in 1080-reference px, `None` without text.
+    fitted: Option<u16>,
+    /// Pictures among the elements that could not be shown.
+    missing: sela::element::paint::Missing,
 }
 
 type SlideKey = (
@@ -750,7 +776,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 35],
+    buttons: [FocusHandle; 36],
     subscriptions: Vec<Subscription>,
     task: Option<Task<()>>,
     worker: Option<Worker>,
@@ -1468,6 +1494,7 @@ impl Library {
             13 => self.show_catalog = !self.show_catalog,
             canvas::TEXT => self.add_text(window, cx),
             canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
+            canvas::MEDIA => self.open_menu(format_pane::Menu::Insert, window, cx),
             18 => {
                 self.format = !self.format;
                 if !self.format {
@@ -2902,7 +2929,7 @@ impl Render for Library {
                     .child(self.control(canvas::TEXT, t!(Msg::EditorText), elements, false, cx))
                     .child(inert(t!(Msg::EditorScripture)))
                     .child(self.shape_button(elements, cx))
-                    .child(inert(t!(Msg::EditorMedia)))
+                    .child(self.media_button(elements, cx))
                     .child(div().flex_1())
                     .child({
                         div()
@@ -5375,7 +5402,7 @@ mod tests {
     /// cancels its copy (the import's guard is dropped with the pane).
     #[gpui::test]
     fn select_media_video_import_is_one_at_a_time_shown_and_cancellable(cx: &mut TestAppContext) {
-        use format_pane::{MediaImport, MediaKind};
+        use format_pane::{MediaImport, MediaKind, Target};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite");
         std::fs::create_dir_all(sela::videos::videos_dir(dir.path())).unwrap();
@@ -5387,7 +5414,7 @@ mod tests {
         click(&mut cx, "format-SelectMedia");
         // Started, not yet run: the background thread has not been polled.
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, source.clone(), cx)
+            v.start_media_import(MediaKind::Videos, source.clone(), Target::Background, cx)
         });
         let flag = view.read_with(&cx, |v, cx| {
             assert_eq!(v.status, "Importing Clip.mp4…");
@@ -5399,14 +5426,16 @@ mod tests {
         // One at a time: a second import is refused, the first one stays.
         let other = dir.path().join("Other.mp4");
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, other, cx)
+            v.start_media_import(MediaKind::Videos, other, Target::Background, cx)
         });
         view.read_with(&cx, |v, _| {
             assert_eq!(v.status, sela::t!(sela::i18n::Msg::ImportBusy));
             assert_eq!(v.pane.media.importing.as_ref().unwrap().name, "Clip.mp4");
         });
         // The row now cancels instead of prompting for another file.
-        cx.update(|window, cx| view.update(cx, |v, cx| v.import_media(window, cx)));
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.import_media(Target::Background, window, cx))
+        });
         assert!(!cx.did_prompt_for_paths());
         assert!(flag.load(std::sync::atomic::Ordering::Acquire));
         view.read_with(&cx, |v, cx| {
@@ -5440,7 +5469,7 @@ mod tests {
     /// import's guard, which cancels the copy (the flag the copy polls).
     #[gpui::test]
     fn closing_the_editor_during_a_select_media_import_cancels_it(cx: &mut TestAppContext) {
-        use format_pane::MediaKind;
+        use format_pane::{MediaKind, Target};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("library.sqlite");
         std::fs::create_dir_all(sela::videos::videos_dir(dir.path())).unwrap();
@@ -5451,7 +5480,7 @@ mod tests {
         fill(&mut cx, &view, "Media Fill");
         click(&mut cx, "format-SelectMedia");
         view.update(&mut cx, |v, cx| {
-            v.start_media_import(MediaKind::Videos, source, cx)
+            v.start_media_import(MediaKind::Videos, source, Target::Background, cx)
         });
         let flag = view.read_with(&cx, |v, _| v.pane.media.importing.as_ref().unwrap().flag());
         assert!(!flag.load(std::sync::atomic::Ordering::Acquire));

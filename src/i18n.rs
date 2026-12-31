@@ -662,6 +662,7 @@ pub enum Msg {
     PreflightAllClear,
     GoLiveMissingHeading,
     GoLiveMissingBody,
+    GoLiveMissingMore,
     GoLiveAnyway,
     GoLiveHeld,
     ImportingName,
@@ -885,6 +886,9 @@ pub enum Msg {
     ElementLocked,
     ElementsFull,
     ElementRefused,
+    ElementPictureMissing,
+    PictureNotPlaced,
+    ReplaceMedia,
     ElementWords,
     ElementWordsHint,
     ElementCanvas,
@@ -2204,6 +2208,7 @@ impl Msg {
         Msg::PreflightAllClear,
         Msg::GoLiveMissingHeading,
         Msg::GoLiveMissingBody,
+        Msg::GoLiveMissingMore,
         Msg::GoLiveAnyway,
         Msg::GoLiveHeld,
         Msg::ImportingName,
@@ -2425,6 +2430,9 @@ impl Msg {
         Msg::ElementLocked,
         Msg::ElementsFull,
         Msg::ElementRefused,
+        Msg::ElementPictureMissing,
+        Msg::PictureNotPlaced,
+        Msg::ReplaceMedia,
         Msg::ElementWords,
         Msg::ElementWordsHint,
         Msg::ElementCanvas,
@@ -3575,7 +3583,7 @@ impl Msg {
             Self::MediaImportRuns => "Wait for the running import to finish",
             Self::ImportMoreFailed => "{count} more were not imported",
             Self::MediaDeleteNote => "The file is removed from the profile folder.",
-            Self::MediaUsedBy => "{names} will show black instead.",
+            Self::MediaUsedBy => "{names} will be shown without it.",
             Self::MediaScheduled => "The open schedule uses it too.",
             Self::MediaUsersUnknown => "Sela could not check which songs use it.",
             Self::MediaIsLive => "“{name}” is live; show something else first",
@@ -3739,7 +3747,7 @@ impl Msg {
             Self::PreflightHeading => "Files need attention",
             Self::PreflightIntro => {
                 "These files are used by the schedule but cannot be shown as chosen. \
-                 Slides that use them show black."
+                 Slides that use them are shown without them."
             }
             Self::PreflightChecking => "Checking files…",
             Self::PreflightProblemMissing => "Missing",
@@ -3816,8 +3824,9 @@ impl Msg {
             Self::GoLiveMissingHeading => "Go Live with a missing file?",
             Self::GoLiveMissingBody => {
                 "{name}: {problem}. The audience keeps the current scene unless you go \
-                 live anyway; this slide then shows black."
+                 live anyway; this slide is then shown without it."
             }
+            Self::GoLiveMissingMore => "And {count} more.",
             Self::GoLiveAnyway => "Go Live anyway",
             Self::GoLiveHeld => "Go Live cancelled; the current scene is unchanged",
             Self::ImportingName => "Importing {name}…",
@@ -4087,6 +4096,13 @@ impl Msg {
             }
             Self::ElementsFull => "A slide holds at most {max} elements.",
             Self::ElementRefused => "Not changed: the words of an element are too long.",
+            Self::ElementPictureMissing => {
+                "Picture ‘{name}’ on this slide cannot be shown; the slide is shown without it"
+            }
+            Self::PictureNotPlaced => {
+                "‘{name}’ was not placed: the slide or the element is another one now. Choose it again."
+            }
+            Self::ReplaceMedia => "Replace Media…",
             Self::ElementWords => "Words of the element",
             Self::ElementWordsHint => "Type the words",
             Self::ElementCanvas => "Elements of the slide",
@@ -5435,7 +5451,7 @@ impl Msg {
             Self::MediaImportRuns => "Tunggu impor yang sedang berjalan selesai",
             Self::ImportMoreFailed => "{count} lainnya tidak diimpor",
             Self::MediaDeleteNote => "File-nya dihapus dari folder profil.",
-            Self::MediaUsedBy => "{names} akan menampilkan layar hitam.",
+            Self::MediaUsedBy => "{names} akan tampil tanpanya.",
             Self::MediaScheduled => "Jadwal yang terbuka juga memakainya.",
             Self::MediaUsersUnknown => "Sela tidak dapat memeriksa lagu mana yang memakainya.",
             Self::MediaIsLive => "“{name}” sedang tayang; tampilkan yang lain dulu",
@@ -5607,7 +5623,7 @@ impl Msg {
             Self::PreflightHeading => "Berkas perlu diperiksa",
             Self::PreflightIntro => {
                 "Berkas ini dipakai jadwal tetapi tidak dapat ditampilkan seperti yang \
-                 dipilih. Slide yang memakainya tampil hitam."
+                 dipilih. Slide yang memakainya tampil tanpanya."
             }
             Self::PreflightChecking => "Memeriksa berkas…",
             Self::PreflightProblemMissing => "Hilang",
@@ -5688,8 +5704,9 @@ impl Msg {
             Self::GoLiveMissingHeading => "Tayangkan dengan berkas hilang?",
             Self::GoLiveMissingBody => {
                 "{name}: {problem}. Penonton tetap melihat adegan saat ini kecuali Anda \
-                 tetap menayangkan; slide ini lalu tampil hitam."
+                 tetap menayangkan; slide ini lalu tampil tanpanya."
             }
+            Self::GoLiveMissingMore => "Dan {count} lagi.",
             Self::GoLiveAnyway => "Tayangkan saja",
             Self::GoLiveHeld => "Tayang dibatalkan; adegan saat ini tidak berubah",
             Self::ImportingName => "Mengimpor {name}…",
@@ -5967,6 +5984,13 @@ impl Msg {
             }
             Self::ElementsFull => "Satu slide memuat paling banyak {max} elemen.",
             Self::ElementRefused => "Tidak diubah: teks elemen terlalu panjang.",
+            Self::ElementPictureMissing => {
+                "Gambar ‘{name}’ di slide ini tidak dapat ditampilkan; slide tampil tanpanya"
+            }
+            Self::PictureNotPlaced => {
+                "‘{name}’ tidak dipasang: slide atau elemennya sudah berganti. Pilih sekali lagi."
+            }
+            Self::ReplaceMedia => "Ganti Media…",
             Self::ElementWords => "Teks elemen",
             Self::ElementWordsHint => "Ketik teksnya",
             Self::ElementCanvas => "Elemen pada slide",
@@ -7016,7 +7040,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1530);
+        assert_eq!(Msg::ALL.len(), 1534);
     }
 
     #[test]

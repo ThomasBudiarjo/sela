@@ -7,12 +7,14 @@ use super::format_pane::{Drag, Menu};
 use super::*;
 use crate::text_input::{Copy, Cut, Paste};
 use crate::ui::theme::{self, ACCENT};
+use sela::background::ImageRef;
 use sela::element::{CANVAS, Element, Elements, Frame, MAX_ELEMENTS, Order, Place, Shape, Side};
 use std::{cell::Cell, rc::Rc};
 
 /// Toolbar buttons.
 pub(super) const TEXT: usize = 33;
 pub(super) const SHAPE: usize = 34;
+pub(super) const MEDIA: usize = 35;
 /// Between the slides and arrangement rows and the Format pane.
 const TAB: isize = 990;
 /// Handles, in pixels of the window.
@@ -26,6 +28,8 @@ const STILL: f32 = 3.;
 /// Arrow keys, in canvas pixels, and with Shift.
 const NUDGE: f32 = 10.;
 const SMALL_NUDGE: f32 = 1.;
+/// A new picture is at most this large.
+const PICTURE: (f32, f32) = (1280., 720.);
 /// Between an element and a copy of it.
 const APART: f32 = 40.;
 const SIDES: [Side; 8] = [
@@ -113,6 +117,8 @@ pub(super) struct Canvas {
     pub(super) keep: bool,
     /// The field for the words of the chosen element is open.
     writing: bool,
+    /// Give the slide the keys with the next frame.
+    refocus: bool,
     pub(super) words: Entity<TextInput>,
     /// Of the Shape list.
     pub(super) search: Entity<TextInput>,
@@ -155,6 +161,7 @@ impl Canvas {
             under: None,
             keep: false,
             writing: false,
+            refocus: false,
             words,
             search,
             shapes: ScrollHandle::new(),
@@ -211,6 +218,17 @@ impl Library {
         let (section, at) = self.canvas.chosen?;
         let shown = self.draft.sections.get(self.section)?;
         (!self.all && section == shown.id && at < self.elements()?.list.len()).then_some(at)
+    }
+
+    /// Of the slide shown, when it can have elements.
+    pub(super) fn slide_key(&self) -> Option<SectionId> {
+        self.elements()?;
+        Some(self.draft.sections.get(self.section)?.id)
+    }
+
+    /// The chosen element, when it is a picture.
+    pub(super) fn shown_picture(&self) -> Option<&Element> {
+        self.element().filter(|element| element.image().is_some())
     }
 
     pub(super) fn element(&self) -> Option<&Element> {
@@ -345,10 +363,20 @@ impl Library {
     /// has its place, and chooses it.
     fn add_element(
         &mut self,
-        mut element: Element,
+        element: Element,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let added = self.place_element(element, cx);
+        if added {
+            self.canvas.refocus = false;
+            self.canvas.focus.focus(window, cx);
+        }
+        added
+    }
+
+    /// The same without a window at hand: the slide gets the keys a frame later.
+    fn place_element(&mut self, mut element: Element, cx: &mut Context<Self>) -> bool {
         self.exit_all(cx);
         self.commit_typed(cx);
         let Some(elements) = self.elements() else {
@@ -367,10 +395,21 @@ impl Library {
             element.frame = moved;
         }
         let added = self.change_elements(cx, |elements| Some(elements.add(element)));
-        if added {
-            self.canvas.focus.focus(window, cx);
-        }
+        self.canvas.refocus |= added;
         added
+    }
+
+    /// A file from the Media button, in the middle of the slide: as large as it
+    /// is, where that is not too large to handle.
+    pub(super) fn add_picture(&mut self, image: ImageRef, size: Extent, cx: &mut Context<Self>) {
+        let (width, height) = (size.width.max(1) as f32, size.height.max(1) as f32);
+        let (most_wide, most_high) = PICTURE;
+        let scale = (most_wide / width).min(most_high / height).min(1.);
+        let side = |side: f32| ((side * scale).round() as u32).max(sela::element::MIN_SIDE);
+        self.place_element(
+            Element::picture(image, middle(side(width), side(height))),
+            cx,
+        );
     }
 
     /// The Text button: an empty text box, ready to be written in.
@@ -405,7 +444,9 @@ impl Library {
 
     /// Opens the field for the words of the chosen element.
     fn write_element(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(words) = self.element().map(|element| element.words.clone()) else {
+        // A picture has no words (EW8-OBS-116: Media stands in the place of Text).
+        let written = self.element().filter(|element| element.image().is_none());
+        let Some(words) = written.map(|element| element.words.clone()) else {
             return;
         };
         if self.refuse_locked(cx) {
@@ -653,13 +694,21 @@ impl Library {
                     let search = s.canvas.search.read(cx).focus_handle(cx);
                     let open = s.pane.menu.as_ref().map(|open| open.menu);
                     let gone = !search.is_focused(w) && !s.pane.menu_focus.is_focused(w);
-                    if open == Some(Menu::Shapes) && gone {
+                    if matches!(open, Some(Menu::Shapes | Menu::Insert)) && gone {
                         s.pane.menu = None;
                         cx.notify();
                     }
                 });
                 self.canvas.subscriptions.push(left);
             }
+        }
+        // Who went on typing keeps the field.
+        let typing = |window: &Window| {
+            let contexts = window.context_stack();
+            contexts.iter().any(|c| c.contains("SelaTextInput"))
+        };
+        if std::mem::take(&mut self.canvas.refocus) && !typing(window) {
+            self.canvas.focus.focus(window, cx);
         }
         let locked = self.locked();
         let words = self.element().map(|element| element.words.clone());
@@ -823,6 +872,20 @@ impl Library {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.canvas.words.clone()),
         )
+    }
+
+    /// The toolbar's Media button with the pictures of the profile.
+    pub(super) fn media_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let open = self.pane.menu.as_ref().map(|open| open.menu) == Some(Menu::Insert);
+        let button = self.control(MEDIA, t!(Msg::EditorMedia), enabled, false, cx);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .when(open, |d| {
+                let list = self.media_popover(Menu::Insert, cx);
+                d.child(self.popover(list, cx))
+            })
     }
 
     /// The toolbar's Shape button with its list.
@@ -1364,6 +1427,116 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_picture_from_the_list_is_added_replaced_and_stored(cx: &mut TestAppContext) {
+        use super::super::format_pane::Tab;
+        use sela::background::Aspect;
+        let (dir, path, mut cx, view) = editor(cx);
+        let folder = sela::images::images_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, width, color) in [
+            ("A wide.png", 1600, [255, 0, 0, 255]),
+            ("B.png", 200, [0, 0, 255, 255]),
+        ] {
+            let picture = image::RgbaImage::from_pixel(width, 200, image::Rgba(color));
+            picture.save(folder.join(name)).unwrap();
+        }
+        let settled = |cx: &mut VisualTestContext| {
+            for _ in 0..4 {
+                cx.run_until_parked();
+            }
+        };
+        cx.update(|w, _| w.activate_window());
+        action(&mut cx, &view, MEDIA);
+        settled(&mut cx);
+        // The list closes with the focus, with the Format pane closed too.
+        let title = view.read_with(&cx, |v, cx| v.fields[0].read(cx).focus_handle(cx));
+        cx.update(|w, cx| title.focus(w, cx));
+        settled(&mut cx);
+        view.read_with(&cx, |v, _| {
+            assert!(!v.format);
+            assert!(v.pane.menu.is_none());
+        });
+        action(&mut cx, &view, MEDIA);
+        settled(&mut cx);
+        let rows = view.read_with(&cx, |v, cx| v.menu_rows(Menu::Insert, cx));
+        assert_eq!((rows[0].0.as_str(), rows[1].0.as_str()), ("A wide", "B"));
+        cx.simulate_keystrokes("enter");
+        settled(&mut cx);
+        let wide = chosen(&cx, &view).unwrap();
+        assert_eq!(wide.image().unwrap().name, "A wide.png");
+        // In proportion, no wider than two thirds of the slide.
+        assert_eq!(place(&wide), [320, 460, 1280, 160]);
+        // It is in front of the words, and the slide keeps its own background.
+        view.read_with(&cx, |v, _| {
+            assert_eq!(v.draft.sections[0].background, None);
+            let image = v.preview.as_ref().unwrap().image.clone().unwrap();
+            let width = image.size(0).width.0 as usize;
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let middle = pixels[pixels.len() / 2 + width / 2];
+            assert_eq!(middle[..3], [0, 0, 255], "blue, green, red");
+        });
+        // The slide has the keys, and a picture has no words to write.
+        keys(&mut cx, "enter right");
+        assert!(!view.read_with(&cx, |v, _| v.canvas.writing));
+        assert_eq!(chosen(&cx, &view).unwrap().frame.left, 330);
+        keys(&mut cx, "ctrl-z");
+
+        // Another file keeps the place, the aspect and the style.
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.format = true;
+                v.pane.element_tab = Tab::Text;
+                v.choose(Menu::Aspect, 1, w, cx);
+                v.open_menu(Menu::Media, w, cx);
+            })
+        });
+        settled(&mut cx);
+        assert!(cx.debug_bounds("format-TabMedia").is_some());
+        assert!(cx.debug_bounds("format-TabText").is_none());
+        cx.update(|w, cx| view.update(cx, |v, cx| v.choose(Menu::Media, 1, w, cx)));
+        settled(&mut cx);
+        let small = chosen(&cx, &view).unwrap();
+        assert_eq!(small.image().unwrap().name, "B.png");
+        assert_eq!(small.fill.as_ref().unwrap().with.aspect, Aspect::Stretch);
+        assert_eq!(small.frame, wide.frame);
+
+        // One of its own size, beside nothing.
+        keys(&mut cx, "escape");
+        action(&mut cx, &view, MEDIA);
+        settled(&mut cx);
+        cx.simulate_keystrokes("down enter");
+        settled(&mut cx);
+        assert_eq!(place(&chosen(&cx, &view).unwrap()), [860, 440, 200, 200]);
+
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title
+                .update(cx, |f, cx| f.set_text("Pictures", cx))
+                .unwrap();
+        });
+        let shown = elements(&cx, &view);
+        action(&mut cx, &view, 1);
+        wait(&mut cx, &view);
+        let version = view.read_with(&cx, |v, _| v.version.unwrap());
+        let stored = Repository::open(&path).unwrap().song(version).unwrap();
+        assert_eq!(stored.sections[0].elements, shown);
+
+        // Without its file the slide says so and shows the rest.
+        std::fs::remove_file(folder.join("B.png")).unwrap();
+        cx.update(|_, cx| view.update(cx, |v, cx| v.change_element(cx, |e| e.opacity = 90)));
+        view.update(&mut cx, |v, cx| {
+            v.backdrops = Arc::new(Backdrops::new(Some(path.parent().unwrap().into())));
+            v.change_element(cx, |e| e.opacity = 80);
+        });
+        settled(&mut cx);
+        view.read_with(&cx, |v, _| {
+            let preview = v.preview.as_ref().unwrap();
+            assert!(preview.image.is_some());
+            assert!(preview.warning.as_ref().unwrap().contains("B.png"));
+        });
+    }
+
+    #[gpui::test]
     fn a_small_element_is_moved_by_its_middle(cx: &mut TestAppContext) {
         let (_dir, _, mut cx, view) = editor(cx);
         add(&mut cx, &view, &[Shape::Ellipse]);
@@ -1455,5 +1628,155 @@ mod tests {
         view.update(&mut cx, |v, _| v.layouts = true);
         add(&mut cx, &view, &[Shape::Moon]);
         assert_eq!(elements(&cx, &view), before);
+    }
+
+    /// Two pictures in the profile, A.png and B.png.
+    fn two_pictures(profile: &std::path::Path) {
+        let folder = sela::images::images_dir(profile);
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, width) in [("A.png", 160), ("B.png", 200)] {
+            let picture = image::RgbaImage::from_pixel(width, 200, image::Rgba([255, 0, 0, 255]));
+            picture.save(folder.join(name)).unwrap();
+        }
+    }
+
+    fn settled(cx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            cx.run_until_parked();
+        }
+    }
+
+    /// Chooses a row of the list; its file is not read yet.
+    fn pick(cx: &mut VisualTestContext, view: &Entity<Library>, menu: Menu, row: usize) {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.open_menu(menu, w, cx)));
+        settled(cx);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.choose(menu, row, w, cx)));
+    }
+
+    /// The file of each element, or its words.
+    fn shown(cx: &VisualTestContext, view: &Entity<Library>) -> Vec<String> {
+        let of = |e: &Element| {
+            e.image()
+                .map_or(e.words.clone(), |image| image.name.clone())
+        };
+        elements(cx, view).list.iter().map(of).collect()
+    }
+
+    #[gpui::test]
+    fn a_picture_read_late_goes_only_where_it_was_chosen_for(cx: &mut TestAppContext) {
+        let (dir, _, mut cx, view) = editor(cx);
+        two_pictures(dir.path());
+        let refused = |cx: &VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.status_is_rejection && v.status.contains("B.png")
+            })
+        };
+        pick(&mut cx, &view, Menu::Insert, 0);
+        settled(&mut cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.change_element(cx, |e| e.words = "Selamat".into());
+                v.choose_element(Some(0), cx);
+            })
+        });
+        // The picture is removed and the sun, now in its place, chosen.
+        pick(&mut cx, &view, Menu::Media, 1);
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.remove_element(cx);
+                v.choose_element(Some(0), cx);
+            })
+        });
+        settled(&mut cx);
+        assert_eq!(shown(&cx, &view), ["Selamat"]);
+        assert!(refused(&cx));
+
+        // Another place in the order is still the same picture.
+        pick(&mut cx, &view, Menu::Insert, 0);
+        settled(&mut cx);
+        pick(&mut cx, &view, Menu::Media, 1);
+        cx.update(|_, cx| view.update(cx, |v, cx| v.order_element(Order::Back, cx)));
+        settled(&mut cx);
+        assert_eq!(shown(&cx, &view), ["B.png", "Selamat"]);
+        assert!(!refused(&cx));
+
+        // Another slide does not get it.
+        action(&mut cx, &view, 7);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.select_section(0, w, cx)));
+        pick(&mut cx, &view, Menu::Insert, 1);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.select_section(1, w, cx)));
+        settled(&mut cx);
+        let counts: Vec<_> = view.read_with(&cx, |v, _| {
+            let slides = v.draft.sections.iter();
+            slides.map(|s| s.elements.list.len()).collect()
+        });
+        assert_eq!(counts, [2, 0]);
+        assert!(refused(&cx));
+    }
+
+    #[gpui::test]
+    fn a_picture_read_late_leaves_the_typing_and_waits_for_a_save(cx: &mut TestAppContext) {
+        let (dir, _, mut cx, view) = editor(cx);
+        two_pictures(dir.path());
+        cx.update(|w, _| w.activate_window());
+        pick(&mut cx, &view, Menu::Insert, 0);
+        caret(&mut cx, &view, 0, LYRICS, 13);
+        settled(&mut cx);
+        cx.simulate_input(" how");
+        settled(&mut cx);
+        assert_eq!(shown(&cx, &view), ["A.png"]);
+        let lyrics = view.read_with(&cx, |v, cx| v.current(cx).sections[0].lyrics.clone());
+        assert_eq!(lyrics, "Amazing grace how");
+
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title.update(cx, |f, cx| f.set_text("Saved", cx)).unwrap();
+        });
+        pick(&mut cx, &view, Menu::Insert, 1);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.action(1, w, cx)));
+        assert!(view.read_with(&cx, |v, _| v.locked()));
+        settled(&mut cx);
+        assert_eq!(shown(&cx, &view), ["A.png"], "not while it is stored");
+        wait(&mut cx, &view);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        settled(&mut cx);
+        assert_eq!(shown(&cx, &view), ["A.png", "B.png"]);
+    }
+
+    #[gpui::test]
+    fn the_pane_of_a_picture_has_media_for_text_and_no_fill(cx: &mut TestAppContext) {
+        use super::super::format_pane::Tab;
+        let (dir, _, mut cx, view) = editor(cx);
+        two_pictures(dir.path());
+        add(&mut cx, &view, &[Shape::Sun]);
+        pick(&mut cx, &view, Menu::Insert, 0);
+        settled(&mut cx);
+        let mut has = |at, tab, control: &'static str| {
+            cx.update(|_, cx| {
+                view.update(cx, |v, cx| {
+                    v.format = true;
+                    v.pane.element_tab = tab;
+                    v.choose_element(Some(at), cx);
+                    cx.notify();
+                })
+            });
+            settled(&mut cx);
+            cx.debug_bounds(control).is_some()
+        };
+        assert!(has(1, Tab::Text, "format-media-name"));
+        assert!(has(0, Tab::Media, "format-Font"), "words again");
+        assert!(has(0, Tab::Style, "format-ElementFill"));
+        assert!(!has(1, Tab::Style, "format-ElementFill"));
+        // Videos cannot be elements: their list has none.
+        cx.update(|w, cx| view.update(cx, |v, cx| v.open_menu(Menu::Insert, w, cx)));
+        settled(&mut cx);
+        assert!(cx.debug_bounds("media-images").is_some());
+        assert!(cx.debug_bounds("media-videos").is_none());
+        keys(&mut cx, "left");
+        assert!(view.read_with(&cx, |v, _| {
+            v.pane.media.kind == super::super::format_pane::MediaKind::Images
+        }));
     }
 }

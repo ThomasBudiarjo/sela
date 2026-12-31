@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux/X11 native check: text boxes and shapes on a slide (M4-01a, THO-1005).
+"""Linux/X11 native check: text boxes, shapes and pictures on a slide (M4-01a, THO-1005).
 
 Usage: python3 scripts/elements-x11.py [--display :100 | --kind xvfb|dual]
        [--binary target/debug/sela] [--out DIR] [--build] [--language en|id]
@@ -15,12 +15,14 @@ the slide:
    Arrange, Lock keeps the star where it is while it is dragged.
 4. Text adds a box, and what is typed is on the slide. The box is dragged
    to the bottom.
-5. A third slide has no words, only a copied star.
+5. A third slide has no words, only a copied star and a picture. Media lists
+   the picture, Enter puts it in the middle, and it is dragged to the right.
 6. Ctrl+S stores the elements for the first and the third slide only.
 
 Then Sela starts again with the same library. Go Live shows the star and the box
 on the audience where the editor had them, Clear takes them away with the
 words, and Clear again brings them back. The slide without words goes live too.
+Last, its picture's file is gone: Preview says so, and Go Live asks first.
 """
 
 from __future__ import annotations
@@ -34,12 +36,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_x11 as nx
 
 BLUE = (68, 114, 196)
+GREEN = (20, 160, 60)
 
 
 def body(session: nx.Session) -> str:
     summary = session.summary
     scratch = session.temp("sela-elements-")
     library = scratch / "library.sqlite"
+    leaf = scratch / "Resources" / "Images" / "Leaf.png"
+    leaf.parent.mkdir(parents=True)
+    nx.solid_png(leaf, 320, 180, GREEN)
     (scratch / "settings.txt").write_text(
         f"sela-settings 1\nlanguage={session.args.language}\n"
     )
@@ -101,13 +107,16 @@ def body(session: nx.Session) -> str:
             color, tolerance=6, step=1, region=(left, top, right, bottom)
         )
 
-    def blue_box(image: nx.Image) -> tuple[int, int, int, int]:
+    def color_box(image: nx.Image, color) -> tuple[int, int, int, int]:
         left, top, wide = slide["box"]
         region = (left, top, left + wide, top + wide * 9 // 16)
-        box = image.box(BLUE, tolerance=6, step=1, region=region)
+        box = image.box(color, tolerance=6, step=1, region=region)
         if box is None:
-            raise nx.Failure("no star on the slide")
+            raise nx.Failure(f"nothing of {color} on the slide")
         return box
+
+    def blue_box(image: nx.Image) -> tuple[int, int, int, int]:
+        return color_box(image, BLUE)
 
     nx.type_text(window, "Verse 1")
     nx.press(window, "Return")
@@ -178,6 +187,21 @@ def body(session: nx.Session) -> str:
     image = capture("12-star-alone")
     if not ink(image, middle, BLUE) or ink(image, (1300, 900), light):
         raise nx.Failure("the copied star is not alone on the new slide")
+    click("editor-button-35")
+    control("media-images")
+    capture("13-media")
+    nx.press(window, "Return")
+    image = capture("14-picture")
+    # In its own size, in the middle, for a slide of 1920 pixels.
+    box = color_box(image, GREEN)
+    corners = (*at(800, 450), *at(1120, 630))
+    if any(abs(a - b) > 3 for a, b in zip(box, corners)):
+        raise nx.Failure(f"the picture is at {box}, not at {corners}")
+    drag((960, 540), (1400, 300))
+    click("format-TabMedia")
+    image = capture("15-picture-moved")
+    if not ink(image, (1400, 300), GREEN) or ink(image, (960, 640), GREEN):
+        raise nx.Failure("the picture did not follow the pointer")
     nx.click(window, 80, 20)
     nx.type_text(window, "Star Song")
     nx.press(window, "ctrl+s")
@@ -230,10 +254,44 @@ def body(session: nx.Session) -> str:
     image = session.save(nx.capture_stable(screen), "audience-star-alone")
     if not ink(image, middle, BLUE) or ink(image, (1300, 900), light):
         raise nx.Failure("the star of the slide without words is not on the output")
+    if not ink(image, (1400, 300), GREEN):
+        raise nx.Failure("the picture is not on the output")
+    # Without the file, a new start knows nothing of it.
+    session.close_app(app)
+    leaf.unlink()
+    app = session.app(["--operator-library", library], name="missing", scratch=scratch)
+    window = app.window()
+    nx.activate(window)
+    time.sleep(1.0)
+    click("song-0")
+    click("live-output")
+    found = app.audience(15)
+    if not found:
+        raise nx.Failure(f"no audience window: {app.log()}")
+    _, screen = found
+    time.sleep(1.5)
+    nx.ensure_focus(window, "after Live output on")
+    blank = nx.digest(screen)
+    click("preview-slide-2")
+    control("Preview-status")
+    time.sleep(1.0)
+    session.save(window, "operator-missing")
+    click("go-live")
+    control("dialog-confirm")
+    session.save(window, "operator-asks")
+    if nx.digest(screen) != blank:
+        raise nx.Failure("the output changed before the answer")
+    click("dialog-confirm")
+    nx.wait_for_change(screen, blank, 5.0, "the slide without its picture")
+    image = session.save(nx.capture_stable(screen), "audience-missing")
+    session.save(window, "operator-without")
+    if not ink(image, middle, BLUE) or image.count(GREEN, tolerance=6):
+        raise nx.Failure("the rest of the slide is not on the output")
     return (
         "a star added, dragged, resized, turned, undone, locked; a text box typed "
         "and dragged; both stored, shown on the output "
-        "and hidden by Clear; a slide of a star alone went live"
+        "and hidden by Clear; a slide of a star and a picture went live, "
+        "and without the file only after a question"
     )
 
 

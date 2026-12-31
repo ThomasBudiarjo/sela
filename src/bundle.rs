@@ -600,12 +600,11 @@ fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Backgro
     let verses = verses.flat_map(|item| item.theme.iter_mut().flat_map(ItemTheme::themes_mut));
     let verses = verses.filter_map(|theme| theme.background.as_mut());
     let songs = file.items.iter_mut().flat_map(|item| {
-        let song = item.song.master.iter_mut().chain(
-            item.song
-                .sections
-                .iter_mut()
-                .filter_map(|s| s.background.as_mut()),
-        );
+        let song = item
+            .song
+            .master
+            .iter_mut()
+            .chain(item.song.sections.iter_mut().flat_map(Section::fills_mut));
         song.chain(
             item.theme
                 .iter_mut()
@@ -628,12 +627,7 @@ fn backgrounds(file: &ScheduleFile) -> Vec<&Background> {
             item.song
                 .master
                 .iter()
-                .chain(
-                    item.song
-                        .sections
-                        .iter()
-                        .filter_map(|s| s.background.as_ref()),
-                )
+                .chain(item.song.sections.iter().flat_map(Section::fills))
                 .chain(
                     item.theme
                         .iter()

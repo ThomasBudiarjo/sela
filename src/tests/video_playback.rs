@@ -114,7 +114,7 @@ pub(super) fn open_with_renderer(
     };
     let (mut cx, operator, _) = with_settings(cx, Some(library), mode, config);
     cx.simulate_resize(size(px(1280.), px(800.)));
-    settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
+    settle(&mut cx, &operator, "catalog", |o| o.catalog.len() >= 2);
     (cx, operator)
 }
 
