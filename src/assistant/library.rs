@@ -5,7 +5,7 @@ use super::{Tool, http::Transport, web};
 use crate::{
     arrangement::SectionId,
     background::{Background, Fill},
-    element::Element,
+    element::{Element, Elements},
     format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
     song_order::SongOrder,
     storage::{Error, Id, Repository, Section, Song, Version},
@@ -117,7 +117,9 @@ pub fn tools() -> Vec<Tool> {
         tool(
             "list_themes",
             "The library's themes, what each is for (`kind`), and which one is the default for songs, \
-             scriptures or presentations without their own.",
+             scriptures or presentations without their own. The `elements` of a theme are on every \
+             slide, except those with `theme_elements` false in get_song; neither can be changed \
+             here.",
             object(json!({}), &[]),
         ),
         tool(
@@ -208,6 +210,15 @@ fn background(input: &Value) -> Result<Option<Option<Background>>, String> {
         Value::Null => Ok(Some(None)),
         _ => Err("a background is a color or null".into()),
     }
+}
+
+fn show_elements(elements: &Elements) -> Value {
+    let shown = |e: &Element| match (e.image(), e.video()) {
+        (Some(image), _) => json!({ "picture": image.name }),
+        (_, Some(video)) => json!({ "video": video.name }),
+        _ => json!({ "shape": format!("{:?}", e.shape), "words": e.words }),
+    };
+    elements.list.iter().map(shown).collect()
 }
 
 fn show_background(background: &Background) -> Value {
@@ -595,12 +606,10 @@ impl Library {
                     slide["background"] = show_background(background);
                 }
                 if !s.elements.is_empty() {
-                    let shown = |e: &Element| match (e.image(), e.video()) {
-                        (Some(image), _) => json!({ "picture": image.name }),
-                        (_, Some(video)) => json!({ "video": video.name }),
-                        _ => json!({ "shape": format!("{:?}", e.shape), "words": e.words }),
-                    };
-                    slide["elements"] = s.elements.list.iter().map(shown).collect();
+                    slide["elements"] = show_elements(&s.elements);
+                }
+                if s.elements.alone {
+                    slide["theme_elements"] = false.into();
                 }
                 slide
             })
@@ -748,6 +757,7 @@ impl Library {
                 json!({ "theme_id": hex(&t.id.0), "name": t.name,
                         "format": show_format(&t.format),
                         "background": t.background.as_ref().map(show_background),
+                        "elements": show_elements(&t.elements),
                         "show_copyright": t.show_copyright,
                         "kind": KINDS[t.kind.index()],
                         "default": set.defaults[t.kind.index()] == Some(t.id) })
@@ -862,7 +872,6 @@ fn blank() -> Song {
 mod tests {
     use super::*;
     use crate::assistant::http::{Request, Response};
-    use crate::element::Elements;
 
     struct Lyrics;
     impl Transport for Lyrics {
@@ -954,14 +963,19 @@ mod tests {
         };
         let picture = Element::picture(image, crate::element::tests::FRAME);
         song.sections[0].elements.list = vec![words, picture];
+        song.sections[0].elements.alone = true;
+        let mut theme = Theme::new("Church");
+        theme.elements.list = song.sections[0].elements.list.clone();
+        library.with(|db| db.save_theme(&theme)).unwrap();
         library
             .with(|db| db.save_song(Some(version), song.clone()))
             .unwrap();
         let shown = run(&mut library, "get_song", json!({ "song_id": id })).unwrap();
-        assert_eq!(
-            shown["slides"][0]["elements"],
-            json!([{ "shape": "Rectangle", "words": "Hi" }, { "picture": "sun.png" }])
-        );
+        let named = json!([{ "shape": "Rectangle", "words": "Hi" }, { "picture": "sun.png" }]);
+        assert_eq!(shown["slides"][0]["elements"], named);
+        assert_eq!(shown["slides"][0]["theme_elements"], false);
+        let themes = run(&mut library, "list_themes", json!({})).unwrap();
+        assert_eq!(themes["themes"][0]["elements"], named);
     }
 
     #[test]
@@ -977,6 +991,7 @@ mod tests {
                     elements: Elements {
                         list: vec![element],
                         behind: 0,
+                        alone: false,
                     },
                     id: SectionId::allocate(),
                     label: String::new(),

@@ -435,7 +435,8 @@ What EasyWorship does where its manual is silent is PP-ED-08; the values below a
 
 - **Text** adds a box and opens it for typing. **Shape** opens a list with a search, five
   groups and about 50 shapes; arrows and Enter choose one. Both land in the middle of the
-  slide, 40 pixels aside when an element is there already. Themes and Layouts have none yet.
+  slide, 40 pixels aside when an element is there already. In the Theme Editor they are for every
+  slide of the theme ([themes.md](themes.md#inheritance-explicit-field-by-field)). Layouts have none yet.
 - **Media** lists the images and the videos of the profile, with **Import…** under them. The
   chosen one lands in the middle in its own size, but no larger than 1280x720.
 - **Scripture** opens a list of verses: the translations at the left, one field for a reference
@@ -476,7 +477,7 @@ What EasyWorship does where its manual is silent is PP-ED-08; the values below a
 - With an element chosen the Format pane has **Style**, **Text** and **Arrange**; without one it
   is the pane of the slide. Backward and Forward count the slide's words as one more thing in
   the order. A locked element can only be chosen and unlocked.
-- Joined slides keep the elements of both, a split leaves them on the first slide, and typing
+- Joined slides keep the elements of both, but not what a theme put on the one that goes; a split leaves them on the first slide, and typing
   over the whole song keeps those of slide 1. The assistant cannot change elements; when it
   writes the slides again, elements, format and background stay with the slide that has the same
   words, or else the same place. A theme or a background dropped
@@ -533,7 +534,8 @@ all of them as plain digits (`stage::covered`).
 Checks: `element::*` in the library, `song_library::canvas::tests`, `song_library::verse_pane::tests`, the element test in
 `src/audience/compositor.rs`, and `scripts/elements-x11.py`, which adds, drags, turns, locks,
 types, adds verses by Enter and by a drag, places a picture and a video and stores in the real editor, reads the output while the
-video plays, and goes live again without both files.
+video plays, and goes live again without both files. `scripts/theme-elements-x11.py` does it with
+a theme.
 
 ## Ownership and reference patterns
 

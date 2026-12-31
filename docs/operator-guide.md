@@ -434,7 +434,19 @@ below. A theme has the same background controls.
 4. Double-click an element to change its words. Press `Esc` when you are done.
 
 To put a shape, a picture or a video behind the words of the song, choose **Arrange**, then **Back**. **Clear** hides
-the elements together with the words. Themes and **Edit Slide Layouts** cannot have elements yet.
+the elements together with the words. **Edit Slide Layouts** cannot have elements yet.
+
+### Put a logo or a text on every slide
+
+1. In the **Themes** tab press **New Theme**, or choose a theme and press **Edit…**.
+2. Press **Text**, **Shape**, **Scripture** or **Media**, as on a slide, and drag the element to
+   its place. For a video that should go on from slide to slide, turn **Repeating** on.
+3. Press **OK**. Every song and every Bible verse with this theme has it, from the next Go Live on.
+   Items that are already in the Schedule keep the theme as it was: drop it on them again. That
+   takes away what their slides had of their own, also the choice below.
+
+One slide can do without it: open the song in the Song Editor, choose the slide, press **Format**,
+open the **Slide** tab and turn off **Text boxes, shapes and media**.
 
 ### Play images and videos one after another
 

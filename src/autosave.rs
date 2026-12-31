@@ -79,8 +79,10 @@ const SESSION_FORMAT: &str = "sela-recovery-session";
 /// fields); versions 1 and 2 still read, with song items only. Version 4 adds
 /// an item's own title and note (M1-09a) and is written only when one has them.
 /// Version 5 adds themes on verses and of other kinds than song (M1-08c),
-/// again only when there are any.
-const VERSION: u64 = 5;
+/// again only when there are any. Version 6 adds the elements of a theme
+/// (M4-01a), likewise.
+const VERSION: u64 = 6;
+const LOOKS_VERSION: u64 = 5;
 const REMARKS_VERSION: u64 = 4;
 const NO_REMARKS_VERSION: u64 = 3;
 const SESSION_VERSION: u64 = 1;
@@ -557,6 +559,8 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
         let look = entry.theme.as_ref();
         look.is_some_and(|look| crate::schedule_file::needs_looks(look, verses))
     });
+    let mut themes = snapshot.entries.iter().filter_map(|e| e.theme.as_ref());
+    let elements = themes.any(crate::schedule_file::has_elements);
     let baseline: Vec<Value> = snapshot
         .baseline
         .iter()
@@ -571,7 +575,8 @@ pub fn encode_revision(revision: &Revision) -> Vec<u8> {
     let body = json!({
         "format": FORMAT,
         "version": match (looks, remarked) {
-            (true, _) => VERSION,
+            _ if elements => VERSION,
+            (true, _) => LOOKS_VERSION,
             (_, true) => REMARKS_VERSION,
             _ => NO_REMARKS_VERSION,
         },

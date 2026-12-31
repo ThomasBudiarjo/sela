@@ -48,7 +48,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -74,6 +74,9 @@ pub const LOOKS_VERSION: u32 = 10;
 pub const ELEMENTS_VERSION: u32 = 11;
 /// First version whose elements may be pictures and videos.
 pub const PICTURES_VERSION: u32 = 12;
+/// First version whose themes may have elements, and whose slides may say
+/// something of those (`element::Elements::says_theme`).
+pub const THEME_ELEMENTS_VERSION: u32 = 13;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -206,7 +209,7 @@ pub fn song_json(song: &Song) -> Value {
             if let Some(background) = &s.background {
                 section.insert("background".into(), hex(&background.encode()).into());
             }
-            if !s.elements.is_empty() {
+            if !s.elements.is_default() {
                 section.insert("elements".into(), hex(&s.elements.encode()).into());
             }
             Value::Object(section)
@@ -393,6 +396,11 @@ pub(crate) fn needs_looks(look: &ItemTheme, verses: bool) -> bool {
     verses || look.themes().any(|theme| theme.kind != Kind::Song)
 }
 
+/// Whether a theme of `look` has elements.
+pub(crate) fn has_elements(look: &ItemTheme) -> bool {
+    look.themes().any(|theme| !theme.elements.is_empty())
+}
+
 /// An item's look as JSON members (`theme`, `theme_explicit`, `theme_verses`);
 /// autosave revisions reuse it.
 pub(crate) fn theme_json(look: &ItemTheme) -> Map<String, Value> {
@@ -538,7 +546,12 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let verses = file.scripture.iter().map(|item| (&item.theme, true));
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
-    let version = if sections
+    let mut looks = verses.clone().chain(songs.clone());
+    let version = if looks.any(|(look, _)| look.as_ref().is_some_and(has_elements))
+        || sections.clone().any(|s| s.elements.says_theme())
+    {
+        THEME_ELEMENTS_VERSION
+    } else if sections
         .clone()
         .any(|s| s.elements.list.iter().any(|e| e.file().is_some()))
     {

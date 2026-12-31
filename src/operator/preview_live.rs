@@ -1085,6 +1085,7 @@ impl Operator {
 
     pub(crate) fn toggle_output(&mut self) {
         self.cancel_cues();
+        self.video.refused_film = None;
         self.assets.drop_held();
         self.output_session += 1;
         if self.output.take().is_none() {
@@ -1165,6 +1166,7 @@ impl Operator {
             if !self.live.as_ref().is_some_and(same) {
                 self.keep_place(&item);
                 self.cancel_cues();
+                self.video.refused_film = None;
                 self.live_slide = None;
             }
             if item.resolved.is_none() {
@@ -1300,6 +1302,13 @@ impl Operator {
         };
         // The one among its elements likewise; the slide goes without it.
         let film = background::plan(slide.elements.film());
+        if let Plan::Video(video, ..) = film
+            && let Some(refused) = &self.video.refused_film
+            && refused.slides >= 2
+            && refused.video == *video
+        {
+            self.video.without_film = Some(generation);
+        }
         let play = if self.video.without_film == Some(generation) {
             Play::Gone
         } else if let Plan::Video(video, aspect, repeat, clip) = film {
@@ -1479,6 +1488,13 @@ impl Operator {
             return false;
         };
         let output = self.output.as_ref();
+        if let (Some(refused), Some(output)) = (&mut self.video.refused_film, output)
+            && let Some(retry) = refused.retry
+            && output.submission(retry) == SubmissionState::Applied
+        {
+            refused.retry = None;
+            refused.slides += 1;
+        }
         if sent.submission != self.request_generation
             || !self.pending_cues.is_empty()
             || self.deferred_send.is_some()
@@ -1489,11 +1505,23 @@ impl Operator {
         if self.video.without_film == Some(sent.submission) {
             // It was not that video, so nothing is shown without it.
             self.video.without_film = None;
+            self.video.refused_film = None;
             self.live_message = None;
             return true;
         }
         if !sent.film {
             return false;
+        }
+        let slides = self.on_air.as_ref().map(|item| &item.slides);
+        let film = slides.and_then(|slides| slides.get(sent.slide)?.elements.film());
+        if let Plan::Video(video, ..) = background::plan(film) {
+            let before = self.video.refused_film.take();
+            let before = before.filter(|refused| refused.video == *video);
+            self.video.refused_film = Some(video::RefusedFilm {
+                video: video.clone(),
+                slides: before.map_or(0, |refused| refused.slides),
+                retry: Some(self.request_generation + 1),
+            });
         }
         self.video.without_film = Some(self.request_generation + 1);
         self.send(sent.slide);

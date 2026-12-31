@@ -779,7 +779,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 37],
+    buttons: [FocusHandle; 38],
     subscriptions: Vec<Subscription>,
     task: Option<Task<()>>,
     worker: Option<Worker>,
@@ -1510,6 +1510,7 @@ impl Library {
                 self.show_catalog = false;
             }
             13 => self.show_catalog = !self.show_catalog,
+            theme_mode::SHOW_THEMED => self.toggle_themed(cx),
             canvas::TEXT => self.add_text(window, cx),
             canvas::SHAPE => self.open_menu(format_pane::Menu::Shapes, window, cx),
             canvas::MEDIA => self.open_menu(format_pane::Menu::Insert, window, cx),
@@ -1856,7 +1857,8 @@ impl Library {
             }
             previous.lyrics.push_str(&removed.lyrics);
         }
-        previous.elements.join(removed.elements);
+        // The look is that of the slide that stays, also what a theme put on it.
+        previous.elements.join(removed.elements.undressed());
         for variant in &mut candidate.variants {
             variant.occurrences.retain(|o| o.section != removed.id);
         }
@@ -2878,8 +2880,8 @@ impl Render for Library {
         let groups = groups(labels.iter().map(String::as_str));
         let empty = |s: sela::slides::Slide| s.text.is_empty() && s.elements.is_empty();
         let empty = self.preview_slide(cx).is_some_and(empty);
-        // The master and themes have none of their own yet (THO-1005).
-        let elements = !self.layouts && !themed;
+        // The master has none of its own yet (THO-1005).
+        let elements = !self.layouts;
         let pages = if self.layouts {
             1
         } else {

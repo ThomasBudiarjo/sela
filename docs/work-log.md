@@ -6417,3 +6417,37 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-08).
 - Next: M1-03c. Still open in M4-01a: Media as the fill of a shape, elements in themes and masters,
   several elements at once.
+
+### M4-01a — Elements of a theme (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-117, THO-1005).
+- Text, Scripture, Shape and Media work in the Theme Editor too. What is put there is on every
+  slide of the songs, presentations and verses with that theme, and a slide can do without it
+  (Song Editor › Format › Slide › Theme Elements). Rules: `docs/themes.md`.
+- Code: `Theme::elements`, `Theme::fills`, `Elements::over`, `dressed`, `undressed`, `alone` and
+  `Element::themed`, `theme::apply`, `look::with_theme`, `Library::toggle_themed`. Library schema
+  20, schedule file version 13 and autosave version 6; the last two are written only when needed.
+- Decisions, best guesses until PP-ED-09: a theme's elements are behind the slide's own on each side
+  of the words; a slide's own video is played rather than the theme's; a slide that is only a
+  picture has none; one tick for all of them; a theme dropped on one slide brings its elements to
+  that slide and the next theme takes them away. A repeating video on a slide goes on over the
+  next slide that has the same one, which also changes videos put on slides one by one.
+- Known: the Song Editor does not show the theme (M1-08a), so neither its elements. An autosave
+  holds 512 KiB: a long Schedule whose themes have very much text on them can go past it.
+- An independent review found no blocker. Fixed with tests: a timed slide with words waited for ever
+  under a repeating video of its theme; a video that cannot be opened delayed every slide of a
+  theme, now only two; a theme with too many words was refused for too many elements; a
+  presentation over the picture of its master got the theme's elements; the assistant did not list
+  them. Fixed too: a file written again kept playing as it was, and a video paused on one slide
+  stood still without controls where the next slide has a background video.
+  A second review asked for three more: Pause holds an Automatic slide under a repeating video, a
+  video is only left out of the next slides once the renderer took two slides without it, and a
+  video that ended beside a background video does not begin again by sending its slide.
+- Rules without a test: the two about a film beside a background video, that Theme Elements cannot
+  be changed during a save, and that the chosen element is let go by it and by Reset Look. That a
+  repeating video goes on is checked by `theme-elements-x11.py` only.
+- Checked: `scripts/gate.sh` PASS on Linux: 1,077 library and 731 program tests, the Windows
+  cross-check and 29 native scripts. `theme-elements-x11.py` also in Indonesian at 760x460.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-08, PP-ED-09).
+- Next: M1-03c. Still open in M4-01a: Media as the fill of a shape, elements on the master of a
+  song, several elements at once.

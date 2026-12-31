@@ -1139,6 +1139,8 @@ pub enum Msg {
     ThemeSampleHint,
     ThemeElementsHeader,
     ThemeShowCopyright,
+    ThemeShowElements,
+    ThemeElementsHint,
     ThemeMarginsHeader,
     MarginLeft,
     MarginRight,
@@ -2685,6 +2687,8 @@ impl Msg {
         Msg::ThemeSampleHint,
         Msg::ThemeElementsHeader,
         Msg::ThemeShowCopyright,
+        Msg::ThemeShowElements,
+        Msg::ThemeElementsHint,
         Msg::ThemeMarginsHeader,
         Msg::MarginLeft,
         Msg::MarginRight,
@@ -4430,6 +4434,8 @@ impl Msg {
             Self::ThemeSampleHint => "Sample text: type to try long or short lyrics (not saved)",
             Self::ThemeElementsHeader => "THEME ELEMENTS",
             Self::ThemeShowCopyright => "Copyright",
+            Self::ThemeShowElements => "Text boxes, shapes and media",
+            Self::ThemeElementsHint => "Preview shows them, this editor does not.",
             Self::ThemeMarginsHeader => "MARGINS",
             Self::MarginLeft => "Left",
             Self::MarginRight => "Right",
@@ -6341,6 +6347,8 @@ impl Msg {
             }
             Self::ThemeElementsHeader => "ELEMEN TEMA",
             Self::ThemeShowCopyright => "Hak cipta",
+            Self::ThemeShowElements => "Kotak teks, bentuk dan media",
+            Self::ThemeElementsHint => "Tampil di Pratinjau, tidak di editor ini.",
             Self::ThemeMarginsHeader => "MARGIN",
             Self::MarginLeft => "Kiri",
             Self::MarginRight => "Kanan",
@@ -7070,7 +7078,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1539);
+        assert_eq!(Msg::ALL.len(), 1541);
     }
 
     #[test]

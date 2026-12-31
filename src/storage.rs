@@ -161,9 +161,7 @@ impl Section {
     /// How each text on the slide is written: its words, then its elements that
     /// have some.
     pub fn formats(&self) -> impl Iterator<Item = &SlideFormat> {
-        let boxes = self.elements.list.iter();
-        let boxes = boxes.filter(|element| !element.words.trim().is_empty());
-        std::iter::once(&self.format).chain(boxes.map(|element| &element.format))
+        std::iter::once(&self.format).chain(self.elements.formats())
     }
     /// What fills the slide and its elements: each may name a file.
     pub fn fills(&self) -> impl Iterator<Item = &Background> {
@@ -373,10 +371,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 19] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+const SCHEMA_VERSIONS: [i64; 20] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
 ];
-const CURRENT: i64 = 19;
+const CURRENT: i64 = 20;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -397,6 +395,13 @@ PRAGMA user_version=18;";
 // The first schema whose elements may be pictures and videos: an older Sela would call
 // them damaged.
 const SCHEMA19: &str = "PRAGMA user_version=19;";
+// Room for the elements of a theme, `theme::MAX_ENCODED`. Schema 20 is also the
+// first whose slides may say something of those (`element::Elements::says_theme`).
+const SCHEMA20: &str = "ALTER TABLE themes RENAME TO themes_without_elements;
+CREATE TABLE themes(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=33792));
+INSERT INTO themes SELECT id,revision,payload FROM themes_without_elements;
+DROP TABLE themes_without_elements;
+PRAGMA user_version=20;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -869,6 +874,7 @@ impl Repository {
             tx.execute_batch(SCHEMA17)?;
             tx.execute_batch(SCHEMA18)?;
             tx.execute_batch(SCHEMA19)?;
+            tx.execute_batch(SCHEMA20)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1071,6 +1077,13 @@ impl Repository {
         }
         if version < 19 && upgrade {
             tx.execute_batch(SCHEMA19)?;
+        }
+        if version < 20 && upgrade {
+            tx.execute_batch(SCHEMA20)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA20").is_some() {
+                std::process::abort();
+            }
         }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
@@ -1736,7 +1749,7 @@ fn insert_revision(tx: &rusqlite::Transaction, v: Version, song: &Song) -> Resul
                 ],
             )?;
         }
-        if !section.elements.is_empty() {
+        if !section.elements.is_default() {
             tx.execute(
                 "INSERT INTO section_elements VALUES(?,?,?,?)",
                 params![
@@ -5900,6 +5913,66 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_eq!(repo.song(v).unwrap(), song);
         assert_eq!(schema_of(&d.path().join("library.schema18-backup")), 18);
     }
+    /// A schema 19 library: a current one with a smaller place for themes.
+    fn schema19(path: &std::path::Path) -> Theme {
+        let theme = crate::theme::tests::styled();
+        let mut repo = Repository::open(path).unwrap();
+        repo.save_theme(&theme).unwrap();
+        repo.db
+            .execute_batch(
+                "CREATE TABLE smaller(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=1024));
+                INSERT INTO smaller SELECT * FROM themes;
+                DROP TABLE themes;
+                ALTER TABLE smaller RENAME TO themes;
+                PRAGMA user_version=19;",
+            )
+            .unwrap();
+        theme
+    }
+    #[test]
+    fn schema19_themes_get_room_for_elements_behind_a_verified_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let mut theme = schema19(&path);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.themes().unwrap().themes, [theme.clone()]);
+        let words = crate::element::Element {
+            words: "a".repeat(1000),
+            ..crate::element::Element::text(crate::element::tests::FRAME)
+        };
+        theme.elements.list = vec![words; 30];
+        repo.save_theme(&theme).unwrap();
+        assert_eq!(repo.themes().unwrap().themes, [theme]);
+        assert_eq!(schema_of(&d.path().join("library.schema19-backup")), 19);
+    }
+    #[test]
+    fn schema19_migration_abort_keeps_schema19_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA20";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 20 abort hook did not run");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let theme = schema19(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::tests::schema19_migration_abort_keeps_schema19_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(schema_of(&path), 19);
+        let backup = d.path().join("library.schema19-backup");
+        assert_eq!(schema_of(&backup), 19);
+        let old = Repository::open_internal(&backup, false).unwrap();
+        assert_eq!(old.themes().unwrap().themes, [theme]);
+    }
     #[test]
     fn schema17_migration_abort_keeps_schema17_and_the_verified_backup() {
         const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA18";
@@ -5935,6 +6008,13 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         let v = repo.save_song(Some(bare), song.clone()).unwrap();
         assert_eq!(repo.song(v).unwrap(), song);
         assert_eq!(repo.song(bare).unwrap(), titled("Elements"));
+        // A slide without any may still do without its theme's.
+        song.sections[0].elements = Elements {
+            alone: true,
+            ..Elements::default()
+        };
+        let v = repo.save_song(Some(v), song.clone()).unwrap();
+        assert_eq!(repo.song(v).unwrap(), song);
         let mut bad = song;
         bad.sections[place].elements.list[0].rotate = 360;
         assert_eq!(repo.save_song(Some(v), bad), Err(Error::Invalid));

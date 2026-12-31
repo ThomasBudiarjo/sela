@@ -472,6 +472,7 @@ fn a_song_without_words_under_a_picture_opens_the_song_editor(cx: &mut TestAppCo
         format: Default::default(),
         background: Some(sela::background::Background::image(image)),
         show_copyright: false,
+        elements: Default::default(),
     };
     operator.update(&mut cx, |o, _| {
         let id = o.schedule.entries()[0].id;

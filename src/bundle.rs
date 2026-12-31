@@ -598,7 +598,7 @@ fn package_video_fit(len: u64, spent: u64, per_file: u64, total: u64) -> Option<
 fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Background> {
     let verses = file.scripture.iter_mut();
     let verses = verses.flat_map(|item| item.theme.iter_mut().flat_map(ItemTheme::themes_mut));
-    let verses = verses.filter_map(|theme| theme.background.as_mut());
+    let verses = verses.flat_map(Theme::fills_mut);
     let songs = file.items.iter_mut().flat_map(|item| {
         let song = item
             .song
@@ -608,7 +608,7 @@ fn backgrounds_mut(file: &mut ScheduleFile) -> impl Iterator<Item = &mut Backgro
         song.chain(
             item.theme
                 .iter_mut()
-                .filter_map(|theme| theme.theme.background.as_mut()),
+                .flat_map(|theme| theme.theme.fills_mut()),
         )
     });
     songs.chain(verses)
@@ -628,13 +628,9 @@ fn backgrounds(file: &ScheduleFile) -> Vec<&Background> {
                 .master
                 .iter()
                 .chain(item.song.sections.iter().flat_map(Section::fills))
-                .chain(
-                    item.theme
-                        .iter()
-                        .filter_map(|theme| theme.theme.background.as_ref()),
-                )
+                .chain(item.theme.iter().flat_map(|theme| theme.theme.fills()))
         })
-        .chain(verse_themes(file).filter_map(|theme| theme.background.as_ref()))
+        .chain(verse_themes(file).flat_map(Theme::fills))
         .collect()
 }
 
@@ -667,10 +663,10 @@ pub fn font_families(file: &ScheduleFile) -> Vec<String> {
             .sections
             .iter()
             .flat_map(Section::formats)
-            .chain(item.theme.iter().map(|t| &t.theme.format))
+            .chain(item.theme.iter().flat_map(|t| t.theme.formats()))
     });
     formats
-        .chain(verse_themes(file).map(|theme| &theme.format))
+        .chain(verse_themes(file).flat_map(Theme::formats))
         .filter_map(|format| format.font.as_deref().map(str::trim))
         .filter(|family| !family.is_empty())
         .filter(|family| seen.insert(family.to_lowercase()))

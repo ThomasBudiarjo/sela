@@ -853,7 +853,22 @@ fn pictures_and_fonts_behind_verses_go_along() {
     let mut item = verses("SYN", true, 0);
     let verse = item.snapshot.verses[0].0;
     let all = crate::schedule::ItemTheme::new(look("All.png", 40), false);
-    item.theme = Some(all.with_verse((verse, 0), look("One.png", 80)));
+    let mut one = look("One.png", 80);
+    // A theme has a text box and a picture of its own.
+    let logo = put_image(&source.profile, "Logo.png", &png([9, 9, 120]));
+    put_image(&target.profile, "Logo.png", &png([120, 9, 9]));
+    let mut words = crate::element::Element::text(crate::element::tests::FRAME);
+    words.words = "Church".into();
+    words.format.font = Some("Font of the box".into());
+    let logo = crate::element::Element::picture(logo, crate::element::tests::FRAME);
+    one.elements.list = vec![words, logo];
+    item.theme = Some(all.with_verse((verse, 0), one));
+    let mut church = crate::theme::Theme::new("Church");
+    let mut words = crate::element::Element::text(crate::element::tests::FRAME);
+    words.words = "Church".into();
+    words.format.font = Some("Font of the song".into());
+    church.elements.list = vec![words];
+    boxed.theme = Some(crate::schedule::ItemTheme::new(church, true));
     let file = ScheduleFile {
         title: "Verses".into(),
         items: vec![boxed],
@@ -861,20 +876,36 @@ fn pictures_and_fonts_behind_verses_go_along() {
     };
     let package = source.profile.join("Verses.selapackage");
     let summary = export(&source, &file, &package);
-    assert_eq!(summary.embedded, ["Sun.png", "All.png", "One.png"]);
+    assert_eq!(
+        summary.embedded,
+        ["Sun.png", "All.png", "One.png", "Logo.png"]
+    );
     let fonts = summary.fonts.iter().map(|font| font.family.as_str());
     let fonts: Vec<&str> = fonts.collect();
-    assert_eq!(fonts, ["Inter", "Font of All.png", "Font of One.png"]);
+    let wanted = [
+        "Inter",
+        "Font of the song",
+        "Font of All.png",
+        "Font of One.png",
+        "Font of the box",
+    ];
+    assert_eq!(fonts, wanted);
     let imported = import_schedule(&target.profile, &package, &no()).unwrap();
     assert_eq!(imported.added, ["All.png", "One.png"]);
     let mut opened = schedule_file::read(&imported.schedule).unwrap();
     let section = &mut opened.items[0].song.sections[0];
-    let picture = section.fills_mut().last().unwrap();
-    let stored = picture.image_ref().unwrap().clone();
-    assert_ne!(stored.name, "Sun.png");
-    assert!(images::decode_background(&target.profile, &stored).is_ok());
-    if let Fill::Media(Some(image)) = &mut picture.fill {
-        image.name = "Sun.png".into();
+    let look = opened.scripture[0].theme.as_mut().unwrap();
+    let theme = look.themes_mut().last().unwrap();
+    for (name, picture) in [
+        ("Sun.png", section.fills_mut().last().unwrap()),
+        ("Logo.png", theme.fills_mut().last().unwrap()),
+    ] {
+        let stored = picture.image_ref().unwrap().clone();
+        assert_ne!(stored.name, name);
+        assert!(images::decode_background(&target.profile, &stored).is_ok());
+        if let Fill::Media(Some(image)) = &mut picture.fill {
+            image.name = name.into();
+        }
     }
     assert_eq!(opened, file);
 }

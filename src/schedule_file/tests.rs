@@ -161,6 +161,27 @@ fn elements_round_trip_as_version_11_and_only_they_raise_it() {
 }
 
 #[test]
+fn elements_of_themes_round_trip_as_version_13_and_only_they_raise_it() {
+    use crate::{schedule::ItemTheme, theme::Theme};
+    let mut theme = Theme::new("Church");
+    theme.elements.list = vec![crate::element::tests::film("Waves.mp4")];
+    let look = || Some(ItemTheme::new(theme.clone(), true));
+    let mut themed = item(1, "Themed");
+    themed.theme = look();
+    let mut verses = scripture(0, "SYA", true);
+    verses.theme = look();
+    let mut read = file(Vec::new());
+    read.scripture = vec![verses];
+    // A slide that says something of its theme's.
+    let mut bare = item(1, "Bare");
+    bare.song.sections[0].elements.alone = true;
+    for original in [file(vec![themed]), read, file(vec![bare])] {
+        assert_eq!(value(&original)["version"], 13);
+        assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    }
+}
+
+#[test]
 fn theme_snapshots_round_trip_and_older_files_open_without_them() {
     use crate::schedule::ItemTheme;
     use crate::theme::Theme;

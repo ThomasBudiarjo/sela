@@ -32,7 +32,10 @@ fn check_background(bytes: &[u8]) {
 
 fn check_elements(bytes: &[u8]) {
     if let Some(elements) = Elements::decode(bytes) {
-        assert!(elements.is_valid() && !elements.is_empty(), "{elements:?}");
+        assert!(
+            elements.is_valid() && !elements.is_default(),
+            "{elements:?}"
+        );
         assert_eq!(elements.encode(), bytes, "canonical encoding");
     }
 }
@@ -216,7 +219,6 @@ pub(crate) fn backgrounds() -> impl Strategy<Value = Background> {
         .prop_filter("a usable image name", Background::is_valid)
 }
 
-/// Themes (M1-08) as the library and schedule files store them.
 fn elements() -> impl Strategy<Value = Elements> {
     let percent = 0..=MAX_OPACITY;
     let color = any::<[u8; 3]>();
@@ -267,6 +269,7 @@ fn elements() -> impl Strategy<Value = Elements> {
                 locked,
                 words,
                 format,
+                themed: false,
             }
         });
     let media = backgrounds().prop_filter("a file", |b| {
@@ -274,19 +277,24 @@ fn elements() -> impl Strategy<Value = Elements> {
     });
     let media = proptest::option::of(media);
     let list = proptest::collection::vec(element, 1..4);
-    (list, media, any::<u8>()).prop_map(|(mut list, media, behind)| {
+    let theme = any::<[bool; 2]>();
+    (list, media, any::<u8>(), theme).prop_map(|(mut list, media, behind, [alone, themed])| {
         if let Some(with) = media {
             list[0].reflection = list[0].reflection.filter(|_| with.video_ref().is_none());
             list[0].fill = Some(Filling { with, opacity: 90 });
         }
+        list[0].themed = themed;
         Elements {
             behind: usize::from(behind) % (list.len() + 1),
             list,
+            alone,
         }
     })
 }
 
-pub(crate) fn themes() -> impl Strategy<Value = Theme> {
+/// Themes (M1-08) as the library and schedule files store them. Boxed: with
+/// their elements they are too large for the stack of a test.
+pub(crate) fn themes() -> BoxedStrategy<Theme> {
     (
         any::<[u8; 16]>(),
         "[A-Za-z0-9][A-Za-z0-9 \u{e9}\u{8056}]{0,40}",
@@ -294,18 +302,21 @@ pub(crate) fn themes() -> impl Strategy<Value = Theme> {
         proptest::option::of(backgrounds()),
         any::<bool>(),
         proptest::sample::select(crate::theme::Kind::ALL.to_vec()),
+        proptest::option::of(elements().boxed()),
     )
         .prop_map(
-            |(id, name, format, background, show_copyright, kind)| Theme {
+            |(id, name, format, background, show_copyright, kind, elements)| Theme {
                 id: ThemeId(id),
                 kind,
                 name: name.trim_end().to_string(),
                 format,
                 background,
+                elements: elements.map_or_else(Default::default, |e| e.undressed()),
                 show_copyright,
             },
         )
         .prop_filter("a valid theme", Theme::is_valid)
+        .boxed()
 }
 
 proptest! {

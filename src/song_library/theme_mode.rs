@@ -4,7 +4,8 @@
 //! pane's Text and Slide tabs, undo/redo, Cancel and the off-thread preview
 //! all work unchanged. OK and Apply save the theme to the library; nothing
 //! here reaches Live. The title field is the theme name; Theme Elements
-//! (copyright, EW8-OBS-032) and margins (Text › Layout, EW8-OBS-030) are the
+//! (copyright, EW8-OBS-032; what stands on every slide is put on the canvas,
+//! M4-01a) and margins (Text › Layout, EW8-OBS-030) are the
 //! theme-only controls. Reset returns the draft to the built-in look as one
 //! undo step.
 use super::*;
@@ -18,6 +19,8 @@ pub(crate) const RESET: usize = 30;
 pub(crate) const COPYRIGHT: usize = 31;
 /// Text › Layout "Use default" (margins back to the renderer's inset).
 pub(crate) const MARGINS_DEFAULT: usize = 32;
+/// Slide tab of a song: whether the slide shows its theme's elements.
+pub(super) const SHOW_THEMED: usize = 37;
 /// Copyright text the sample song carries while the theme shows the element.
 const SAMPLE_COPYRIGHT: &str = "© Sample Publisher";
 /// Theme thumbnails: the preview raster box-filtered by 8 (160x90).
@@ -185,7 +188,7 @@ pub(super) fn sample(theme: &Theme) -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
-            elements: Default::default(),
+            elements: theme.elements.clone(),
             id: SectionId::allocate(),
             label: String::new(),
             lyrics: layout_sample().to_owned(),
@@ -240,6 +243,7 @@ impl Library {
             background: slide
                 .and_then(|s| s.background.clone())
                 .or_else(|| song.master.clone()),
+            elements: slide.map(|s| s.elements.clone()).unwrap_or_default(),
             show_copyright: !song.copyright.trim().is_empty(),
         })
     }
@@ -291,7 +295,7 @@ impl Library {
         }
     }
 
-    /// Back to the built-in look: no format, no background, copyright
+    /// Back to the built-in look: no format, background or elements, copyright
     /// shown. The name and sample text stay. One undo step.
     fn reset_theme(&mut self, cx: &mut Context<Self>) {
         if self.locked() {
@@ -301,9 +305,11 @@ impl Library {
         for section in &mut song.sections {
             section.format = Default::default();
             section.background = None;
+            section.elements = Default::default();
         }
         song.master = None;
         song.copyright = SAMPLE_COPYRIGHT.into();
+        self.set_chosen(None);
         self.record(song);
         self.load_fields(cx);
         self.pane.reload();
@@ -322,6 +328,32 @@ impl Library {
         };
         self.record(song);
         self.load_fields(cx);
+    }
+
+    /// Whether the slide shown has the elements of a theme on it.
+    fn shows_themed(&self) -> bool {
+        let slide = self.draft.sections.get(self.section);
+        slide.is_none_or(|s| !s.elements.alone || s.elements.says_dressed())
+    }
+
+    pub(super) fn toggle_themed(&mut self, cx: &mut Context<Self>) {
+        if self.locked() || self.layouts || self.theme.is_some() {
+            return;
+        }
+        let hide = self.shows_themed();
+        let mut song = self.current(cx);
+        for index in self.format_targets() {
+            let elements = &mut song.sections[index].elements;
+            *elements = elements.undressed();
+            elements.alone = hide;
+        }
+        if valid_draft(&song) {
+            self.set_chosen(None);
+            self.record(song);
+        } else {
+            self.reject_status(t!(Msg::SongWouldExceed));
+        }
+        cx.notify();
     }
 
     fn commit_margin(&mut self, side: Side, cx: &mut Context<Self>) {
@@ -430,10 +462,23 @@ impl Library {
         }));
     }
 
-    /// Slide tab, theme mode: Theme Elements (EW8-OBS-032), copyright only.
+    /// Slide tab: Theme Elements (EW8-OBS-032). Of a theme its copyright, of a
+    /// slide whether it shows what stands on every slide of its theme.
     pub(super) fn theme_elements(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.theme.as_ref()?;
-        let shown = !self.draft.copyright.trim().is_empty();
+        if self.layouts {
+            return None;
+        }
+        let (button, id, name, shown) = match self.theme {
+            Some(_) => {
+                let shown = !self.draft.copyright.trim().is_empty();
+                let name = t!(Msg::ThemeShowCopyright);
+                (COPYRIGHT, "theme-copyright", name, shown)
+            }
+            None => {
+                let name = t!(Msg::ThemeShowElements);
+                (SHOW_THEMED, "theme-elements", name, self.shows_themed())
+            }
+        };
         Some(
             div()
                 .flex()
@@ -441,13 +486,13 @@ impl Library {
                 .child(heading(t!(Msg::ThemeElementsHeader)))
                 .child(
                     div()
-                        .id("theme-copyright")
-                        .debug_selector(|| "theme-copyright".into())
+                        .id(id)
+                        .debug_selector(move || id.into())
                         .role(Role::CheckBox)
-                        .aria_label(t!(Msg::ThemeShowCopyright))
+                        .aria_label(name)
                         .aria_toggled(if shown { Toggled::True } else { Toggled::False })
-                        .accessibility_id("theme-copyright")
-                        .track_focus(&self.buttons[COPYRIGHT])
+                        .accessibility_id(id)
+                        .track_focus(&self.buttons[button])
                         .key_context("SelaControl")
                         .flex()
                         .items_center()
@@ -457,15 +502,15 @@ impl Library {
                         .rounded(px(4.))
                         .focus_visible(|d| d.bg(rgb(theme::FOCUS_BG)))
                         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                        .on_action(cx.listener(|s, _: &ActivateControl, w, cx| {
+                        .on_action(cx.listener(move |s, _: &ActivateControl, w, cx| {
                             w.prevent_default();
-                            s.action(COPYRIGHT, w, cx);
+                            s.action(button, w, cx);
                         }))
-                        .on_click(cx.listener(|s, e: &ClickEvent, w, cx| {
+                        .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
                             if matches!(e, ClickEvent::Keyboard(_)) {
                                 return;
                             }
-                            s.action(COPYRIGHT, w, cx);
+                            s.action(button, w, cx);
                         }))
                         .child(
                             div()
@@ -485,8 +530,13 @@ impl Library {
                                 .text_color(rgb(theme::FIELD))
                                 .child(if shown { "✓" } else { "" }),
                         )
-                        .child(div().text_size(px(12.)).child(t!(Msg::ThemeShowCopyright))),
-                ),
+                        .child(div().text_size(px(12.)).child(name)),
+                )
+                // This editor draws the slide without its theme.
+                .when(button == SHOW_THEMED, |d| {
+                    let hint = div().text_size(px(11.)).text_color(rgb(theme::MUTED));
+                    d.child(hint.child(t!(Msg::ThemeElementsHint)))
+                }),
         )
     }
 
@@ -626,11 +676,15 @@ pub(crate) fn theme_preview(
     // Each thread has its own.
     sela::i18n::set_language(language);
     let mut warnings = Vec::new();
-    let resolved = sela::fonts::shared().resolve(&theme.format);
-    if resolved.warning().is_some()
-        && let Some(name) = theme.format.font.as_deref()
-    {
-        warnings.push(t!(Msg::ThemeWarnFont, name = name));
+    for format in theme.formats() {
+        if sela::fonts::shared().resolve(format).warning().is_some()
+            && let Some(name) = format.font.as_deref()
+        {
+            let warning = t!(Msg::ThemeWarnFont, name = name);
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
     }
     let black = || sela::slides::color_background(sela::background::BLACK);
     let (background, luminance) = match plan(theme.background.as_ref()) {
@@ -716,16 +770,19 @@ pub(crate) fn theme_preview(
         warnings.push(t!(Msg::ThemeWarnContrast, ratio = format!("{ratio:.1}")));
     }
     let slide = sela::slides::Slide {
-        elements: Default::default(),
+        elements: theme.elements.clone(),
         verse: None,
         label: String::new(),
         text: layout_sample().to_owned(),
         format: theme.format.clone(),
         background: theme.background.clone(),
     };
-    // A theme has no elements, so no pictures of its own.
-    let none = Backdrops::new(None);
-    let image = pixels(&slide, &resolved, background, &none).and_then(|Raster { bgra, .. }| {
+    let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
+    let backdrops = Backdrops::new(profile.map(Path::to_path_buf));
+    let raster = pixels(&slide, &resolved, background, &backdrops);
+    let lost = raster.iter().flat_map(|raster| &raster.missing);
+    warnings.extend(lost.map(|name| sela::element::left_out(name)));
+    let image = raster.and_then(|Raster { bgra, .. }| {
         let (scale, width) = (THUMB_SCALE as usize, PREVIEW.width as usize);
         let n = (scale * scale) as u32;
         let mut small = Vec::with_capacity(bgra.len() / (scale * scale));

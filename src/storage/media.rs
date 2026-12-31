@@ -208,12 +208,7 @@ impl Repository {
                 last = Some(id);
             }
         }
-        let shows = |theme: &Theme| {
-            theme
-                .background
-                .as_ref()
-                .is_some_and(|b| media.is_shown_by(b))
-        };
+        let shows = |theme: &Theme| theme.fills().any(|fill| media.is_shown_by(fill));
         let themes = self.themes()?.themes.into_iter().filter(shows);
         users.titles.extend(themes.map(|theme| theme.name));
         let mut statement = self.db.prepare(&format!(
@@ -315,11 +310,15 @@ mod tests {
         let mut theme = Theme::new("Morning");
         theme.background = sun();
         repo.save_theme(&theme).unwrap();
+        // As one of the elements of a theme.
+        let mut theme = Theme::new("With a logo");
+        theme.elements.list = vec![crate::element::tests::picture("sun.png")];
+        repo.save_theme(&theme).unwrap();
 
         let users = |file| repo.media_users(&file, &[]).unwrap().titles;
         assert_eq!(
             users(MediaFile::Image("sun.png".into())),
-            ["Announcements", "Boxed", "Twice", "Morning"]
+            ["Announcements", "Boxed", "Twice", "Morning", "With a logo"]
         );
         assert_eq!(users(MediaFile::Video("sun.mp4".into())), ["Moving"]);
         assert!(users(MediaFile::Video("sun.png".into())).is_empty());

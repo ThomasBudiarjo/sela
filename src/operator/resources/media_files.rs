@@ -378,8 +378,8 @@ impl Operator {
                     .iter()
                     .filter_map(|e| e.theme.as_ref());
                 let in_look = looks.any(|look| {
-                    let mut behind = look.themes().filter_map(|theme| theme.background.as_ref());
-                    behind.any(|it| file.is_some_and(|file| file.is_shown_by(it)))
+                    let mut shown = look.themes().flat_map(|theme| theme.fills());
+                    shown.any(|it| file.is_some_and(|file| file.is_shown_by(it)))
                 });
                 if users.scheduled || in_look {
                     notes.push(t!(Msg::MediaScheduled).into());

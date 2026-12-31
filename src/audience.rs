@@ -20,9 +20,10 @@ use sela::{
     clocks::Now,
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
     masks::Layer,
-    playback::{MediaStatus, PlayState},
+    playback::{MediaAction, MediaStatus, PlayState},
     scene::{
-        Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle, VideoSource,
+        ContentVersion, Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle,
+        VideoSource,
     },
     stage::{StagePanel, Times},
     text,
@@ -443,6 +444,16 @@ fn picture(
 fn fits(ready: &Option<Applied>, surface: Extent) -> Option<bool> {
     ready.as_ref().map(|applied| applied.extent == surface)
 }
+/// Another one once the file was written again.
+fn file_version(path: &std::path::Path) -> ContentVersion {
+    let file = std::fs::metadata(path).ok();
+    let written = file.as_ref().and_then(|file| file.modified().ok());
+    let since = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    ContentVersion {
+        id: since.map_or(0, |since| since.as_nanos()),
+        revision: file.map_or(0, |file| file.len()),
+    }
+}
 /// One cue's fill, outline and shadow coverage layers, prepared on this
 /// worker. The 32 px inset, explicit font, alignment and no-wrap policy come
 /// from the cue itself; the song editor preview shares the same layers so
@@ -498,10 +509,18 @@ fn prepare_frame(
             PreparationFailure::Resource
         })
     };
-    // It begins again on every slide: the version is the slide's.
+    // One that repeats goes on over the next slide that has it, as one of a theme
+    // does, unless the file was replaced meanwhile. Any other begins again on every
+    // slide: the version is the slide's.
     let film = cue
         .film()
-        .map(|film| prime(&film.source, film.extent, true, cue.version()))
+        .map(|film| {
+            let version = match film.source.repeat {
+                true => file_version(&film.source.path),
+                false => cue.version(),
+            };
+            prime(&film.source, film.extent, true, version)
+        })
         .transpose()?;
     let shown = film.as_ref().map(|film| film.texture());
     if let PreparedBackground::Video { version, source } = cue.background() {
@@ -1407,6 +1426,14 @@ impl ApplicationHandler for Audience {
                                 }
                             }
                             videos.all().for_each(|video| video.start());
+                            // Paused on the slide before, where it had the
+                            // controls: here they are for the background. One
+                            // that plays once would begin again by this.
+                            if let (Some(_), Some(film)) = (&videos.background, &videos.film)
+                                && film.key.source.repeat
+                            {
+                                film.command(MediaAction::Play);
+                            }
                             self.applied_videos = videos;
                             self.reported_media = None;
                             self.apply_stage(ack.stamp);
@@ -1897,7 +1924,7 @@ mod tests {
     use super::*;
     use sela::{
         delivery::{Delivery, Lane},
-        scene::{ContentVersion, PreparedCue},
+        scene::PreparedCue,
     };
 
     fn frame(delivery: &mut Delivery, lane: Lane, revision: u64) -> Frame {
@@ -1940,6 +1967,17 @@ mod tests {
 
     fn queued(result: io::Result<Forward>) -> bool {
         matches!(result.unwrap(), Forward::Queued)
+    }
+
+    #[test]
+    fn a_file_written_again_is_another_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Loop.mp4");
+        std::fs::write(&path, b"one").unwrap();
+        let first = file_version(&path);
+        assert_eq!(file_version(&path), first);
+        std::fs::write(&path, b"another").unwrap();
+        assert_ne!(file_version(&path), first);
     }
 
     #[test]
@@ -1991,7 +2029,6 @@ mod tests {
 
     #[test]
     fn transport_bypasses_preparation_on_its_own_lane_and_a_wrong_lane_is_a_loss() {
-        use sela::playback::MediaAction;
         let now = Instant::now();
         let mut delivery = Delivery::new(Epoch(83));
         delivery

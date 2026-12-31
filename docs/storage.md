@@ -86,14 +86,15 @@ table, and two new columns in `collections`. Schema 14 adds
 schema 15 one new column in it. Schema 16 adds `song_loops`: a row for each song revision
 that starts over after its last slide. Schema 17 gives
 `theme_default` a row for each kind of theme ([themes](themes.md)). Schema 18 adds
-[elements of slides](#elements-of-slides-schema-18-m4-01a) in one new table. None of them changes what an existing row means. A schema-0 database
+[elements of slides](#elements-of-slides-schema-18-m4-01a) in one new table. Schema 20 gives a
+theme room for elements. None of them changes what an existing row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
 payload reads are rejected. No reset, overwrite, rename or recovery mutation.
 Required column checks run at open; payload semantic validation runs on bounded
 reads. This is not an adversarial SQLite sandbox or exhaustive schema attestation.
-Backup verification never invokes upgrading open. Versions above 18 remain
+Backup verification never invokes upgrading open. Versions above 20 remain
 `Unsupported`; no migration resets, overwrites or replaces those profiles.
 
 ## Song collections (schema 10, M1-04)
@@ -167,6 +168,14 @@ a slide has some.
 Schema 19 changes no table. It is the first whose elements may be pictures or videos (name and
 hash of the file, for a video also Repeating, its part and its volume), which a Sela of schema 18
 would call damaged. A schedule with one is version 12.
+
+Schema 20 makes the `themes` table again with room for a theme's elements (a payload of up to
+33,792 bytes instead of 1,024) and copies its rows as they are. It is also the first whose slides may say
+something of their theme's elements: that they do without them, or that one came with a theme
+for this one slide (`Elements::says_theme`, the second codec of the elements; the bytes of every
+other slide stay as they were). A schedule with either is version 13, and an autosave with
+elements in a theme version 6; both are written only when needed, so an older Sela opens the
+rest.
 
 ## Alert templates (schema 11, M3-04)
 

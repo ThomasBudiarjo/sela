@@ -523,7 +523,7 @@ impl Operator {
             .map(|(page, verse)| {
                 let theme = look.of(*verse);
                 Slide {
-                    elements: Default::default(),
+                    elements: theme.elements.clone(),
                     label: passage::label(&page.verses, &inventory, language),
                     text: page.text,
                     format: theme.format.over(&words_font),

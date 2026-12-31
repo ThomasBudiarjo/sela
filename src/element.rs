@@ -37,6 +37,8 @@ pub const MAX_DISTANCE: u8 = 100;
 
 /// Bumped when an older Sela would misread the bytes.
 const CODEC: u8 = 1;
+/// A slide that says something of its theme's elements: `alone`, `themed`.
+const THEME_CODEC: u8 = 2;
 
 /// Unrotated, in canvas pixels.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -112,6 +114,8 @@ pub struct Element {
     pub words: String,
     /// Of `words`. The margins are inside the box; `None` is `INSET`.
     pub format: SlideFormat,
+    /// It came with a theme for this one slide, and goes with the next one.
+    pub themed: bool,
 }
 
 /// Around the words of an element.
@@ -137,6 +141,7 @@ impl Element {
             locked: false,
             words: String::new(),
             format: SlideFormat::default(),
+            themed: false,
         }
     }
 
@@ -267,6 +272,7 @@ impl Element {
             self.border.is_some(),
             self.shadow.is_some(),
             self.reflection.is_some(),
+            self.themed,
         ];
         let flags = flags.iter().enumerate();
         out.push(flags.fold(0, |all, (bit, on)| all | u8::from(*on) << bit));
@@ -310,9 +316,6 @@ impl Element {
         };
         let rotate = r.u16()?;
         let flags = r.u8()?;
-        if flags >> 7 != 0 {
-            return None;
-        }
         let has = |bit: u8| flags >> bit & 1 == 1;
         Some(Self {
             shape,
@@ -321,6 +324,7 @@ impl Element {
             rotate,
             flip: (has(0), has(1)),
             locked: has(2),
+            themed: has(7),
             opacity: r.u8()?,
             fill: match has(3) {
                 true => Some(Filling {
@@ -384,11 +388,68 @@ pub struct Elements {
     pub list: Vec<Element>,
     /// How many of them are behind the slide's own words.
     pub behind: usize,
+    /// Those of the theme are not on this slide.
+    pub alone: bool,
 }
 
 impl Elements {
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// Whether they say something of the theme's elements, which an older Sela
+    /// does not know.
+    pub fn says_theme(&self) -> bool {
+        self.alone || self.says_dressed()
+    }
+
+    /// Whether a theme for this one slide put some of them there.
+    pub fn says_dressed(&self) -> bool {
+        self.list.iter().any(|e| e.themed)
+    }
+
+    /// Nothing to store.
+    pub fn is_default(&self) -> bool {
+        self.is_empty() && !self.alone
+    }
+
+    /// These of a slide together with those of its theme, which are behind them
+    /// on each side of the words. Of two videos the slide's own is played.
+    pub fn over(&self, theme: &Self) -> Self {
+        if self.alone {
+            return self.clone();
+        }
+        let mut all = theme.clone();
+        if self.videos() > 0 {
+            all.retain(|e| e.video().is_none());
+        }
+        all.join(self.clone());
+        all
+    }
+
+    /// Without what a theme for this one slide did.
+    pub fn undressed(&self) -> Self {
+        let mut own = self.clone();
+        own.retain(|e| !e.themed);
+        own.alone = false;
+        own
+    }
+
+    /// With the elements of `theme`, whatever theme the other slides follow.
+    pub fn dressed(&self, theme: &Self) -> Self {
+        let mut theme = theme.clone();
+        for element in &mut theme.list {
+            element.themed = true;
+        }
+        Self {
+            alone: true,
+            ..self.undressed().over(&theme)
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&Element) -> bool) {
+        self.behind = self.sides()[0].iter().filter(|e| keep(e)).count();
+        self.list.retain(keep);
     }
 
     pub fn is_valid(&self) -> bool {
@@ -415,6 +476,12 @@ impl Elements {
         let name = |e: &Element| e.file().map_or(0, str::len);
         let of = |e: &Element| std::mem::size_of_val(e) + e.words.len() + name(e);
         self.list.iter().map(of).sum()
+    }
+
+    /// How the words of those that have some are written.
+    pub fn formats(&self) -> impl Iterator<Item = &SlideFormat> {
+        let boxes = self.list.iter().filter(|e| !e.words.trim().is_empty());
+        boxes.map(|element| &element.format)
     }
 
     /// Adds those of another slide, in front of these but on the same side of
@@ -447,7 +514,12 @@ impl Elements {
 
     /// Canonical bytes. Callers store nothing for a slide without elements.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![CODEC, self.list.len() as u8, self.behind as u8];
+        let says = self.says_theme();
+        let codec = if says { THEME_CODEC } else { CODEC };
+        let mut out = vec![codec, self.list.len() as u8, self.behind as u8];
+        if says {
+            out.push(self.alone.into());
+        }
         for element in &self.list {
             element.encode(&mut out);
         }
@@ -461,20 +533,32 @@ impl Elements {
             return None;
         }
         let mut r = Reader(bytes);
-        if r.u8()? != CODEC {
+        let codec = r.u8()?;
+        if !(CODEC..=THEME_CODEC).contains(&codec) {
             return None;
         }
         let count = usize::from(r.u8()?);
         let behind = usize::from(r.u8()?);
-        if count == 0 || count > MAX_ELEMENTS {
+        let alone = match codec {
+            CODEC => false,
+            _ => match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            },
+        };
+        if count > MAX_ELEMENTS {
             return None;
         }
-        let list: Option<Vec<Element>> = (0..count).map(|_| Element::decode(&mut r)).collect();
+        let list = (0..count).map(|_| Element::decode(&mut r));
         let elements = Self {
-            list: list?,
+            list: list.collect::<Option<_>>()?,
             behind,
+            alone,
         };
-        (r.0.is_empty() && elements.is_valid()).then_some(elements)
+        let canonical = elements.says_theme() == (codec == THEME_CODEC);
+        (r.0.is_empty() && canonical && !elements.is_default() && elements.is_valid())
+            .then_some(elements)
     }
 }
 
@@ -562,6 +646,7 @@ pub(crate) mod tests {
                 Element::text(FRAME),
             ],
             behind: 1,
+            alone: false,
         }
     }
 
@@ -581,6 +666,69 @@ pub(crate) mod tests {
             bytes[at] = bad;
             assert_eq!(Elements::decode(&bytes), None, "{at}");
         }
+    }
+
+    #[test]
+    fn what_a_slide_says_of_its_theme_is_stored_only_when_it_does() {
+        assert_eq!(rich().encode()[0], CODEC, "an older Sela reads these");
+        let alone = Elements {
+            alone: true,
+            ..Elements::default()
+        };
+        assert!(alone.is_empty() && !alone.is_default());
+        let mut dressed = rich();
+        dressed.list[1].themed = true;
+        for elements in [alone, dressed, rich().dressed(&rich())] {
+            let bytes = elements.encode();
+            assert_eq!(bytes[0], THEME_CODEC);
+            assert_eq!(Elements::decode(&bytes), Some(elements));
+            for len in 0..bytes.len() {
+                assert_eq!(Elements::decode(&bytes[..len]), None, "{len}");
+            }
+            let mut older = bytes.clone();
+            older[0] = CODEC;
+            assert_eq!(Elements::decode(&older), None);
+            let mut damaged = bytes;
+            damaged[3] = 2;
+            assert_eq!(Elements::decode(&damaged), None);
+        }
+        // Nothing said is the first codec.
+        assert_eq!(Elements::decode(&[THEME_CODEC, 0, 0, 0]), None);
+        let mut idle = rich().encode();
+        idle[0] = THEME_CODEC;
+        idle.insert(3, 0);
+        assert_eq!(Elements::decode(&idle), None);
+    }
+
+    #[test]
+    fn a_slide_is_dressed_by_one_theme_at_a_time() {
+        let one = |words: &str, behind| Elements {
+            list: vec![Element {
+                words: words.into(),
+                ..Element::text(FRAME)
+            }],
+            behind,
+            alone: false,
+        };
+        let words = |elements: &Elements| -> Vec<String> {
+            elements.list.iter().map(|e| e.words.clone()).collect()
+        };
+        let own = one("own", 1);
+        let first = own.dressed(&one("first", 1));
+        assert_eq!(
+            (words(&first), first.behind),
+            (vec!["first".into(), "own".into()], 2)
+        );
+        let second = first.dressed(&one("second", 0));
+        assert_eq!(
+            (words(&second), second.behind),
+            (vec!["own".into(), "second".into()], 1)
+        );
+        // It has those of that theme, not those of the item's.
+        assert_eq!(second.over(&one("item", 1)), second);
+        assert_eq!(second.undressed(), own);
+        let bare = second.dressed(&Elements::default());
+        assert!(bare.alone && words(&bare) == ["own"]);
     }
 
     pub(crate) fn film(name: &str) -> Element {
@@ -610,6 +758,7 @@ pub(crate) mod tests {
         let one = |element: Element| Elements {
             list: vec![element],
             behind: 0,
+            alone: false,
         };
         let sun = one(picture("Sun ☀.png"));
         assert_eq!(Elements::decode(&sun.encode()), Some(sun.clone()));
@@ -635,6 +784,7 @@ pub(crate) mod tests {
         let full = Elements {
             list: vec![long; MAX_ELEMENTS],
             behind: 3,
+            alone: false,
         };
         assert!(full.is_valid());
     }

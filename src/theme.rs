@@ -1,5 +1,5 @@
-//! Themes (M1-08, M1-08c): a named look (text format, background, copyright
-//! element) that songs, verses, presentations and schedule items render with.
+//! Themes (M1-08, M1-08c): a named look (text format, background, elements,
+//! copyright) that songs, verses, presentations and schedule items render with.
 //! No GPUI types.
 //!
 //! Inheritance is field by field and fixed (docs/themes.md):
@@ -9,6 +9,8 @@
 //! - Background: the slide's own, else the song master (M1-05h), else the
 //!   theme background, else black (EW8-OBS-037..041: the Master is a layout
 //!   of the song's theme; Sela keeps the song master in between).
+//! - Elements (M4-01a): the theme's stand on every slide, behind the slide's own,
+//!   unless the slide says otherwise or is only a picture.
 //! - Copyright strip: drawn when the song has copyright text and the theme
 //!   shows the copyright element (EW8-OBS-032 Theme Elements, EW8-OBS-063).
 //!
@@ -16,6 +18,7 @@
 //! theme, else the library default of its kind, else the built-in theme.
 use crate::{
     background::{Aspect, Background},
+    element::{self, Elements},
     format::SlideFormat,
     scene::Extent,
     storage::Song,
@@ -25,7 +28,7 @@ use sha2::{Digest, Sha256};
 /// Longest theme name, in bytes.
 pub const MAX_NAME: usize = 128;
 /// Encoded size bound, checked by storage and schedule files before decoding.
-pub const MAX_ENCODED: usize = 1024;
+pub const MAX_ENCODED: usize = 1024 + element::MAX_ENCODED;
 /// Themes a library holds; a save past it is refused.
 pub const MAX_THEMES: usize = 256;
 /// WCAG 2 contrast below which text is flagged (the large-text AA level;
@@ -38,6 +41,8 @@ pub const ASPECT_TOLERANCE: f32 = 0.02;
 const CODEC: u8 = 1;
 /// A theme of another kind: codec 1 and the kind's byte.
 const KIND_CODEC: u8 = 2;
+/// A theme of any kind with elements: codec 2 and those.
+const ELEMENTS_CODEC: u8 = 3;
 
 /// What a theme is made for (EW8 Themes tab). It says where the theme is
 /// listed and what it can be the default of; its look fits anything.
@@ -105,6 +110,8 @@ pub struct Theme {
     pub format: SlideFormat,
     /// The theme's Master background; `None` is black.
     pub background: Option<Background>,
+    /// What stands on every slide besides its words.
+    pub elements: Elements,
     /// Theme Elements › copyright (EW8-OBS-032).
     pub show_copyright: bool,
 }
@@ -119,6 +126,7 @@ impl Theme {
             name: "Default".into(),
             format: SlideFormat::default(),
             background: None,
+            elements: Elements::default(),
             show_copyright: true,
         }
     }
@@ -140,11 +148,32 @@ impl Theme {
         name_ok(&self.name)
             && self.format.is_valid()
             && self.background.as_ref().is_none_or(Background::is_valid)
+            && self.elements.is_valid()
+            && !self.elements.says_theme()
+    }
+
+    /// What fills its background and its elements, for whoever looks after the
+    /// files.
+    pub fn fills(&self) -> impl Iterator<Item = &Background> {
+        self.background.iter().chain(self.elements.fills())
+    }
+
+    pub fn fills_mut(&mut self) -> impl Iterator<Item = &mut Background> {
+        let own = self.background.iter_mut();
+        own.chain(self.elements.fills_mut())
+    }
+
+    /// How its words and those of its elements look.
+    pub fn formats(&self) -> impl Iterator<Item = &SlideFormat> {
+        std::iter::once(&self.format).chain(self.elements.formats())
     }
 
     /// Renders like the built-in theme (whatever its name or id).
     pub fn is_neutral(&self) -> bool {
-        self.format.is_default() && self.background.is_none() && self.show_copyright
+        self.format.is_default()
+            && self.background.is_none()
+            && self.elements.is_empty()
+            && self.show_copyright
     }
 
     /// Identity of the rendered look: 0 for a neutral theme (so items that
@@ -164,6 +193,9 @@ impl Theme {
                 .unwrap_or_default(),
         );
         hash.update([u8::from(self.show_copyright)]);
+        if !self.elements.is_empty() {
+            hash.update(self.elements.encode());
+        }
         u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap()).max(1)
     }
 
@@ -175,12 +207,15 @@ impl Theme {
     }
 
     /// Canonical bytes: codec, id, name, format and background blobs (empty
-    /// for none), element flags, and the kind unless it is a song theme.
+    /// for none), the copyright flag, the kind unless it is a song theme without
+    /// elements, and the elements.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![match self.kind {
+        let codec = match self.kind {
+            _ if !self.elements.is_empty() => ELEMENTS_CODEC,
             Kind::Song => CODEC,
             _ => KIND_CODEC,
-        }];
+        };
+        let mut out = vec![codec];
         out.extend_from_slice(&self.id.0);
         out.push(self.name.len().min(usize::from(u8::MAX)) as u8);
         out.extend_from_slice(self.name.as_bytes());
@@ -199,8 +234,11 @@ impl Theme {
         out.extend_from_slice(&(background.len() as u16).to_le_bytes());
         out.extend_from_slice(&background);
         out.push(u8::from(self.show_copyright));
-        if self.kind != Kind::Song {
+        if codec != CODEC {
             out.push(self.kind.index() as u8);
+        }
+        if codec == ELEMENTS_CODEC {
+            out.extend(self.elements.encode());
         }
         out
     }
@@ -218,7 +256,7 @@ impl Theme {
             Some(head)
         };
         let codec = take(1)?[0];
-        if !(CODEC..=KIND_CODEC).contains(&codec) {
+        if !(CODEC..=ELEMENTS_CODEC).contains(&codec) {
             return None;
         }
         let id = ThemeId(take(16)?.try_into().ok()?);
@@ -242,10 +280,15 @@ impl Theme {
         let kind = match codec {
             CODEC => Kind::Song,
             _ => match take(1)? {
+                [0] if codec == ELEMENTS_CODEC => Kind::Song,
                 [1] => Kind::Scripture,
                 [2] => Kind::Presentation,
                 _ => return None,
             },
+        };
+        let elements = match codec {
+            ELEMENTS_CODEC => Elements::decode(std::mem::take(&mut rest))?,
+            _ => Elements::default(),
         };
         let theme = Self {
             id,
@@ -253,6 +296,7 @@ impl Theme {
             name,
             format,
             background,
+            elements,
             show_copyright,
         };
         (rest.is_empty() && theme.is_valid()).then_some(theme)
@@ -270,15 +314,21 @@ pub fn name_ok(name: &str) -> bool {
 }
 
 /// The song as it renders under `theme`: every slide's format laid over the
-/// theme's, and the theme background as the master when the song has none.
+/// theme's, the theme's elements behind its own, and the theme background as the
+/// master when the song has none. A slide that is only a picture stays that.
 /// The song's own data is never changed, so removing a theme restores it.
 pub fn apply(song: &Song, theme: &Theme) -> Song {
     let mut out = song.clone();
     if theme.is_neutral() {
         return out;
     }
+    // Its pictures may be that of the master.
+    let deck = crate::deck::is_deck(song);
     for section in &mut out.sections {
         section.format = section.format.over(&theme.format);
+        if !deck && !crate::look::is_picture(section) {
+            section.elements = section.elements.over(&theme.elements);
+        }
     }
     if out.master.is_none() {
         out.master = theme.background.clone();
@@ -382,8 +432,12 @@ pub fn contrast(a: f32, b: f32) -> f32 {
 /// The contrast between the theme's text and a background of mean
 /// luminance `background`, when it is below `MIN_CONTRAST` and no enabled
 /// outline separates the text. An outline of enough contrast to the
-/// background counts as separation.
+/// background counts as separation. Nothing is said of a theme with elements
+/// behind the text: the text may well stand on one of them.
 pub fn low_contrast(theme: &Theme, background: f32) -> Option<f32> {
+    if theme.elements.behind > 0 {
+        return None;
+    }
     let ratio = contrast(luminance(theme.text_color()), background);
     let outlined = theme.format.outline.is_some_and(|o| {
         o.enabled && o.opacity >= 50 && contrast(luminance(o.color), background) >= MIN_CONTRAST
@@ -451,6 +505,7 @@ pub(crate) mod tests {
                 ..Default::default()
             },
             background: Some(Background::color([10, 20, 70])),
+            elements: Elements::default(),
             show_copyright: false,
         }
     }
@@ -604,6 +659,13 @@ pub(crate) mod tests {
             ..Theme::built_in()
         };
         assert_ne!(hidden.key(), 0);
+        let mut boxed = Theme::built_in();
+        boxed.elements = standing(&["Church"], 0);
+        assert!(!boxed.is_neutral());
+        let other = boxed.key();
+        assert_ne!(other, 0);
+        boxed.elements.behind = 1;
+        assert_ne!(boxed.key(), other);
     }
 
     #[test]
@@ -665,6 +727,100 @@ pub(crate) mod tests {
         }
     }
 
+    /// The words of each element, and how many are behind those of the slide.
+    fn told(section: &Section) -> (Vec<&str>, usize) {
+        let list = section.elements.list.iter();
+        let words = list.map(|e| e.file().unwrap_or(&e.words)).collect();
+        (words, section.elements.behind)
+    }
+
+    fn standing(names: &[&str], behind: usize) -> Elements {
+        let named = |name: &&str| match name.split_once('.') {
+            Some((_, "mp4")) => element::tests::film(name),
+            Some(_) => element::tests::picture(name),
+            None => element::Element {
+                words: (*name).into(),
+                ..element::Element::text(element::tests::FRAME)
+            },
+        };
+        Elements {
+            list: names.iter().map(named).collect(),
+            behind,
+            alone: false,
+        }
+    }
+
+    #[test]
+    fn elements_are_stored_in_a_codec_of_their_own() {
+        for kind in Kind::ALL {
+            let mut theme = Theme { kind, ..styled() };
+            theme.elements = standing(&["Church", "Logo.png", "Waves.mp4"], 2);
+            let bytes = theme.encode();
+            assert_eq!(bytes[0], 3, "an older Sela says it cannot read it");
+            assert_eq!(Theme::decode(&bytes), Some(theme.clone()));
+            for len in 0..bytes.len() {
+                assert_eq!(Theme::decode(&bytes[..len]), None, "{len}");
+            }
+            assert_eq!(Theme::decode(&[&bytes[..], &[0]].concat()), None);
+            // Only a slide says that of its theme.
+            theme.elements.alone = true;
+            assert!(!theme.is_valid());
+            assert_eq!(Theme::decode(&theme.encode()), None);
+        }
+        let bare = Theme {
+            kind: Kind::Scripture,
+            ..styled()
+        };
+        let mut empty = bare.encode();
+        empty[0] = 3;
+        assert_eq!(Theme::decode(&empty), None, "none are not stored");
+        // As much as a slide holds fits.
+        let mut full = styled();
+        let words = "a".repeat(900);
+        full.elements = standing(&vec![words.as_str(); element::MAX_ELEMENTS], 3);
+        assert!(full.is_valid() && full.encode().len() > 25_000);
+        assert_eq!(Theme::decode(&full.encode()), Some(full));
+    }
+
+    #[test]
+    fn what_stands_on_a_theme_is_on_every_slide_behind_its_own() {
+        let mut theme = styled();
+        theme.elements = standing(&["back", "Waves.mp4", "front"], 2);
+        let mut song = song();
+        song.sections[1].elements = standing(&["own back", "own front"], 1);
+        let themed = apply(&song, &theme);
+        assert_eq!(
+            told(&themed.sections[0]),
+            (vec!["back", "Waves.mp4", "front"], 2)
+        );
+        let both = vec!["back", "Waves.mp4", "own back", "front", "own front"];
+        assert_eq!(told(&themed.sections[1]), (both, 3));
+        // The slide's own video is the one that is played.
+        song.sections[1].elements = standing(&["Fire.mp4"], 0);
+        let themed = apply(&song, &theme);
+        let one = vec!["back", "front", "Fire.mp4"];
+        assert_eq!(told(&themed.sections[1]), (one, 1));
+        // One that shows none of them.
+        song.sections[1].elements.alone = true;
+        let themed = apply(&song, &theme);
+        assert_eq!(told(&themed.sections[1]), (vec!["Fire.mp4"], 0));
+        // One that is only a picture stays that.
+        song.sections[1].elements = Elements::default();
+        song.sections[1].lyrics.clear();
+        song.sections[1].background = Some(Background::image(crate::background::ImageRef {
+            name: "Sun.png".into(),
+            sha256: [1; 32],
+        }));
+        let themed = apply(&song, &theme);
+        assert!(themed.sections[1].elements.is_empty());
+        assert_eq!(themed.sections[0].elements, theme.elements);
+        // So does a presentation of pictures, also over that of its master.
+        song.sections.remove(0);
+        song.master = song.sections[0].background.take();
+        assert!(crate::deck::is_deck(&song));
+        assert!(crate::deck::is_deck(&apply(&song, &theme)));
+    }
+
     #[test]
     fn contrast_follows_wcag_and_outlines_separate() {
         assert!((contrast(luminance([255, 255, 255]), luminance([0, 0, 0])) - 21.).abs() < 0.01);
@@ -702,6 +858,12 @@ pub(crate) mod tests {
             ..white_on_yellow
         };
         assert!(low_contrast(&disabled, luminance([255, 255, 0])).is_some());
+        // White on a dark box says nothing of the yellow around it.
+        let mut boxed = disabled;
+        boxed.elements = crate::element::tests::rich();
+        assert_eq!(low_contrast(&boxed, luminance([255, 255, 0])), None);
+        boxed.elements.behind = 0;
+        assert!(low_contrast(&boxed, luminance([255, 255, 0])).is_some());
     }
 
     #[test]

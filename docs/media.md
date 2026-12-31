@@ -524,12 +524,20 @@ sound. It differs in this:
 
 - It is decoded in the size of its box on the output (`scene::Film.extent`), and the bars of
   Maintain are clear (`decode::Fit::Clear`).
-- Its key has the version of the cue, so it begins again on another slide, also when both have
-  the same file. The same slide sent again goes on playing.
+- One that repeats goes on over the next slide that has the same file in the same size with the
+  same settings, as the video of a theme does on all its slides, unless the file was written again
+  meanwhile (`audience::file_version`). Any other begins again on another slide, also when both have
+  the same file: its key has the version of the cue. The same slide sent again goes on playing.
+- One that was paused stays paused on the next slide while it has the controls there, and plays
+  where they are for a background.
+- An Automatic slide does not wait for the end of one that repeats, nor of such a video behind
+  words. Pause holds the slide.
 - When it cannot be played the slide goes live without it, and a message names it. A background
   turns black instead. A file with a valid pin that the renderer cannot open, since it is
   damaged or not ready in 3 seconds, makes it refuse the cue; the operator then sends the same
-  slide once more without the video (`Operator::retry_without_film`). A new surface tries it with
+  slide once more without the video (`Operator::retry_without_film`). After two slides
+  that were only taken without the same file, the next slides of that item go out without it at once; another item, a
+  new output, or a fresh list of the videos tries it again (`VideoState::refused_film`). A new surface tries it with
   the video again. A damaged background still leaves the slide before it on the output.
 - The transport in Live is for the background when the slide has both, and for this one when it
   has no other. A timed slide waits for the same one. Both ask what the cue had, not what the

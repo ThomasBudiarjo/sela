@@ -201,7 +201,7 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
         any::<[u8; 16]>(),
         1..=i64::MAX,
         proptest::option::of(any::<prop::sample::Index>()),
-        proptest::option::of((themes().boxed(), any::<bool>())),
+        proptest::option::of((themes(), any::<bool>())),
         remarks(),
     )
         .prop_map(|(song, id, revision, pick, theme, remarks)| {
@@ -220,8 +220,8 @@ fn schedules() -> impl Strategy<Value = ScheduleFile> {
             }))
         });
     // A look for the verses, and maybe one for the slide of one of them.
-    let slide = proptest::option::of((any::<prop::sample::Index>(), themes().boxed()));
-    let look = proptest::option::of((themes().boxed(), any::<bool>(), slide.boxed())).boxed();
+    let slide = proptest::option::of((any::<prop::sample::Index>(), themes()));
+    let look = proptest::option::of((themes(), any::<bool>(), slide.boxed())).boxed();
     let scripture = ("[^\\x00]{0,40}", snapshots(), look, remarks()).prop_map(
         |(title, snapshot, look, remarks)| {
             let theme = look.map(|(theme, explicit, slide)| {

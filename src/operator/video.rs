@@ -77,12 +77,24 @@ pub(crate) struct VideoState {
     /// The request whose slide goes out without the video among its elements,
     /// since the renderer refused it with that.
     pub(crate) without_film: Option<u64>,
+    pub(crate) refused_film: Option<RefusedFilm>,
     pub(crate) seek_track: gpui::ScrollHandle,
     /// Where the pointer holds the position slider; the video goes there once
     /// it is released, so the audience never sees the way.
     held: Option<f32>,
     /// The place last asked for, until the renderer reports being there.
     sought: Option<(Duration, Instant)>,
+}
+
+/// The video on a slide that was refused last. After two slides that went out
+/// without it the item goes on that way at once, instead of waiting on every
+/// slide of a theme that has it.
+pub(crate) struct RefusedFilm {
+    pub(crate) video: VideoRef,
+    /// Those the renderer took without it, so it was the video.
+    pub(crate) slides: u8,
+    /// The request that says so for one more.
+    pub(crate) retry: Option<u64>,
 }
 
 impl VideoState {
@@ -113,6 +125,7 @@ impl VideoState {
             wanted_checks: Vec::new(),
             cue_request: Instant::now(),
             without_film: None,
+            refused_film: None,
             seek_track: gpui::ScrollHandle::new(),
             held: None,
             sought: None,
@@ -544,6 +557,7 @@ impl Operator {
                     release(before, &self.video.thumb_images(), cx);
                     self.video.checked.retain(|_| false);
                     self.video.wanted_checks.clear();
+                    self.video.refused_film = None;
                     self.video.listed = listed;
                     self.list_media();
                     self.forget_pictures();

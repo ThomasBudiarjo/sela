@@ -8,7 +8,9 @@ use crate::operator::{
 use sela::{
     arrangement::{Occurrence, OccurrenceId, SectionId, Variant, VariantId},
     background::{Aspect, Background, Fill},
+    i18n::Msg,
     storage::{MediaFile, MediaProperties, Song},
+    t,
     theme::{Theme, ThemeId},
 };
 
@@ -298,6 +300,116 @@ fn a_theme_on_one_slide_changes_that_one(cx: &mut TestAppContext) {
         assert_eq!(behind(o)[0], "black");
         assert_ne!(slides[0].format.bold, Some(true));
     });
+}
+
+/// The elements of `pale` in the library are now these.
+fn furnish(
+    cx: &mut VisualTestContext,
+    operator: &Entity<Operator>,
+    dir: &tempfile::TempDir,
+    words: &[&str],
+) {
+    let mut theme = pale();
+    let frame = sela::element::Frame {
+        left: 0,
+        top: 0,
+        width: 400,
+        height: 90,
+    };
+    theme.elements.list = words
+        .iter()
+        .map(|words| sela::element::Element {
+            words: (*words).into(),
+            ..sela::element::Element::text(frame)
+        })
+        .collect();
+    let mut repository = Repository::open(&dir.path().join("library.sqlite")).unwrap();
+    repository.save_theme(&theme).unwrap();
+    drop(repository);
+    operator.update(cx, |o, _| o.themes.stale = true);
+    settle(cx, operator, "furnished", |o| {
+        let mut themes = o.themes.set.themes.iter();
+        themes.any(|t| t.elements.list.len() == words.len())
+    });
+}
+
+/// The words of what stands on each slide in Preview.
+fn standing(o: &Operator) -> Vec<Vec<String>> {
+    let slides = o.preview.iter().flat_map(|item| item.slides.iter());
+    let words = |s: &sela::slides::Slide| {
+        let list = s.elements.list.iter();
+        list.map(|e| e.words.clone()).collect()
+    };
+    slides.map(words).collect()
+}
+
+#[gpui::test]
+fn what_stands_on_a_theme_comes_with_it_to_one_slide_or_all(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = open(cx);
+    furnish(&mut cx, &operator, &dir, &["Church"]);
+    show(&mut cx, &operator, "schedule-item-0");
+    tab(&mut cx, "Themes");
+    drag(&mut cx, "theme-2", "preview-slide-1");
+    settle(&mut cx, &operator, "the second", |o| {
+        standing(o).get(1).is_some_and(|words| words == &["Church"])
+    });
+    operator.read_with(&cx, |o, _| {
+        let others = standing(o);
+        assert!(others[0].is_empty() && others[2].is_empty());
+    });
+    rest(&mut cx, &operator);
+    // Another theme on that slide takes it away.
+    drag(&mut cx, "theme-1", "preview-slide-1");
+    settle(&mut cx, &operator, "gone", |o| {
+        behind(o)[1] == "navy" && standing(o)[1].is_empty()
+    });
+    rest(&mut cx, &operator);
+    // On the whole item every slide has it, once.
+    drag(&mut cx, "theme-2", "schedule-item-0");
+    settle(&mut cx, &operator, "all", |o| {
+        standing(o).iter().all(|words| words == &["Church"])
+    });
+}
+
+#[gpui::test]
+fn a_theme_with_too_much_for_a_slide_is_refused(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = {
+        let own = |song: &mut Song| {
+            let mut text = sela::element::Element::text(sela::element::Frame {
+                left: 0,
+                top: 0,
+                width: 400,
+                height: 90,
+            });
+            text.words = "own ".repeat(500);
+            song.sections[1].elements.list = vec![text];
+        };
+        open_as(cx, own, None)
+    };
+    show(&mut cx, &operator, "schedule-item-0");
+    let before = operator.read_with(&cx, |o, _| versions(o));
+    tab(&mut cx, "Themes");
+    let long = "c".repeat(sela::element::MAX_WORDS);
+    // Too many words, then too many elements.
+    for (words, wanted) in [
+        (vec![long.as_str(); 15], t!(Msg::SongWouldExceed).to_owned()),
+        (vec!["Church"; 32], t!(Msg::ElementsFull, max = 32)),
+    ] {
+        furnish(&mut cx, &operator, &dir, &words);
+        drag(&mut cx, "theme-2", "preview-slide-1");
+        settle(&mut cx, &operator, "refused", |o| {
+            let said = o.themes.message.as_ref();
+            said.is_some_and(|(why, bad)| *bad && *why == wanted)
+        });
+        rest(&mut cx, &operator);
+        operator.read_with(&cx, |o, _| {
+            assert_eq!(versions(o), before);
+            assert_eq!(standing(o)[1].len(), 1);
+        });
+    }
+    // The whole item can have it: nothing is stored with its slides.
+    drag(&mut cx, "theme-2", "schedule-item-0");
+    settle(&mut cx, &operator, "all", |o| standing(o)[1].len() == 33);
 }
 
 /// EasyWorship's Compose: a theme tried on a library song in Preview.

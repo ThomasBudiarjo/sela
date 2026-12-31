@@ -218,7 +218,10 @@ impl Element {
 impl Elements {
     /// Puts it in front of all others; where it is in the list.
     pub fn add(&mut self, element: Element) -> usize {
-        self.list.push(element);
+        self.list.push(Element {
+            themed: false,
+            ..element
+        });
         self.list.len() - 1
     }
 
@@ -400,6 +403,7 @@ mod tests {
             Elements {
                 list: names.iter().map(of).collect(),
                 behind,
+                alone: false,
             }
         };
         let seen = |elements: &Elements| -> (Vec<u8>, usize) {

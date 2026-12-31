@@ -2952,7 +2952,7 @@ impl Library {
 
     /// EW8-OBS-032 Slide pane, Background section only: Fill ▾, the color
     /// or the image with Select Media… and Aspect Ratio ▾, then Edit Slide
-    /// Layouts. Theme Elements, Media Usage, Repeating, Rotate, flip and
+    /// Layouts. Theme Elements are in `theme_mode`. Media Usage, Repeating, Rotate, flip and
     /// Opacity are not built (M1-05q, M1-05r).
     fn slide_tab(&mut self, cx: &mut Context<Self>) -> Div {
         let shown = self.pane_background();

@@ -575,6 +575,97 @@ fn the_theme_editor_previews_undoes_resets_and_cancel_discards(cx: &mut TestAppC
     assert!(saved.id != ThemeId::BUILT_IN);
 }
 
+/// M4-01a: a font and a picture among the elements of a theme.
+#[test]
+fn a_theme_says_what_its_elements_lack() {
+    use sela::element::{Element, Frame};
+    let dir = tempfile::tempdir().unwrap();
+    let frame = Frame {
+        left: 0,
+        top: 0,
+        width: 400,
+        height: 90,
+    };
+    let mut words = Element::text(frame);
+    words.words = "Church".into();
+    words.format.font = Some("Sela Missing Face".into());
+    let image = sela::background::ImageRef {
+        name: "Lost.png".into(),
+        sha256: [1; 32],
+    };
+    let mut theme = navy();
+    theme.elements.list = vec![words, Element::picture(image, frame)];
+    let hd = sela::scene::Extent {
+        width: 1920,
+        height: 1080,
+    };
+    let profile = Some(dir.path());
+    let preview = crate::song_library::theme_preview;
+    let (_, warnings) = preview(&theme, profile, hd, Language::English);
+    let said = |name: &str| warnings.iter().any(|w: &String| w.contains(name));
+    assert!(
+        said("Sela Missing Face") && said("Lost.png"),
+        "{warnings:?}"
+    );
+}
+
+/// M4-01a: what stands on a theme, from its editor to the slides of a song.
+#[gpui::test]
+fn a_text_box_on_a_theme_is_on_every_slide_of_its_songs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = library_with_themes(&dir);
+    let (mut cx, operator, _) = with_library(cx, Some(path.clone()), "apply");
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    settle(&mut cx, &operator, "catalog", |o| o.catalog.len() == 2);
+    open_themes(&mut cx, &operator, 3);
+    let before = editor_windows(&cx);
+    select_theme(&mut cx, &operator, "Evening Navy");
+    click(&mut cx, "theme-edit");
+    let (mut editor_cx, editor) = opened_editor(&mut cx, &before, |(_, _, busy)| !busy);
+    editor_cx.update(|w, _| w.activate_window());
+    let boxes = |cx: &VisualTestContext| {
+        let theme = editor.read_with(cx, |e, cx| e.probe_theme(cx)).unwrap();
+        let list = theme.elements.list.into_iter();
+        list.map(|e| e.words).collect::<Vec<_>>()
+    };
+    let act = |cx: &mut VisualTestContext, index| {
+        cx.update(|w, cx| editor.update(cx, |e, cx| e.probe_action(index, w, cx)));
+        cx.run_until_parked();
+    };
+    act(&mut editor_cx, 33);
+    editor_cx.simulate_input("Church");
+    editor_cx.simulate_keystrokes("escape");
+    editor_cx.run_until_parked();
+    assert_eq!(boxes(&editor_cx), ["Church"]);
+    act(&mut editor_cx, crate::song_library::THEME_RESET);
+    assert!(boxes(&editor_cx).is_empty(), "the built-in look has none");
+    act(&mut editor_cx, 5);
+    assert_eq!(boxes(&editor_cx), ["Church"]);
+    act(&mut editor_cx, 15);
+    settle_editor(&mut editor_cx, &editor, |(_, _, busy)| !busy);
+    settle(&mut cx, &operator, "stored and listed", |o| {
+        let mut themes = o.themes.set.themes.iter();
+        themes.any(|t| t.name == "Evening Navy" && t.elements.list.len() == 1)
+    });
+    let stored = Repository::open(&path).unwrap().themes().unwrap().themes;
+    let stored = stored.into_iter().find(|t| t.id == navy().id).unwrap();
+    assert_eq!(stored.elements.list[0].words, "Church");
+    assert_eq!(stored.format, navy().format);
+
+    click(&mut cx, "Songs");
+    add_song(&mut cx, &operator, "Signal Hymn");
+    click(&mut cx, "Themes");
+    select_theme(&mut cx, &operator, "Evening Navy");
+    click(&mut cx, "theme-apply-song");
+    settle(&mut cx, &operator, "on every slide", |o| {
+        let slides = o.preview.as_ref().map(|p| &p.slides);
+        slides.is_some_and(|slides| {
+            let on = |s: &sela::slides::Slide| s.elements == stored.elements;
+            slides.len() > 1 && slides.iter().all(on)
+        })
+    });
+}
+
 #[gpui::test]
 fn missing_fonts_and_themes_are_reported_in_preview_not_hidden(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

@@ -69,6 +69,7 @@ pub fn plain(song: &Song) -> Song {
             timing: section.format.timing,
             ..SlideFormat::default()
         };
+        section.elements = section.elements.undressed();
     }
     song.master = None;
     song
@@ -88,6 +89,7 @@ pub fn with_theme(song: &Song, at: SectionId, theme: &Theme) -> Song {
                 fill: Fill::None,
                 aspect: Aspect::default(),
             }));
+            section.elements = section.elements.dressed(&theme.elements);
         }
     }
     song
@@ -281,6 +283,23 @@ mod tests {
         );
         assert_eq!(bare.sections[0].format.timing, TIMED);
         assert_eq!(plain(&bare), bare, "nothing left to take away");
+        // Its own elements are no look; those of a theme on one slide are.
+        let mut boxed = song();
+        boxed.sections[0].elements = crate::element::tests::rich();
+        let mut church = theme;
+        church.elements = crate::element::tests::rich();
+        let place = SectionId(Id([1; 16]));
+        let one = with_theme(&boxed, place, &church);
+        one.validate().unwrap();
+        assert_eq!(one.sections[0].elements.list.len(), 6);
+        assert_eq!(plain(&one).sections[0].elements, boxed.sections[0].elements);
+        // The theme of the item adds nothing to that slide.
+        let themed = theme::apply(&one, &church);
+        assert_eq!(themed.sections[0].elements, one.sections[0].elements);
+        assert_eq!(themed.sections[1].elements, church.elements);
+        // Nor does a theme for one slide change what is only a picture.
+        let picture = with_theme(&boxed, SectionId(Id([4; 16])), &church);
+        assert!(picture.sections[3].elements.is_default());
     }
 
     #[test]

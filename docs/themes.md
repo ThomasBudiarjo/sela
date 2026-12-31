@@ -13,6 +13,7 @@ remain open (see [parity pending](parity-pending.md#stream-themes)).
 | `id`, `name` | 16-byte id (`ThemeId::BUILT_IN` is all zeros), name 1..128 bytes, no control characters | Sela |
 | `format` | a full `SlideFormat` (font, size Auto/Fixed, color, B/I/U, H/V alignment, Outer outline, shadow) plus **margins** | EW8-OBS-028..030 |
 | `background` | the theme's Master background (none/color/image with Maintain/Stretch/Zoom); `None` is black | EW8-OBS-037..043 |
+| `elements` | text boxes, verses, shapes, pictures and one video that stand on every slide (M4-01a) | EW8-OBS-116 |
 | `show_copyright` | Theme Elements › copyright: draw the copyright strip | EW8-OBS-032, EW8-OBS-063 |
 
 The built-in theme (`Theme::built_in()`, shown as "Default (built-in)") has
@@ -26,7 +27,8 @@ setting: only "bottom, shown or hidden" is observed (EW8-OBS-032, -063).
 A theme also has a **kind**: song, scripture or presentation (`theme::Kind`, M1-08c,
 EW8-OBS-113). The kind says where the Themes tab lists it and what it can be the default of;
 any theme can be dropped on any item. Song themes keep their stored bytes (codec 1), so an
-older Sela still reads them; the others are codec 2 with a byte for the kind.
+older Sela still reads them; the others are codec 2 with a byte for the kind. A theme of any
+kind with elements is codec 3: the kind and `Elements::encode` at the end.
 
 ## Inheritance (explicit, field by field)
 
@@ -50,7 +52,12 @@ older Sela still reads them; the others are codec 2 with a byte for the kind.
 3. **Background**: slide's own → song master (M1-05h) → theme background →
    black (`theme::apply` fills the master from the theme only when the song
    has none). This keeps the M1-05h resolution and adds the theme step.
-4. **Copyright strip**: drawn when the song has copyright text **and** the
+4. **Elements** (M4-01a): the theme's are on every slide, also on every slide of verses, behind
+   the slide's own on each side of its words (`Elements::over`). A slide plays one video: its own
+   rather than the theme's. A slide that is only a picture has none, and neither has one that says
+   so (`Elements::alone`): Song Editor › Format › Slide › Theme Elements. The Song Editor does
+   not show them, as it shows nothing of the theme (M1-08a); Preview does.
+5. **Copyright strip**: drawn when the song has copyright text **and** the
    theme shows the copyright element (`theme::copyright_strip`).
 
 `theme::apply(song, theme)` returns the song as it renders (never changing
@@ -187,6 +194,12 @@ Implemented-unqualified, on Linux only (EW8-OBS-109, best guesses in PP-MED-10).
 - A file behind words fills the output and repeats, unless its properties say otherwise. Its
   part and its volume belong to the file as an item and are not used.
 - A slide of several pages is one slide.
+- The elements of a theme come with it. On a row they are those of the item's theme. On one slide
+  they are stored with that slide, marked as the theme's (`Element::themed`), so the next theme
+  takes them away again and the slide's own stay. A theme that would make more than 32
+  elements on that slide, or more than 32 KiB, is refused, and the message says so.
+- A theme on the row also takes back a slide's choice to do without theme elements: that is part of
+  its look, as its own background is.
 - **Compose**: a double-click on a theme changes the item in Preview. On a library song it is
   only tried, in place of the look the song has of its own: Go Live and Add to Schedule use
   it, another selection ends it, and the library never has it (`ThemeState::composed`). The
@@ -222,7 +235,8 @@ Warnings (`song_library::theme_preview`, also shown in the editor footer):
   themed or formatted slide whose face fell back;
 - image: missing, changed, unreadable or too large (`Substitute`), rendered
   black as on the audience;
-- contrast: WCAG 2 contrast below 3:1 between the text color and the mean
+- elements: a font that is not installed, and a picture or a video that is missing or changed;
+- contrast (not when elements are behind the text, which may stand on one): WCAG 2 contrast below 3:1 between the text color and the mean
   background luminance (image backgrounds included), unless an enabled outline
   of enough contrast separates the text;
 - aspect: an image whose aspect differs from the output (connected output, or
@@ -249,7 +263,9 @@ a failure, "This theme was deleted in the Themes tab · it was not saved · OK
 saves it as a new theme"). The edits stay; the next OK or Apply saves them
 as a new theme under a fresh id, so songs that named the deleted theme are
 not restyled by it (TH-BG-12). Cancel with
-changes asks Yes/No/Cancel. The sample lyrics can be edited to try long or short text and
+changes asks Yes/No/Cancel. **Text**, **Scripture**, **Shape** and **Media** put elements on the
+theme as they do on a slide ([song-library.md](song-library.md#m4-01a--elements-of-a-slide));
+Reset Look takes them away too. The sample lyrics can be edited to try long or short text and
 are not saved. Window title: "Theme Editor - <name>".
 
 ## Divergences from EasyWorship and missing workflows

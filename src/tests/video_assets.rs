@@ -990,3 +990,117 @@ fn a_slide_chosen_while_one_goes_out_again_stays_chosen(cx: &mut TestAppContext)
     let slides = operator.read_with(&cx, |o, _| (o.live_slide, o.preview_slide));
     assert_eq!(slides, (Some(0), 2));
 }
+
+/// The slides as a theme with the repeating `video` has them.
+fn repeating(slides: &mut [sela::slides::Slide], video: VideoRef) {
+    let frame = sela::element::Frame {
+        left: 0,
+        top: 0,
+        width: 640,
+        height: 360,
+    };
+    let mut film = sela::element::Element::film(video, frame);
+    if let sela::background::Fill::Video { repeat, .. } = &mut film.fill.as_mut().unwrap().with.fill
+    {
+        *repeat = true;
+    }
+    for slide in slides {
+        slide.background = None;
+        slide.elements.list = vec![film.clone()];
+    }
+}
+
+#[gpui::test]
+fn a_timed_slide_does_not_wait_for_the_end_of_a_video_that_repeats(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    use sela::timing::{Advance, Timing};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    let video = sela::videos::video_ref(dir.path(), "motion.mp4").unwrap();
+    edit(&mut cx, &operator, |slides| {
+        repeating(slides, video);
+        for slide in slides {
+            slide.format.timing = Some(Timing {
+                advance: Advance::Automatic,
+                delay: 100,
+            });
+        }
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the slide after it", |o| {
+        o.live_slide == Some(1) && o.live_video().is_some()
+    });
+    // Paused, it holds the slide it is on.
+    settle(&mut cx, &operator, "playing", |o| {
+        media_state(o) == Some(PlayState::Playing)
+    });
+    operator.update(&mut cx, |o, _| {
+        o.send_media(sela::playback::MediaAction::Pause)
+    });
+    settle(&mut cx, &operator, "paused", |o| {
+        media_state(o) == Some(PlayState::Paused)
+    });
+    let held = operator.read_with(&cx, |o, _| o.request_generation);
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        operator.update(&mut cx, |o, cx| o.poll(cx));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(operator.read_with(&cx, |o, _| o.request_generation), held);
+}
+
+/// Two slides say that the renderer cannot open it; the third does not wait.
+#[gpui::test]
+fn a_video_refused_on_two_slides_is_left_out_of_the_next(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    let file = sela::videos::videos_dir(dir.path()).join("damaged.mp4");
+    std::fs::write(&file, b"damaged clip").unwrap();
+    let damaged = sela::videos::video_ref(dir.path(), "damaged.mp4").unwrap();
+    edit(&mut cx, &operator, |slides| repeating(slides, damaged));
+    let sent = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.request_generation);
+    let mut attempts = Vec::new();
+    for at in 0..3 {
+        let before = sent(&cx);
+        click(&mut cx, if at == 0 { "go-live" } else { "live-next" });
+        settle(&mut cx, &operator, "live without it", |o| {
+            let version = o.on_air.as_ref().map(|item| item.version);
+            let shown = version.and_then(|v| sela::slides::slide_version(v, at));
+            shown.is_some() && live_version(o) == shown && o.live_message.is_some()
+        });
+        attempts.push(sent(&cx) - before);
+    }
+    assert_eq!(attempts, [2, 2, 1]);
+}
+
+/// The background was at fault, and the next slide was asked for before the
+/// renderer could say so.
+#[gpui::test]
+fn a_video_is_not_blamed_for_a_background_that_is_passed_quickly(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cx, operator) = filmed(cx, &dir);
+    let file = sela::videos::videos_dir(dir.path()).join("damaged.mp4");
+    std::fs::write(&file, b"damaged clip").unwrap();
+    let damaged = sela::videos::video_ref(dir.path(), "damaged.mp4").unwrap();
+    let good = sela::videos::video_ref(dir.path(), "motion.mp4").unwrap();
+    edit(&mut cx, &operator, |slides| {
+        repeating(slides, good);
+        for slide in &mut slides[..2] {
+            slide.background = Some(Background::video(damaged.clone()));
+        }
+    });
+    let sent = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.request_generation);
+    let mut before = sent(&cx);
+    click(&mut cx, "go-live");
+    for next in 1..3 {
+        settle(&mut cx, &operator, "sent once more", |o| {
+            o.request_generation == before + 2
+        });
+        before = sent(&cx);
+        operator.update(&mut cx, |o, _| o.send(next));
+    }
+    settle(&mut cx, &operator, "the slide with its video", |o| {
+        o.live_slide == Some(2) && o.live_video().is_some()
+    });
+}

@@ -2153,6 +2153,7 @@ mod tests {
                         shape([0, 200, 0], frame(900, 400, 600, 500)),
                     ],
                     behind,
+                    alone: false,
                 };
                 let drawn = draw(&around(element.clone()), &paint::Play::Still);
                 let blend = Blend {

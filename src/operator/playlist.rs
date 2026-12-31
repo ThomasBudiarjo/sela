@@ -215,11 +215,14 @@ impl Operator {
         if live.projected() != item.projected() {
             return None;
         }
-        let mut timing = item.slides.get(index)?.format.timing?;
+        let slide = item.slides.get(index)?;
+        let mut timing = slide.format.timing?;
         let next = item.neighbour(index, 1)?;
-        let mut video = self
-            .live_video()
-            .map(|_| output.media_status().map(|status| status.state));
+        let shown = self.live_video();
+        // A video beside or behind words that repeats has no end to wait for.
+        let words = !slide.text.is_empty() || !slide.elements.is_empty();
+        let endless = words && matches!(shown, Some((_, _, true, _)));
+        let mut video = shown.map(|_| output.media_status().map(|status| status.state));
         let failed = output.submission(request) == SubmissionState::Failed;
         if !failed
             && slides::slide_version(item.version, index).map(LiveState::Confirmed)
@@ -235,6 +238,8 @@ impl Operator {
                 advance: Advance::Fixed,
                 delay: 0,
             };
+            video = None;
+        } else if endless && video != Some(Some(PlayState::Paused)) {
             video = None;
         }
         Some(Timed {
@@ -729,6 +734,18 @@ impl Operator {
                 }
             },
         };
+        // Those of the theme and the slide's own can be too many for one slide.
+        let mut elements = changed.sections.iter().map(|s| &s.elements);
+        if let Some(refused) = elements.find(|elements| !elements.is_valid()) {
+            self.drop_changed_live(Some(into));
+            let max = sela::element::MAX_ELEMENTS;
+            let why = match refused.list.len() > max {
+                true => t!(Msg::ElementsFull, max = max),
+                false => t!(Msg::SongWouldExceed).into(),
+            };
+            self.themes.message = Some((why, true));
+            return;
+        }
         if changed != *song {
             let store = Store {
                 into,

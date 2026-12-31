@@ -972,7 +972,11 @@ mod tests {
     }
 
     fn drawn(list: Vec<Element>, behind: usize, output: Extent) -> [Option<Sheet>; 2] {
-        let elements = Elements { list, behind };
+        let elements = Elements {
+            list,
+            behind,
+            alone: false,
+        };
         assert!(elements.is_valid());
         let boxes = elements.list.iter().map(|e| Resolved::bundled(&e.format));
         let faces = Resolved::bundled(&SlideFormat::default()).with_boxes(boxes.collect());
@@ -1196,6 +1200,7 @@ mod tests {
         let elements = Elements {
             list: vec![boxed(Shape::Rectangle, whole), boxed(Shape::Ellipse, whole)],
             behind: 1,
+            alone: false,
         };
         let faces = Resolved::bundled(&SlideFormat::default());
         let output = Extent {
@@ -1234,6 +1239,7 @@ mod tests {
         let away = Elements {
             list: vec![boxed(Shape::Star5, [3000, 0, 100, 100])],
             behind: 0,
+            alone: false,
         };
         assert_eq!(
             super::sheets(&away, &faces, &none, &still, output, room, &go).sheets,
@@ -1383,6 +1389,7 @@ mod tests {
             let elements = Elements {
                 list: vec![element.clone()],
                 behind: 0,
+                alone: false,
             };
             assert!(elements.is_valid());
             let faces = Resolved::bundled(&SlideFormat::default());
@@ -1522,7 +1529,11 @@ mod tests {
     /// The same list with its video played, not played, and standing still in a
     /// profile that has no files.
     fn played(list: Vec<Element>, behind: usize, output: Extent, room: usize) -> [Drawn; 3] {
-        let elements = Elements { list, behind };
+        let elements = Elements {
+            list,
+            behind,
+            alone: false,
+        };
         assert!(elements.is_valid());
         let faces = Resolved::bundled(&SlideFormat::default());
         let (none, go) = (Pictures::default(), AtomicBool::new(false));
@@ -1652,6 +1663,7 @@ mod tests {
         let elements = Elements {
             list: vec![film],
             behind: 0,
+            alone: false,
         };
         let faces = Resolved::bundled(&SlideFormat::default());
         let pictures = Pictures::of(dir.path().into(), Vec::new());

@@ -28,6 +28,7 @@ impl Operator {
                 // Same session, new surface: rebuild the newest request, with
                 // a video that was perhaps only refused for the old one.
                 self.video.without_film = None;
+                self.video.refused_film = None;
                 self.refresh_live_request();
                 changed = true;
             }

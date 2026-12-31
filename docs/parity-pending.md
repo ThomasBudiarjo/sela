@@ -272,6 +272,19 @@ Common Windows prerequisites are listed once in
   run). Re-run: `arrangement-windows.py`; a native editor case is still to be
   written.
 
+- [ ] **PP-ED-09 Elements of a theme** (M4-01a, EW8-OBS-117). Steps: in the Theme Editor add a text
+  box, a star behind the words, a picture and a repeating video; Apply the theme to a song whose
+  second slide has a text box and a video of its own, in the same places. Record which is in front
+  and which video plays, whether the video goes on when the next slide goes live, and what a slide
+  shows that is only a picture. In the Song Editor record whether the theme's elements are seen and
+  can be changed, and the list under Slide › Theme Elements: is it one tick for all or one for each? Drop
+  the theme on one slide of an item, then another theme on it. Edit the theme while the song is
+  in the Schedule. Sela now: the theme's elements are behind the slide's own on each side of the
+  words; the slide's own video plays; a repeating video goes on; a slide that is only a picture has
+  none; one tick for all; the Song Editor does not show them; another theme takes them away; items
+  in the Schedule keep the theme they had. Re-run: `theme-elements-x11.py`,
+  `cargo test --bin sela a_theme`.
+
 - [ ] **PP-ED-08 Elements of a slide** (M4-01a, EW8-OBS-116). Steps: in the Song Editor add a
   text box and a star; record their size, place and color, the arrow keys with and without
   Shift, and what Shift does while an element is dragged, resized and turned. Double-click
@@ -288,7 +301,7 @@ Common Windows prerequisites are listed once in
   where the reference is, whether Options › Scripture changes any of it, and what a whole chapter
   does. Record whether its sound goes on under Clear, and whether a
   shadow follows the picture or the whole box when there are bars. Sela now: one video a slide, which begins by itself, plays once
-  and begins again on the next slide; the controls are for the background when there are both.
+  and begins again on the next slide, but one that repeats goes on when the next slide has the same; the controls are for the background when there are both.
   Verses become one text box of 1600x700 with raised numbers and the reference below, as Options ›
   Scripture has them, the list closes, and a chapter that is too long is refused.
   A picture has its own size up to 1280x720 and

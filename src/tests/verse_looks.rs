@@ -17,8 +17,32 @@ fn night() -> Theme {
         kind: Kind::Scripture,
         name: "Night Verses".into(),
         show_copyright: false,
+        elements: sela::element::Elements {
+            list: vec![sela::element::Element {
+                words: "Church".into(),
+                ..sela::element::Element::text(sela::element::Frame {
+                    left: 0,
+                    top: 0,
+                    width: 400,
+                    height: 90,
+                })
+            }],
+            ..Default::default()
+        },
         ..navy()
     }
+}
+
+/// `night` with a picture among its elements.
+fn with_picture(name: &str) -> Theme {
+    let mut theme = night();
+    let picture = &mut theme.elements.list[0];
+    let image = sela::background::ImageRef {
+        name: name.into(),
+        sha256: [1; 32],
+    };
+    *picture = sela::element::Element::picture(image, picture.frame);
+    theme
 }
 
 /// `item_look::open` with a theme for verses and a psalm of several slides in
@@ -115,6 +139,8 @@ fn verses_follow_their_own_default_and_a_scheduled_item_keeps_its_look(cx: &mut 
         !verse.reference.as_ref().unwrap().shown
     };
     assert!(item.slides.iter().all(hidden), "as the theme says");
+    let boxed = |slide: &sela::slides::Slide| slide.elements == night().elements;
+    assert!(item.slides.iter().all(boxed));
     click(&mut cx, "live-output");
     settle(&mut cx, &operator, "output", connected);
     cx.simulate_keystrokes("pagedown");
@@ -242,8 +268,9 @@ fn a_theme_tried_on_verses_comes_along_into_the_schedule(cx: &mut TestAppContext
 fn looks_of_verses_are_saved_with_the_schedule(cx: &mut TestAppContext) {
     let (mut cx, operator, dir) = psalm(cx);
     let id = add(&mut cx, &operator);
+    let lost = with_picture("Lost.png");
     operator.update(&mut cx, |o, _| {
-        o.theme_to_item(&night(), id, Some(SlidePart::Verse((v(19, 119, 1), 0))));
+        o.theme_to_item(&lost, id, Some(SlidePart::Verse((v(19, 119, 1), 0))));
     });
     let looks = |o: &Operator| -> Vec<_> {
         let entries = o.schedule.entries().iter();
@@ -263,6 +290,12 @@ fn looks_of_verses_are_saved_with_the_schedule(cx: &mut TestAppContext) {
         o.schedule.document() != before
     });
     assert_eq!(operator.read_with(&cx, |o, _| looks(o).pop()), saved);
+    // Opening it says what is not here.
+    settle(&mut cx, &operator, "the report", |o| {
+        let items = o.assets.report.iter().flat_map(|report| &report.items);
+        let mut lost = items.flat_map(|item| &item.images);
+        lost.any(|image| image.image.name == "Lost.png")
+    });
 }
 
 /// Copy to Theme of the Media tab.
@@ -322,6 +355,17 @@ fn a_theme_after_a_picture_replaces_it(cx: &mut TestAppContext) {
         notes.iter().any(|note| note.contains("open schedule"))
     };
     settle(&mut cx, &operator, "the warning", warned);
+    // So does one whose theme has it among its elements.
+    operator.update(&mut cx, |o, cx| {
+        o.dialog = None;
+        o.theme_to_item(&with_picture("Moon.png"), id, None);
+        o.selected_image = Some("Moon.png".into());
+        cx.notify();
+    });
+    rest(&mut cx, &operator);
+    assert!(!operator.read_with(&cx, |o, _| warned(o)));
+    cx.update(|window, cx| operator.update(cx, |o, cx| o.delete_media(window, cx)));
+    settle(&mut cx, &operator, "the other warning", warned);
 }
 
 #[gpui::test]

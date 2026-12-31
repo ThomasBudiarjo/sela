@@ -207,7 +207,7 @@ pub(super) fn middle(width: u32, height: u32) -> Frame {
 
 impl Library {
     fn elements(&self) -> Option<&Elements> {
-        if self.layouts || self.theme.is_some() {
+        if self.layouts {
             return None;
         }
         let section = self.draft.sections.get(self.section)?;
@@ -1336,6 +1336,13 @@ mod tests {
         assert_eq!(view.read_with(&cx, |v, _| v.section), 1);
         let copy = chosen(&cx, &view).unwrap();
         assert_eq!((copy.shape, copy.locked), (Shape::Sun, false));
+        // Also one that a theme put on its slide: the copy is the slide's own.
+        view.update(&mut cx, |v, _| {
+            v.draft.sections[1].elements.list[0].themed = true
+        });
+        keys(&mut cx, "ctrl-c ctrl-v");
+        let themed = elements(&cx, &view).list.into_iter().map(|e| e.themed);
+        assert_eq!(themed.collect::<Vec<_>>(), [true, false]);
     }
 
     #[gpui::test]
@@ -1593,10 +1600,83 @@ mod tests {
         caret(&mut cx, &view, 1, LYRICS, 0);
         keys(&mut cx, "backspace");
         assert_eq!(shapes(&cx), [[Shape::Sun, Shape::Moon]]);
+        // The slide that stays keeps its look: nothing of the other's theme.
+        keys(&mut cx, "ctrl-z");
+        view.update(&mut cx, |v, _| {
+            let elements = &mut v.draft.sections[1].elements;
+            elements.list.push(Element {
+                themed: true,
+                ..Element::text(middle(9, 9))
+            });
+            elements.alone = true;
+        });
+        caret(&mut cx, &view, 1, LYRICS, 0);
+        keys(&mut cx, "backspace");
+        assert_eq!(shapes(&cx), [[Shape::Sun, Shape::Moon]]);
+        assert!(!view.read_with(&cx, |v, _| v.draft.sections[0].elements.alone));
         keys(&mut cx, "ctrl-z ctrl-a");
         cx.simulate_input("New");
         cx.run_until_parked();
         assert_eq!(shapes(&cx), [[Shape::Sun]]);
+    }
+
+    #[gpui::test]
+    fn a_slide_can_be_without_what_its_theme_has(cx: &mut TestAppContext) {
+        let (_dir, path, mut cx, view) = editor(cx);
+        add(&mut cx, &view, &[Shape::Sun]);
+        action(&mut cx, &view, 18);
+        view.update(&mut cx, |v, cx| {
+            v.set_chosen(None);
+            v.pane.tab = Tab::Slide;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let toggle = |cx: &mut VisualTestContext| {
+            let bounds = cx.debug_bounds("theme-elements").expect("the checkbox");
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            cx.run_until_parked();
+            let elements = elements(cx, &view);
+            (elements.alone, elements.list.len())
+        };
+        assert_eq!(toggle(&mut cx), (true, 1));
+        assert_eq!(toggle(&mut cx), (false, 1));
+        assert!(undone(&mut cx, &view).alone);
+        // What a theme put on this one slide goes with the tick, and comes with
+        // the theme of the item again.
+        view.update(&mut cx, |v, _| {
+            let theme = Elements {
+                list: vec![Element::shape(Shape::Moon, middle(90, 90))],
+                ..Elements::default()
+            };
+            let elements = &mut v.draft.sections[0].elements;
+            *elements = elements.dressed(&theme);
+        });
+        assert_eq!(toggle(&mut cx), (true, 1));
+        assert_eq!(undone(&mut cx, &view).list.len(), 2);
+        assert_eq!(toggle(&mut cx), (true, 1));
+        // With every slide selected it is for all of them.
+        action(&mut cx, &view, 7);
+        cx.run_until_parked();
+        caret(&mut cx, &view, 0, LYRICS, 0);
+        keys(&mut cx, "ctrl-a");
+        assert!(view.read_with(&cx, |v, _| v.all));
+        for hidden in [true, false, true] {
+            assert_eq!(toggle(&mut cx), (hidden, 0));
+            view.read_with(&cx, |v, _| {
+                assert_eq!(v.draft.sections.len(), 2);
+                let mut sections = v.draft.sections.iter();
+                assert!(sections.all(|s| s.elements.alone == hidden));
+            });
+        }
+        cx.update(|_, cx| {
+            let title = view.read(cx).fields[0].clone();
+            title.update(cx, |f, cx| f.set_text("Bare", cx)).unwrap();
+        });
+        action(&mut cx, &view, 1);
+        wait(&mut cx, &view);
+        let version = view.read_with(&cx, |v, _| v.version.unwrap());
+        let stored = Repository::open(&path).unwrap().song(version).unwrap();
+        assert!(stored.sections[0].elements.alone);
     }
 
     #[gpui::test]
