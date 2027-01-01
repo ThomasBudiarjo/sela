@@ -44,6 +44,9 @@ fn fake_audience() {
         "wrong-epoch" => Frame::ready(Epoch(epoch.0 ^ 1), 2048).write(out()).unwrap(),
         _ => Frame::ready(epoch, 2048).write(out()).unwrap(),
     }
+    if mode.starts_with("shared") {
+        Frame::front(epoch, false).write(out()).unwrap();
+    }
     Frame::surface(epoch, EXTENT).write(out()).unwrap();
     if mode == "exit" {
         std::process::exit(0);
@@ -57,6 +60,14 @@ fn fake_audience() {
     let (mut holding, mut held) = (false, false);
     while let Ok(frame) = Frame::read(std::io::stdin()) {
         let now = Instant::now();
+        if frame.is_front() {
+            match mode.as_str() {
+                "shared-hang" => {}
+                "shared-stranger" => Frame::front(Epoch(epoch.0 ^ 1), true).write(out()).unwrap(),
+                _ => frame.write(out()).unwrap(),
+            }
+            continue;
+        }
         let stamp = frame.command_stamp().unwrap();
         let lane = frame.command_lane().unwrap();
         let ack = match frame.into_command(now, CAPS) {
@@ -64,7 +75,7 @@ fn fake_audience() {
             Err(_) => session.reject_preparation(stamp, lane),
         };
         Frame::acknowledgment(ack).write(out()).unwrap();
-        if ack.outcome != Outcome::Accepted || mode == "hang" {
+        if ack.outcome != Outcome::Accepted || ["hang", "shared-busy"].contains(&mode.as_str()) {
             continue;
         }
         let mut release = false;
@@ -310,6 +321,57 @@ fn connected(mode: &'static str) -> Supervisor {
         }
     );
     output
+}
+
+#[test]
+fn an_output_on_the_operators_monitor_switches_and_a_silent_one_is_ended() {
+    let mut output = connected("shared");
+    assert_eq!(output.front(), Some(false));
+    // The second press is about the one on its way, and the window is redrawn.
+    output.switch_front(Instant::now());
+    output.switch_front(Instant::now());
+    for front in [true, false] {
+        let end = Instant::now() + Duration::from_secs(10);
+        while output.front() != Some(front) {
+            assert!(Instant::now() < end, "front {front}");
+            let before = output.front();
+            let changed = output.poll(Instant::now());
+            assert!(changed || output.front() == before);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    // Neither a slide nor a mask on its way holds it back.
+    let mut output = connected("shared-busy");
+    output.present(cue(1, EXTENT), Instant::now()).unwrap();
+    output.set_mask(Layer::Black, Instant::now()).unwrap();
+    output.switch_front(Instant::now());
+    until(&mut output, "in front", |o| o.front() == Some(true));
+    assert!(output.in_flight().is_some() && output.mask_pending().is_some());
+
+    let mut output = connected("shared-stranger");
+    output.switch_front(Instant::now());
+    until(&mut output, "another session's answer", |o| {
+        o.status() == Status::Lost(Loss::Protocol)
+    });
+
+    let mut output = connected("shared-hang");
+    let asked = Instant::now();
+    output.switch_front(asked);
+    output.poll(asked + ACKNOWLEDGMENT - Duration::from_millis(1));
+    assert!(matches!(output.status(), Status::Connected { .. }));
+    output.poll(asked + ACKNOWLEDGMENT);
+    assert_eq!(
+        output.status(),
+        Status::Lost(Loss::Delivery(DeliveryError::TimedOut))
+    );
+    assert_eq!(output.front(), None);
+
+    let mut output = connected("apply");
+    output.switch_front(Instant::now());
+    output.poll(Instant::now() + ACKNOWLEDGMENT);
+    assert_eq!(output.front(), None, "a monitor of its own");
+    assert!(matches!(output.status(), Status::Connected { .. }));
 }
 
 fn cue(revision: u64, extent: Extent) -> Arc<PreparedCue> {

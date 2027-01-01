@@ -110,6 +110,13 @@ impl Timing {
         self.wanted = None;
     }
 
+    /// Nobody sees the output (M1-03c): what it shows next ends no gap.
+    pub fn unseen(&mut self) {
+        self.wanted = None;
+        self.video_frame = false;
+        self.video_shown = None;
+    }
+
     /// The change was refused, or needs no new frame.
     pub fn not_shown(&mut self) {
         self.wanted = None;
@@ -208,6 +215,20 @@ mod tests {
             "audience timing over 2 s: 3 changes shown, average 30.0 ms, longest 50.0 ms, 1 late, \
              1 without a surface; 1 cues prepared, average 12.0 ms, longest 12.0 ms"
         );
+    }
+
+    #[test]
+    fn a_video_that_nobody_sees_leaves_no_gap() {
+        let (mut timing, start, _written) = timing();
+        for (at, seen) in [(0, true), (40, true), (80, false), (60_000, true)] {
+            timing.video_frame();
+            match seen {
+                true => timing.shown(start + ms(at), Some((true, 0))),
+                false => timing.unseen(),
+            }
+        }
+        assert_eq!(timing.window.video_gaps.count, 1);
+        assert_eq!(timing.window.video_gaps.longest, ms(40));
     }
 
     #[test]

@@ -102,8 +102,8 @@ presentation that something else took the place of.
 
 ## Display setup
 
-You need a second display. By default the audience output never opens on the
-primary monitor, so with one monitor it fails.
+A service needs a second display. With one monitor, see
+[One monitor](#one-monitor).
 
 1. Connect the projector and set Windows to extend the desktop, not duplicate
    it.
@@ -119,6 +119,28 @@ The output starts empty. Nothing shows until you go live. If Live output is on
 when you change the monitor, Sela restarts the output, so go live again. If a
 saved monitor is missing, the status row says so and Sela uses the first
 non-primary monitor.
+
+### One monitor
+
+With one monitor, or with a projector that duplicates it, the output shares the
+screen with Sela.
+
+1. Press **Live ○ Off**. Nothing covers Sela yet. The Live pane shows
+   "Ctrl+Space: output on this monitor".
+2. Press `Ctrl+Space`. The output covers the whole screen.
+3. Press `Ctrl+Space` again to return to Sela.
+
+The keys keep working while the output is in front: slides, **Black**,
+**Clear**, **Logo**. So does everything else you type, and you do not see it, so
+return to Sela before you search or edit. A click on the output does nothing. If
+the output hangs in front, press `Ctrl+Space`: it is closed after three seconds.
+If `Ctrl+Space` does nothing, another program has the keyboard: press `Alt+Tab`
+to return to Sela first. If Sela itself hangs, end it in the Windows Task Manager
+(`Ctrl+Shift+Esc`); the output closes with it.
+
+If you connect a projector later, turn Live off and on: the output then opens
+there, or has the right size if the projector duplicates the monitor. If "Ctrl+Space: output on this monitor" appears although a projector is
+connected, Windows does not extend the desktop to it.
 
 **Main Output › Song** holds **Copyright Info**. **Display Copyright
 Information** draws the strip under songs that have copyright text. **Show on
@@ -763,6 +785,7 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+N` | Open **Alerts**, ready to type a nursery call | Main window, also in a text field |
 | `Ctrl+M` | Write a message for the audience | Main window, also in a text field |
 | `Ctrl+F` | Write a message for the stage | Main window, with Foldback on |
+| `Ctrl+Space` | Show the output on this monitor, or return to Sela | Every Sela window, with [one monitor](#one-monitor) |
 | `Ctrl+S`, `Ctrl+O` | Save, open schedule | Show keys |
 | `Down`, `Up` | Next or previous schedule item | Show keys, not in the Songs or verse list or on a Preview slide |
 | `Shift+Down`, `Shift+Up` | Extend the Schedule selection | Show keys, not in the Songs or verse list |
@@ -962,7 +985,7 @@ bare file name can still appear.
 | "Select a song to preview first" | Select a song or schedule item |
 | "… is not on screen yet; use Go Live first" | Use Go Live. **Next ›** has no slide to step from |
 | The red border stays on the old slide | The new one is not up yet. Wait; the current slide stays up |
-| "… output state unknown · turn Live off and on" | See runbook A. With one monitor, see "Display setup" |
+| "… output state unknown · turn Live off and on" | See runbook A |
 | "No logo set · Media → select an image → Use As Logo Background" | Set a logo |
 | "Video and audio unavailable: …" | See runbook B |
 | "Font ‘…’ is not installed (…); DejaVu Sans is used instead" | Install the font and reopen the schedule |

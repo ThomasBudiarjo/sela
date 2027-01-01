@@ -496,6 +496,7 @@ pub enum Msg {
     OutputStarting,
     OutputConnected,
     OutputLost,
+    OneMonitor,
     NothingConfirmed,
     UnknownState,
     MaskLine,
@@ -2096,6 +2097,7 @@ impl Msg {
         Msg::OutputStarting,
         Msg::OutputConnected,
         Msg::OutputLost,
+        Msg::OneMonitor,
         Msg::NothingConfirmed,
         Msg::UnknownState,
         Msg::MaskLine,
@@ -3736,6 +3738,7 @@ impl Msg {
             Self::OutputStarting => "Starting live output…",
             Self::OutputConnected => "Live output {width}×{height}",
             Self::OutputLost => "{loss} · output state unknown · turn Live off and on",
+            Self::OneMonitor => "Ctrl+Space: output on this monitor",
             Self::NothingConfirmed => "nothing confirmed",
             Self::UnknownState => "unknown",
             Self::MaskLine => "Mask: {layer}",
@@ -5668,6 +5671,7 @@ impl Msg {
             Self::OutputLost => {
                 "{loss} · status output tidak diketahui · matikan lalu nyalakan Langsung"
             }
+            Self::OneMonitor => "Ctrl+Spasi: output di monitor ini",
             Self::NothingConfirmed => "belum ada konfirmasi",
             Self::UnknownState => "tidak diketahui",
             Self::MaskLine => "Masker: {layer}",
@@ -7272,7 +7276,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1584);
+        assert_eq!(Msg::ALL.len(), 1585);
     }
 
     #[test]

@@ -210,6 +210,17 @@ Common Windows prerequisites are listed once in
   warnings and where output goes. Sela now: untested; a missing saved monitor
   falls back to the first non-primary, never the primary. Re-run:
   `output-spike-windows.py`, `options-windows.py`, `live-output-windows.py`.
+- [ ] **PP-DSP-07 One monitor** (EW8-OBS-112, M1-03c). Steps, with one monitor and with a
+  projector that duplicates it: in EW start Live and record whether the output covers the screen at
+  once, what Go Live and each click do then, and how the control screen comes back. Press Ctrl+Space
+  with the output in front, aside and off, in a search box, in Options and in the Song Editor. With
+  the output in front use the arrows, Black and Logo, and click on it. Connect a projector while
+  Live is on. Sela now (best guess): Live on covers nothing, only Ctrl+Space does; with Live off the
+  key does nothing; a projector is used after Live is turned off and on.
+  Sela on Windows, never run: the output covers the taskbar; it never takes the keyboard, also the
+  second time it is shown and after a click or Alt+Tab; the slide before does not flash when it
+  comes in front; no pointer over it and no sound at a click; an output hung in front is ended.
+  Re-run: `one-monitor-x11.py`.
 - [ ] **PP-DSP-03 Device loss and present pacing** (M0-04, M0-07). Steps:
   driver reset (or GPU switch) during Live; measure frame intervals with a
   physical capture under UI stalls. Sela now: not measured. Re-run:

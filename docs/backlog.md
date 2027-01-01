@@ -220,7 +220,7 @@ which replaces the limits of the October plan.
 | M1-09c | Items open into their slides; icon sizes and Summary; Add Item ▸ with Import Schedule File… and browsing for presentations, PowerPoint and media files; Check Schedule for changes… with Compare | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-SCH-07); Browse For Presentation File… belongs to M4-06a |
 | M1-02f | Views: Preview and Live Combined, Live with Resource Preview, Contiguous; Light and Dark Interface | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-VIEW-02) |
 | M1-03b | Number and Enter for a slide; Ctrl+M, Ctrl+F and Ctrl+N for alerts; Go Back | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-KEY-13) |
-| M1-03c | Live output on a computer with one monitor, and Ctrl+Space between it and the operator window | planned |
+| M1-03c | Live output on a computer with one monitor, and Ctrl+Space between it and the operator window | implemented-unqualified (2027-01-01, Linux only). Compare with EW (PP-DSP-07) |
 | M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TH-09) |
 | M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; references with spaces | implemented-unqualified (2026-12-30, Linux only). Compare with EW (PP-BIB-05) |
 | M4-04b | Fonts of the words, the verse number and the reference in Options › Scripture; Enable Scripture Support; more free Bibles; a short name of the translation that can be changed | active: all but more free Bibles is done (2026-12-30, Linux only). Compare with EW (PP-BIB-12 to PP-BIB-14) |

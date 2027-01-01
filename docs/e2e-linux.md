@@ -88,6 +88,9 @@ Files:
   beside the resources, turns the window dark, restarts, and compares with the audience.
   `keys-x11.py` (M1-03b, no Windows counterpart yet): sends slides by number, leaves a
   presentation and goes back to its slide, and brings alerts up with their keys.
+  `one-monitor-x11.py` (M1-03c, no Windows counterpart yet): the output covers the only
+  monitor and steps aside with Ctrl+Space, read from the pixels of the whole screen; stops an
+  output in front with SIGSTOP and kills the operator behind one.
   `theme-kinds-x11.py` (M1-08c, no Windows counterpart yet): makes a scripture theme of a
   picture, drops pictures on one slide and on all slides of a scheduled psalm, saves, restarts
   and opens it again, and reads the audience's pixels.
@@ -174,7 +177,8 @@ display at a time.
   `gl` backend is not compiled into this build.
 - **Xvfb has one RandR CRTC.** winit (0.30.12, `x11/monitor.rs`) builds its
   monitor list from CRTCs, so under Xvfb the audience sees one monitor named
-  `screen`, and `secondary` fails with "no secondary audience monitor".
+  `screen`, and `secondary` shares it with the operator window, hidden until
+  Ctrl+Space (M1-03c).
   `xrandr --setmonitor` (RandR 1.5 monitors) does not help: checked on a
   3840x1080 Xvfb, `sela --list-monitors` still printed only `screen 3840 1080`.
   The `xvfb` kind therefore runs the audience in its development `window`

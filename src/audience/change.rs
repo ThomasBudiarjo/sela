@@ -205,6 +205,11 @@ impl<R: Clone + PartialEq> Course<R> {
         }
     }
 
+    fn follow(&mut self, to: Picture<R>) {
+        self.running = None;
+        self.seen = to;
+    }
+
     /// `to` is what is drawn from `now` on. Names what is to be kept first of
     /// a change that was still under way, which is drawn as it was before.
     fn turn(
@@ -284,6 +289,12 @@ impl Changes {
     /// Called when nothing may be drawn for a while.
     pub fn rest(&mut self, now: Instant) {
         self.course.rest(now);
+    }
+
+    /// Nobody sees `to` (M1-03c): the next picture changes from it, and not
+    /// from the last one that was drawn.
+    pub fn follow(&mut self, to: Picture) {
+        self.course.follow(to);
     }
 
     /// The output keeps a picture that cannot be drawn again (another size).
@@ -382,6 +393,19 @@ mod tests {
             clear: of(Kind::Cover, 1000),
             logo: of(Kind::Iris, 1000),
         }
+    }
+
+    #[test]
+    fn what_was_followed_unseen_is_there_at_once() {
+        let (one, two) = (slide(1, BLUE), slide(2, RED));
+        let now = Instant::now();
+        let mut course = course(picture(Layer::None, &one));
+        let black = || picture(Layer::Black, &two);
+        // In the middle of a change, too.
+        course.turn(picture(Layer::None, &two), &rows(), EXTENT, now);
+        course.follow(black());
+        assert_eq!(course.turn(black(), &rows(), EXTENT, now), None);
+        assert!(course.running.is_none());
     }
 
     #[test]

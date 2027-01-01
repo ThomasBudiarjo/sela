@@ -498,6 +498,8 @@ pub(super) struct Operator {
     presented: Option<Presented>,
     /// Counts output start/stop cycles; deferred cues never cross one.
     output_session: u64,
+    /// The last press of Ctrl+Space, acted on or not.
+    switch_pressed: Option<Instant>,
     pub(super) logo: Option<images::Logo>,
     logo_preparer: Option<(RendererCapabilities, Preparer)>,
     logo_requested: Option<ContentVersion>,
@@ -768,6 +770,11 @@ impl Operator {
                 }
             }
         });
+        // For every window, the Song Editor too.
+        let this = cx.weak_entity();
+        gpui::App::on_action(cx, move |_: &SwitchOutput, cx| {
+            let _ = this.update(cx, |this, _| this.switch_output(Instant::now()));
+        });
         let assistant = assistant::AssistantState::new(profile.as_deref(), cx);
         let scripture = resources::ScriptureTab::new(cx);
         let schedule_writer = config.schedule_writer.clone();
@@ -829,6 +836,7 @@ impl Operator {
             request_generation: 0,
             presented: None,
             output_session: 0,
+            switch_pressed: None,
             logo: None,
             logo_preparer: None,
             logo_requested: None,

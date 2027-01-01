@@ -42,6 +42,7 @@ fn seeds() -> Vec<Vec<u8>> {
     let mut seeds = vec![
         encoded(&Frame::ready(Epoch(7), 4096)),
         encoded(&Frame::surface(Epoch(7), extent)),
+        encoded(&Frame::front(Epoch(7), true)),
         encoded(&Frame::acknowledgment(Acknowledgment {
             stamp: stamp(),
             outcome: Outcome::Accepted,
@@ -341,6 +342,9 @@ fn check(bytes: &[u8]) {
             let _ = Frame::read(Cursor::new(&written))
                 .unwrap()
                 .into_acknowledgment();
+        }
+        if frame.is_front() {
+            let _ = Frame::read(Cursor::new(&written)).unwrap().into_front();
         }
         if frame.is_status() {
             let _ = Frame::read(Cursor::new(&written)).unwrap().into_status();

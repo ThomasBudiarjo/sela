@@ -689,10 +689,38 @@ Implemented-unqualified, on Linux only (EW8-OBS-112). Code: `src/main.rs` (keys)
   works. It goes live there again, after the check of its files, as the Schedule has it by then.
   Black, Clear and Logo stay. Another presentation, or another profile, ends it; a single
   picture or video does not.
-- Ctrl+Space, for a computer with one monitor, is a ticket of its own (M1-03c): Sela has no
-  output on the monitor of the operator yet.
 
 Tests: `tests::navigation`, `tests::alerts`, `tests::playlist`. Native: `scripts/keys-x11.py`.
+
+## One monitor and Ctrl+Space (M1-03c, 2027-01-01)
+
+Implemented-unqualified, on Linux only (EW8-OBS-112). Code: `src/audience/front.rs`,
+`Audience::step` in `src/audience.rs`, `Supervisor::switch_front` in `src/output.rs`.
+
+- **When.** The audience process decides, from the monitors there are when it starts: sent to
+  the second or to a named monitor while there is one in all, it shares that one. Monitors in
+  the same place count as one. Not on Wayland, where a window cannot be hidden. The stage
+  never does, and a monitor chosen by index or `window` is a developer's choice. With a second
+  monitor nothing changes and the key does nothing.
+- **Aside first.** Turning Live on covers nothing. What EW does first is not known (PP-DSP-07).
+- **The window.** Aside it is hidden. Slides and masks are applied and acknowledged without
+  being drawn, because Windows paints no hidden window. Coming in front, the newest picture is
+  drawn before the window shows, whole: a transition starts from what was seen last, so what is
+  applied aside counts as seen (`Changes::follow`).
+- **The keyboard** stays with the window that has it. On Windows the output is shown on top
+  without being activated, and refuses activation, so a click does not change that. On X11 the
+  window manager does not handle it.
+- **Ctrl+Space** is bound for the whole app: the output may cover a text field, a dialog or the
+  Song Editor. A press within 0.3 s of the one before is a key held down and does nothing.
+- **An output that hangs** does not keep the screen. The command waits for no slide. An output that does not answer in
+  three seconds is ended. One that loses its operator ends too, where an output on a monitor of
+  its own keeps its picture. Not covered: an operator process that hangs with the output in
+  front, which has to be ended, and another program that has the keyboard.
+
+Tests: `ctrl_space_switches_an_output_on_the_same_monitor_from_anywhere`,
+`only_an_audience_without_another_monitor_shares_the_operators`,
+`an_output_on_the_operators_monitor_switches_and_a_silent_one_is_ended`. Native:
+`scripts/one-monitor-x11.py`.
 
 ## M1-05i — Operator song menu
 

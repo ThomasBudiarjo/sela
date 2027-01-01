@@ -8,6 +8,8 @@ mod change;
 #[allow(dead_code)]
 #[path = "audience/compositor.rs"]
 pub mod compositor;
+#[path = "audience/front.rs"]
+mod front;
 #[path = "audience/stage.rs"]
 pub mod stage;
 #[path = "audience/timing.rs"]
@@ -102,6 +104,16 @@ pub fn default_backend() -> &'static str {
     }
 }
 
+/// The only monitor is the operator's: an audience meant for another one takes
+/// turns with the operator window. An index or a window is a developer's choice.
+fn shares_monitor(stage: bool, placement: &Placement, monitors: usize) -> bool {
+    let other = matches!(
+        placement,
+        Placement::Fullscreen(Monitor::Named(_) | Monitor::FirstSecondary)
+    );
+    !stage && other && monitors == 1
+}
+
 struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -168,6 +180,9 @@ struct Audience {
     alerts_ready: Option<(Stamp, DrawnAlerts)>,
     alerts: Alerts,
     detached: bool,
+    /// On the operator's own monitor (M1-03c): in front of its window or
+    /// aside. `None` with a monitor of its own.
+    front: Option<bool>,
     reported: Option<Extent>,
     resized_at: Instant,
     timing: timing::Timing,
@@ -370,6 +385,8 @@ enum Forward {
     Mask(Frame),
     /// Alerts have their own worker.
     Alerts(Frame),
+    /// Moves the window only.
+    Front(Frame),
 }
 // One bounded backpressure slot; never admit/reject a later stamp ahead of
 // already queued preparation. Retaining Frame also retains its original deadline.
@@ -389,6 +406,9 @@ fn forward_preparation(
             None => return Ok(Forward::Idle),
         },
     };
+    if frame.is_front() {
+        return Ok(Forward::Front(frame));
+    }
     frame.command_stamp()?;
     frame.command_lane()?;
     if frame.is_mask() {
@@ -989,7 +1009,8 @@ impl Audience {
     /// Lost controller: exit, or (if configured) keep the applied scene and
     /// stop admitting anything, including already accepted pending commands.
     fn lose_controller(&mut self, el: &ActiveEventLoop) {
-        if self.config.retain_on_disconnect {
+        // On the operator's own monitor nobody could take it away again.
+        if self.config.retain_on_disconnect && self.front.is_none() {
             self.detached = true;
             self.ready.clear();
             self.alerts_ready = None;
@@ -1043,6 +1064,7 @@ impl Audience {
                         .cloned()
                 };
                 let target = match monitor {
+                    _ if self.front.is_some() => monitors.first().cloned(),
                     Monitor::Index(index) => monitors.get(*index).cloned(),
                     Monitor::Named(name) => monitors
                         .iter()
@@ -1074,15 +1096,17 @@ impl Audience {
                 // Operator keeps keyboard focus. winit's set_fullscreen activates
                 // the window on Windows, so the output is a non-activated
                 // borderless window covering the monitor instead.
-                (
-                    attributes
-                        .with_position(target.position())
-                        .with_inner_size(target.size())
-                        .with_decorations(false)
-                        .with_resizable(false)
-                        .with_active(false),
-                    Some(target),
-                )
+                let attributes = attributes
+                    .with_position(target.position())
+                    .with_inner_size(target.size())
+                    .with_decorations(false)
+                    .with_resizable(false)
+                    .with_active(false);
+                let attributes = match self.front {
+                    Some(_) => front::attributes(attributes),
+                    None => attributes,
+                };
+                (attributes, Some(target))
             }
         })
     }
@@ -1092,6 +1116,16 @@ impl ApplicationHandler for Audience {
         if self.gpu.is_some() || self.failure.is_some() {
             return;
         }
+        // X11 lists a duplicated projector as a monitor in the same place.
+        let mut places: Vec<(i32, i32)> = el
+            .available_monitors()
+            .map(|monitor| monitor.position().into())
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        let shared = front::possible(el)
+            && shares_monitor(self.config.stage, &self.config.placement, places.len());
+        self.front = shared.then_some(false);
         let (attributes, target) = match self.window_attributes(el) {
             Ok(attributes) => attributes,
             Err(message) => return self.fail(el, message),
@@ -1105,6 +1139,9 @@ impl ApplicationHandler for Audience {
         if let Some(target) = target {
             window.set_outer_position(target.position());
             let _ = window.request_inner_size(target.size());
+        }
+        if self.front.is_some() {
+            front::quiet(&window);
         }
         // Blocking adapter/device initialization is confined to startup, before
         // Ready or any cue can enter the live session. Supervisor bounds startup.
@@ -1268,6 +1305,9 @@ impl ApplicationHandler for Audience {
         });
         self.resized_at = Instant::now();
         self.send(el, Frame::ready(self.config.epoch, max));
+        if let Some(front) = self.front {
+            self.send(el, Frame::front(self.config.epoch, front));
+        }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(g) = self.gpu.as_mut() else {
@@ -1285,201 +1325,7 @@ impl ApplicationHandler for Audience {
             WindowEvent::Occluded(false) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.redraw_wanted = true;
             }
-            WindowEvent::RedrawRequested => {
-                let size = g.window.inner_size();
-                if size.width == 0 || size.height == 0 {
-                    self.timing.no_surface();
-                    return;
-                }
-                let (frame, reconfigure) = match g.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(t) => (t, false),
-                    wgpu::CurrentSurfaceTexture::Suboptimal(t) => (t, true),
-                    wgpu::CurrentSurfaceTexture::Outdated => {
-                        self.timing.no_surface();
-                        g.surface.configure(&g.device, &g.config);
-                        return;
-                    }
-                    wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => {
-                        self.timing.no_surface();
-                        return;
-                    }
-                    _ => {
-                        el.exit();
-                        return;
-                    }
-                };
-                self.redraw_wanted = reconfigure;
-                if !self.detached && self.session.pending().is_some() {
-                    let stamp = self.session.pending().unwrap().stamp();
-                    // A mask can be presented ahead of transport commands
-                    // accepted before it, so take its entry by stamp.
-                    let Some((_, ready, videos)) = self
-                        .ready
-                        .iter()
-                        .position(|(s, _, _)| *s == stamp)
-                        .and_then(|at| self.ready.remove(at))
-                    else {
-                        el.exit();
-                        return;
-                    };
-                    let compositor = self.compositor.as_ref().unwrap();
-                    let surface = g.extent();
-                    let layer = self.session.layer();
-                    let now = Instant::now();
-                    let mut sent = false;
-                    let mut applied = None;
-                    let (scene, logo) = (&mut self.applied_ready, &mut self.logo_ready);
-                    let (alerts, changes) = (&mut self.alerts, &mut self.changes);
-                    let (video, gain) = (self.applied_videos.controlled(), &self.gain);
-                    let alerts_ready = &mut self.alerts_ready;
-                    let alert_slot = &self.alert_slot;
-                    if let Some(ack) = self.session.present(now, |payload| {
-                        let mut next_layer = layer;
-                        match payload {
-                            Payload::Scene(cue) | Payload::Logo(cue) => {
-                                if cue.extent() != surface {
-                                    return Err(DeliveryError::RenderFailed);
-                                }
-                                let new = Applied {
-                                    extent: cue.extent(),
-                                    ready: ready.ok_or(DeliveryError::RenderFailed)?,
-                                    version: cue.version(),
-                                    words: change::words(cue),
-                                    backdrop: Backdrop::of(
-                                        cue.background(),
-                                        videos.background.as_ref(),
-                                    ),
-                                    film: videos.film.clone().map(Backdrop::Video),
-                                };
-                                let is_logo = matches!(payload, Payload::Logo(_));
-                                *(if is_logo { &mut *logo } else { &mut *scene }) = Some(new);
-                                applied = Some(is_logo);
-                            }
-                            // Only the applied scene's video can be controlled;
-                            // the scene itself is redrawn unchanged.
-                            Payload::Media(action) => {
-                                if !video.is_some_and(|video| video.command(*action)) {
-                                    return Err(DeliveryError::RenderFailed);
-                                }
-                            }
-                            Payload::Level(level) => {
-                                gain.store(level.gain().to_bits(), Ordering::Relaxed);
-                            }
-                            // Counts from the next change on.
-                            Payload::Transitions(rows) => changes.rows = *rows,
-                            Payload::Alerts(list) => {
-                                // Refused lists leave the alerts before
-                                // them up; the scene is redrawn unchanged.
-                                let drawn = alerts_ready
-                                    .take_if(|(s, _)| *s == stamp)
-                                    .filter(|_| list.extent == surface);
-                                let Some((_, drawn)) = drawn else {
-                                    return Err(DeliveryError::RenderFailed);
-                                };
-                                alerts.apply(list.clone(), drawn);
-                                if let Ok(mut slot) = alert_slot.lock() {
-                                    *slot = Some(list.clone());
-                                }
-                            }
-                            Payload::Mask(next) => {
-                                if *next == Layer::Logo && fits(logo, surface) != Some(true) {
-                                    return Err(DeliveryError::RenderFailed);
-                                }
-                                next_layer = *next;
-                            }
-                        }
-                        let Some(picture) = picture(next_layer, scene, logo, surface) else {
-                            changes.give_up();
-                            return Ok(());
-                        };
-                        let overlay = if alerts.visible(next_layer, surface) {
-                            alerts.quads()
-                        } else {
-                            Vec::new()
-                        };
-                        changes.submit(
-                            compositor,
-                            &frame.texture.create_view(&Default::default()),
-                            surface,
-                            picture,
-                            &overlay,
-                            now,
-                        );
-                        g.window.pre_present_notify();
-                        frame.present();
-                        sent = true;
-                        Ok(())
-                    }) {
-                        if sent {
-                            let video = self.applied_videos.pace();
-                            self.timing.shown(Instant::now(), video);
-                        } else {
-                            self.timing.not_shown();
-                        }
-                        if ack.outcome == Outcome::Applied && applied == Some(false) {
-                            // The videos start with their scene; those replaced
-                            // end unless this scene shares them.
-                            for before in self.applied_videos.all() {
-                                if !videos.all().any(|video| Arc::ptr_eq(video, before)) {
-                                    before.leave();
-                                }
-                            }
-                            videos.all().for_each(|video| video.start());
-                            // Paused on the slide before, where it had the
-                            // controls: here they are for the background. One
-                            // that plays once would begin again by this.
-                            if let (Some(_), Some(film)) = (&videos.background, &videos.film)
-                                && film.key.source.repeat
-                            {
-                                film.command(MediaAction::Play);
-                            }
-                            self.applied_videos = videos;
-                            self.reported_media = None;
-                            self.apply_stage(ack.stamp);
-                        }
-                        self.send(el, Frame::acknowledgment(ack));
-                        if reconfigure && let Some(g) = &self.gpu {
-                            g.surface.configure(&g.device, &g.config);
-                        }
-                        return;
-                    }
-                } else {
-                    let surface = g.extent();
-                    let layer = self.session.layer();
-                    let picture = picture(layer, &self.applied_ready, &self.logo_ready, surface);
-                    let overlay = if self.alerts.visible(layer, surface) {
-                        self.alerts.quads()
-                    } else {
-                        Vec::new()
-                    };
-                    let mut sent = true;
-                    if let Some(picture) = picture {
-                        self.changes.submit(
-                            self.compositor.as_ref().unwrap(),
-                            &frame.texture.create_view(&Default::default()),
-                            surface,
-                            picture,
-                            &overlay,
-                            Instant::now(),
-                        );
-                        g.window.pre_present_notify();
-                        frame.present();
-                    } else {
-                        self.changes.give_up();
-                        sent = false;
-                    }
-                    if sent {
-                        let video = self.applied_videos.pace();
-                        self.timing.shown(Instant::now(), video);
-                    } else {
-                        self.timing.not_shown();
-                    }
-                }
-                if reconfigure {
-                    g.surface.configure(&g.device, &g.config);
-                }
-            }
+            WindowEvent::RedrawRequested => self.redraw(el),
             _ => {}
         }
     }
@@ -1525,7 +1371,12 @@ impl ApplicationHandler for Audience {
         }
         let wanted = self.redraw_wanted || self.session.pending().is_some();
         if wanted && now >= self.next {
-            self.gpu.as_ref().unwrap().window.request_redraw();
+            if self.aside() {
+                // Windows never paints a hidden window.
+                self.redraw(el);
+            } else if let Some(g) = &self.gpu {
+                g.window.request_redraw();
+            }
             self.next = now + FRAME_INTERVAL;
             self.refresh_at = now + IDLE_REFRESH;
         }
@@ -1550,6 +1401,234 @@ impl ApplicationHandler for Audience {
     }
 }
 impl Audience {
+    /// Applies the next command and draws. Aside (M1-03c) nothing is drawn:
+    /// what is applied there shows when the output comes in front.
+    fn redraw(&mut self, el: &ActiveEventLoop) {
+        let aside = self.aside();
+        let Some(g) = self.gpu.as_mut() else {
+            return;
+        };
+        let size = g.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            self.timing.no_surface();
+            return;
+        }
+        let (frame, reconfigure) = if aside {
+            self.timing.unseen();
+            (None, false)
+        } else {
+            match g.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(t) => (Some(t), false),
+                wgpu::CurrentSurfaceTexture::Suboptimal(t) => (Some(t), true),
+                wgpu::CurrentSurfaceTexture::Outdated => {
+                    self.timing.no_surface();
+                    g.surface.configure(&g.device, &g.config);
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    self.timing.no_surface();
+                    return;
+                }
+                _ => {
+                    el.exit();
+                    return;
+                }
+            }
+        };
+        self.redraw_wanted = reconfigure;
+        if !self.detached && self.session.pending().is_some() {
+            let stamp = self.session.pending().unwrap().stamp();
+            // A mask can be presented ahead of transport commands
+            // accepted before it, so take its entry by stamp.
+            let Some((_, ready, videos)) = self
+                .ready
+                .iter()
+                .position(|(s, _, _)| *s == stamp)
+                .and_then(|at| self.ready.remove(at))
+            else {
+                el.exit();
+                return;
+            };
+            let compositor = self.compositor.as_ref().unwrap();
+            let surface = g.extent();
+            let layer = self.session.layer();
+            let now = Instant::now();
+            let mut sent = false;
+            let mut applied = None;
+            let (scene, logo) = (&mut self.applied_ready, &mut self.logo_ready);
+            let (alerts, changes) = (&mut self.alerts, &mut self.changes);
+            let (video, gain) = (self.applied_videos.controlled(), &self.gain);
+            let alerts_ready = &mut self.alerts_ready;
+            let alert_slot = &self.alert_slot;
+            if let Some(ack) = self.session.present(now, |payload| {
+                let mut next_layer = layer;
+                match payload {
+                    Payload::Scene(cue) | Payload::Logo(cue) => {
+                        if cue.extent() != surface {
+                            return Err(DeliveryError::RenderFailed);
+                        }
+                        let new = Applied {
+                            extent: cue.extent(),
+                            ready: ready.ok_or(DeliveryError::RenderFailed)?,
+                            version: cue.version(),
+                            words: change::words(cue),
+                            backdrop: Backdrop::of(cue.background(), videos.background.as_ref()),
+                            film: videos.film.clone().map(Backdrop::Video),
+                        };
+                        let is_logo = matches!(payload, Payload::Logo(_));
+                        *(if is_logo { &mut *logo } else { &mut *scene }) = Some(new);
+                        applied = Some(is_logo);
+                    }
+                    // Only the applied scene's video can be controlled;
+                    // the scene itself is redrawn unchanged.
+                    Payload::Media(action) => {
+                        if !video.is_some_and(|video| video.command(*action)) {
+                            return Err(DeliveryError::RenderFailed);
+                        }
+                    }
+                    Payload::Level(level) => {
+                        gain.store(level.gain().to_bits(), Ordering::Relaxed);
+                    }
+                    // Counts from the next change on.
+                    Payload::Transitions(rows) => changes.rows = *rows,
+                    Payload::Alerts(list) => {
+                        // Refused lists leave the alerts before
+                        // them up; the scene is redrawn unchanged.
+                        let drawn = alerts_ready
+                            .take_if(|(s, _)| *s == stamp)
+                            .filter(|_| list.extent == surface);
+                        let Some((_, drawn)) = drawn else {
+                            return Err(DeliveryError::RenderFailed);
+                        };
+                        alerts.apply(list.clone(), drawn);
+                        if let Ok(mut slot) = alert_slot.lock() {
+                            *slot = Some(list.clone());
+                        }
+                    }
+                    Payload::Mask(next) => {
+                        if *next == Layer::Logo && fits(logo, surface) != Some(true) {
+                            return Err(DeliveryError::RenderFailed);
+                        }
+                        next_layer = *next;
+                    }
+                }
+                let Some(picture) = picture(next_layer, scene, logo, surface) else {
+                    changes.give_up();
+                    return Ok(());
+                };
+                let Some(frame) = frame else {
+                    changes.follow(picture);
+                    return Ok(());
+                };
+                let overlay = if alerts.visible(next_layer, surface) {
+                    alerts.quads()
+                } else {
+                    Vec::new()
+                };
+                changes.submit(
+                    compositor,
+                    &frame.texture.create_view(&Default::default()),
+                    surface,
+                    picture,
+                    &overlay,
+                    now,
+                );
+                g.window.pre_present_notify();
+                frame.present();
+                sent = true;
+                Ok(())
+            }) {
+                if sent {
+                    let video = self.applied_videos.pace();
+                    self.timing.shown(Instant::now(), video);
+                } else {
+                    self.timing.not_shown();
+                }
+                if ack.outcome == Outcome::Applied && applied == Some(false) {
+                    // The videos start with their scene; those replaced
+                    // end unless this scene shares them.
+                    for before in self.applied_videos.all() {
+                        if !videos.all().any(|video| Arc::ptr_eq(video, before)) {
+                            before.leave();
+                        }
+                    }
+                    videos.all().for_each(|video| video.start());
+                    // Paused on the slide before, where it had the
+                    // controls: here they are for the background. One
+                    // that plays once would begin again by this.
+                    if let (Some(_), Some(film)) = (&videos.background, &videos.film)
+                        && film.key.source.repeat
+                    {
+                        film.command(MediaAction::Play);
+                    }
+                    self.applied_videos = videos;
+                    self.reported_media = None;
+                    self.apply_stage(ack.stamp);
+                }
+                self.send(el, Frame::acknowledgment(ack));
+                if reconfigure && let Some(g) = &self.gpu {
+                    g.surface.configure(&g.device, &g.config);
+                }
+                return;
+            }
+        } else {
+            let surface = g.extent();
+            let layer = self.session.layer();
+            let picture = picture(layer, &self.applied_ready, &self.logo_ready, surface);
+            let overlay = if self.alerts.visible(layer, surface) {
+                self.alerts.quads()
+            } else {
+                Vec::new()
+            };
+            let mut sent = true;
+            if aside && let Some(picture) = picture {
+                self.changes.follow(picture);
+                sent = false;
+            } else if let (Some(frame), Some(picture)) = (frame, picture) {
+                self.changes.submit(
+                    self.compositor.as_ref().unwrap(),
+                    &frame.texture.create_view(&Default::default()),
+                    surface,
+                    picture,
+                    &overlay,
+                    Instant::now(),
+                );
+                g.window.pre_present_notify();
+                frame.present();
+            } else {
+                self.changes.give_up();
+                sent = false;
+            }
+            if sent {
+                let video = self.applied_videos.pace();
+                self.timing.shown(Instant::now(), video);
+            } else {
+                self.timing.not_shown();
+            }
+        }
+        if reconfigure {
+            g.surface.configure(&g.device, &g.config);
+        }
+    }
+    fn aside(&self) -> bool {
+        self.front == Some(false)
+    }
+    /// In front of the operator window, or aside again. The newest picture is
+    /// drawn before the window shows, so an older one does not flash.
+    fn step(&mut self, el: &ActiveEventLoop, to_front: bool) {
+        if self.front == Some(!to_front) {
+            self.front = Some(to_front);
+            if to_front {
+                self.redraw(el);
+            }
+            if let Some(g) = &self.gpu {
+                front::show(&g.window, to_front);
+            }
+            self.redraw_wanted = true;
+            self.next = Instant::now();
+        }
+        self.send(el, Frame::front(self.config.epoch, to_front));
+    }
     /// Offers the applied video's state to the operator: at once when it
     /// changed state, else every `MEDIA_STATUS_INTERVAL` while it plays.
     /// Best effort through the pipe's status slot; never a receipt.
@@ -1789,6 +1868,13 @@ impl Audience {
                         }
                     }
                 }
+                Ok(Forward::Front(frame)) => {
+                    if let Ok((epoch, to_front)) = frame.into_front()
+                        && epoch == self.config.epoch
+                    {
+                        self.step(el, to_front);
+                    }
+                }
                 Err(_) => {
                     self.lose_controller(el);
                     return if self.detached { Ok(()) } else { Err(()) };
@@ -1905,6 +1991,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         alerts: Alerts::default(),
         alert_slot: Arc::default(),
         detached: false,
+        front: None,
         reported: None,
         resized_at: start,
         failure: None,
@@ -2075,6 +2162,34 @@ mod tests {
         }
         assert!(waiting.is_none());
         assert!(worker.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_an_audience_without_another_monitor_shares_the_operators() {
+        let on = |monitor| Placement::Fullscreen(monitor);
+        for placement in [
+            on(Monitor::FirstSecondary),
+            on(Monitor::Named("gone".into())),
+        ] {
+            assert!(shares_monitor(false, &placement, 1));
+            assert!(!shares_monitor(false, &placement, 2));
+            assert!(!shares_monitor(true, &placement, 1), "the stage");
+        }
+        assert!(!shares_monitor(false, &on(Monitor::Index(0)), 1));
+    }
+
+    #[test]
+    fn front_passes_a_slide_that_waits_for_preparation() {
+        let mut delivery = Delivery::new(Epoch(83));
+        let (jobs, _worker) = mpsc::sync_channel(1);
+        let mut waiting = None;
+        let mut source = VecDeque::from([
+            frame(&mut delivery, Lane::Cue, 1),
+            Frame::front(Epoch(83), true),
+        ]);
+        let mut next = || forward_preparation(&jobs, &mut waiting, || Ok(source.pop_front()));
+        assert!(matches!(next(), Ok(Forward::Queued)));
+        assert!(matches!(next(), Ok(Forward::Front(_))));
     }
 
     #[test]

@@ -106,6 +106,9 @@ fn fake_audience_child() {
     };
     let out = || std::io::stderr();
     Frame::ready(epoch, 2048).write(out()).unwrap();
+    if mode == "one-monitor" {
+        Frame::front(epoch, false).write(out()).unwrap();
+    }
     Frame::surface(epoch, FAKE_EXTENT).write(out()).unwrap();
     if mode == "exit" {
         std::process::exit(0);
@@ -183,6 +186,10 @@ fn fake_audience_child() {
             },
         };
         let accepted = if let Some(frame) = frame {
+            if frame.is_front() {
+                frame.write(out()).unwrap();
+                continue;
+            }
             let now = Instant::now();
             let stamp = frame.command_stamp().unwrap();
             let lane = frame.command_lane().unwrap();
@@ -5506,6 +5513,9 @@ mod preflight_ui {
                     height: 720
                 }
             );
+            // The output of a computer with one monitor is on that one.
+            o.settings.monitors = Some(vec![monitor("A", true)]);
+            assert_eq!(o.import_extent().width, 2560);
         });
     }
 

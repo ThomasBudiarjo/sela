@@ -867,3 +867,52 @@ fn image_backgrounds_show_as_tile_thumbnails(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// M1-03c: with one monitor Ctrl+Space works from a text field and with a
+/// dialog open, since the output may cover either.
+#[gpui::test]
+fn ctrl_space_switches_an_output_on_the_same_monitor_from_anywhere(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Some(library_with_songs(&dir));
+    let (mut cx, operator, _) = with_library(cx, library, "one-monitor");
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    let front = |o: &Operator| o.output.as_ref().unwrap().front();
+    let told = |o: &Operator| {
+        let line = sela::t!(sela::i18n::Msg::OneMonitor);
+        o.live_lines().iter().any(|(text, _)| text == line)
+    };
+    operator.read_with(&cx, |o, _| assert!(front(o) == Some(false) && told(o)));
+
+    cx.update(|window, cx| {
+        let field = operator.read(cx).search_input.clone();
+        field.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-space");
+    settle(&mut cx, &operator, "in front", |o| front(o) == Some(true));
+    operator.read_with(&cx, |o, _| assert!(!told(o)));
+
+    operator.update(&mut cx, |o, cx| {
+        o.dialog = Some(crate::operator::Dialog::ResetSongs);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(300));
+    cx.simulate_keystrokes("ctrl-space");
+    settle(&mut cx, &operator, "aside", |o| front(o) == Some(false));
+
+    // Held down: one switch, however long it repeats.
+    let start = Instant::now() + Duration::from_secs(1);
+    operator.update(&mut cx, |o, _| {
+        for repeat in 0..20 {
+            o.switch_output(start + Duration::from_millis(33) * repeat);
+        }
+    });
+    settle(&mut cx, &operator, "in front once", |o| {
+        front(o) == Some(true)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    settle(&mut cx, &operator, "still in front", |_| true);
+    operator.read_with(&cx, |o, _| assert_eq!(front(o), Some(true)));
+}

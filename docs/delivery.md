@@ -694,3 +694,18 @@ Tests: `transition::tests`, `audience::change::tests`, the GPU comparisons with 
 `audience::compositor`, `transport::tests`, GPUI `tests::transitions` and
 `tests::profiles::the_output_learns_the_transitions_of_the_new_profile`, and
 `scripts/transitions-x11.py`, which reads the audience's own pixels.
+
+## In front or aside (M1-03c)
+
+| Kind | Lane | Content |
+| --- | --- | --- |
+| 13 FRONT (version 1), both ways | none | Epoch, then 1 for in front of the operator window or 0 for aside. Anything else is refused |
+
+- The renderer sends it after Ready when it shares the operator's monitor, and only then. That
+  is how the operator knows.
+- The operator sends at most one and waits for the same frame back. It is no command: it has no
+  stamp, and neither a slide in preparation nor an unanswered mask holds it back.
+- No answer within the acknowledgment time ends the session and the process with it, so a
+  renderer that hangs cannot keep the operator's screen.
+- A renderer that shares the monitor exits when its controller is gone, whatever
+  `retain_on_disconnect` says.

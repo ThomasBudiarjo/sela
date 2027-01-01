@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-03c (one monitor and Ctrl+Space), then M1-16a, in the order of
+**Resume here:** M1-16a (the rest of Options), in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -53,6 +53,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    EW, and a Windows script.
 0. **M1-03b keys and Go Back**: a slide by its number, alerts by key, and the way back to a
    presentation, on Linux (record at the end). Next: PP-KEY-13 with EW, and a Windows script.
+0. **M1-03c one monitor**: the output and the operator window take turns with Ctrl+Space, on
+   Linux (record at the end). Next: PP-DSP-07 with EW, and a run on Windows, where the keyboard
+   must stay with Sela.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6599,3 +6602,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   passed in Indonesian at 760x460.
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
 - Next: M1-03c (one monitor and Ctrl+Space), then M1-16a.
+
+### M1-03c — One monitor and Ctrl+Space (2027-01-01)
+
+- State: **implemented-unqualified** (EW8-OBS-112, THO-1023).
+- With one monitor Live no longer fails. The output is hidden until Ctrl+Space puts it in front of
+  the operator window, and hidden again by the same key. Rules: `docs/operator-shell.md`, One
+  monitor and Ctrl+Space; frame 13 in `docs/delivery.md`.
+- Decisions, best guesses until PP-DSP-07: turning Live on covers nothing; the Live pane names the
+  key; no row in the Live menu, since EW names only the key.
+- Read for it: winit 0.30.12 `platform_impl/windows/window_state.rs`, `apply_diff` (the second
+  `set_visible(true)` uses `SW_SHOW`, which activates), hence one `SetWindowPos` of our own (U-05).
+- An independent review found a major fault: coming in front, the output blended for half a second
+  from the slide that was last seen there, also after Black. Fixed with a test, and the native script
+  now looks at a slow blend. Five small faults are fixed too: on Windows a click on the output would
+  have beeped and left the pointer, time aside counted as a gap of the video, Ctrl+Space held down
+  made the screen flicker, Wayland cannot hide the output, and a duplicated projector on X11 counted
+  as a second monitor. The sixth is in the guide: if Sela itself hangs, the output stays in front.
+- Rules without a test: the renderer ignores a FRONT frame of another epoch, monitors in the same
+  place count as one, no sharing on Wayland, and drawing before showing, which X11 cannot tell.
+- Checked: `scripts/gate.sh` on Linux passed: 1,116 library and 802 program tests, the Windows
+  cross-check and 34 native scripts. `one-monitor-x11.py` also passed in Indonesian at 760x460.
+- Not run: Windows, where showing without the keyboard, clicks and the hidden pointer
+  rest on reading only; a real GPU; comparison with EW (PP-DSP-07).
+- Next: M1-16a (the rest of Options).

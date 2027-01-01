@@ -134,6 +134,12 @@ pub struct Supervisor {
     alerts_in_flight: Option<(Stamp, u64)>,
     alerts_rejected: Option<(u64, DeliveryError)>,
     alert_report: Option<Report>,
+    /// The output shares the operator's monitor (M1-03c): whether the renderer
+    /// says it is in front, what was asked and by when it must answer, and
+    /// what to ask next. `None` on a monitor of its own.
+    front: Option<bool>,
+    front_in_flight: Option<(bool, Instant)>,
+    wanted_front: Option<bool>,
 }
 
 impl Supervisor {
@@ -183,6 +189,9 @@ impl Supervisor {
             alerts_in_flight: None,
             alerts_rejected: None,
             alert_report: None,
+            front: None,
+            front_in_flight: None,
+            wanted_front: None,
         };
         if spawned.is_err() {
             this.lose(Loss::Spawn);
@@ -328,6 +337,21 @@ impl Supervisor {
         self.alerts_rejected
     }
 
+    /// Whether the output covers the operator's own monitor; `None` when it
+    /// has a monitor to itself, or is not connected.
+    pub fn front(&self) -> Option<bool> {
+        self.front
+    }
+    /// Puts the output in front of the operator window, or aside again. No
+    /// slide in preparation delays it. Nothing with a monitor to itself.
+    pub fn switch_front(&mut self, now: Instant) {
+        let asked = self.front_in_flight.map(|(front, _)| front);
+        if let Some(front) = self.wanted_front.or(asked).or(self.front) {
+            self.wanted_front = Some(!front);
+            self.pump(now);
+        }
+    }
+
     /// Accepted while starting, so the operator's masks carry into a new
     /// session; sent once the renderer reports its surface.
     pub fn set_mask(&mut self, layer: Layer, now: Instant) -> Result<(), Refusal> {
@@ -413,6 +437,7 @@ impl Supervisor {
                 self.media_rejected,
             ),
             (self.alert_report, self.alerts_rejected),
+            self.front,
         )
     }
 
@@ -453,7 +478,9 @@ impl Supervisor {
         {
             return self.lose(Loss::Exited);
         }
-        if self.delivery.expire(now).is_some() {
+        // A renderer that hangs in front of the operator window must go.
+        let silent = self.front_in_flight.is_some_and(|(_, due)| now >= due);
+        if silent || self.delivery.expire(now).is_some() {
             return self.lose(Loss::Delivery(DeliveryError::TimedOut));
         }
         self.pump(now);
@@ -515,6 +542,13 @@ impl Supervisor {
                 return Err(Loss::Protocol);
             }
             self.alert_report = Some(report);
+        } else if frame.is_front() {
+            let (epoch, front) = frame.into_front().map_err(|_| Loss::Protocol)?;
+            if epoch != self.epoch {
+                return Err(Loss::Protocol);
+            }
+            self.front = Some(front);
+            self.front_in_flight = None;
         } else {
             return Err(Loss::Protocol);
         }
@@ -573,6 +607,14 @@ impl Supervisor {
             return;
         }
         let deadline = now + ACKNOWLEDGMENT;
+        if self.front_in_flight.is_none()
+            && let Some(front) = self.wanted_front.take()
+        {
+            if !self.post(Ok(Frame::front(self.epoch, front))) {
+                return;
+            }
+            self.front_in_flight = Some((front, deadline));
+        }
         let logo_busy = self.wanted_logo.is_some() || self.logo_in_flight.is_some();
         // A Logo mask waits for the logo image so the renderer can draw it.
         if self.mask_in_flight.is_none()
@@ -646,7 +688,11 @@ impl Supervisor {
             .delivery
             .take_next()
             .expect("submitted command is the only unsent one");
-        let sent = Frame::command(&command, now).and_then(|frame| {
+        self.post(Frame::command(&command, now))
+    }
+
+    fn post(&mut self, frame: io::Result<Frame>) -> bool {
+        let sent = frame.and_then(|frame| {
             self.pipes
                 .as_ref()
                 .ok_or_else(|| io::ErrorKind::NotConnected.into())
@@ -681,6 +727,9 @@ impl Supervisor {
         self.wanted_alerts = None;
         self.alerts_in_flight = None;
         self.alert_report = None;
+        self.front = None;
+        self.front_in_flight = None;
+        self.wanted_front = None;
         self.spawning = None;
         self.pipes = None;
         if let Some(child) = self.child.take() {

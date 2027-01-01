@@ -38,7 +38,8 @@ actions!(
         OpenAlerts,
         NewAlertMessage,
         NewStageMessage,
-        BeginSlideKeys
+        BeginSlideKeys,
+        SwitchOutput
     ]
 );
 
@@ -172,6 +173,8 @@ fn bind_operator_keys(cx: &mut App) {
         KeyBinding::new("shift-down", ExtendNextScheduleItem, Some(EXTEND)),
         KeyBinding::new("shift-up", ExtendPreviousScheduleItem, Some(EXTEND)),
         KeyBinding::new("ctrl-delete", RemoveScheduleItem, Some(SHOW)),
+        // Everywhere: the output may cover a dialog or the Song Editor.
+        KeyBinding::new("ctrl-space", SwitchOutput, None),
         KeyBinding::new("ctrl-q", Quit, Some("Sela")),
         KeyBinding::new("tab", FocusNext, Some("Sela")),
         KeyBinding::new("shift-tab", FocusPrevious, Some("Sela")),

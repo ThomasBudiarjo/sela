@@ -1117,6 +1117,17 @@ impl Operator {
         self.follow_live_output();
     }
 
+    /// Ctrl+Space: with one monitor, between Live output and this window.
+    /// A key held down repeats, and the whole screen would flicker.
+    pub(crate) fn switch_output(&mut self, now: Instant) {
+        const REPEAT: Duration = Duration::from_millis(300);
+        let before = self.switch_pressed.replace(now);
+        let held = before.is_some_and(|at| now.saturating_duration_since(at) < REPEAT);
+        if !held && let Some(output) = &mut self.output {
+            output.switch_front(now);
+        }
+    }
+
     /// The previewed slide goes live and nothing else moves: a double-click in
     /// Preview. Only a slide of an item whose song was just replaced goes live
     /// as with the Go Live button, once Preview has the new one.
@@ -1803,6 +1814,9 @@ impl Operator {
         let sending = self.live_index(output.and_then(|o| o.wanted().or(o.in_flight())));
         let slow = self.waits.live.slow();
         let mut lines = vec![(self.output_line(), Some(MUTED))];
+        if output.and_then(Supervisor::front) == Some(false) {
+            lines.push((t!(Msg::OneMonitor).into(), Some(TEXT)));
+        }
         let slide = match self.on_screen() {
             Some(label) => label.to_owned(),
             None if connected => t!(Msg::NothingConfirmed).into(),

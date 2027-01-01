@@ -48,6 +48,7 @@ Ticket: [THO-1033](https://linear.app/thomasb/issue/THO-1033).
 | Watch a moving alert and a countdown from the back of the room | PP-ALERT-02, 06 |
 | Unplug and plug in the projector while Live is on; suspend and resume | PP-DSP-02 |
 | Two monitors of different scaling | PP-DSP-04 |
+| One monitor, and a projector that duplicates it: Ctrl+Space, clicks, taskbar, pointer | PP-DSP-07 |
 | An older laptop with integrated graphics, for 90 minutes | PP-DSP-06 |
 | Read the stage display from three to six metres | PP-STG-09 |
 

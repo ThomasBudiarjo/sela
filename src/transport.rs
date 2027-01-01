@@ -58,6 +58,10 @@ const ALERT_REPORT: u8 = 11;
 /// Version 1 only: stamp, lane, budget and the four transitions (M0-07e). Like
 /// MEDIA, never waits for preparation; always on the Transport lane.
 const TRANSITIONS: u8 = 12;
+/// Version 1 only, both ways, and only where the output shares the operator's
+/// monitor (M1-03c): in front of the operator window or aside. No command and
+/// on no lane, so nothing holds it back; the renderer answers with its own.
+const FRONT: u8 = 13;
 /// Every text at its bound fits (8 x 200 and 8 x 12 characters of 4 bytes),
 /// with the styles, timers and fonts of the messages.
 const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
@@ -80,6 +84,7 @@ fn length(kind: u8) -> io::Result<usize> {
         STATUS => Ok(50),
         ALERT_REPORT => Ok(38),
         TRANSITIONS => Ok(29 + Transitions::BYTES),
+        FRONT => Ok(17),
         _ => Err(invalid()),
     }
 }
@@ -739,6 +744,31 @@ impl Frame {
             Epoch(u128::from_le_bytes(b[..16].try_into().unwrap())),
             extent,
         ))
+    }
+    pub fn front(epoch: Epoch, front: bool) -> Self {
+        let mut f = Self::new(FRONT);
+        let b = &mut f.bytes[HEADER..];
+        b[..16].copy_from_slice(&epoch.0.to_le_bytes());
+        b[16] = front.into();
+        f
+    }
+    pub fn into_front(self) -> io::Result<(Epoch, bool)> {
+        if !self.is_front() {
+            return Err(invalid());
+        }
+        let b = &self.bytes[HEADER..];
+        let front = match b[16] {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid()),
+        };
+        Ok((
+            Epoch(u128::from_le_bytes(b[..16].try_into().unwrap())),
+            front,
+        ))
+    }
+    pub fn is_front(&self) -> bool {
+        self.bytes[4] == 1 && self.bytes[5] == FRONT
     }
     pub fn is_ready(&self) -> bool {
         self.bytes[4] == 1 && self.bytes[5] == READY
@@ -1736,6 +1766,19 @@ mod tests {
                 .is_err()
         );
     }
+    #[test]
+    fn front_round_trip_and_rejection() {
+        for front in [false, true] {
+            let mut wire = Vec::new();
+            Frame::front(Epoch(7), front).write(&mut wire).unwrap();
+            let frame = Frame::read(wire.as_slice()).unwrap();
+            assert!(frame.is_front() && frame.command_stamp().is_err());
+            assert_eq!(frame.into_front().unwrap(), (Epoch(7), front));
+            wire[HEADER + 16] = 2;
+            assert!(Frame::read(wire.as_slice()).unwrap().into_front().is_err());
+        }
+    }
+
     #[test]
     fn surface_report_round_trip_and_rejection() {
         let extent = Extent {
