@@ -91,6 +91,8 @@ Files:
   `one-monitor-x11.py` (M1-03c, no Windows counterpart yet): the output covers the only
   monitor and steps aside with Ctrl+Space, read from the pixels of the whole screen; stops an
   output in front with SIGSTOP and kills the operator behind one.
+  `output-fonts-x11.py` (M1-16a, no Windows counterpart yet): sets the Default, Song, Label and
+  Copyright Font in Options and reads their colors and places from a 1920x1080 audience.
   `theme-kinds-x11.py` (M1-08c, no Windows counterpart yet): makes a scripture theme of a
   picture, drops pictures on one slide and on all slides of a scheduled psalm, saves, restarts
   and opens it again, and reads the audience's pixels.

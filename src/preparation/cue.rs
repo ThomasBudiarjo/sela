@@ -18,10 +18,11 @@ use crate::{
         Pictures,
         paint::{Missing, Play},
     },
-    fonts::Resolved,
+    fonts::{self, Resolved},
+    format::SlideFormat,
     scene::RendererCapabilities,
     scene::{ContentVersion, Extent, PrepareError, PreparedBackground, PreparedCue},
-    slides::{self, Sizing, Slide},
+    slides::{self, Footer, Sizing, Slide},
     storage::Version,
 };
 use std::{
@@ -71,6 +72,8 @@ pub struct CueJob {
     /// normalized size cap always leaves room for it, so every slide of the
     /// item keeps one size whether it draws the strip or not.
     pub footer: Option<Arc<str>>,
+    /// Its font (`CopyrightOptions::font`).
+    pub footer_font: SlideFormat,
     /// This slide draws `footer` (`CopyrightOptions::shown_on`).
     pub footer_shown: bool,
     /// Where the pictures among the slide's elements are.
@@ -338,15 +341,16 @@ type CapEntry = (
     Sizing,
     Arc<[Resolved]>,
     Option<Arc<str>>,
+    SlideFormat,
     Option<u16>,
 );
 
 impl CapCache {
     fn cap(&mut self, job: &CueJob) -> Option<u16> {
-        if let Some((item, extent, sizing, resolved, footer, cap)) = &self.0
+        if let Some((item, extent, sizing, resolved, footer, font, cap)) = &self.0
             && (*item, *extent, *sizing) == (job.item, job.extent, job.sizing)
             && Arc::ptr_eq(resolved, &job.resolved)
-            && *footer == job.footer
+            && (footer, font) == (&job.footer, &job.footer_font)
         {
             return *cap;
         }
@@ -355,7 +359,7 @@ impl CapCache {
             &job.resolved,
             job.extent,
             job.sizing,
-            job.footer.as_deref(),
+            strip(&job.footer, &job.footer_font).as_ref(),
         );
         self.0 = Some((
             job.item,
@@ -363,10 +367,19 @@ impl CapCache {
             job.sizing,
             job.resolved.clone(),
             job.footer.clone(),
+            job.footer_font.clone(),
             cap,
         ));
         cap
     }
+}
+
+fn strip<'a>(text: &'a Option<Arc<str>>, font: &SlideFormat) -> Option<Footer<'a>> {
+    Some(Footer {
+        text: text.as_deref()?,
+        font: font.clone(),
+        resolve: &|format| fonts::shared().resolve(format),
+    })
 }
 
 impl CueJob {
@@ -385,7 +398,9 @@ impl CueJob {
         let cue = slides::cue_with_footer(
             self.version,
             slide,
-            self.footer.as_deref().filter(|_| self.footer_shown),
+            strip(&self.footer, &self.footer_font)
+                .filter(|_| self.footer_shown)
+                .as_ref(),
             face,
             self.extent,
             self.caps,

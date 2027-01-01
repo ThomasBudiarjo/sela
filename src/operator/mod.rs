@@ -255,6 +255,8 @@ pub(super) struct Item {
     /// (0 for the built-in look), whole-value stamp and shown name.
     pub(super) theme_key: u64,
     pub(super) theme_stamp: u64,
+    /// The fonts of Options it was built with (`OutputFonts::stamp`).
+    pub(super) fonts_stamp: u64,
     pub(super) theme_name: String,
     /// The theme in the presentation, which shows in its place (M4-01b).
     pub(super) own_theme: Option<sela::element::Origin>,
@@ -290,11 +292,12 @@ pub(super) struct Passage {
 pub(super) type Laid = (sela::scripture::passage::Options, Extent);
 
 impl Item {
-    /// The theme state `Operator::wanted_theme` compares: stamp, notes, and
+    /// The theme state `Operator::wanted_theme` compares: stamps, notes, and
     /// whether it is only tried.
-    pub(super) fn theme_view(&self) -> (u64, bool, bool, bool) {
+    pub(super) fn theme_view(&self) -> (u64, u64, bool, bool, bool) {
         (
             self.theme_stamp,
+            self.fonts_stamp,
             self.theme_missing,
             self.theme_unloaded,
             self.tried,

@@ -1036,9 +1036,10 @@ impl Operator {
                 names.chain(&mut boxes).any(|name| !name.trim().is_empty())
             })
         };
+        let strip = self.settings.current.copyright.font.font.is_some();
         let shown = [&mut self.live, &mut self.preview].into_iter().flatten();
         for item in shown.chain(self.item_slides.items_mut()) {
-            if named(item) {
+            if named(item) || strip && item.copyright.is_some() {
                 item.resolved = None;
             }
         }
@@ -1351,6 +1352,7 @@ impl Operator {
             sizing: self.sizing,
             background,
             footer,
+            footer_font: options.font.clone(),
             footer_shown,
             pictures: self.pictures.clone(),
             play,

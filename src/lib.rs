@@ -28,6 +28,7 @@ pub mod look;
 pub mod masks;
 pub mod media;
 pub mod output;
+pub mod output_fonts;
 pub mod pane_layout;
 pub mod playback;
 pub mod preflight;

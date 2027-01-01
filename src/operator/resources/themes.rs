@@ -463,7 +463,12 @@ impl Operator {
         };
         let chosen = schedule::entry_arrangement(&self.schedule, entry);
         let themed = theme::apply(song, &applied);
-        let projection = slides::project(&themed, chosen);
+        let mut projection = slides::project(&themed, chosen);
+        let fonts = &self.settings.current.fonts;
+        // A presentation has fonts of its own in EasyWorship's Options.
+        if !sela::deck::is_presentation(song) {
+            fonts.dress(&mut projection);
+        }
         Item {
             version,
             entry,
@@ -481,6 +486,7 @@ impl Operator {
             resolved: None,
             theme_key: applied.key(),
             theme_stamp: applied.stamp(),
+            fonts_stamp: fonts.stamp(),
             theme_name: theme_name(&applied),
             own_theme: song.masters().theme().cloned(),
             tried: bare.is_some(),
@@ -588,10 +594,11 @@ impl Operator {
 
     /// The theme the previewed item should show now, as `Item::theme_view`
     /// compares it: whole-value stamp (so a rename or another theme of the
-    /// same look also rebuilds the name, label and badge), both notes, and
-    /// whether it is only tried. A library song follows the library; an entry
-    /// keeps its snapshot.
-    pub(crate) fn wanted_theme(&self, item: &Item) -> (u64, bool, bool, bool) {
+    /// same look also rebuilds the name, label and badge), the stamp of the
+    /// fonts of Options, both notes, and whether it is only tried. A library
+    /// song follows the library; an entry keeps its snapshot.
+    pub(crate) fn wanted_theme(&self, item: &Item) -> (u64, u64, bool, bool, bool) {
+        let fonts = self.settings.current.fonts.stamp();
         let own = match item.entry {
             Some(id) => self.schedule.get(id).and_then(|e| e.theme.as_ref()),
             None => None,
@@ -599,10 +606,10 @@ impl Operator {
         let tried = self.themes.composed_for(item.version);
         let tried = tried.filter(|_| item.entry.is_none());
         match own.map(ItemTheme::stamp).or(tried.map(Theme::stamp)) {
-            Some(stamp) => (stamp, false, false, tried.is_some()),
+            Some(stamp) => (stamp, fonts, false, false, tried.is_some()),
             None => {
                 let (theme, missing, unloaded) = self.library_view(item.wish);
-                (theme.stamp(), missing, unloaded, false)
+                (theme.stamp(), fonts, missing, unloaded, false)
             }
         }
     }
@@ -651,6 +658,19 @@ impl Operator {
                         notes.push(note);
                     }
                 }
+            }
+        }
+        // The strip's face is looked up with the cue: here only whether there is one.
+        let strip = &self.settings.current.copyright;
+        if let Some(name) = strip.font.font.as_deref()
+            && strip.display
+            && item.copyright.is_some()
+            && let Some(catalog) = sela::fonts::shared().catalog()
+            && !catalog.has(name)
+        {
+            let note = t!(Msg::ThemeWarnFont, name = name);
+            if !notes.contains(&note) {
+                notes.push(note);
             }
         }
         notes

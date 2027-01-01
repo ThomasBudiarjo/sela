@@ -1269,6 +1269,34 @@ fn settings_that_load_after_live_output_still_start_the_stage(cx: &mut TestAppCo
     );
 }
 
+/// The fonts of Options too: OK must not store the defaults over them (M1-16a).
+#[gpui::test]
+fn fonts_that_load_while_options_is_open_are_kept_by_ok(cx: &mut TestAppContext) {
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let loader: settings::Loader = Arc::new(move |path| {
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        settings::load(path)
+    });
+    let stored = "font_label_show=1\nfont_label_size=60\n";
+    let mut rig = rig_with(
+        cx,
+        library_with_song,
+        ("apply", vec!["apply"]),
+        stored,
+        true,
+        Vec::new(),
+        Some(loader),
+    );
+    let (operator, cx) = (rig.operator.clone(), &mut rig.cx);
+    cx.update(|window, cx| operator.update(cx, |o, cx| o.open_options(window, cx)));
+    release.send(()).unwrap();
+    settle(cx, &operator, "the settings", |o| o.settings_loaded());
+    click(cx, "dialog-confirm");
+    let fonts = operator.read_with(cx, |o, _| o.settings.current.fonts.clone());
+    assert_eq!((fonts.show_label, fonts.label_percent), (true, 60));
+}
+
 /// Review finding: the Options paths that move an output had no test. A new
 /// Foldback monitor restarts only the stage; a new audience monitor
 /// restarts both, and Automatic keeps the stage off the new audience monitor.

@@ -56,6 +56,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
 0. **M1-03c one monitor**: the output and the operator window take turns with Ctrl+Space, on
    Linux (record at the end). Next: PP-DSP-07 with EW, and a run on Windows, where the keyboard
    must stay with Sela.
+0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
+   Copyright Font, on Linux (record at the end). Next: capitals, the table of labels, then
+   screen margins, custom position and Live output at start; PP-OPT-02 with EW.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6626,3 +6629,23 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, where showing without the keyboard, clicks and the hidden pointer
   rest on reading only; a real GPU; comparison with EW (PP-DSP-07).
 - Next: M1-16a (the rest of Options).
+
+### M1-16a — Fonts of Main Output, first part (2027-01-01)
+
+- State: **active** (EW8-OBS-056, EW8-OBS-119, THO-1004). The ticket is split in four: fonts and the
+  label on the screen (this part); capitals and the other details of the font menus; the table of
+  Slide Labels; screen margins, custom position and Live output at start.
+- Options › Main Output has Default Font, Song Font, Show Verse/Chorus Label with Label Font, and
+  Copyright Font. Rules: `docs/operator-shell.md`, Fonts of Main Output.
+- Decisions, best guesses until PP-OPT-02: slide, theme, Song Font, Default Font; the label stands on
+  the first slide of a part only; presentations use none of these fonts; an outline and a shadow start
+  with the values of the manual's pictures; the menus open under their row, not as a window.
+- Review (separate agent, candidate `e3709519`): one major, a label with a letter no font here has
+  kept its slide off the output. Six minors: a label took the copyright strip away or hid a size that
+  does not fit; the strip's italic followed the words; it took a color on a slide without words; it was
+  not drawn again after the font scan; its missing font was not named; one choice had two names. All
+  are fixed with tests. 15 rules were taken out one by one: each time a test failed.
+- Full gate `scripts/gate.sh` on candidate `cb748ce6`: PASS, 1,127 library and 813 program tests,
+  the Windows cross-check and 35 X11 scripts. Only this line changed afterwards.
+- Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
+- Next: capitals of the font menus, then the table of Slide Labels.

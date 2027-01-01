@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const NUMBER: u8 = Part::Number as u8;
 const REFERENCE: u8 = Part::Reference as u8;
+const STRIP: u8 = sela::text::STRIP;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Fit {
@@ -48,6 +49,8 @@ pub struct Blend {
     /// Linear colors of the fill of verse numbers and of the reference.
     pub number: [f32; 3],
     pub reference: [f32; 3],
+    /// The same of the copyright strip.
+    pub strip: [f32; 3],
     pub sheets: [Option<Sheet>; 2],
     /// The video between them. The CPU twin has none: what it draws is still.
     pub film: Option<Film>,
@@ -62,6 +65,7 @@ impl Blend {
             fill: Layer::WHITE,
             number: Layer::WHITE.rgb,
             reference: Layer::WHITE.rgb,
+            strip: Layer::WHITE.rgb,
             sheets: [None, None],
             film: None,
         }
@@ -84,6 +88,7 @@ impl Blend {
             fill: effect(style.color, 100),
             number: style.color.map(linear),
             reference: style.color.map(linear),
+            strip: style.color.map(linear),
             sheets: [None, None],
             film: None,
         }
@@ -94,8 +99,10 @@ impl Blend {
     #[allow(dead_code)] // Cues; offscreen examples share this module.
     pub fn of(cue: &PreparedCue) -> Self {
         let (sheets, film) = (cue.sheets().clone(), cue.film().cloned());
+        let strip = cue.footer().map(|strip| strip.style().color.map(linear));
         let Some(text) = cue.text() else {
             return Self {
+                strip: strip.unwrap_or(Layer::WHITE.rgb),
                 sheets,
                 film,
                 ..Self::plain()
@@ -107,6 +114,7 @@ impl Blend {
         Self {
             number: own(marks.number_look.color).unwrap_or(plain.number),
             reference: own(marks.reference_look.color).unwrap_or(plain.reference),
+            strip: strip.unwrap_or(plain.strip),
             sheets,
             film,
             ..plain
@@ -118,6 +126,7 @@ impl Blend {
         let rgb = match part {
             NUMBER => self.number,
             REFERENCE => self.reference,
+            STRIP => self.strip,
             _ => self.fill.rgb,
         };
         Layer { rgb, ..self.fill }
@@ -402,7 +411,8 @@ struct Placement {
     behind: vec4f, front: vec4f,
     // The video among them: where it is seen, what is over it, and from the
     // output to its pixels (`Film::back`), with 1 behind the words, 2 in front.
-    seen: vec4f, over: vec4f, back_x: vec4f, back_y: vec4f
+    seen: vec4f, over: vec4f, back_x: vec4f, back_y: vec4f,
+    strip: vec4f
 }
 @group(0) @binding(2) var<uniform> placement: Placement;
 @group(0) @binding(3) var behind: texture_2d<f32>;
@@ -457,6 +467,7 @@ fn fill_of(part: f32) -> vec4f {
     switch u32(round(part * 255)) {
         case 1u: { return placement.number; }
         case 2u: { return placement.reference; }
+        case 3u: { return placement.strip; }
         default: { return placement.fill; }
     }
 }
@@ -1078,7 +1089,7 @@ impl Compositor {
     ) -> wgpu::BindGroup {
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: 192,
+            size: 208,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: true,
         });
@@ -1092,12 +1103,13 @@ impl Compositor {
                 write(index, value);
             }
             // rect (vec4), then fill, outline, shadow and the fill of the
-            // numbers and of the reference (rgb + opacity).
-            let parts = [NUMBER, REFERENCE].map(|part| blend.fill_of(part));
+            // numbers and of the reference (rgb + opacity); that of the strip
+            // is last.
+            let parts = [NUMBER, REFERENCE, STRIP].map(|part| blend.fill_of(part));
             for (layer, base) in [blend.fill, blend.outline, blend.shadow]
                 .into_iter()
                 .chain(parts)
-                .zip((4..).step_by(4))
+                .zip([4, 8, 12, 16, 20, 48])
             {
                 for (offset, value) in layer
                     .rgb
@@ -1581,6 +1593,7 @@ impl Compositor {
             },
             number: [1., 1., 0.],
             reference: [0., 0.5, 0.5],
+            strip: [0.5, 0., 0.5],
             sheets: [None, None],
             film: None,
         };
@@ -1623,7 +1636,7 @@ impl Compositor {
             0, 250, 200, 10, 255,
         ];
         let coverage = [
-            0, 0, 0, 255, 128, 0, 0, 1, 0, 200, 0, 2, 0, 0, 90, 255, 64, 64, 64, 2, 255, 0, 0, 1,
+            0, 0, 0, 255, 128, 0, 0, 1, 0, 200, 0, 2, 0, 0, 90, 255, 64, 64, 64, 2, 255, 0, 0, 3,
         ];
         let gpu = self.render(
             size,

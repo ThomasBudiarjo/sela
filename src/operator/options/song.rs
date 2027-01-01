@@ -1,15 +1,17 @@
 //! Options › Main Output › Song tab: the Copyright Info group observed in
 //! EasyWorship 8.0.49 (EW8-OBS-055, EW8-OBS-056): "Display Copyright
 //! Information" (on), "Show on first displayed slide only" (off) and the
-//! License Info box. The Copyright Font menu, Song Font and "Show
-//! Verse/Chorus Label" controls of the same tab are not built yet.
+//! License Info box, under the Song Layout group with Song Font and "Show
+//! Verse/Chorus Label" (`fonts.rs`, which has the Copyright Font too).
 
-use super::*;
+use super::{fonts::Menu, *};
 use sela::slides::{CopyrightOptions, MAX_LICENSE_INFO};
 
 /// Tab headers sit before the page controls in the Tab order.
 pub(super) const TAB_HEADER_INDEX: isize = 760;
-const COPYRIGHT_TAB_INDEX: isize = 790;
+/// Between them is the Copyright Font (`fonts::Menu`).
+const CHECK_TABS: [isize; 2] = [815, 828];
+const LICENSE_TAB: isize = 829;
 
 /// The Main Output tab shown in Options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,14 +102,8 @@ pub(crate) struct SongOptions {
 impl SongOptions {
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
         let license = cx.new(|cx| {
-            TextInput::new(
-                "",
-                false,
-                MAX_LICENSE_INFO,
-                COPYRIGHT_TAB_INDEX + Check::ALL.len() as isize,
-                cx,
-            )
-            .expect("empty text is valid")
+            TextInput::new("", false, MAX_LICENSE_INFO, LICENSE_TAB, cx)
+                .expect("empty text is valid")
         });
         Self {
             tab: OptionsTab::General,
@@ -120,14 +116,9 @@ impl SongOptions {
                         .tab_stop(true)
                 })
                 .collect(),
-            checks: Check::ALL
+            checks: CHECK_TABS
                 .iter()
-                .enumerate()
-                .map(|(i, _)| {
-                    cx.focus_handle()
-                        .tab_index(COPYRIGHT_TAB_INDEX + i as isize)
-                        .tab_stop(true)
-                })
+                .map(|at| cx.focus_handle().tab_index(*at).tab_stop(true))
                 .collect(),
             license,
         }
@@ -167,6 +158,9 @@ impl Operator {
         let mut draft = self.settings.song.draft.clone()?;
         draft.license_info =
             CopyrightOptions::clean_license(self.settings.song.license.read(cx).text());
+        if let Some(fonts) = &self.settings.fonts.draft {
+            draft.font = fonts.copyright.clone();
+        }
         Some(draft)
     }
 
@@ -277,6 +271,19 @@ impl Operator {
                 )
             })
             .collect::<Vec<_>>();
+        let mut checks = checks.into_iter();
+        let display = checks
+            .next()
+            .map(|check| self.font_menu(Menu::Copyright, check, draft.display, cx));
+        let hint = |msg: Msg| {
+            div()
+                .text_size(px(TEXT_SMALL))
+                .text_color(rgb(MUTED))
+                .child(t!(msg))
+        };
+        let fonts = self.settings.fonts.draft.as_ref();
+        let labels = fonts.is_some_and(|draft| draft.fonts.show_label);
+        let song_font = hint(Msg::OptionsVerseFontHint).into_any_element();
         div()
             .debug_selector(|| "options-song-page".into())
             .flex()
@@ -284,6 +291,14 @@ impl Operator {
             .gap(px(6.))
             .child(
                 div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!(Msg::OptionsSongLayout)),
+            )
+            .child(self.font_menu(Menu::Song, song_font, true, cx))
+            .child(self.font_menu(Menu::Label, self.label_option(cx), labels, cx))
+            .child(
+                div()
+                    .mt_4()
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!(Msg::OptionsCopyrightHeading)),
             )
@@ -300,7 +315,14 @@ impl Operator {
                     .text_color(rgb(MUTED))
                     .child(t!(Msg::LoadingSettings))
             }))
-            .child(div().flex().flex_col().gap_1().children(checks))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(display)
+                    .children(checks),
+            )
             .child(
                 div()
                     .mt_4()

@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 mod alerts;
 mod foldback;
+mod fonts;
 mod scripture;
 mod services;
 mod song;
@@ -128,6 +129,8 @@ pub(crate) struct SettingsState {
     _monitor_scan: Option<Task<()>>,
     /// Main Output tab choice and the Song tab's copyright drafts.
     pub(crate) song: song::SongOptions,
+    /// Default Font, Song Font and the fonts beside it (M1-16a).
+    pub(crate) fonts: fonts::FontOptions,
     /// The Alerts tab's drafts (M3-04).
     pub(crate) alerts: alerts::AlertOptions,
     /// The Scripture tab's drafts (M4-04a).
@@ -190,6 +193,7 @@ impl SettingsState {
                 .tab_stop(true),
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
+            fonts: fonts::FontOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
             scripture: scripture::ScriptureOptions::new(cx),
             transitions: transitions::TransitionOptions::new(cx),
@@ -313,6 +317,7 @@ impl Operator {
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
                             self.begin_transitions();
                             self.begin_scripture_options();
+                            self.begin_font_options();
                             self.begin_services(cx);
                             self.begin_clocks(cx);
                         }
@@ -470,6 +475,7 @@ impl Operator {
         self.settings.alerts.draft = Some(self.settings.current.alerts);
         self.begin_transitions();
         self.begin_scripture_options();
+        self.begin_font_options();
         self.begin_services(cx);
         self.begin_clocks(cx);
         self.begin_song_options(cx);
@@ -486,6 +492,7 @@ impl Operator {
         };
         let copyright = self.song_options_draft(cx);
         self.settings.song.draft = None;
+        let fonts = self.settings.fonts.draft.take().map(|draft| draft.fonts);
         let services = self.drafted_services(cx);
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();
@@ -525,6 +532,9 @@ impl Operator {
         let no_tab = no_tab.unwrap_or(self.settings.current.no_scripture_tab);
         let scripture_changed = scripture != self.settings.current.scripture
             || no_tab != self.settings.current.no_scripture_tab;
+        // Reach Preview and the Schedule at once, Live with the next item.
+        let fonts = fonts.unwrap_or_else(|| self.settings.current.fonts.clone());
+        let fonts_changed = fonts != self.settings.current.fonts;
         // Reach the next message with a countdown to a service.
         let services = services.unwrap_or_else(|| self.settings.current.services.clone());
         let services_changed = services != self.settings.current.services;
@@ -536,6 +546,7 @@ impl Operator {
             && !alerts_changed
             && !transitions_changed
             && !scripture_changed
+            && !fonts_changed
             && !services_changed
         {
             return;
@@ -548,6 +559,7 @@ impl Operator {
         self.settings.current.alerts = alerts;
         self.settings.current.transitions = transitions;
         self.settings.current.scripture = scripture;
+        self.settings.current.fonts = fonts;
         self.settings.current.no_scripture_tab = no_tab;
         self.leave_scriptures(cx);
         self.settings.current.services = services;
@@ -1012,6 +1024,11 @@ impl Operator {
         let transitions_tab = main_output && self.settings.song.tab == OptionsTab::Transitions;
         let transitions_page = transitions_tab.then(|| self.transitions_page(cx));
         let general_tab = main_output && self.settings.song.tab == OptionsTab::General;
+        let default_font = general_tab.then(|| {
+            let row = div().child(t!(Msg::OptionsDefaultFontHint));
+            let row = row.text_size(px(TEXT_SMALL)).text_color(rgb(MUTED));
+            self.font_menu(fonts::Menu::Default, row.into_any_element(), true, cx)
+        });
         let slow = self.waits.options.slow();
         let loading = slow && monitors.is_none();
         let settings_loading = slow && !self.settings.loaded;
@@ -1211,7 +1228,14 @@ impl Operator {
                                                             .map(short)
                                                             .unwrap_or_default()
                                                     ))
-                                            })),
+                                            }))
+                                            .child(
+                                                div()
+                                                    .mt_4()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(t!(Msg::OptionsDefaultFont)),
+                                            )
+                                            .children(default_font),
                                     )
                                 }),
                         ),

@@ -154,12 +154,27 @@ impl Insets {
 pub struct Marks {
     /// Verse numbers: small and raised.
     pub numbers: Vec<Range<usize>>,
-    /// Whole lines with the reference: smaller, at the right.
+    /// Whole lines with the reference, or with the label of a song's slide:
+    /// mostly smaller, at a side of their own.
     pub reference: Option<Range<usize>>,
-    /// The reference keeps away from the right edge.
-    pub indent: bool,
+    pub side: Side,
     pub number_look: PartLook,
     pub reference_look: PartLook,
+}
+
+/// Where the lines of the reference are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    /// As the words: the label of a slide.
+    Words,
+    #[default]
+    Right,
+    /// Off the right edge.
+    Indented,
+}
+
+impl Side {
+    pub const ALL: [Self; 3] = [Self::Words, Self::Right, Self::Indented];
 }
 
 /// Size and color of the numbers or the reference.
@@ -169,6 +184,8 @@ pub struct PartLook {
     pub percent: u8,
     /// `None` is the words' color.
     pub color: Option<[u8; 3]>,
+    /// Of the reference; `None` is as the words are. Numbers never are.
+    pub underline: Option<bool>,
 }
 
 impl PartLook {
@@ -181,6 +198,7 @@ impl Default for PartLook {
         Self {
             percent: Self::PERCENT,
             color: None,
+            underline: None,
         }
     }
 }

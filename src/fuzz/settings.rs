@@ -1,8 +1,11 @@
 //! `settings.txt` (`settings::parse`, `render`, `load`). The profile file is
 //! written by Sela, but it survives crashes, disk errors, hand edits and
 //! downgrades, so a damaged file must give defaults and never a panic.
+use super::codecs::slide_formats;
 use super::{config, corpus, mutated, within};
+use crate::format::SlideFormat;
 use crate::i18n::Language;
+use crate::output_fonts::{LABEL_SIZES, OutputFonts};
 use crate::pane_layout::{Layout, Placement};
 use crate::settings::{self, MAX_RECENT, ParseError, Settings, StageSettings};
 use crate::slides::CopyrightOptions;
@@ -49,6 +52,12 @@ const TOKENS: &[&str] = &[
     "copyright_display=0\n",
     "copyright_first_slide=1\n",
     "license_info=",
+    "font_default=",
+    "font_song=01020001\n",
+    "font_label=\n",
+    "font_label_show=1\n",
+    "font_label_size=",
+    "font_copyright=",
     "CCLI License # 1",
     "stage_enabled=1\n",
     "stage_monitor=",
@@ -106,6 +115,15 @@ fn layouts() -> impl Strategy<Value = Layout> {
         })
 }
 
+/// A font of Options, which has no time. Boxed: five of them overflow the stack.
+fn fonts() -> BoxedStrategy<SlideFormat> {
+    let untimed = |format| SlideFormat {
+        timing: None,
+        ..format
+    };
+    slide_formats().prop_map(untimed).boxed()
+}
+
 /// Settings as the operator UI produces them: names and paths without
 /// control characters (a Windows path or device name cannot contain them).
 fn operator_settings() -> impl Strategy<Value = Settings> {
@@ -127,12 +145,13 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             any::<bool>(),
         ),
         proptest::option::of(layouts()),
-        (any::<bool>(), any::<bool>(), any::<String>()).prop_map(
-            |(display, first_slide_only, license)| CopyrightOptions {
+        (any::<bool>(), any::<bool>(), any::<String>(), fonts()).prop_map(
+            |(display, first_slide_only, license, font)| CopyrightOptions {
                 display,
                 first_slide_only,
                 // The Options field stores the cleaned line.
                 license_info: CopyrightOptions::clean_license(&license),
+                font,
             },
         ),
         (
@@ -148,9 +167,19 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 next,
                 ..StageSettings::default()
             }),
+        (fonts(), fonts(), any::<bool>(), fonts(), LABEL_SIZES),
     )
         .prop_map(
-            |(output_monitor, language, recent, (sort, descending), layout, copyright, stage)| {
+            |(
+                output_monitor,
+                language,
+                recent,
+                (sort, descending),
+                layout,
+                copyright,
+                stage,
+                (default, song, show_label, label, label_percent),
+            )| {
                 let mut settings = Settings {
                     output_monitor,
                     language,
@@ -158,6 +187,13 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     layout,
                     copyright,
                     stage,
+                    fonts: OutputFonts {
+                        default,
+                        song,
+                        show_label,
+                        label,
+                        label_percent,
+                    },
                     ..Settings::default()
                 };
                 for path in recent.into_iter().rev() {

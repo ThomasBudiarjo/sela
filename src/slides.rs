@@ -12,7 +12,7 @@ use crate::{
     scene::{
         ContentVersion, Extent, Insets, MAX_SCENE_BYTES, Marks, OutlineStyle, OwnedText, Part,
         PartFace, PartFaces, PartLook, PrepareError, PreparedBackground, PreparedCue,
-        RendererCapabilities, ShadowStyle, TextStyle,
+        RendererCapabilities, ShadowStyle, Side, TextStyle,
     },
     storage::{Section, Song, Version},
 };
@@ -52,7 +52,8 @@ impl Slide {
     }
 }
 
-/// A slide of Bible verses (M4-04a). The reference is not part of the slide's
+/// A slide of Bible verses (M4-04a), or one of a song with its label as the
+/// reference (M1-16a). The reference is not part of the slide's
 /// text, so lists, the stage and a screen reader have the words alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verse {
@@ -79,6 +80,8 @@ pub struct VerseFont {
     /// Bold, and italic.
     pub style: Option<(bool, bool)>,
     pub color: Option<[u8; 3]>,
+    /// Only a label has a choice of its own.
+    pub underline: Option<bool>,
     /// Of the words' size. The words have their size from the theme or the box.
     pub percent: u8,
 }
@@ -89,6 +92,7 @@ impl Default for VerseFont {
             name: None,
             style: None,
             color: None,
+            underline: None,
             percent: PartLook::PERCENT,
         }
     }
@@ -109,6 +113,7 @@ impl VerseFont {
         PartLook {
             percent: self.percent,
             color: self.color,
+            underline: self.underline,
         }
     }
 }
@@ -148,6 +153,9 @@ impl Slide {
                 resolve(&format)
             };
             let found = found.covering(&text, &format);
+            if !found.writes(&text) && words.writes(&text) {
+                return None;
+            }
             (!same || found.lacks_letters()).then_some(found)
         };
         let (number, reference) = (own(Part::Number), own(Part::Reference));
@@ -165,7 +173,7 @@ pub struct Reference {
     pub text: String,
     /// Above the words instead of below them.
     pub before: bool,
-    pub indent: bool,
+    pub side: Side,
     /// An empty line between it and the words.
     pub spaced: bool,
     /// The words are hidden.
@@ -186,7 +194,9 @@ pub fn reference_indent(width: u32) -> u32 {
 }
 
 /// The text of a slide as the audience gets it, with its marks.
-fn composed(slide: &Slide) -> (Cow<'_, str>, Marks) {
+///
+/// A label that cannot be written is left out: the words would be missing too.
+fn composed<'a>(slide: &'a Slide, resolved: &Resolved) -> (Cow<'a, str>, Marks) {
     let Some(verse) = &slide.verse else {
         return (Cow::Borrowed(&slide.text), Marks::default());
     };
@@ -196,10 +206,13 @@ fn composed(slide: &Slide) -> (Cow<'_, str>, Marks) {
         reference_look: verse.reference_font.look(),
         ..Marks::default()
     };
-    let Some(reference) = verse.shown() else {
+    let written = |reference: &&Reference| {
+        reference.side != Side::Words || resolved.part(Part::Reference).writes(&reference.text)
+    };
+    let Some(reference) = verse.shown().filter(written) else {
         return (Cow::Borrowed(&slide.text), marks);
     };
-    marks.indent = reference.indent;
+    marks.side = reference.side;
     if reference.only || slide.text.is_empty() {
         marks.numbers.clear();
         marks.reference = Some(0..reference.text.len());
@@ -419,6 +432,56 @@ pub fn size_cap(
     size_cap_with_footer(slides, resolved, extent, sizing, None)
 }
 
+/// A copyright strip (`CopyrightStrip::text`) and its font.
+#[derive(Clone)]
+pub struct Footer<'a> {
+    pub text: &'a str,
+    pub font: SlideFormat,
+    /// Looks for a face, when the font has one of its own.
+    pub resolve: &'a dyn Fn(&SlideFormat) -> Resolved,
+}
+
+impl<'a> Footer<'a> {
+    /// In the font of the words.
+    pub fn plain(text: &'a str) -> Self {
+        Self {
+            text,
+            font: SlideFormat::default(),
+            resolve: &Resolved::bundled,
+        }
+    }
+
+    /// Its face and style under words of `format` in `resolved`. A font that
+    /// lacks a letter of it is not used: the strip would be missing.
+    fn face(&self, format: &SlideFormat, resolved: &Resolved) -> (Resolved, TextStyle) {
+        let words = SlideFormat {
+            font: format.font.clone(),
+            bold: format.bold,
+            color: format.color,
+            ..SlideFormat::default()
+        };
+        let own = SlideFormat {
+            outline: None,
+            shadow: None,
+            valign: Some(VAlign::Bottom),
+            ..self.font.over(&words)
+        };
+        let same = (&own.font, own.bold, own.italic) == (&words.font, words.bold, None);
+        if same {
+            let style = TextStyle {
+                italic: false,
+                synth_bold: false,
+                synth_italic: false,
+                ..style_of(&own, resolved)
+            };
+            return (resolved.clone(), style);
+        }
+        let face = (self.resolve)(&own).covering(self.text, &own);
+        let style = style_of(&own, &face);
+        (face, style)
+    }
+}
+
 /// `size_cap` for slides that each carry the copyright strip `footer`, whose
 /// height the text area gives up (see `cue_with_footer`).
 pub fn size_cap_with_footer(
@@ -426,7 +489,7 @@ pub fn size_cap_with_footer(
     resolved: &[Resolved],
     extent: Extent,
     sizing: Sizing,
-    footer: Option<&str>,
+    footer: Option<&Footer>,
 ) -> Option<u16> {
     match sizing {
         Sizing::PerSlide => None,
@@ -435,8 +498,8 @@ pub fn size_cap_with_footer(
             .zip(resolved)
             .filter(|(s, _)| !matches!(s.format.size, Some(Size::Fixed(_))))
             .filter_map(|(s, r)| {
-                let (text, marks) = composed(s);
-                let strip = footer.and_then(|f| footer_plan(f, r, extent));
+                let (text, marks) = composed(s, r);
+                let strip = footer.and_then(|f| footer_plan(f, &s.format, r, extent));
                 let room = slide_box(&s.format, extent, strip.as_ref())?;
                 (!text.is_empty()).then(|| fit_in(&text, &marks, r, room))?
             })
@@ -448,6 +511,8 @@ pub fn size_cap_with_footer(
 const FOOTER_EM: f32 = 0.032;
 /// Below this output height the strip is not drawn: it would leave no room.
 const FOOTER_MIN_HEIGHT: u32 = 360;
+/// The largest size a Copyright Font may have, at 1080 lines.
+pub const MAX_FOOTER_SIZE: u16 = 72;
 /// "Title - Author" and the copyright, plus an optional licensing line.
 const FOOTER_LINES: std::ops::RangeInclusive<usize> = 2..=3;
 /// Longest License Info text kept (Options › Main Output › Song).
@@ -470,8 +535,8 @@ fn one_line(s: &str) -> String {
 
 /// Options › Main Output › Song › Copyright Info (EW8-OBS-055, EW8-OBS-056):
 /// "Display Copyright Information" (on), "Show on first displayed slide only"
-/// (off) and the License Info box (empty), with EW's observed defaults. The
-/// Copyright Font menu is not implemented.
+/// (off), the License Info box (empty) and the Copyright Font, with EW's observed
+/// defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyrightOptions {
     pub display: bool,
@@ -481,6 +546,8 @@ pub struct CopyrightOptions {
     pub first_slide_only: bool,
     /// One line, at most `MAX_LICENSE_INFO` bytes; see `CopyrightStrip::text`.
     pub license_info: String,
+    /// What it does not say is as the words of the slide are.
+    pub font: SlideFormat,
 }
 
 impl Default for CopyrightOptions {
@@ -489,6 +556,7 @@ impl Default for CopyrightOptions {
             display: true,
             first_slide_only: false,
             license_info: String::new(),
+            font: SlideFormat::default(),
         }
     }
 }
@@ -562,7 +630,16 @@ impl CopyrightStrip {
     }
 }
 
-/// Strip font size, box height and the text as drawn, or `None` when it
+/// A strip as it is drawn.
+struct Strip {
+    size: u16,
+    height: u32,
+    text: String,
+    face: Resolved,
+    style: TextStyle,
+}
+
+/// The strip as drawn, or `None` when it
 /// cannot be drawn (small output, a glyph the face lacks, too much text).
 ///
 /// The size fits "Title - Author" and the copyright line to the width. A
@@ -570,7 +647,13 @@ impl CopyrightStrip {
 /// cut at a character boundary and ends in an ellipsis, and dropped when not
 /// even that fits. UNOBSERVED best guess (PP-SB-11): how EW lays out a
 /// License Info longer than the output width.
-fn footer_plan(text: &str, resolved: &Resolved, extent: Extent) -> Option<(u16, u32, String)> {
+fn footer_plan(
+    footer: &Footer,
+    format: &SlideFormat,
+    resolved: &Resolved,
+    extent: Extent,
+) -> Option<Strip> {
+    let text = footer.text;
     let lines: Vec<&str> = text.lines().collect();
     if extent.height < FOOTER_MIN_HEIGHT
         || text.len() > MAX_TEXT_BYTES
@@ -579,17 +662,31 @@ fn footer_plan(text: &str, resolved: &Resolved, extent: Extent) -> Option<(u16, 
         return None;
     }
     let width = extent.width.checked_sub(2 * INSET).filter(|w| *w > 0)? as f32;
-    let face = ttf_parser::Face::parse(resolved.face().bytes(), resolved.face().index()).ok()?;
+    let (own, style) = footer.face(format, resolved);
+    let face = ttf_parser::Face::parse(own.face().bytes(), own.face().index()).ok()?;
     let em = f32::from(face.units_per_em());
+    let bold = if style.synth_bold { SYNTH_BOLD_EM } else { 0. };
+    let slant = if style.synth_italic {
+        SYNTH_ITALIC_EM
+    } else {
+        0.
+    };
     let advance = |c: char| -> Option<f32> {
         Some(f32::from(face.glyph_hor_advance(face.glyph_index(c)?).unwrap_or(0)) / em)
     };
-    let measure = |line: &str| -> Option<f32> { line.chars().map(advance).sum() };
+    let measure = |line: &str| -> Option<f32> {
+        let letters: Option<f32> = line.chars().map(advance).sum();
+        Some(letters? + bold + slant)
+    };
     let mut widest: f32 = 0.;
     for line in &lines[..2] {
         widest = widest.max(measure(line)?);
     }
-    let target = (extent.height as f32 * FOOTER_EM).round().max(10.);
+    let share = match footer.font.size {
+        Some(Size::Fixed(size)) => f32::from(size.min(MAX_FOOTER_SIZE)) / REFERENCE_HEIGHT as f32,
+        _ => FOOTER_EM,
+    };
+    let target = (extent.height as f32 * share).round().max(10.);
     let size = (width / (widest * 1.05).max(f32::EPSILON))
         .min(target)
         .floor();
@@ -625,7 +722,13 @@ fn footer_plan(text: &str, resolved: &Resolved, extent: Extent) -> Option<(u16, 
         }
     }
     let lines = drawn.lines().count();
-    Some((size as u16, footer_height(lines, size as u16), drawn))
+    Some(Strip {
+        size: size as u16,
+        height: footer_height(lines, size as u16),
+        text: drawn,
+        face: own,
+        style,
+    })
 }
 
 /// Where the lyrics are laid out, in output pixels.
@@ -675,15 +778,11 @@ pub fn lyrics_box(extent: Extent, insets: Option<Insets>, footer: u32) -> Option
 }
 
 /// The lyrics box of one slide at `extent` with the planned strip, if any.
-fn slide_box(
-    format: &SlideFormat,
-    extent: Extent,
-    strip: Option<&(u16, u32, String)>,
-) -> Option<TextBox> {
+fn slide_box(format: &SlideFormat, extent: Extent, strip: Option<&Strip>) -> Option<TextBox> {
     lyrics_box(
         extent,
         insets(format, extent),
-        strip.map_or(0, |(_, h, _)| *h),
+        strip.map_or(0, |strip| strip.height),
     )
 }
 
@@ -788,7 +887,7 @@ pub fn with_elements(
 pub fn cue_with_footer(
     version: ContentVersion,
     slide: &Slide,
-    footer: Option<&str>,
+    footer: Option<&Footer>,
     resolved: &Resolved,
     extent: Extent,
     caps: RendererCapabilities,
@@ -800,8 +899,8 @@ pub fn cue_with_footer(
     {
         return Err(PrepareError::InvalidImage);
     }
-    let mut strip = footer.and_then(|f| footer_plan(f, resolved, extent));
-    let (content, marks) = composed(slide);
+    let mut strip = footer.and_then(|f| footer_plan(f, &slide.format, resolved, extent));
+    let (content, marks) = composed(slide, resolved);
     let text = if content.is_empty() {
         None
     } else {
@@ -812,9 +911,16 @@ pub fn cue_with_footer(
                 let scaled = (f32::from(fixed) * extent.height as f32 / REFERENCE_HEIGHT as f32)
                     .round()
                     .max(1.) as u16;
-                let fits = |strip: Option<&(u16, u32, String)>| {
+                // A label takes neither the strip away nor a refusal.
+                let label = marks.side == Side::Words && marks.reference.is_some();
+                let bare = Marks::default();
+                let (own, own_marks) = match label {
+                    true => (slide.text.as_str(), &bare),
+                    false => (&*content, &marks),
+                };
+                let fits = |strip: Option<&Strip>| {
                     slide_box(&slide.format, extent, strip)
-                        .and_then(|room| fit_in(&content, &marks, resolved, room))
+                        .and_then(|room| fit_in(own, own_marks, resolved, room))
                         .is_some_and(|fits| scaled <= fits)
                 };
                 if !fits(strip.as_ref()) {
@@ -824,7 +930,7 @@ pub fn cue_with_footer(
                     .and_then(|room| fit_in(&content, &marks, resolved, room))
                     .ok_or(PrepareError::InvalidScene)?;
                 // The lines of verses are Sela's, not the operator's.
-                if scaled > most && slide.verse.is_none() {
+                if (slide.verse.is_none() || label) && !fits(strip.as_ref()) {
                     return Err(PrepareError::InvalidScene);
                 }
                 scaled.min(most)
@@ -854,19 +960,20 @@ pub fn cue_with_footer(
     if let Some(insets) = insets(&slide.format, extent).filter(|_| cue.text().is_some()) {
         cue = cue.with_insets(insets)?;
     }
+    if let (Some(strip), None, None) = (&mut strip, cue.text(), footer.and_then(|f| f.font.color)) {
+        // There are no words whose color it could have.
+        strip.style.color = TextStyle::default().color;
+    }
     match strip {
-        Some((size, _, content)) => cue.with_footer(OwnedText {
-            content,
+        Some(strip) => cue.with_footer(OwnedText {
+            content: strip.text,
             marks: Marks::default(),
             faces: PartFaces::default(),
-            font_version: resolved.face().version(),
-            font: resolved.face().bytes_arc(),
-            face_index: resolved.face().index(),
-            font_size: size,
-            style: TextStyle {
-                valign: VAlign::Bottom,
-                ..TextStyle::default()
-            },
+            font_version: strip.face.face().version(),
+            font: strip.face.face().bytes_arc(),
+            face_index: strip.face.face().index(),
+            font_size: strip.size,
+            style: strip.style,
         }),
         None => Ok(cue),
     }
@@ -1023,7 +1130,7 @@ fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opt
         }
         if marks.is_reference_line(start) {
             lines += small;
-            if marks.indent {
+            if marks.side == Side::Indented {
                 advance *= width / (width - reference_indent(room.width) as f32);
             }
         } else {
@@ -1397,7 +1504,7 @@ mod tests {
             cue_with_footer(
                 version,
                 &slide,
-                Some(strip),
+                Some(&Footer::plain(strip)),
                 &resolved,
                 EXTENT,
                 CAPS,
@@ -1439,7 +1546,7 @@ mod tests {
                 cue_with_footer(
                     version,
                     &slide,
-                    Some(strip),
+                    Some(&Footer::plain(strip)),
                     &resolved,
                     extent,
                     CAPS,
@@ -1487,7 +1594,7 @@ mod tests {
         let with = cue_with_footer(
             version,
             &slide,
-            Some(strip),
+            Some(&Footer::plain(strip)),
             &resolved,
             EXTENT,
             CAPS,
@@ -1508,7 +1615,7 @@ mod tests {
         let small = cue_with_footer(
             version,
             &slide,
-            Some(strip),
+            Some(&Footer::plain(strip)),
             &resolved,
             tiny,
             CAPS,
@@ -1517,6 +1624,66 @@ mod tests {
         )
         .unwrap();
         assert!(small.footer().is_none());
+    }
+
+    #[test]
+    fn a_copyright_font_is_laid_over_the_words_and_stays_small() {
+        let mut slide = project(&song(&[("Verse 1", "one\ntwo")]), None)
+            .slides
+            .remove(0);
+        slide.format.color = Some([200, 0, 0]);
+        slide.format.italic = Some(true);
+        let strip = |font: SlideFormat| {
+            let footer = Footer {
+                font,
+                ..Footer::plain("Signal Hymn\n(c) 2020")
+            };
+            let version = ContentVersion { id: 4, revision: 1 };
+            let words = Resolved::bundled(&slide.format);
+            let cue = cue_with_footer(
+                version,
+                &slide,
+                Some(&footer),
+                &words,
+                EXTENT,
+                CAPS,
+                None,
+                black(),
+            );
+            let cue = cue.unwrap();
+            let strip = cue.footer().unwrap();
+            (strip.font_size(), strip.style(), strip.font_version())
+        };
+        let (size, style, face) = strip(SlideFormat::default());
+        assert_eq!(style.color, [200, 0, 0], "as the words");
+        assert!(!style.italic && !style.synth_italic, "upright as before");
+        let (_, own, bold) = strip(SlideFormat {
+            bold: Some(true),
+            color: Some([0, 9, 0]),
+            underline: Some(true),
+            align: Some(Align::Left),
+            valign: Some(VAlign::Top),
+            ..SlideFormat::default()
+        });
+        assert_ne!(bold, face, "a face of its own");
+        assert_eq!(
+            (own.color, own.align, own.underline),
+            ([0, 9, 0], Align::Left, true)
+        );
+        assert_eq!(own.valign, VAlign::Bottom, "always at the bottom");
+        let sized = |points| {
+            strip(SlideFormat {
+                size: Some(Size::Fixed(points)),
+                ..SlideFormat::default()
+            })
+            .0
+        };
+        assert!(sized(20) < size && size < sized(50));
+        assert_eq!(
+            sized(288),
+            sized(MAX_FOOTER_SIZE),
+            "the words keep their room"
+        );
     }
 
     #[test]
@@ -1550,14 +1717,15 @@ mod tests {
         };
         // The 1016 px text area holds 12 lines up to 65 px; the 93 px strip
         // box leaves room for 59 px.
-        let beside = build(&fixed(56), Some(strip)).unwrap();
+        let footer = Footer::plain(strip);
+        let beside = build(&fixed(56), Some(&footer)).unwrap();
         assert_eq!(beside.text().unwrap().font_size(), 56);
         assert_eq!(beside.footer().map(|f| f.content()), Some(strip));
-        let tall = build(&fixed(62), Some(strip)).unwrap();
+        let tall = build(&fixed(62), Some(&footer)).unwrap();
         assert_eq!(tall.text().unwrap().font_size(), 62, "Fixed keeps its size");
         assert!(tall.footer().is_none(), "the strip gives way to the lyrics");
         assert!(matches!(
-            build(&fixed(66), Some(strip)),
+            build(&fixed(66), Some(&footer)),
             Err(PrepareError::InvalidScene)
         ));
     }
@@ -1709,7 +1877,7 @@ mod tests {
                 reference: Some(Reference {
                     text: "Ps 1:1".into(),
                     before: false,
-                    indent: false,
+                    side: Side::Right,
                     spaced: false,
                     only: false,
                     shown: true,
@@ -1799,7 +1967,11 @@ mod tests {
             let reference = page.reference.map(|text| Reference {
                 text,
                 before: options.place == Place::Before,
-                indent: options.indent,
+                side: if options.indent {
+                    Side::Indented
+                } else {
+                    Side::Right
+                },
                 spaced: options.spaced,
                 only: options.only,
                 shown: true,

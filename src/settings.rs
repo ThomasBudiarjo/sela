@@ -9,6 +9,7 @@ use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::clocks::{self, Format};
 use crate::format::SlideFormat;
 use crate::i18n::Language;
+use crate::output_fonts::{LABEL_SIZES, OutputFonts};
 use crate::pane_layout::{self, Layout};
 use crate::scripture::passage::{self, MIN_SIZES, PART_SIZES, Place};
 use crate::services::{MAX_SERVICES, Service};
@@ -95,6 +96,10 @@ pub struct Settings {
     /// `copyright_first_slide`, `license_info`; keys added within version 1,
     /// written only when not the default).
     pub copyright: CopyrightOptions,
+    /// Default Font and Song Font of Options › Main Output with "Show
+    /// Verse/Chorus Label" (`font_*`; written only when not the default). The
+    /// Copyright Font is `copyright.font`.
+    pub fonts: OutputFonts,
     /// Stage (Foldback) output, Options › Foldback (M3-01/M3-02). Keys
     /// `stage_*` were added within version 1 and are written only when not
     /// the default, so older builds ignore them.
@@ -466,6 +471,10 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.copyright.first_slide_only = value == "1";
         } else if key == "license_info" {
             settings.copyright.license_info = CopyrightOptions::clean_license(value);
+        } else if key == "font_copyright" {
+            accept_font(&mut settings.copyright.font, value);
+        } else if key.starts_with("font_") {
+            accept_fonts(&mut settings.fonts, key, value);
         } else if key == "preview_text" {
             settings.preview_text = value == "1";
         } else if key == "live_text" {
@@ -550,6 +559,7 @@ pub fn render(settings: &Settings) -> String {
     if !license.is_empty() {
         text.push_str(&format!("license_info={license}\n"));
     }
+    render_fonts(&settings.fonts, &settings.copyright.font, &mut text);
     if settings.preview_text {
         text.push_str("preview_text=1\n");
     }
@@ -615,6 +625,70 @@ const STYLES: [(&str, (bool, bool)); 4] = [
     ("italic", (false, true)),
     ("bold-italic", (true, true)),
 ];
+
+/// A font as the bytes the library keeps of it, in hexadecimal: what each kind
+/// of font may say, and its bounds, are in one place (`SlideFormat::decode`).
+fn accept_font(font: &mut SlideFormat, value: &str) {
+    let digits = value.as_bytes().chunks(2).map(|pair| {
+        let pair = std::str::from_utf8(pair)
+            .ok()
+            .filter(|pair| pair.len() == 2)?;
+        let digits = pair.bytes().all(|b| b.is_ascii_hexdigit());
+        u8::from_str_radix(pair, 16).ok().filter(|_| digits)
+    });
+    // An empty value is a font that says nothing.
+    let decoded = match value {
+        "" => Some(SlideFormat::default()),
+        _ => digits
+            .collect::<Option<Vec<u8>>>()
+            .and_then(|bytes| SlideFormat::decode(&bytes)),
+    };
+    if let Some(decoded) = decoded.filter(|font| font.timing.is_none()) {
+        *font = decoded;
+    }
+}
+
+/// Takes one `font_*` line; a value out of bounds keeps the default.
+fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
+    match key {
+        "font_default" => accept_font(&mut fonts.default, value),
+        "font_song" => accept_font(&mut fonts.song, value),
+        "font_label" => accept_font(&mut fonts.label, value),
+        "font_label_show" => fonts.show_label = value == "1",
+        "font_label_size" => {
+            let percent = value.parse().ok().filter(|p| LABEL_SIZES.contains(p));
+            fonts.label_percent = percent.unwrap_or(fonts.label_percent);
+        }
+        _ => {}
+    }
+}
+
+fn render_fonts(fonts: &OutputFonts, copyright: &SlideFormat, text: &mut String) {
+    let default = OutputFonts::default();
+    for (key, font, was) in [
+        ("font_default", &fonts.default, &default.default),
+        ("font_song", &fonts.song, &default.song),
+        ("font_label", &fonts.label, &default.label),
+        ("font_copyright", copyright, &SlideFormat::default()),
+    ] {
+        if font == was || !font.is_valid() {
+            continue;
+        }
+        let bytes = if font.is_default() {
+            Vec::new()
+        } else {
+            font.encode()
+        };
+        let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        text.push_str(&format!("{key}={digits}\n"));
+    }
+    if fonts.show_label {
+        text.push_str("font_label_show=1\n");
+    }
+    if fonts.label_percent != default.label_percent {
+        text.push_str(&format!("font_label_size={}\n", fonts.label_percent));
+    }
+}
 
 /// The fonts of the Scripture tab by what their keys begin with.
 fn scripture_fonts(options: &mut passage::Options) -> [(&'static str, &mut VerseFont); 3] {
@@ -1124,6 +1198,38 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_font_keeps_the_default_and_an_empty_one_says_nothing() {
+        let bold = SlideFormat {
+            bold: Some(true),
+            ..SlideFormat::default()
+        };
+        let mut settings = Settings::default();
+        assert!(!render(&settings).contains("font_"));
+        settings.fonts.song = bold.clone();
+        settings.fonts.label = SlideFormat::default();
+        settings.fonts.show_label = true;
+        settings.fonts.label_percent = 60;
+        settings.copyright.font = bold.clone();
+        let text = render(&settings);
+        assert!(text.contains("font_label=\n"), "{text}");
+        assert_eq!(parse(&text), Ok(settings));
+        let read = |line: &str| parse(&format!("sela-settings 1\n{line}\n")).unwrap();
+        let digits: String = bold.encode().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(read(&format!("font_song={digits}")).fonts.song, bold);
+        let cut = &digits[..digits.len() - 1];
+        for broken in [cut, "zz", "+1", "01\u{e9}", "010000"] {
+            let read = read(&format!("font_song={broken}\nfont_label={broken}"));
+            assert_eq!(read, Settings::default(), "{broken}");
+        }
+        for size in ["29", "101", "-1", ""] {
+            assert_eq!(
+                read(&format!("font_label_size={size}")),
+                Settings::default()
+            );
+        }
+    }
+
+    #[test]
     fn copyright_options_round_trip_and_defaults_are_not_written() {
         let mut settings = Settings::default();
         let text = render(&settings);
@@ -1132,6 +1238,7 @@ mod tests {
             display: false,
             first_slide_only: true,
             license_info: "CCLI License # 11223344".into(),
+            font: SlideFormat::default(),
         };
         let text = render(&settings);
         assert!(text.contains("copyright_display=0\n"));
@@ -1611,6 +1718,7 @@ mod tests {
                 style: Some(*style),
                 color: Some([1, 0, 254]),
                 percent: 80,
+                ..VerseFont::default()
             };
             assert_eq!(parse(&render(&one)).unwrap().scripture, one.scripture);
         }

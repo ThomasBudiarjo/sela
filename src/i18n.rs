@@ -1462,6 +1462,19 @@ pub enum Msg {
     OptionsFontColor,
     OptionsFontSize,
     OptionsFontAsWords,
+    OptionsSongLayout,
+    OptionsSongFont,
+    OptionsLabelShow,
+    OptionsLabelFont,
+    OptionsCopyrightFont,
+    OptionsDefaultFont,
+    OptionsDefaultFontHint,
+    OptionsFontOutline,
+    OptionsFontShadow,
+    OptionsFontMargins,
+    OptionsFontAlign,
+    OptionsFontVAlign,
+    OptionsFontFit,
     FontRegular,
     FontBoldItalic,
     OptionsLess,
@@ -3052,6 +3065,19 @@ impl Msg {
         Msg::OptionsFontColor,
         Msg::OptionsFontSize,
         Msg::OptionsFontAsWords,
+        Msg::OptionsSongLayout,
+        Msg::OptionsSongFont,
+        Msg::OptionsLabelShow,
+        Msg::OptionsLabelFont,
+        Msg::OptionsCopyrightFont,
+        Msg::OptionsDefaultFont,
+        Msg::OptionsDefaultFontHint,
+        Msg::OptionsFontOutline,
+        Msg::OptionsFontShadow,
+        Msg::OptionsFontMargins,
+        Msg::OptionsFontAlign,
+        Msg::OptionsFontVAlign,
+        Msg::OptionsFontFit,
         Msg::FontRegular,
         Msg::FontBoldItalic,
         Msg::OptionsLess,
@@ -4874,6 +4900,21 @@ impl Msg {
             Self::OptionsFontColor => "Color",
             Self::OptionsFontSize => "Size beside the words",
             Self::OptionsFontAsWords => "As words",
+            Self::OptionsSongLayout => "Song Layout",
+            Self::OptionsSongFont => "Song Font",
+            Self::OptionsLabelShow => "Show Verse/Chorus Label",
+            Self::OptionsLabelFont => "Label Font",
+            Self::OptionsCopyrightFont => "Copyright Font",
+            Self::OptionsDefaultFont => "Default Font",
+            Self::OptionsDefaultFontHint => {
+                "For words that have no font from their slide, their theme or the Song Font."
+            }
+            Self::OptionsFontOutline => "Outline",
+            Self::OptionsFontShadow => "Shadow",
+            Self::OptionsFontMargins => "Margins",
+            Self::OptionsFontAlign => "Text Alignment",
+            Self::OptionsFontVAlign => "Vertical Align",
+            Self::OptionsFontFit => "Resize to fit",
             Self::FontRegular => "Regular",
             Self::FontBoldItalic => "Bold italic",
             Self::OptionsLess => "{name}: less",
@@ -6855,6 +6896,21 @@ impl Msg {
             Self::OptionsFontColor => "Warna",
             Self::OptionsFontSize => "Ukuran dibanding ayat",
             Self::OptionsFontAsWords => "Ikut ayat",
+            Self::OptionsSongLayout => "Tata Letak Lagu",
+            Self::OptionsSongFont => "Font Lagu",
+            Self::OptionsLabelShow => "Tampilkan label Verse/Chorus",
+            Self::OptionsLabelFont => "Font Label",
+            Self::OptionsCopyrightFont => "Font Hak Cipta",
+            Self::OptionsDefaultFont => "Font Bawaan",
+            Self::OptionsDefaultFontHint => {
+                "Untuk teks yang fontnya tidak diatur oleh slide, tema, atau Font Lagu."
+            }
+            Self::OptionsFontOutline => "Garis luar",
+            Self::OptionsFontShadow => "Bayangan",
+            Self::OptionsFontMargins => "Margin",
+            Self::OptionsFontAlign => "Perataan teks",
+            Self::OptionsFontVAlign => "Perataan tegak",
+            Self::OptionsFontFit => "Sesuaikan otomatis",
             Self::FontRegular => "Biasa",
             Self::FontBoldItalic => "Tebal miring",
             Self::OptionsLess => "{name}: kurangi",
@@ -7276,7 +7332,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1585);
+        assert_eq!(Msg::ALL.len(), 1598);
     }
 
     #[test]

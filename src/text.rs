@@ -5,7 +5,7 @@
 use crate::{
     fonts,
     format::{Align as HAlign, SlideFormat, VAlign},
-    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, TextStyle},
+    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, Side, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 use cosmic_text::{
@@ -34,6 +34,8 @@ const DIAG: u16 = 16;
 /// a text is laid out.
 const NUMBER: u8 = Part::Number as u8;
 const REFERENCE: u8 = Part::Reference as u8;
+/// The copyright strip in `Layers::parts`, after every `Part`.
+pub const STRIP: u8 = Part::ALL.len() as u8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
@@ -149,9 +151,14 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         }
     }
     if let Some(strip) = cue.footer() {
-        // The strip shares the lyrics' fill mask, so it takes their colour and
-        // effects; it is laid out in the whole inset box, bottom aligned.
-        let area = glyph_coverage(
+        // The strip shares the lyrics' fill mask, so it takes their effects; it is
+        // laid out in the whole inset box, bottom aligned. A color of its own
+        // needs its pixels told apart.
+        let words = cue.text().map_or([255; 3], |text| text.style().color);
+        if strip.style().color != words && parts.is_empty() {
+            parts = empty();
+        }
+        let mut area = glyph_coverage(
             strip.font(),
             strip.face_index(),
             strip.content(),
@@ -160,10 +167,18 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
             f32::from(strip.font_size()),
             &strip.style(),
         )?;
+        if strip.style().synth_bold {
+            dilate(&mut area, row, rows, f32::from(strip.font_size()) / 48.);
+        }
         for y in 0..rows {
             let start = (y + INSET as usize) * width + INSET as usize;
-            for (dst, src) in fill[start..start + row].iter_mut().zip(&area[y * row..]) {
-                *dst = (*dst).max(*src);
+            for (at, ink) in (start..).zip(&area[y * row..(y + 1) * row]) {
+                if *ink > fill[at] {
+                    fill[at] = *ink;
+                    if let Some(owner) = parts.get_mut(at) {
+                        *owner = STRIP;
+                    }
+                }
             }
         }
     }
@@ -578,7 +593,15 @@ fn part_coverage(
                     own.text_decoration.underline = UnderlineStyle::None;
                     own = own.metrics(Metrics::new(font_size * scale, line_height));
                 }
-                Part::Reference => own = own.metrics(small),
+                Part::Reference => {
+                    if let Some(underline) = marks.reference_look.underline {
+                        own.text_decoration.underline = match underline {
+                            true => UnderlineStyle::Single,
+                            false => UnderlineStyle::None,
+                        };
+                    }
+                    own = own.metrics(small);
+                }
             }
             (piece, own.color(Color::rgb(part as u8, 0, 0)))
         });
@@ -594,14 +617,14 @@ fn part_coverage(
             // It has no glyph to take its height from.
             line.set_attrs_list(AttrsList::new(&of(Part::Reference).metrics(small)));
         }
-        line.set_align(Some(match of_reference {
+        line.set_align(Some(match of_reference && marks.side != Side::Words {
             true => Align::Right,
             false => alignment(style.align),
         }));
         start += content.len() + 1;
     }
     let raise = (font_size * slides::number_raise(marks.scale(Part::Number))).round() as i32;
-    let indent = if marks.indent {
+    let indent = if marks.side == Side::Indented {
         slides::reference_indent(width) as i32
     } else {
         0
@@ -1132,7 +1155,7 @@ mod tests {
         let reference = |before, indent, spaced| slides::Reference {
             text: "Matthew 11:1-3\n(TEST)".into(),
             before,
-            indent,
+            side: if indent { Side::Indented } else { Side::Right },
             spaced,
             only: false,
             shown: true,
@@ -1233,7 +1256,7 @@ mod tests {
             crate::slides::cue_with_footer(
                 ContentVersion { id: 9, revision: 1 },
                 &slide,
-                Some(strip),
+                Some(&slides::Footer::plain(strip)),
                 &crate::fonts::Resolved::bundled(format),
                 extent,
                 CAPS,
@@ -1396,6 +1419,114 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_label_stands_with_the_words_and_has_an_underline_of_its_own() {
+        let extent = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let width = extent.width as usize;
+        let draw = |align, underline: Option<bool>| {
+            let slide = slides::Slide {
+                elements: Default::default(),
+                verse: Some(slides::Verse {
+                    reference: Some(slides::Reference {
+                        text: "HH".into(),
+                        before: true,
+                        side: Side::Words,
+                        spaced: false,
+                        only: false,
+                        shown: true,
+                    }),
+                    reference_font: slides::VerseFont {
+                        underline,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                label: "HH".into(),
+                text: "HHHHHHHH".into(),
+                format: SlideFormat {
+                    align: Some(align),
+                    ..Default::default()
+                },
+                background: None,
+            };
+            let version = ContentVersion { id: 1, revision: 1 };
+            let caps = crate::scene::RendererCapabilities {
+                max_texture_dimension: 8192,
+            };
+            let faces = slide.faces(fonts::Resolved::bundled);
+            let black = slides::color_background([0; 3]);
+            let cue = slides::cue(version, &slide, &faces, extent, caps, None, black).unwrap();
+            let drawn = layers(&cue).unwrap();
+            let only = |part: u8| -> Vec<u8> {
+                let ink = drawn.fill.iter().zip(&drawn.parts);
+                ink.map(|(ink, of)| if *of == part { *ink } else { 0 })
+                    .collect()
+            };
+            (only(Part::Words as u8), only(REFERENCE))
+        };
+        let sides = |mask: &[u8]| {
+            let (left, _, right, _) = bbox(mask, width).unwrap();
+            (left, right)
+        };
+        let (words, label) = draw(HAlign::Left, None);
+        assert!(sides(&label).0.abs_diff(sides(&words).0) < 8, "at the left");
+        let (words, label) = draw(HAlign::Center, None);
+        let middle = |(left, right): (usize, usize)| (left + right) / 2;
+        assert!(middle(sides(&label)).abs_diff(middle(sides(&words))) < 4);
+        // The line is the label's, in its color, and the words have none.
+        let (under_words, under) = draw(HAlign::Center, Some(true));
+        assert_eq!(under_words, words);
+        let count = |mask: &[u8]| mask.iter().filter(|ink| **ink > 0).count();
+        assert!(count(&under) > count(&label));
+    }
+
+    #[test]
+    fn a_strip_in_another_color_is_told_apart_from_the_words() {
+        let strip = |color| {
+            let slide = slides::Slide {
+                elements: Default::default(),
+                verse: None,
+                label: String::new(),
+                text: "Words".into(),
+                format: SlideFormat::default(),
+                background: None,
+            };
+            let footer = slides::Footer {
+                font: SlideFormat {
+                    color,
+                    ..Default::default()
+                },
+                ..slides::Footer::plain("Signal Hymn\n(c) 2020")
+            };
+            let cue = slides::cue_with_footer(
+                ContentVersion { id: 1, revision: 1 },
+                &slide,
+                Some(&footer),
+                &fonts::Resolved::bundled(&slide.format),
+                Extent {
+                    width: 1280,
+                    height: 720,
+                },
+                CAPS,
+                None,
+                slides::color_background([0; 3]),
+            );
+            layers(&cue.unwrap()).unwrap()
+        };
+        assert!(strip(None).parts.is_empty(), "as before");
+        let drawn = strip(Some([1, 2, 3]));
+        let rows = |part: u8| {
+            let ink = drawn.fill.iter().zip(&drawn.parts).enumerate();
+            let of = ink.filter(|(_, (ink, of))| **ink > 0 && **of == part);
+            let rows: Vec<_> = of.map(|(at, _)| at / 1280).collect();
+            (rows[0], rows[rows.len() - 1])
+        };
+        assert!(rows(Part::Words as u8).1 < rows(STRIP).0);
+    }
+
     /// The size a slide is fitted to is one the raster takes, however large the
     /// numbers and the reference are beside the words.
     #[test]
@@ -1417,7 +1548,7 @@ mod tests {
                     reference: Some(slides::Reference {
                         text: "Matthew 11:1-3\n(TEST)".into(),
                         before: false,
-                        indent: true,
+                        side: Side::Indented,
                         spaced: true,
                         only: false,
                         shown: true,
@@ -1489,6 +1620,7 @@ mod tests {
             let look = |percent| crate::scene::PartLook {
                 percent,
                 color: None,
+                ..Default::default()
             };
             let text = OwnedText {
                 content: "88 HH\nHHH".into(),

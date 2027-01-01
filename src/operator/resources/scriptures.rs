@@ -513,7 +513,8 @@ impl Operator {
             id: &info.id,
         };
         // A theme's own font comes before the one of the options.
-        let words_font = options.words_font.format();
+        let fonts = &self.settings.current.fonts;
+        let words_font = options.words_font.format().over(&fonts.default);
         let room = slides::verse_room(&look.theme.format.over(&words_font), *output);
         let pages = passage::paginate(&snapshot.verses, options, room, source);
         let verses = slide_parts(pages.iter().filter_map(|p| p.verses.first().copied()));
@@ -535,7 +536,10 @@ impl Operator {
                         reference: page.reference.map(|text| slides::Reference {
                             text,
                             before: options.place == Place::Before,
-                            indent: options.indent,
+                            side: match options.indent {
+                                true => sela::scene::Side::Indented,
+                                false => sela::scene::Side::Right,
+                            },
                             spaced: options.spaced,
                             only: options.only,
                             shown: theme.show_copyright,
@@ -564,6 +568,7 @@ impl Operator {
             resolved: None,
             theme_key: look.key(),
             theme_stamp: look.stamp(),
+            fonts_stamp: fonts.stamp(),
             tried: entry.is_none() && self.themes.composed_for(version).is_some(),
             theme_name: theme_name(&look.theme),
             own_theme: None,

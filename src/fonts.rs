@@ -156,14 +156,18 @@ impl Resolved {
         self.warning.as_deref()
     }
 
-    /// The face, or the bundled one when this lacks a character of `text`.
-    pub(crate) fn covering(self, text: &str, format: &SlideFormat) -> Self {
+    /// Whether the face has every character of `text`.
+    pub(crate) fn writes(&self, text: &str) -> bool {
         let face = ttf_parser::Face::parse(self.face.bytes(), self.face.index());
-        let covers = face.is_ok_and(|face| {
+        face.is_ok_and(|face| {
             let mut letters = text.chars().filter(|c| *c != '\n');
             letters.all(|c| crate::stage::draws(&face, c))
-        });
-        match covers {
+        })
+    }
+
+    /// The face, or the bundled one when this lacks a character of `text`.
+    pub(crate) fn covering(self, text: &str, format: &SlideFormat) -> Self {
+        match self.writes(text) {
             true => self,
             false => Self {
                 lacks_letters: self.warning.is_none(),
@@ -277,6 +281,11 @@ impl Catalog {
     /// Display family names in the catalog.
     pub fn families(&self) -> &[String] {
         &self.families
+    }
+
+    /// Whether `family` is installed.
+    pub fn has(&self, family: &str) -> bool {
+        self.face_for(family, false, false).is_some()
     }
 
     /// Best catalogued face for a family request: the italic flag first, then

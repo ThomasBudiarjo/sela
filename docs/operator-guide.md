@@ -142,10 +142,30 @@ If you connect a projector later, turn Live off and on: the output then opens
 there, or has the right size if the projector duplicates the monitor. If "Ctrl+Space: output on this monitor" appears although a projector is
 connected, Windows does not extend the desktop to it.
 
-**Main Output › Song** holds **Copyright Info**. **Display Copyright
+**Main Output › General** ends with **Default Font**, for words that have no font
+from their slide, their theme or the Song Font. Songs and Bible verses use it.
+
+**Main Output › Song** begins with **Song Layout**:
+
+- **Song Font** is for songs only and comes before the Default Font. What a theme
+  or a slide says itself still comes first.
+- **Show Verse/Chorus Label** writes the label of a slide, such as "Verse 1", above
+  its words. **Label Font** sets its font, color and underline, and its size beside
+  the words. A long part that Sela splits has its label on the first slide only.
+
+Each button opens its choices under it: font, size, color, style, outline, shadow
+and margins. **Automatic** says nothing, so the next font in line is used. **Reset**
+makes all of them automatic again; the label stays underlined. Preview changes with
+**OK**. Press **Go Live** to send the new look; until then Live stays as it is.
+Presentations do not use these fonts, and the Song Editor does not show them.
+Choose a fixed size with care: a song with too many lines for it cannot go live,
+as with a fixed size in a theme.
+
+**Main Output › Song** also holds **Copyright Info**. **Display Copyright
 Information** draws the strip under songs that have copyright text. **Show on
 first displayed slide only** limits it to one slide. **License Info** adds your
-license text, such as a CCLI license number, as a further line. Changes apply
+license text, such as a CCLI license number, as a further line. **Copyright Font**
+sets the font of the strip; it is never larger than 72. Changes apply
 from the next slide sent to Live.
 
 **Main Output › Alerts** sets the look of [alerts](#alerts).

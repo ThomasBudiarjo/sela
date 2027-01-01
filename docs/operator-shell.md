@@ -1100,3 +1100,31 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 - Settings: `alert_*` keys in `settings.txt`, written only when they differ from
   the default, and up to 20 `service=Sun 10:00:00 12:00:00` lines. An older build
   ignores both.
+
+## Fonts of Main Output (M1-16a, 2027-01-01)
+
+Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/output_fonts.rs`,
+`src/operator/options/fonts.rs`, `slides::Footer`.
+
+- **Order.** Slide, theme, Song Font, Default Font, Sela's own look, field by field
+  ([themes](themes.md#inheritance-explicit-field-by-field)). How EW ranks them is not known (PP-OPT-02).
+- **Menus.** EW opens a small window with tabs; here the same tabs open under the row, so that
+  lists, Tab and a small window work. Not built: superscript, subscript, opacity of the letters,
+  Center and Inner outlines, joins, and the Format tab (capitals, word wrap).
+- **Label.** It is drawn as the reference of a slide of Bible verses is: `Verse::reference` with
+  `Side::Words`, so it is part of the fitted size and not of the slide's words. Lists, the stage and
+  a screen reader have the words alone. Underlined at first, as in the manual's picture. A label never
+  keeps a slide off the output: when neither its font, the bundled one nor that of the words has its
+  letters, it is left out. The words alone decide whether a fixed size fits and the strip stays.
+- **Copyright Font.** The strip has a face, style, color, underline, alignment and size of its own;
+  outline and shadow are those of the words. What it does not say is as the words are, but it is
+  upright, and white on a slide without words. Its pixels are told apart in the mask
+  (`text::STRIP`) only when its color is not that of the words.
+- **Fonts that are missing.** Preview names them, those of Options too. The check of an opened
+  schedule (`src/preflight.rs`) does not: it looks at what belongs to the schedule.
+- **Settings.** `font_default`, `font_song`, `font_label` and `font_copyright` hold
+  `SlideFormat::encode` in hexadecimal, so the library's bounds apply; with `font_label_show=1` and
+  `font_label_size=` all are written only when not the default. A damaged value keeps the default.
+
+Tests: `tests::output_fonts`, `output_fonts`, `settings`, `slides`, `text`. Native:
+`scripts/output-fonts-x11.py`.

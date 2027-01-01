@@ -5,7 +5,7 @@ use super::*;
 use crate::ui::theme::{self, PANE_FOOTER_H, PANE_HEADER_H};
 use gpui::Pixels;
 
-fn long_song(sections: usize, lines: usize) -> Song {
+pub(super) fn long_song(sections: usize, lines: usize) -> Song {
     let line = "Heavy lyric line for slow preparation";
     Song {
         masters: Default::default(),

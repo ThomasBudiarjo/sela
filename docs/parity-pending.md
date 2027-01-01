@@ -449,6 +449,14 @@ Common Windows prerequisites are listed once in
 
 ## Options and settings
 
+- [ ] **PP-OPT-02 Fonts of Main Output** (EW8-OBS-119, M1-16a). Steps, in a new EW profile: record
+  every value of Default Font, Song Font, Label Font and Copyright Font. Give Default Font, Song Font
+  and a theme different colors and sizes, and look at a song with the theme, one with the default
+  theme and one with a color of its own; then verses and a presentation. Show labels: on which slides,
+  above which alignment, in what size, with "Verse 1" on two slides, and with a long copyright line in
+  a large Copyright Font. Does OK change the slide on Live? Sela now (best guess): slide, theme, Song
+  Font, Default Font; the label on the first slide of a part, as large as the words and underlined;
+  the strip at most 72 large; Live keeps its slide. Re-run: `output-fonts-x11.py`.
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main
   Output › Scripture to the end, open Transitions › Show More, read every
   Alternate Output and Foldback tab, scroll Slide Labels below <EMPTY>.
@@ -1144,9 +1152,7 @@ Options › Main Output › Song › Copyright Info. Linux evidence:
   slide is identical); the Windows script would see slide 2 gain the strip.
   Re-run: `songs-browser-windows.py`.
 - [ ] **PP-SB-08 Copyright Font, Song Font and Show Verse/Chorus Label**
-  (EW8-OBS-056). Steps: open each menu in Options › Main Output › Song and
-  record the choices and their effect on output. Sela now: not built (the
-  strip uses the slide face). Re-run: none yet.
+  (EW8-OBS-056). Built with M1-16a; compared in PP-OPT-02.
 - [x] **PP-SB-09 Windows run of `songs-browser-windows.py`**. Row 20a
   passed 2026-11-07. To reproduce, seed with
   `seed_library.exe --sort-songs`, run the script with the audience on the

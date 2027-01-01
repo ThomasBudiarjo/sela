@@ -63,6 +63,7 @@ impl Look {
             // The tile draws the background itself, under this picture.
             background: slides::color_background(background::BLACK),
             footer: self.strip.clone(),
+            footer_font: self.options.font.clone(),
             footer_shown: self.options.shown_on(index),
             pictures: self.pictures.clone(),
             play: Default::default(),
@@ -447,7 +448,7 @@ mod tests {
                 reference: Some(slides::Reference {
                     text: "HHH 8:8".into(),
                     before: false,
-                    indent: true,
+                    side: sela::scene::Side::Indented,
                     spaced: false,
                     only: false,
                     shown: true,
@@ -527,10 +528,43 @@ mod tests {
             sizing: Sizing::PerSlide,
             background: slides::color_background(background::BLACK),
             footer: None,
+            footer_font: Default::default(),
             footer_shown: false,
             pictures: Default::default(),
             play: Default::default(),
         }
+    }
+
+    #[test]
+    fn another_copyright_font_is_another_picture() {
+        let job = job(
+            1,
+            Extent {
+                width: 640,
+                height: 360,
+            },
+        );
+        let look = |font: sela::format::SlideFormat| Look {
+            item: job.item,
+            slides: job.slides.clone(),
+            resolved: job.resolved.clone(),
+            strip: Some("Signal Hymn\n(c) 2020".into()),
+            options: slides::CopyrightOptions {
+                font,
+                ..Default::default()
+            },
+            pictures: job.pictures.clone(),
+            sizing: job.sizing,
+            output: job.extent,
+            size: job.extent,
+        };
+        let red = sela::format::SlideFormat {
+            color: Some([200, 0, 0]),
+            ..Default::default()
+        };
+        assert!(look(red.clone()) == look(red.clone()));
+        assert!(look(red.clone()) != look(Default::default()));
+        assert_eq!(look(red.clone()).job(0).unwrap().footer_font, red);
     }
 
     /// Edges of the ink, as shares of the frame.

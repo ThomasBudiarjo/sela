@@ -41,6 +41,7 @@ fn job(tag: u64) -> CueJob {
         sizing: Sizing::PerSlide,
         background: slides::color_background([0, 0, 0]),
         footer: None,
+        footer_font: Default::default(),
         footer_shown: true,
         pictures: Default::default(),
         play: Default::default(),
@@ -102,6 +103,18 @@ fn a_hidden_strip_still_shapes_the_normalized_size_and_the_cap_follows_the_strip
         .unwrap();
     assert_eq!(third.size_cap, fresh.size_cap);
     assert!(third.size_cap < first.size_cap);
+    // So is a strip in a larger font.
+    let large = || CueJob {
+        footer_font: SlideFormat {
+            size: Some(crate::format::Size::Fixed(60)),
+            ..SlideFormat::default()
+        },
+        ..at(1, Some(taller), true)
+    };
+    let fourth = large().build(&mut cache, &cancel).unwrap();
+    let fresh = large().build(&mut CapCache::default(), &cancel).unwrap();
+    assert_eq!(fourth.size_cap, fresh.size_cap);
+    assert!(fourth.size_cap < third.size_cap);
     let none = at(1, None, true).build(&mut cache, &cancel).unwrap();
     assert!(none.size_cap > first.size_cap);
 }

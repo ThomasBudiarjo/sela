@@ -1176,6 +1176,11 @@ impl<'a> Reader<'a> {
                 1 => Some(self.take(3)?.try_into().unwrap()),
                 _ => return Err(invalid()),
             },
+            underline: match self.byte()? {
+                0 => None,
+                flag @ (1 | 2) => Some(flag == 2),
+                _ => return Err(invalid()),
+            },
         };
         let flags = self.byte()?;
         let face = match flags {
@@ -1218,11 +1223,11 @@ impl<'a> Reader<'a> {
                 }
                 match self.byte()? {
                     0 => {}
-                    kind @ (1 | 2) => {
+                    kind => {
+                        let side = crate::scene::Side::ALL.get(usize::from(kind) - 1);
+                        marks.side = *side.ok_or_else(invalid)?;
                         marks.reference = Some(self.u32()? as usize..self.u32()? as usize);
-                        marks.indent = kind == 2;
                     }
-                    _ => return Err(invalid()),
                 }
                 let (number_look, number) = self.part()?;
                 let (reference_look, reference) = self.part()?;
@@ -1368,7 +1373,7 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
     put_style(bytes, &text.style());
     put_blob(bytes, text.content().as_bytes());
     put_blob(bytes, text.font());
-    // Numbers, then the reference (0 absent, 1 at the edge, 2 indented).
+    // Numbers, then the reference (0 absent, else one more than its `Side`).
     let marks = text.marks();
     let range = |bytes: &mut Vec<u8>, range: &std::ops::Range<usize>| {
         bytes.extend_from_slice(&(range.start as u32).to_le_bytes());
@@ -1380,7 +1385,7 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
     }
     match &marks.reference {
         Some(reference) => {
-            bytes.push(1 + u8::from(marks.indent));
+            bytes.push(1 + marks.side as u8);
             range(bytes, reference);
         }
         None => bytes.push(0),
@@ -1392,8 +1397,9 @@ fn put_text(bytes: &mut Vec<u8>, text: Option<&crate::scene::PreparedText>) {
         text.faces().reference.as_ref(),
     );
 }
-/// Size, color (0 absent) and face of the numbers or the reference: flags with
-/// bit 0 for a face of its own, bit 1 italic and bit 2 synthetic bold.
+/// Size, color and underline (0 absent) and face of the numbers or the
+/// reference: flags with bit 0 for a face of its own, bit 1 italic and bit 2
+/// synthetic bold.
 fn put_part(
     bytes: &mut Vec<u8>,
     look: &crate::scene::PartLook,
@@ -1401,6 +1407,7 @@ fn put_part(
 ) {
     bytes.extend([look.percent, u8::from(look.color.is_some())]);
     bytes.extend(look.color.iter().flatten());
+    bytes.push(look.underline.map_or(0, |on| 1 + u8::from(on)));
     let Some(face) = face else {
         bytes.push(0);
         return;
@@ -2062,11 +2069,18 @@ mod tests {
             let got = got.unwrap();
             assert_eq!((got.italic, got.synth_bold), (italic, synth_bold));
             assert_eq!((got.version, got.index), (face.version, 3));
-            bytes[2] |= 8;
+            bytes[3] |= 8;
             assert!(Reader(&bytes).part().is_err());
         }
-        assert!(Reader(&[60, 0, 0]).part().is_ok());
-        assert!(Reader(&[60, 2, 0]).part().is_err());
+        for underline in [None, Some(false), Some(true)] {
+            let mut bytes = Vec::new();
+            let look = crate::scene::PartLook { underline, ..look };
+            put_part(&mut bytes, &look, None);
+            assert_eq!(Reader(&bytes).part().unwrap().0, look);
+        }
+        assert!(Reader(&[60, 0, 0, 0]).part().is_ok());
+        assert!(Reader(&[60, 2, 0, 0]).part().is_err());
+        assert!(Reader(&[60, 0, 3, 0]).part().is_err());
     }
 
     #[test]
@@ -2149,7 +2163,6 @@ mod tests {
         let mark = |numbers: &[(usize, usize)], reference| crate::scene::Marks {
             numbers: numbers.iter().map(|(from, to)| *from..*to).collect(),
             reference,
-            indent: false,
             ..Default::default()
         };
         for (marks, valid) in [
@@ -2620,7 +2633,7 @@ mod tests {
             crate::slides::cue_with_footer(
                 version,
                 &slide,
-                Some(strip),
+                Some(&crate::slides::Footer::plain(strip)),
                 &resolved,
                 extent,
                 caps,
@@ -2690,7 +2703,7 @@ mod tests {
             assert!(Frame::read(&wire[..cut]).is_err(), "cut at {cut}");
         }
         // Verse numbers and the reference arrive where they were.
-        for indent in [false, true] {
+        for side in crate::scene::Side::ALL {
             let mut verses = slide.clone();
             verses.text = "7 Styled 8 wire".into();
             verses.verse = Some(crate::slides::Verse {
@@ -2705,7 +2718,7 @@ mod tests {
                 reference: Some(crate::slides::Reference {
                     text: "Ps 1:7-8 (TST)".into(),
                     before: false,
-                    indent,
+                    side,
                     spaced: true,
                     only: false,
                     shown: true,
@@ -2740,10 +2753,7 @@ mod tests {
             assert_eq!(&number.font[..], crate::fonts::BUNDLED);
             assert!(number.italic && !number.synth_bold);
             assert!(faces.reference.is_none());
-            assert_eq!(
-                (marks.reference.clone(), marks.indent),
-                (Some(16..31), indent)
-            );
+            assert_eq!((marks.reference.clone(), marks.side), (Some(16..31), side));
         }
     }
 

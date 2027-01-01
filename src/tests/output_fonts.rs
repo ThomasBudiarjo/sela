@@ -1,0 +1,343 @@
+//! Default Font, Song Font, Label Font and Copyright Font of Options (M1-16a,
+//! EW8-OBS-056).
+use super::item_look::{Open, navy, open, rest, show, tab};
+use super::*;
+use sela::format::{Size, SlideFormat};
+use sela::scene::Part;
+
+fn options(cx: &mut VisualTestContext, operator: &Entity<Operator>, song: bool) {
+    settle(cx, operator, "settings", |o| o.settings_loaded());
+    cx.update(|window, cx| operator.update(cx, |o, cx| o.open_options(window, cx)));
+    cx.run_until_parked();
+    if song {
+        click(cx, "options-tab-song");
+    }
+    cx.run_until_parked();
+}
+
+/// Opens a list by its button and takes one of its choices.
+fn pick(cx: &mut VisualTestContext, field: &'static str, choice: &'static str) {
+    click(cx, field);
+    cx.run_until_parked();
+    click(cx, choice);
+    cx.run_until_parked();
+}
+
+fn ok(cx: &mut VisualTestContext, operator: &Entity<Operator>) {
+    click(cx, "dialog-confirm");
+    rest(cx, operator);
+}
+
+fn formats(o: &Operator) -> Vec<SlideFormat> {
+    let slides = o.preview.iter().flat_map(|item| item.slides.iter());
+    slides.map(|slide| slide.format.clone()).collect()
+}
+
+/// The label drawn above the words of each slide in Preview.
+fn labels(o: &Operator) -> Vec<Option<String>> {
+    let slides = o.preview.iter().flat_map(|item| item.slides.iter());
+    let label = |slide: &sela::slides::Slide| {
+        let verse = slide.verse.as_ref()?;
+        Some(verse.reference.as_ref()?.text.clone())
+    };
+    slides.map(label).collect()
+}
+
+fn opened(cx: &mut TestAppContext) -> Open {
+    let (mut cx, operator, dir) = open(cx);
+    show(&mut cx, &operator, "schedule-item-0");
+    (cx, operator, dir)
+}
+
+#[gpui::test]
+fn the_song_font_comes_before_the_default_font_and_after_the_theme(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    options(&mut cx, &operator, false);
+    click(&mut cx, "options-default-font");
+    // Italic, and the largest size of the list but one.
+    pick(&mut cx, "font-style", "font-style-3");
+    pick(&mut cx, "font-size", "font-size-3");
+    click(&mut cx, "options-tab-song");
+    click(&mut cx, "options-song-font");
+    pick(&mut cx, "font-size", "font-size-5");
+    ok(&mut cx, &operator);
+    let shown = operator.read_with(&cx, |o, _| formats(o));
+    assert!(shown.len() > 1);
+    for format in &shown {
+        assert_eq!(format.italic, Some(true), "of the default font");
+        assert_eq!(format.size, Some(Size::Fixed(42)), "of the song font");
+    }
+    // A theme that is bold stays so.
+    operator.update(&mut cx, |o, _| {
+        let id = o.selected_entry.unwrap();
+        o.schedule.set_theme(&[id], Some(&navy()));
+    });
+    rest(&mut cx, &operator);
+    let shown = operator.read_with(&cx, |o, _| formats(o));
+    assert!(
+        shown
+            .iter()
+            .all(|f| f.bold == Some(true) && f.size == Some(Size::Fixed(42)))
+    );
+}
+
+#[gpui::test]
+fn labels_are_shown_when_asked_for_and_live_keeps_what_it_has(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    options(&mut cx, &operator, true);
+    // Without labels their font has nothing to do.
+    click(&mut cx, "options-label-font");
+    assert!(cx.debug_bounds("options-label-font-panel").is_none());
+    click(&mut cx, "options-label-show");
+    cx.run_until_parked();
+    click(&mut cx, "options-label-font");
+    pick(&mut cx, "font-size", "font-size-3");
+    let sent = operator.read_with(&cx, |o, _| submitted(o));
+    ok(&mut cx, &operator);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(submitted(o), sent, "the slide on Live is not sent again");
+        let slides = o.preview.iter().flat_map(|item| item.slides.iter());
+        let wanted: Vec<_> = slides.map(|slide| Some(slide.label.clone())).collect();
+        assert!(!wanted.is_empty() && labels(o) == wanted, "{:?}", labels(o));
+        let slide = &o.preview.as_ref().unwrap().slides[0];
+        let font = &slide.verse.as_ref().unwrap().reference_font;
+        assert_eq!((font.percent, font.underline), (60, Some(true)));
+        assert!(!slide.said().contains(&slide.label), "no word of the song");
+        let live = o.live.as_ref().unwrap();
+        assert!(live.slides.iter().all(|slide| slide.verse.is_none()));
+    });
+    // Turned off, they are gone.
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-label-show");
+    ok(&mut cx, &operator);
+    assert!(operator.read_with(&cx, |o, _| labels(o).iter().all(Option::is_none)));
+}
+
+#[gpui::test]
+fn effects_and_margins_start_from_the_ones_of_easyworship(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = opened(cx);
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    click(&mut cx, "options-tab-outline");
+    // Nothing of an outline can be chosen before there is one.
+    click(&mut cx, "outline-size");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("outline-size-0").is_none());
+    pick(&mut cx, "outline-style", "outline-style-2");
+    pick(&mut cx, "outline-size", "outline-size-2");
+    click(&mut cx, "options-tab-shadow");
+    pick(&mut cx, "shadow-style", "shadow-style-2");
+    click(&mut cx, "options-tab-margins");
+    pick(&mut cx, "margin-left", "margin-left-7");
+    ok(&mut cx, &operator);
+    let format = operator.read_with(&cx, |o, _| formats(o)[0].clone());
+    let (outline, shadow) = (format.outline.unwrap(), format.shadow.unwrap());
+    assert!(outline.enabled && shadow.enabled);
+    assert_eq!((outline.size, outline.opacity), (3, 100));
+    assert_eq!(
+        (shadow.angle, shadow.offset, shadow.blur, shadow.opacity),
+        (315, 16, 8, 90)
+    );
+    let margins = format.margins.unwrap();
+    assert_eq!(
+        (margins.left, margins.top, margins.right, margins.bottom),
+        (96, 32, 32, 32)
+    );
+    settle(&mut cx, &operator, "stored", |o| o.settings_idle());
+    let text = std::fs::read_to_string(dir.path().join("settings.txt")).unwrap();
+    let stored = sela::settings::parse(&text).unwrap();
+    assert_eq!(stored.fonts.song, format);
+    // Reset and Cancel keep them, Reset and OK do not.
+    for (button, kept) in [("dialog-cancel", true), ("dialog-confirm", false)] {
+        options(&mut cx, &operator, true);
+        click(&mut cx, "options-song-font");
+        click(&mut cx, "font-reset");
+        click(&mut cx, button);
+        rest(&mut cx, &operator);
+        let now = operator.read_with(&cx, |o, _| formats(o)[0].clone());
+        assert_eq!(now == format, kept, "{button}");
+    }
+}
+
+#[gpui::test]
+fn keys_change_a_font_and_escape_closes_its_list_first(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-copyright-font");
+    click(&mut cx, "font-underline");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("font-underline-0").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("font-underline-0").is_none(), "the list");
+    assert!(
+        cx.debug_bounds("options-dialog").is_some(),
+        "not the dialog"
+    );
+    // A size between two of the list steps to its neighbors.
+    operator.update(&mut cx, |o, _| {
+        let draft = o.settings.fonts.draft.as_mut().unwrap();
+        draft.copyright.size = Some(Size::Fixed(25));
+    });
+    click(&mut cx, "font-size");
+    cx.simulate_keystrokes("escape down");
+    let size = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            o.settings.fonts.draft.as_ref().unwrap().copyright.size
+        })
+    };
+    assert_eq!(size(&cx), Some(Size::Fixed(28)));
+    cx.simulate_keystrokes("up");
+    assert_eq!(size(&cx), Some(Size::Fixed(24)));
+    // After its last field come Reset, the next check box and License Info.
+    click(&mut cx, "font-align");
+    cx.simulate_keystrokes("escape tab enter");
+    assert_eq!(size(&cx), None, "Reset");
+    operator.update(&mut cx, |o, _| {
+        let draft = o.settings.fonts.draft.as_mut().unwrap();
+        draft.copyright.size = Some(Size::Fixed(24));
+    });
+    cx.simulate_keystrokes("tab");
+    assert!(cx.update(|window, cx| operator.read(cx).settings.song.check_focused(1, window)));
+    click(&mut cx, "dialog-confirm");
+    let font = operator.read_with(&cx, |o, _| o.settings.current.copyright.font.clone());
+    assert_eq!(font.size, Some(Size::Fixed(24)));
+}
+
+#[gpui::test]
+fn verses_have_the_default_font_and_not_that_of_songs(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    operator.update(&mut cx, |o, _| {
+        o.scripture.bundles = super::scripture::bundles();
+        o.settings.current.fonts.default.color = Some([9, 8, 7]);
+        o.settings.current.fonts.song.color = Some([1, 1, 1]);
+        o.settings.current.fonts.show_label = true;
+    });
+    tab(&mut cx, "Scriptures");
+    settle(&mut cx, &operator, "translations", |o| {
+        !o.scripture.translations.is_empty()
+    });
+    super::scripture::type_box(&mut cx, &operator, "Psalm 119:1-3");
+    settle(&mut cx, &operator, "the psalm", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|item| !item.verses.is_empty())
+    });
+    let color = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            let slide = &o.preview.as_ref().unwrap().slides[0];
+            slide.part_format(Part::Words).unwrap().color
+        })
+    };
+    assert_eq!(color(&cx), Some([9, 8, 7]));
+    // Options reach verses in Preview at once.
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.fonts.default.color = Some([5, 5, 5]);
+    });
+    settle(&mut cx, &operator, "dressed", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|item| item.slides[0].format.color == Some([5; 3]))
+    });
+}
+
+#[gpui::test]
+fn the_copyright_font_is_looked_for_again_once_the_fonts_are_known(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    let faces = |o: &Operator| o.preview.as_ref().unwrap().resolved.clone().unwrap();
+    for (font, again) in [(None, false), (Some("FreeSans"), true)] {
+        operator.update(&mut cx, |o, _| {
+            let mut song = slide_tiles::long_song(1, 1);
+            song.copyright = "(c) 2020".into();
+            let strip = sela::slides::CopyrightStrip::of(&song).map(std::sync::Arc::new);
+            o.preview.as_mut().unwrap().copyright = strip;
+            o.settings.current.copyright.font.font = font.map(Into::into);
+        });
+        let was = operator.read_with(&cx, |o, _| faces(o));
+        operator.update(&mut cx, |o, cx| o.fonts_scanned(cx));
+        rest(&mut cx, &operator);
+        let now = operator.read_with(&cx, |o, _| faces(o));
+        assert_eq!(!std::sync::Arc::ptr_eq(&was, &now), again, "{font:?}");
+    }
+}
+
+#[gpui::test]
+fn a_presentation_has_none_of_these_fonts_and_no_label(cx: &mut TestAppContext) {
+    let blank = |song: &mut sela::storage::Song| {
+        let kind = sela::element::SlideKind::Blank;
+        song.sections[0].elements.kind = Some(kind);
+    };
+    let (mut cx, operator, _dir) = super::item_look::open_with(cx, "apply", blank, None);
+    show(&mut cx, &operator, "schedule-item-0");
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.fonts.default.color = Some([9, 8, 7]);
+        o.settings.current.fonts.song.italic = Some(true);
+        o.settings.current.fonts.show_label = true;
+    });
+    rest(&mut cx, &operator);
+    operator.read_with(&cx, |o, _| {
+        let item = o.preview.as_ref().unwrap();
+        assert!(item.is_presentation());
+        assert_eq!(item.fonts_stamp, o.settings.current.fonts.stamp());
+        assert!(labels(o).iter().all(Option::is_none));
+        let mut formats = formats(o).into_iter();
+        assert!(formats.all(|f| f.color.is_none() && f.italic.is_none()));
+    });
+}
+
+#[gpui::test]
+fn a_label_font_goes_back_with_reset_and_closes_with_its_box(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-label-show");
+    cx.run_until_parked();
+    click(&mut cx, "options-label-font");
+    pick(&mut cx, "font-size", "font-size-3");
+    pick(&mut cx, "font-underline", "font-underline-1");
+    let draft = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            let fonts = &o.settings.fonts.draft.as_ref().unwrap().fonts;
+            (fonts.label_percent, fonts.label.underline)
+        })
+    };
+    assert_eq!(draft(&cx), (60, Some(false)));
+    click(&mut cx, "font-reset");
+    assert_eq!(draft(&cx), (100, Some(true)));
+    // Off and on again, its menu is not open.
+    click(&mut cx, "options-label-show");
+    click(&mut cx, "options-label-show");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("options-label-font-panel").is_none());
+    assert!(cx.debug_bounds("options-label-font").is_some());
+}
+
+#[gpui::test]
+fn a_font_that_is_not_installed_is_named_in_preview(cx: &mut TestAppContext) {
+    let copyright = |song: &mut sela::storage::Song| song.copyright = "1999 Somebody".into();
+    let (mut cx, operator, _dir) = super::item_look::open_with(cx, "apply", copyright, None);
+    settle(&mut cx, &operator, "the fonts", |_| {
+        sela::fonts::shared().catalog().is_some()
+    });
+    show(&mut cx, &operator, "schedule-item-0");
+    operator.update(&mut cx, |o, _| {
+        let strip = &mut o.settings.current.copyright;
+        strip.font.font = Some("No Such Strip".into());
+        o.settings.current.fonts.song.font = Some("No Such Song".into());
+    });
+    rest(&mut cx, &operator);
+    let named = |cx: &VisualTestContext, name: &str| {
+        operator.read_with(cx, |o, _| {
+            o.theme_notes().iter().filter(|n| n.contains(name)).count()
+        })
+    };
+    assert_eq!(
+        (named(&cx, "No Such Song"), named(&cx, "No Such Strip")),
+        (1, 1)
+    );
+    operator.update(&mut cx, |o, _| o.settings.current.copyright.display = false);
+    assert_eq!(named(&cx, "No Such Strip"), 0, "it is not drawn");
+}

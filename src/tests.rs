@@ -35,6 +35,7 @@ mod media_backend;
 mod media_items;
 mod navigation;
 mod open_items;
+mod output_fonts;
 mod pending_go_live;
 mod playlist;
 mod presentations;
