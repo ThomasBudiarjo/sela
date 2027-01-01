@@ -1236,6 +1236,43 @@ fn a_late_monitor_list_still_starts_the_stage(cx: &mut TestAppContext) {
     });
 }
 
+/// M1-16a: never on a monitor that shows a part of the audience's picture.
+#[gpui::test]
+fn the_stage_avoids_every_monitor_of_a_custom_position(cx: &mut TestAppContext) {
+    let at = |name, x| settings::MonitorInfo {
+        x,
+        ..monitor(name, x == 0)
+    };
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        vec!["apply"],
+        &format!("{ENABLED}output_monitor=B\noutput_place=2000,0,1840,1080\n"),
+        false,
+        vec![at("P", 0), at("A", 1920), at("B", 3840)],
+    );
+    let operator = rig.operator.clone();
+    settle(&mut rig.cx, &operator, "monitors", |o| {
+        o.settings.monitors.is_some()
+    });
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "stage started", stage_connected);
+    assert_eq!(*rig.monitors.lock().unwrap(), ["name:B".to_string()]);
+    // One pixel further, and it is on both.
+    operator.update(&mut rig.cx, |o, _| {
+        let place = o.settings.current.output_place.as_mut().unwrap();
+        place.width += 1;
+        o.toggle_output();
+        o.toggle_output();
+        assert!(o.stage.output.is_none());
+        assert_eq!(
+            o.stage.note.as_deref(),
+            Some(sela::t!(sela::i18n::Msg::StageNoMonitor))
+        );
+    });
+}
+
 /// Review finding: Live output turned on before the stored settings loaded
 /// never started the enabled stage.
 #[gpui::test]

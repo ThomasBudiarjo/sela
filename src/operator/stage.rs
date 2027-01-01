@@ -171,6 +171,7 @@ impl Operator {
             settings::stage_monitor_arg(
                 current.stage.monitor.as_deref(),
                 current.output_monitor.as_deref(),
+                current.output_place,
                 self.settings.monitors.as_deref(),
             )
         };

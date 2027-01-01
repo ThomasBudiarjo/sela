@@ -57,8 +57,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    Linux (record at the end). Next: PP-DSP-07 with EW, and a run on Windows, where the keyboard
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
-   Copyright Font, capitals and the table of Slide Labels, on Linux (record at the end). Next:
-   screen margins, custom position and Live output at start; PP-OPT-02 and PP-OPT-03 with EW.
+   Copyright Font, capitals, the table of Slide Labels, screen margins, custom position and Live
+   output at start, on Linux (records at the end). Next: PP-OPT-02 to PP-OPT-04 with EW; open are
+   superscript, letter opacity, other outlines, word wrap and the Presentations tab.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6691,3 +6692,30 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the Windows cross-check and 36 X11 scripts. Only these lines changed afterwards.
 - Not run: Windows, a real GPU, a real screen reader, comparison with EW (PP-OPT-03).
 - Next: screen margins, custom position and Live output at start, the last part of M1-16a.
+
+### M1-16a — Place of the output, fourth part (2027-01-01)
+
+- State: **active** (EW8-OBS-121, THO-1004). Screen Margins and Custom Position in Options › Main
+  Output › General, and Show live screen on startup under Advanced. Rules: `docs/operator-shell.md`,
+  Where the output is.
+- Decisions: margins are pixels, and slides are laid out for what they leave; they reach the output that
+  is on (wire frame 14); a custom position starts the output again; Live output at start is off at
+  first, unlike EW. All are best guesses (PP-OPT-04).
+- Review of candidate `8890aabf`: one blocker, margins changed while a slide was live could end the
+  output, since a frame was taken from the swapchain and never presented, which Vulkan does not give
+  back. Two major findings: black instead of the logo for up to a second, and a paused video that played
+  again from its start. Three minor ones: Tab went to numbers out of sight, the stage could cover a part
+  of an output over two monitors, and a projector connected later was not found. All are fixed, each
+  with a test or a step of the native script, the logo by a probe.
+- Second review, of candidate `31d9e4d6`: two major findings, both in these fixes. A Logo asked for just
+  as the margins changed was refused and never sent again, and a video that had ended could jump to its
+  first frame, since FFmpeg takes whole milliseconds. Three minor ones: an element on the next slide took
+  the pause of the same video in another size, Pause pressed while the new size was prepared was lost,
+  and a monitor found meanwhile moved the keyboard from Custom Position. All are fixed, with tests.
+- 54 rules were taken out one by one: each time a test failed, ten of them only after a test was added or
+  made stricter.
+- Full gate `scripts/gate.sh` on candidate `f2d70ad1`: PASS, 1,148 library and 844 program tests,
+  the Windows cross-check and 37 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, monitors of different scale, a real GPU, comparison with EW (PP-OPT-04).
+- Next: superscript, letter opacity, other outlines and word wrap of the font menus, or the next ticket
+  of the gaps.

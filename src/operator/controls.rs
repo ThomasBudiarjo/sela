@@ -1421,7 +1421,8 @@ impl Operator {
                     self.proceed(then, window, cx);
                 }
                 Some(Dialog::Options) => {
-                    if !self.check_services(window, cx)
+                    if !self.check_output(window, cx)
+                        || !self.check_services(window, cx)
                         || !self.check_labels(window, cx)
                         || !self.check_clock(window, cx)
                     {

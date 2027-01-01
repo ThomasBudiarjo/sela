@@ -7,6 +7,7 @@ use sela::{
         ACKNOWLEDGMENT, Launch, Loss, Refusal, STARTUP, Status, Stream, Supervisor,
         previous::{self, Record},
     },
+    output_place,
     playback::{Level, MediaAction, MediaStatus, PlayState},
     scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
     transport::Frame,
@@ -66,6 +67,12 @@ fn fake_audience() {
                 "shared-stranger" => Frame::front(Epoch(epoch.0 ^ 1), true).write(out()).unwrap(),
                 _ => frame.write(out()).unwrap(),
             }
+            continue;
+        }
+        if frame.is_margins() {
+            let (_, margins) = frame.into_margins().unwrap();
+            let inside = output_place::inside(margins, EXTENT).1;
+            Frame::surface(epoch, inside).write(out()).unwrap();
             continue;
         }
         let stamp = frame.command_stamp().unwrap();
@@ -441,6 +448,26 @@ fn surface_change_refuses_old_extent_cues() {
     until(&mut output, "resized cue applied", |o| {
         o.live() == confirmed(2)
     });
+}
+
+#[test]
+fn margins_reach_a_renderer_that_still_starts_and_one_with_a_cue_on_its_way() {
+    let margins = |left| output_place::margins([left, 0, 0, 60]).unwrap();
+    let inside = |left| output_place::inside(margins(left), EXTENT).1;
+    let has = |wanted| move |o: &Supervisor| matches!(o.status(), Status::Connected { extent, .. } if extent == wanted);
+    let mut output = start("apply");
+    output.set_margins(margins(20));
+    // The newest counts.
+    output.set_margins(margins(40));
+    until(&mut output, "the margins asked for before", has(inside(40)));
+    output.present(cue(1, inside(40)), Instant::now()).unwrap();
+    until(&mut output, "the first slide", |o| o.live() == confirmed(1));
+
+    let mut output = connected("shared-busy");
+    output.present(cue(1, EXTENT), Instant::now()).unwrap();
+    output.set_margins(margins(100));
+    until(&mut output, "ahead of the cue's receipt", has(inside(100)));
+    assert!(output.in_flight().is_some());
 }
 
 #[test]

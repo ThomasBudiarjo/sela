@@ -4,10 +4,11 @@
 use super::codecs::slide_formats;
 use super::{config, corpus, mutated, within};
 use crate::capitals::{Capitals, Listed};
-use crate::format::SlideFormat;
+use crate::format::{Margins, SlideFormat};
 use crate::i18n::Language;
 use crate::labels::{Label, Labels, OTHER};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
+use crate::output_place::{self, MAX_SCREEN_MARGIN, OutputPlace};
 use crate::pane_layout::{Layout, Placement};
 use crate::settings::{self, MAX_RECENT, ParseError, Settings, StageSettings};
 use crate::slides::CopyrightOptions;
@@ -44,6 +45,9 @@ const TOKENS: &[&str] = &[
     "sela-settings 0\n",
     "sela-settings 4294967296\n",
     "output_monitor=",
+    "output_place=-1920,0,1280,720\n",
+    "screen_margins=10,20,30,40\n",
+    "live_on_start=1\n",
     "language=",
     "id",
     "en",
@@ -131,6 +135,22 @@ fn labels() -> impl Strategy<Value = Labels> {
     })
 }
 
+/// Where the output is, its margins, and whether it starts by itself.
+fn output() -> impl Strategy<Value = (Option<OutputPlace>, Margins, bool)> {
+    let at = || -32768i32..=32767;
+    let place = (at(), at(), 120u32..=4096, 120u32..=4096);
+    let place = place.prop_map(|(x, y, width, height)| OutputPlace {
+        x,
+        y,
+        width,
+        height,
+    });
+    let side = || 0..=MAX_SCREEN_MARGIN;
+    let margins = [side(), side(), side(), side()];
+    let margins = margins.prop_map(|sides| output_place::margins(sides).unwrap());
+    (proptest::option::of(place), margins, any::<bool>())
+}
+
 fn capitals() -> impl Strategy<Value = Option<Capitals>> {
     proptest::option::of(proptest::sample::select(&Capitals::ALL[..]))
 }
@@ -195,6 +215,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             LABEL_SIZES,
             (any::<bool>(), any::<String>(), capitals(), capitals()),
             labels(),
+            output(),
         ),
     )
         .prop_map(
@@ -214,11 +235,15 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     label_percent,
                     (on, words, all, songs),
                     labels,
+                    (output_place, screen_margins, live_on_start),
                 ),
             )| {
                 (default.capitals, song.capitals) = (all, songs);
                 let mut settings = Settings {
                     output_monitor,
+                    output_place,
+                    screen_margins,
+                    live_on_start,
                     language,
                     song_order: SongOrder { sort, descending },
                     layout,

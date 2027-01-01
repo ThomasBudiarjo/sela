@@ -851,8 +851,9 @@ or hardware claim (M2-08).
   as Logo Background"); videos as schedule items of their own; the Videos
   list context menu (delete, rename, relink; the preflight report's Locate…
   already repairs videos).
-- Resizing the audience restarts a background video (the new extent is a new
-  playback).
+- Resizing the audience or changing its margins begins a background video that
+  repeats again (the new extent is a new playback). One that plays once goes on
+  from its place, and one that is paused or has ended stays so.
 - Next-cue preload, GPU memory budgets, hardware decode, 1080p60 and 4K
   pacing (M2-05, M2-08); the EasyWorship observations PP-VP-01..13.
 

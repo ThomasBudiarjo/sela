@@ -700,6 +700,7 @@ Tests: `transition::tests`, `audience::change::tests`, the GPU comparisons with 
 | Kind | Lane | Content |
 | --- | --- | --- |
 | 13 FRONT (version 1), both ways | none | Epoch, then 1 for in front of the operator window or 0 for aside. Anything else is refused |
+| 14 MARGINS (version 1), operator to renderer | none | Epoch, then left, top, right and bottom in pixels, 16 bits each. One over 2000 is refused |
 
 - The renderer sends it after Ready when it shares the operator's monitor, and only then. That
   is how the operator knows.

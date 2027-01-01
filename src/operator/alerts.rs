@@ -247,7 +247,8 @@ impl Operator {
         };
         let mut changed = output.alert_report().is_some_and(|r| state.follow(r));
         if let Some((revision, _)) = output.alerts_rejected()
-            && state.sent.as_ref().is_some_and(|s| s.revision == revision)
+            // Of another size it is sent again below.
+            && state.sent.as_ref().is_some_and(|s| s.revision == revision && s.extent == extent)
             && state.note.is_none()
         {
             state.note = Some(t!(Msg::AlertsRefused).into());

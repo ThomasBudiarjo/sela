@@ -115,10 +115,28 @@ A service needs a second display. With one monitor, see
 5. Press **Live ○ Off** in the toolbar. The Live pane shows "Starting live
    output…", then "Live output" with the size. The button says **Live ● On**.
 
+To have step 5 done for you, tick **Show live screen on startup** under
+**Advanced** in Options.
+
 The output starts empty. Nothing shows until you go live. If Live output is on
 when you change the monitor, Sela restarts the output, so go live again. If a
 saved monitor is missing, the status row says so and Sela uses the first
 non-primary monitor.
+
+### When the picture does not fit the screen
+
+Both are under **Main Output** and **General** in Options.
+
+If the projector or TV cuts off the edges, type how many pixels to leave free
+under **Screen margins**. Press **OK**: Live output stays on, and the slide
+becomes smaller with black around it. A background video that repeats begins
+again, so do this before the service.
+
+If the output should cover only part of a screen, or several screens, choose
+**Custom Position** under **Output monitor** and type **Left**, **Top**,
+**Width** and **Height**. They count from the top left of the main monitor, so a
+second monitor to the right of a 1920 pixels wide one starts at 1920. Sela
+restarts the output, so go live again.
 
 ### One monitor
 

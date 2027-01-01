@@ -199,6 +199,44 @@ fn a_switch_keeps_the_audience_and_swaps_library_and_schedule(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_switch_takes_the_margins_along_and_never_turns_live_output_on(cx: &mut TestAppContext) {
+    use sela::{
+        output_place,
+        settings::{self, Settings},
+    };
+    let profiles = two();
+    save_song(&library_in(&profiles.youth), None, "Youth Song", "Words");
+    let margins = output_place::margins([100, 0, 0, 20]).unwrap();
+    let youth = Settings {
+        screen_margins: margins,
+        live_on_start: true,
+        ..Settings::default()
+    };
+    settings::save(&settings::path_in(&profiles.youth), &youth).unwrap();
+    let library = library_with_song(&profiles.default);
+    let (mut cx, operator) = start(cx, &profiles, library);
+    choose(&mut cx, "bar-profiles-1");
+    finish_switch(&mut cx, &operator);
+    settle(&mut cx, &operator, "the other library", |o| {
+        o.settings_loaded() && o.settings.monitors.is_some() && o.autosave_ready()
+    });
+    assert!(operator.read_with(&cx, |o, _| o.output.is_none()));
+
+    let inside = output_place::inside(margins, FAKE_EXTENT).1;
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "with margins", |o| {
+        o.output_extent == Some(inside)
+    });
+    let session = operator.read_with(&cx, |o, _| o.output_session);
+    choose(&mut cx, "bar-profiles-0");
+    finish_switch(&mut cx, &operator);
+    settle(&mut cx, &operator, "without them", |o| {
+        o.output_extent == Some(FAKE_EXTENT)
+    });
+    assert_eq!(operator.read_with(&cx, |o, _| o.output_session), session);
+}
+
+#[gpui::test]
 fn the_window_takes_the_color_and_the_tabs_of_the_new_profile(cx: &mut TestAppContext) {
     use sela::settings::{self, Settings};
     let profiles = two();

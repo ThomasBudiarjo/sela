@@ -7,8 +7,10 @@ use crate::{
     clocks::{self, Target, Timer},
     delivery::{Acknowledgment, Command, DeliveryError, Epoch, Lane, Outcome, Payload, Stamp},
     fonts::Face,
+    format::Margins,
     i18n::Language,
     masks::Layer,
+    output_place,
     playback::{AudioState, Clip, Level, MediaAction, MediaStatus, PlayState},
     scene::{
         ContentVersion, Extent, Film, MAX_VIDEO_PATH, PreparedBackground, PreparedCue,
@@ -62,6 +64,9 @@ const TRANSITIONS: u8 = 12;
 /// monitor (M1-03c): in front of the operator window or aside. No command and
 /// on no lane, so nothing holds it back; the renderer answers with its own.
 const FRONT: u8 = 13;
+/// Version 1 only, operator to renderer (M1-16a): the margins around the picture.
+/// No command and on no lane; a surface report follows when they change its size.
+const MARGINS: u8 = 14;
 /// Every text at its bound fits (8 x 200 and 8 x 12 characters of 4 bytes),
 /// with the styles, timers and fonts of the messages.
 const MAX_ALERT_BODY: usize = 16 * 1024 + alerts::MAX_FACE_BYTES;
@@ -85,6 +90,7 @@ fn length(kind: u8) -> io::Result<usize> {
         ALERT_REPORT => Ok(38),
         TRANSITIONS => Ok(29 + Transitions::BYTES),
         FRONT => Ok(17),
+        MARGINS => Ok(24),
         _ => Err(invalid()),
     }
 }
@@ -766,6 +772,29 @@ impl Frame {
             Epoch(u128::from_le_bytes(b[..16].try_into().unwrap())),
             front,
         ))
+    }
+    pub fn margins(epoch: Epoch, margins: Margins) -> Self {
+        let mut f = Self::new(MARGINS);
+        let b = &mut f.bytes[HEADER..];
+        b[..16].copy_from_slice(&epoch.0.to_le_bytes());
+        for (at, side) in output_place::sides(margins).into_iter().enumerate() {
+            b[16 + at * 2..18 + at * 2].copy_from_slice(&side.to_le_bytes());
+        }
+        f
+    }
+    pub fn into_margins(self) -> io::Result<(Epoch, Margins)> {
+        if !self.is_margins() {
+            return Err(invalid());
+        }
+        let b = &self.bytes[HEADER..];
+        let sides = [16, 18, 20, 22].map(|at| u16::from_le_bytes([b[at], b[at + 1]]));
+        Ok((
+            Epoch(u128::from_le_bytes(b[..16].try_into().unwrap())),
+            output_place::margins(sides).ok_or_else(invalid)?,
+        ))
+    }
+    pub fn is_margins(&self) -> bool {
+        self.bytes[4] == 1 && self.bytes[5] == MARGINS
     }
     pub fn is_front(&self) -> bool {
         self.bytes[4] == 1 && self.bytes[5] == FRONT
@@ -1784,6 +1813,19 @@ mod tests {
             wire[HEADER + 16] = 2;
             assert!(Frame::read(wire.as_slice()).unwrap().into_front().is_err());
         }
+    }
+
+    #[test]
+    fn margins_round_trip_and_rejection() {
+        let margins = output_place::margins([1, 300, 5, 2000]).unwrap();
+        let mut wire = Vec::new();
+        Frame::margins(Epoch(7), margins).write(&mut wire).unwrap();
+        let frame = Frame::read(wire.as_slice()).unwrap();
+        assert!(frame.is_margins() && frame.command_stamp().is_err());
+        assert_eq!(frame.into_margins().unwrap(), (Epoch(7), margins));
+        wire[HEADER + 23] = 0xff;
+        let frame = Frame::read(wire.as_slice()).unwrap();
+        assert!(frame.into_margins().is_err());
     }
 
     #[test]

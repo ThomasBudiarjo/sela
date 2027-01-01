@@ -898,10 +898,13 @@ impl Operator {
     }
 
     /// The layer to send. A Logo intent covers with Black until the logo for
-    /// this surface is with the renderer, so text never shows in between.
+    /// this surface is with the renderer, so text never shows in between. One
+    /// that is up in another size stays up meanwhile.
     pub(crate) fn wire_layer(&self) -> Layer {
+        let confirmed = self.output.as_ref().and_then(Supervisor::mask);
+        let up = confirmed == Some(Layer::Logo) && self.logo_sent.is_some();
         match self.masks.layer() {
-            Layer::Logo if !self.logo_ready() => Layer::Black,
+            Layer::Logo if !up && !self.logo_ready() => Layer::Black,
             layer => layer,
         }
     }
@@ -1089,6 +1092,7 @@ impl Operator {
         self.video.refused_film = None;
         self.assets.drop_held();
         self.output_session += 1;
+        self.settings.start_live = false;
         if self.output.take().is_none() {
             let launcher = self.launcher.clone();
             self.output = Some(Supervisor::start(
@@ -1101,6 +1105,9 @@ impl Operator {
         }
         if self.settings.current.transitions != Transitions::default() {
             self.send_transitions();
+        }
+        if self.settings.current.screen_margins != Default::default() {
+            self.send_margins();
         }
         self.live_message = None;
         // A new session never replays earlier intent; Go Live must be repeated.

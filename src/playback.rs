@@ -249,9 +249,14 @@ impl Default for Timeline {
 
 impl Timeline {
     pub fn new() -> Self {
+        Self::at(Duration::ZERO)
+    }
+
+    /// Primed, to start from `place`.
+    pub fn at(place: Duration) -> Self {
         Self {
             state: PlayState::Primed,
-            base: Duration::ZERO,
+            base: place,
             since: None,
         }
     }
@@ -268,11 +273,11 @@ impl Timeline {
         }
     }
 
-    /// The cue was applied: a primed video starts from its first frame.
+    /// The cue was applied: a primed video starts from the frame it shows.
     /// Idempotent for a video already running (a later slide sharing it).
     pub fn start(&mut self, now: Instant) {
         if self.state == PlayState::Primed {
-            self.run(Duration::ZERO, now);
+            self.run(self.base, now);
         }
     }
 

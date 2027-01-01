@@ -5,6 +5,7 @@ use crate::{
     delivery::{
         Acknowledgment, Counters, Delivery, DeliveryError, Epoch, Lane, LiveState, Outcome, Stamp,
     },
+    format::Margins,
     masks::{Layer, Submission, SubmissionState, Submissions, UNTAGGED},
     playback::{Level, MediaAction, MediaStatus},
     scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
@@ -140,6 +141,8 @@ pub struct Supervisor {
     front: Option<bool>,
     front_in_flight: Option<(bool, Instant)>,
     wanted_front: Option<bool>,
+    /// To send once the renderer is ready (M1-16a).
+    wanted_margins: Option<Margins>,
 }
 
 impl Supervisor {
@@ -192,6 +195,7 @@ impl Supervisor {
             front: None,
             front_in_flight: None,
             wanted_front: None,
+            wanted_margins: None,
         };
         if spawned.is_err() {
             this.lose(Loss::Spawn);
@@ -352,6 +356,22 @@ impl Supervisor {
         }
     }
 
+    /// The margins around the picture. The renderer reports another surface when
+    /// they change its size; what it shows stays until a picture of that size.
+    pub fn set_margins(&mut self, margins: Margins) {
+        if !matches!(self.status, Status::Lost(_)) {
+            self.wanted_margins = Some(margins);
+            self.send_margins();
+        }
+    }
+    fn send_margins(&mut self) {
+        if self.max_dimension.is_some()
+            && let Some(margins) = self.wanted_margins.take()
+        {
+            self.post(Ok(Frame::margins(self.epoch, margins)));
+        }
+    }
+
     /// Accepted while starting, so the operator's masks carry into a new
     /// session; sent once the renderer reports its surface.
     pub fn set_mask(&mut self, layer: Layer, now: Instant) -> Result<(), Refusal> {
@@ -493,6 +513,8 @@ impl Supervisor {
                 return Err(Loss::Protocol);
             }
             self.max_dimension = Some(max);
+            // Before it reports its surface, which then has them already.
+            self.send_margins();
         } else if frame.is_surface() {
             let (epoch, extent) = frame.into_surface().map_err(|_| Loss::Protocol)?;
             let max_texture_dimension = self.max_dimension.ok_or(Loss::Protocol)?;

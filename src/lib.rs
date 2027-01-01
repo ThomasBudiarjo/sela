@@ -30,6 +30,7 @@ pub mod masks;
 pub mod media;
 pub mod output;
 pub mod output_fonts;
+pub mod output_place;
 pub mod pane_layout;
 pub mod playback;
 pub mod preflight;

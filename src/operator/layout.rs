@@ -117,6 +117,7 @@ impl Operator {
 impl Render for Operator {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.reveal_label(window, cx);
+        self.reveal_output(window, cx);
         if let Some(log) = &mut self.frame_log {
             log.tick(self.catalog.len());
         }

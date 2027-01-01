@@ -466,6 +466,13 @@ Common Windows prerequisites are listed once in
   With a song live press the new key and the old one; with Psalm 119 live press S, 1, 1, 9, Enter, and
   S, Enter. Can EMPTY, OTHER and SCRIPTURE be removed? Import a library with a part named REFF. Sela
   now: see [Slide Labels](operator-shell.md). Re-run: `slide-labels-x11.py`.
+- [ ] **PP-OPT-04 Place of the output** (EW8-OBS-121, M1-16a). Steps, with two monitors and a slide
+  live: set margins of 100, 50, 0 and 0. Is a picture cropped, squeezed or made smaller, are lines
+  broken again, and do Black, a video and an alert keep to the margins? Does OK interrupt Live? What is
+  the largest number? Choose Custom Position: which numbers are there first, what does a place outside
+  every monitor do, and one over two monitors? Start EW with and without "Show live screen on startup",
+  also with one monitor. Sela now: see [Where the output is](operator-shell.md). On Windows also with
+  two monitors of different scale. Re-run: `output-place-x11.py`.
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main
   Output › Scripture to the end, open Transitions › Show More, read every
   Alternate Output and Foldback tab, scroll Slide Labels below <EMPTY>.

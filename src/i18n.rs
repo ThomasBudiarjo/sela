@@ -599,6 +599,16 @@ pub enum Msg {
     NotAvailable,
     MonitorHeading,
     MonitorHint,
+    CustomPosition,
+    OutputPositionHeading,
+    OutputPositionHint,
+    OutputPlaceBad,
+    PlaceLarge,
+    PlaceNowhere,
+    ScreenMarginsHeading,
+    ScreenMarginsHint,
+    ScreenMarginBad,
+    OptionsLiveOnStart,
     DetectingMonitors,
     DefaultMonitor,
     PrimarySuffix,
@@ -2232,6 +2242,16 @@ impl Msg {
         Msg::NotAvailable,
         Msg::MonitorHeading,
         Msg::MonitorHint,
+        Msg::CustomPosition,
+        Msg::OutputPositionHeading,
+        Msg::OutputPositionHint,
+        Msg::OutputPlaceBad,
+        Msg::PlaceLarge,
+        Msg::PlaceNowhere,
+        Msg::ScreenMarginsHeading,
+        Msg::ScreenMarginsHint,
+        Msg::ScreenMarginBad,
+        Msg::OptionsLiveOnStart,
         Msg::DetectingMonitors,
         Msg::DefaultMonitor,
         Msg::PrimarySuffix,
@@ -3913,6 +3933,22 @@ impl Msg {
             Self::NotAvailable => "not available",
             Self::MonitorHeading => "Output monitor",
             Self::MonitorHint => "The audience output opens on this monitor.",
+            Self::CustomPosition => "Custom Position",
+            Self::OutputPositionHeading => "Output position",
+            Self::OutputPositionHint => {
+                "In pixels of the whole desktop. Choose Custom Position to change it."
+            }
+            Self::OutputPlaceBad => {
+                "Use whole numbers: a position from -32768 to 32767, a size from 120 to 8192"
+            }
+            Self::PlaceLarge => "This size is too large for the output",
+            Self::PlaceNowhere => "No monitor shows the custom position of the output",
+            Self::ScreenMarginsHeading => "Screen margins",
+            Self::ScreenMarginsHint => {
+                "Black space around the picture, in pixels. Use it when the screen cuts off the edges."
+            }
+            Self::ScreenMarginBad => "A screen margin is a whole number from 0 to 2000",
+            Self::OptionsLiveOnStart => "Show live screen on startup",
             Self::DetectingMonitors => "Detecting monitors…",
             Self::DefaultMonitor => "Default (first non-primary monitor)",
             Self::PrimarySuffix => " · primary",
@@ -5888,6 +5924,22 @@ impl Msg {
             Self::NotAvailable => "belum tersedia",
             Self::MonitorHeading => "Monitor output",
             Self::MonitorHint => "Output audiens terbuka di monitor ini.",
+            Self::CustomPosition => "Posisi Khusus",
+            Self::OutputPositionHeading => "Posisi output",
+            Self::OutputPositionHint => {
+                "Dalam piksel seluruh desktop. Pilih Posisi Khusus untuk mengubahnya."
+            }
+            Self::OutputPlaceBad => {
+                "Pakai bilangan bulat: posisi -32768 sampai 32767, ukuran 120 sampai 8192"
+            }
+            Self::PlaceLarge => "Ukuran ini terlalu besar untuk output",
+            Self::PlaceNowhere => "Tidak ada monitor yang menampilkan posisi khusus output",
+            Self::ScreenMarginsHeading => "Margin layar",
+            Self::ScreenMarginsHint => {
+                "Ruang hitam di sekeliling gambar, dalam piksel. Pakai bila tepi gambar terpotong di layar."
+            }
+            Self::ScreenMarginBad => "Margin layar adalah bilangan bulat dari 0 sampai 2000",
+            Self::OptionsLiveOnStart => "Nyalakan output langsung saat Sela dibuka",
             Self::DetectingMonitors => "Mendeteksi monitor…",
             Self::DefaultMonitor => "Bawaan (monitor non-primer pertama)",
             Self::PrimarySuffix => " · primer",
@@ -7424,7 +7476,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1619);
+        assert_eq!(Msg::ALL.len(), 1629);
     }
 
     #[test]

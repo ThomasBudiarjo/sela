@@ -1179,3 +1179,32 @@ table), `src/operator/options/labels.rs` (its page), `bind_label_keys` in `src/m
 
 Tests: `tests::slide_labels`, `labels`, `settings`, `import::ew_rtf`. Native:
 `scripts/slide-labels-x11.py`.
+
+## Where the output is (M1-16a, 2027-01-01)
+
+Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-121). Code: `src/output_place.rs`,
+`src/operator/options/output.rs`, `Placement::At` and `Gpu::paint` in `src/audience.rs`.
+
+- **Screen Margins** (Main Output › General) are pixels of the output, 0 to 2000, each at most a
+  third of it, so there is always a picture. Slides are laid out for what is left and drawn to the
+  pixel, never squeezed; masks, alerts and transitions keep to it, and around it is black. OK reaches
+  the output that is on without starting it again: the picture, the logo too, stays as it was until the
+  one made for the new size takes its place. A video is opened again in the new size. One that plays
+  once goes on from its place; a background that repeats begins again; one that was paused or had
+  ended stays so. The stage has no margins (EW has them there too).
+- **Custom Position** is the last row under Output monitor. The four numbers are pixels of the whole
+  desktop; with a monitor chosen they show where that is and cannot be edited. A change starts the
+  output again, as another monitor does. OK refuses a place that no monitor shows. One that was stored
+  stays when its monitor is gone, with a note in the status row, and Live output then fails to start.
+  It never takes turns with Sela by Ctrl+Space, even on the only monitor. The stage by itself takes no
+  monitor that shows a part of it. Options looks for the monitors again each time it opens.
+- **Show live screen on startup** (Advanced) turns Live output on once, when the settings and the
+  monitors are known. Not after Live was pressed before that, and not when another profile opens. It is
+  off at first, where EW has it on: covering the projector is the operator's choice.
+- **Settings.** `output_place=left,top,width,height`, `screen_margins=left,top,right,bottom` and
+  `live_on_start=1`, each only when it is not the default. A damaged one counts as the default.
+
+Tests: `tests::output_place`, `output_place`, `settings`, `output_process`,
+`the_stage_avoids_every_monitor_of_a_custom_position`, `a_video_in_another_size_goes_on_as_it_was`,
+`a_picture_with_margins_is_the_same_pixels_in_its_place_on_black`. Native:
+`scripts/output-place-x11.py`.

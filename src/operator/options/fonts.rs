@@ -576,6 +576,11 @@ pub(crate) struct FontOptions {
 }
 
 impl FontOptions {
+    /// The button of Default Font.
+    pub(super) fn default_focused(&self, window: &Window) -> bool {
+        self.stops[Menu::Default as usize][0].is_focused(window)
+    }
+
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
         // After the check box on the page Format of the Song Font.
         let words = cx.new(|cx| {

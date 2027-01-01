@@ -1611,6 +1611,8 @@ class App:
             self.env["VK_DRIVER_FILES"] = str(LAVAPIPE_ICD)
         if audience_backend:
             self.env["SELA_AUDIENCE_BACKEND"] = audience_backend
+        if audience_monitor == "":  # What Options has decides.
+            del self.env["SELA_AUDIENCE_MONITOR"]
         self.env.update(env or {})
         self.wid = 0
         self.process: subprocess.Popen | None = None

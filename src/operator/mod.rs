@@ -480,7 +480,7 @@ pub(super) struct Operator {
     pub(super) on_air_slide: Option<usize>,
     launcher: Launcher,
     pub(super) output: Option<Supervisor>,
-    output_extent: Option<Extent>,
+    pub(crate) output_extent: Option<Extent>,
     labels: VecDeque<(ContentVersion, String)>,
     pub(super) live_message: Option<String>,
     /// Operator mask intent; survives Live output off/on (EW8-OBS-017).
@@ -500,7 +500,7 @@ pub(super) struct Operator {
     /// The newest presented cue.
     presented: Option<Presented>,
     /// Counts output start/stop cycles; deferred cues never cross one.
-    output_session: u64,
+    pub(crate) output_session: u64,
     /// The last press of Ctrl+Space, acted on or not.
     switch_pressed: Option<Instant>,
     pub(super) logo: Option<images::Logo>,

@@ -36,6 +36,7 @@ mod media_items;
 mod navigation;
 mod open_items;
 mod output_fonts;
+mod output_place;
 mod pending_go_live;
 mod playlist;
 mod presentations;
@@ -115,6 +116,8 @@ fn fake_audience_child() {
     if mode == "exit" {
         std::process::exit(0);
     }
+    let mut surface = FAKE_EXTENT;
+    let mut logo_extent = None;
     let mut session = RendererSession::new(epoch);
     let mut scenes = 0u64;
     // The applied scene's video, as the renderer would report it.
@@ -192,6 +195,14 @@ fn fake_audience_child() {
                 frame.write(out()).unwrap();
                 continue;
             }
+            if frame.is_margins() {
+                let (_, margins) = frame.into_margins().unwrap();
+                let inside = sela::output_place::inside(margins, FAKE_EXTENT).1;
+                if std::mem::replace(&mut surface, inside) != inside {
+                    Frame::surface(epoch, inside).write(out()).unwrap();
+                }
+                continue;
+            }
             let now = Instant::now();
             let stamp = frame.command_stamp().unwrap();
             let lane = frame.command_lane().unwrap();
@@ -224,16 +235,20 @@ fn fake_audience_child() {
             ) {
                 held = None;
             }
-            let has_logo = session.logo().is_some();
+            let has_logo = session.logo().is_some() && logo_extent == Some(surface);
             let mut report = None;
             let ack = session
                 .present(Instant::now(), |payload| match payload {
                     // Mirrors the renderer: a Logo mask needs a logo to draw.
                     Payload::Mask(Layer::Logo) if !has_logo => Err(DeliveryError::RenderFailed),
-                    Payload::Mask(_)
-                    | Payload::Logo(_)
-                    | Payload::Level(_)
-                    | Payload::Transitions(_) => Ok(()),
+                    Payload::Logo(cue) if cue.extent() != surface => {
+                        Err(DeliveryError::RenderFailed)
+                    }
+                    Payload::Logo(cue) => {
+                        logo_extent = Some(cue.extent());
+                        Ok(())
+                    }
+                    Payload::Mask(_) | Payload::Level(_) | Payload::Transitions(_) => Ok(()),
                     Payload::Alerts(_) if mode == "reject-alerts" => {
                         Err(DeliveryError::RenderFailed)
                     }
@@ -2690,7 +2705,7 @@ mod settings_ui {
             name: name.into(),
             width: 1920,
             height: 1080,
-            x: 0,
+            x: if primary { 0 } else { 1920 },
             y: 0,
             primary,
         }
@@ -2715,7 +2730,7 @@ mod settings_ui {
         (config, slot)
     }
 
-    fn start(
+    pub(super) fn start(
         cx: &mut TestAppContext,
         dir: &tempfile::TempDir,
         writer: settings::Writer,
@@ -2732,13 +2747,24 @@ mod settings_ui {
         (cx, operator, slot)
     }
 
-    fn file(dir: &tempfile::TempDir) -> Option<String> {
+    pub(super) fn file(dir: &tempfile::TempDir) -> Option<String> {
         std::fs::read_to_string(settings::path_in(dir.path())).ok()
+    }
+
+    /// Turns the wheel over the page of Options that is open.
+    pub(super) fn scroll_options(cx: &mut VisualTestContext, by: f32) {
+        let position = cx.debug_bounds("options-dialog").unwrap().center();
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
     }
 
     /// The toolbar has no Options button (EW8-OBS-010); Edit › Options... is
     /// the only route. Alt+E opens Edit with the first enabled row lit.
-    fn open_options(cx: &mut VisualTestContext) {
+    pub(super) fn open_options(cx: &mut VisualTestContext) {
         cx.simulate_keystrokes("alt-e up enter");
     }
 

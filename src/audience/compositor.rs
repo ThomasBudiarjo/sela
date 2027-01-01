@@ -291,6 +291,7 @@ pub struct Compositor {
     text: wgpu::RenderPipeline,
     change: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
+    inset: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
     /// The quads of the frame being drawn; only the event loop writes it.
     quads: wgpu::Buffer,
@@ -351,6 +352,15 @@ impl Canvas {
     fn old(&self) -> &wgpu::TextureView {
         &self.layers[self.from * 2]
     }
+}
+
+/// The picture of an output with margins (M1-16a): drawn in a texture of its own
+/// size, then put in its place.
+#[allow(dead_code)] // Used by the audience; offscreen examples share this module.
+pub struct Inset {
+    pub extent: Extent,
+    pub view: wgpu::TextureView,
+    bindings: wgpu::BindGroup,
 }
 
 fn byte_len(size: Extent, cap: u32) -> Result<usize> {
@@ -622,6 +632,22 @@ fn layout(device: &wgpu::Device, bindings: &[wgpu::BindingType]) -> wgpu::Pipeli
     })
 }
 
+/// Every pixel of the picture on one of the viewport, which has its size.
+const INSET_SHADER: &str = r#"
+@group(0) @binding(0) var picture: texture_2d<f32>;
+struct Out {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return Out(vec4f(uv.x * 2. - 1., 1. - uv.y * 2., 0, 1), uv);
+}
+@fragment fn inset(in: Out) -> @location(0) vec4f {
+    return textureLoad(picture, vec2i(in.uv * vec2f(textureDimensions(picture))), 0);
+}
+"#;
+
 const OVERLAY_SHADER: &str = r#"
 @group(0) @binding(0) var coverage: texture_2d<f32>;
 @group(0) @binding(1) var smooth_edge: sampler;
@@ -751,6 +777,11 @@ impl Compositor {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("inset"),
+            source: wgpu::ShaderSource::Wgsl(INSET_SHADER.into()),
+        });
+        let inset = fullscreen(&shader, &self::layout(&device, &[picture]), "inset", None);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("overlay"),
             source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
         });
@@ -804,6 +835,7 @@ impl Compositor {
             text,
             change,
             overlay,
+            inset,
             format,
             quads,
             smooth,
@@ -1155,6 +1187,47 @@ impl Compositor {
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &entries,
         })
+    }
+
+    /// The texture for a picture of this size on an output with margins.
+    #[allow(dead_code)] // The audience's; offscreen examples share this module.
+    pub fn inset(&self, extent: Extent) -> Inset {
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let view = self
+            .texture(extent, self.format, usage)
+            .create_view(&Default::default());
+        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.inset.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Inset {
+            extent,
+            view,
+            bindings,
+        }
+    }
+
+    /// Puts the picture on the output with its left and top edge at `corner`, black
+    /// around it. Nonblocking, like `submit_native`.
+    #[allow(dead_code)] // The audience's; offscreen examples share this module.
+    pub fn submit_inset(&self, output: &wgpu::TextureView, inset: &Inset, corner: [u32; 2]) {
+        let [x, y] = corner;
+        let Extent { width, height } = inset.extent;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = clear_pass(&mut encoder, output, wgpu::Color::BLACK);
+            let [left, top, across, down] = [x, y, width, height].map(|n| n as f32);
+            pass.set_viewport(left, top, across, down, 0., 1.);
+            pass.set_scissor_rect(x, y, width, height);
+            pass.set_pipeline(&self.inset);
+            pass.set_bind_group(0, &inset.bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
     }
 
     /// The textures of a change on an output of this size.
@@ -1998,6 +2071,48 @@ mod tests {
         let first: Vec<u8> = pixels[..32].iter().step_by(4).copied().collect();
         assert_eq!(first, [255, 255, 255, 0, 255, 255, 0, 255]);
         assert_eq!(pixels[..32], pixels[32..], "both rows");
+    }
+
+    #[test]
+    fn a_picture_with_margins_is_the_same_pixels_in_its_place_on_black() {
+        let Some(compositor) = gpu() else {
+            return;
+        };
+        let (_, ready) = scene(
+            &compositor,
+            |x, y| [x as u8 * 7 + 9, y as u8 * 13 + 9, 99],
+            4..9,
+        );
+        let alone = drawn(&compositor, Draw::Scene(&ready), None);
+        let (output, [left, top]) = (
+            Extent {
+                width: 40,
+                height: 27,
+            },
+            [3, 7],
+        );
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let target = compositor.texture(output, wgpu::TextureFormat::Rgba8UnormSrgb, usage);
+        let inset = compositor.inset(SMALL);
+        compositor.submit_native(&inset.view, SMALL, Draw::Scene(&ready), None, &[]);
+        compositor.submit_inset(
+            &target.create_view(&Default::default()),
+            &inset,
+            [left, top],
+        );
+        let pixels = compositor.read_texture(&target).unwrap();
+        for y in 0..output.height {
+            for x in 0..output.width {
+                let inside = x.checked_sub(left).zip(y.checked_sub(top));
+                let inside = inside.filter(|(x, y)| *x < SMALL.width && *y < SMALL.height);
+                let wanted = inside.map_or([0, 0, 0, 255], |(x, y)| {
+                    let at = ((y * SMALL.width + x) * 4) as usize;
+                    alone[at..at + 4].try_into().unwrap()
+                });
+                let at = ((y * output.width + x) * 4) as usize;
+                assert_eq!(pixels[at..at + 4], wanted, "{x}, {y}");
+            }
+        }
     }
 
     const SMALL: Extent = Extent {

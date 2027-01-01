@@ -21,7 +21,9 @@ use sela::{
     alerts,
     clocks::Now,
     delivery::{Command, DeliveryError, Epoch, Lane, Outcome, Payload, RendererSession, Stamp},
+    format::Margins,
     masks::Layer,
+    output_place::{self, OutputPlace},
     playback::{MediaAction, MediaStatus, PlayState},
     scene::{
         ContentVersion, Extent, PreparedBackground, PreparedCue, RendererCapabilities, TextStyle,
@@ -44,6 +46,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
+    dpi::{PhysicalPosition, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{Window, WindowId},
@@ -62,8 +65,13 @@ pub enum Monitor {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
-    Window { width: u32, height: u32 },
+    Window {
+        width: u32,
+        height: u32,
+    },
     Fullscreen(Monitor),
+    /// Options › Main Output › Custom Position (M1-16a).
+    At(OutputPlace),
 }
 
 pub struct Config {
@@ -114,19 +122,63 @@ fn shares_monitor(stage: bool, placement: &Placement, monitors: usize) -> bool {
     !stage && other && monitors == 1
 }
 
+/// Position and size of a window on the desktop.
+type Spot = (PhysicalPosition<i32>, PhysicalSize<u32>);
+
+/// Operator keeps keyboard focus. winit's set_fullscreen activates the window on
+/// Windows, so the output is a non-activated borderless window instead.
+fn borderless(
+    attributes: winit::window::WindowAttributes,
+    (position, size): Spot,
+) -> winit::window::WindowAttributes {
+    attributes
+        .with_position(position)
+        .with_inner_size(size)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_active(false)
+}
+
 struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     config: wgpu::SurfaceConfiguration,
+    /// Around the picture (M1-16a), and where it is drawn while there are any.
+    margins: Margins,
+    inset: Option<compositor::Inset>,
 }
 impl Gpu {
     // No readback, device wait, file work, decoding, rasterization or logging.
-    fn extent(&self) -> Extent {
-        Extent {
+    /// Left and top edge and size of the picture.
+    fn inside(&self) -> ([u32; 2], Extent) {
+        let output = Extent {
             width: self.config.width,
             height: self.config.height,
+        };
+        output_place::inside(self.margins, output)
+    }
+    /// What slides are prepared for.
+    fn extent(&self) -> Extent {
+        self.inside().1
+    }
+    /// Draws on the output, within its margins.
+    fn paint(
+        &mut self,
+        compositor: &compositor::Compositor,
+        output: &wgpu::TextureView,
+        draw: impl FnOnce(&wgpu::TextureView),
+    ) {
+        if self.margins == Margins::default() {
+            self.inset = None;
+            return draw(output);
         }
+        let (corner, extent) = self.inside();
+        let inset = self.inset.take().filter(|inset| inset.extent == extent);
+        let inset = inset.unwrap_or_else(|| compositor.inset(extent));
+        draw(&inset.view);
+        compositor.submit_inset(output, &inset, corner);
+        self.inset = Some(inset);
     }
 }
 struct Audience {
@@ -387,6 +439,8 @@ enum Forward {
     Alerts(Frame),
     /// Moves the window only.
     Front(Frame),
+    /// Around the picture.
+    Margins(Frame),
 }
 // One bounded backpressure slot; never admit/reject a later stamp ahead of
 // already queued preparation. Retaining Frame also retains its original deadline.
@@ -408,6 +462,9 @@ fn forward_preparation(
     };
     if frame.is_front() {
         return Ok(Forward::Front(frame));
+    }
+    if frame.is_margins() {
+        return Ok(Forward::Margins(frame));
     }
     frame.command_stamp()?;
     frame.command_lane()?;
@@ -441,10 +498,13 @@ enum Shown {
 fn shown(layer: Layer, scene: Option<bool>, logo: Option<bool>) -> Shown {
     match (layer, scene) {
         (Layer::Black, _) => Shown::Black,
-        // A Logo mask is only admitted with a logo; a later resize shows black
-        // until the controller supplies one at the new extent.
-        (Layer::Logo, _) if logo == Some(true) => Shown::Logo,
-        (Layer::Logo, _) => Shown::Black,
+        // A Logo mask is only admitted with a logo; after a later resize the output
+        // keeps it until the controller supplies one at the new extent.
+        (Layer::Logo, _) => match logo {
+            Some(true) => Shown::Logo,
+            Some(false) => Shown::Keep,
+            None => Shown::Black,
+        },
         (_, None) => Shown::Black,
         (_, Some(false)) => Shown::Keep,
         (Layer::None, Some(true)) => Shown::Scene,
@@ -508,6 +568,7 @@ fn prepare_frame(
         let key = video::Key {
             source: source.clone(),
             extent,
+            output: size,
             element,
             version,
         };
@@ -1041,19 +1102,24 @@ impl Audience {
     fn window_attributes(
         &self,
         el: &ActiveEventLoop,
-    ) -> Result<
-        (
-            winit::window::WindowAttributes,
-            Option<winit::monitor::MonitorHandle>,
-        ),
-        String,
-    > {
+    ) -> Result<(winit::window::WindowAttributes, Option<Spot>), String> {
         let attributes = Window::default_attributes().with_title(self.config.title);
         Ok(match &self.config.placement {
             Placement::Window { width, height } => (
-                attributes.with_inner_size(winit::dpi::PhysicalSize::new(*width, *height)),
+                attributes.with_inner_size(PhysicalSize::new(*width, *height)),
                 None,
             ),
+            Placement::At(place) => {
+                let monitors: Vec<_> = el.available_monitors().filter_map(monitor_info).collect();
+                if place.monitor(&monitors).is_none() {
+                    return Err(format!("no monitor at {}", place.render()));
+                }
+                let spot = (
+                    PhysicalPosition::new(place.x, place.y),
+                    PhysicalSize::new(place.width, place.height),
+                );
+                (borderless(attributes, spot), Some(spot))
+            }
             Placement::Fullscreen(monitor) => {
                 let monitors: Vec<_> = el.available_monitors().collect();
                 let primary = el.primary_monitor();
@@ -1093,20 +1159,13 @@ impl Audience {
                     target.position().x,
                     target.position().y
                 ));
-                // Operator keeps keyboard focus. winit's set_fullscreen activates
-                // the window on Windows, so the output is a non-activated
-                // borderless window covering the monitor instead.
-                let attributes = attributes
-                    .with_position(target.position())
-                    .with_inner_size(target.size())
-                    .with_decorations(false)
-                    .with_resizable(false)
-                    .with_active(false);
+                let spot = (target.position(), target.size());
+                let attributes = borderless(attributes, spot);
                 let attributes = match self.front {
                     Some(_) => front::attributes(attributes),
                     None => attributes,
                 };
-                (attributes, Some(target))
+                (attributes, Some(spot))
             }
         })
     }
@@ -1136,9 +1195,9 @@ impl ApplicationHandler for Audience {
         };
         // winit sizes the window before moving it, so a target monitor with a
         // different scale factor rescales it on arrival; size it again there.
-        if let Some(target) = target {
-            window.set_outer_position(target.position());
-            let _ = window.request_inner_size(target.size());
+        if let Some((position, size)) = target {
+            window.set_outer_position(position);
+            let _ = window.request_inner_size(size);
         }
         if self.front.is_some() {
             front::quiet(&window);
@@ -1302,6 +1361,8 @@ impl ApplicationHandler for Audience {
             surface,
             device,
             config,
+            margins: Margins::default(),
+            inset: None,
         });
         self.resized_at = Instant::now();
         self.send(el, Frame::ready(self.config.epoch, max));
@@ -1413,7 +1474,18 @@ impl Audience {
             self.timing.no_surface();
             return;
         }
-        let (frame, reconfigure) = if aside {
+        // Nothing to draw until a slide of this size comes. Vulkan never gets back
+        // a frame that is taken and not presented: soon none would be left.
+        let pending = !self.detached && self.session.pending().is_some();
+        let (layer, surface) = (self.session.layer(), g.extent());
+        let idle = picture(layer, &self.applied_ready, &self.logo_ready, surface);
+        if !pending && idle.is_none() {
+            self.redraw_wanted = false;
+            self.changes.give_up();
+            self.timing.not_shown();
+            return;
+        }
+        let (frame, mut reconfigure) = if aside {
             self.timing.unseen();
             (None, false)
         } else {
@@ -1436,7 +1508,7 @@ impl Audience {
             }
         };
         self.redraw_wanted = reconfigure;
-        if !self.detached && self.session.pending().is_some() {
+        if pending {
             let stamp = self.session.pending().unwrap().stamp();
             // A mask can be presented ahead of transport commands
             // accepted before it, so take its entry by stamp.
@@ -1450,8 +1522,6 @@ impl Audience {
                 return;
             };
             let compositor = self.compositor.as_ref().unwrap();
-            let surface = g.extent();
-            let layer = self.session.layer();
             let now = Instant::now();
             let mut sent = false;
             let mut applied = None;
@@ -1460,6 +1530,7 @@ impl Audience {
             let (video, gain) = (self.applied_videos.controlled(), &self.gain);
             let alerts_ready = &mut self.alerts_ready;
             let alert_slot = &self.alert_slot;
+            let taken = frame.is_some();
             if let Some(ack) = self.session.present(now, |payload| {
                 let mut next_layer = layer;
                 match payload {
@@ -1525,14 +1596,10 @@ impl Audience {
                 } else {
                     Vec::new()
                 };
-                changes.submit(
-                    compositor,
-                    &frame.texture.create_view(&Default::default()),
-                    surface,
-                    picture,
-                    &overlay,
-                    now,
-                );
+                let output = frame.texture.create_view(&Default::default());
+                g.paint(compositor, &output, |view| {
+                    changes.submit(compositor, view, surface, picture, &overlay, now);
+                });
                 g.window.pre_present_notify();
                 frame.present();
                 sent = true;
@@ -1547,12 +1614,13 @@ impl Audience {
                 if ack.outcome == Outcome::Applied && applied == Some(false) {
                     // The videos start with their scene; those replaced
                     // end unless this scene shares them.
+                    videos.all().for_each(|video| video.start());
                     for before in self.applied_videos.all() {
                         if !videos.all().any(|video| Arc::ptr_eq(video, before)) {
                             before.leave();
+                            videos.all().for_each(|video| video.follow(before));
                         }
                     }
-                    videos.all().for_each(|video| video.start());
                     // Paused on the slide before, where it had the
                     // controls: here they are for the background. One
                     // that plays once would begin again by this.
@@ -1566,43 +1634,32 @@ impl Audience {
                     self.apply_stage(ack.stamp);
                 }
                 self.send(el, Frame::acknowledgment(ack));
+                // The frame was not presented, see above.
+                reconfigure |= taken && !sent;
                 if reconfigure && let Some(g) = &self.gpu {
                     g.surface.configure(&g.device, &g.config);
                 }
                 return;
             }
-        } else {
-            let surface = g.extent();
-            let layer = self.session.layer();
-            let picture = picture(layer, &self.applied_ready, &self.logo_ready, surface);
+        } else if let Some(picture) = idle {
             let overlay = if self.alerts.visible(layer, surface) {
                 self.alerts.quads()
             } else {
                 Vec::new()
             };
-            let mut sent = true;
-            if aside && let Some(picture) = picture {
-                self.changes.follow(picture);
-                sent = false;
-            } else if let (Some(frame), Some(picture)) = (frame, picture) {
-                self.changes.submit(
-                    self.compositor.as_ref().unwrap(),
-                    &frame.texture.create_view(&Default::default()),
-                    surface,
-                    picture,
-                    &overlay,
-                    Instant::now(),
-                );
+            if let Some(frame) = frame {
+                let output = frame.texture.create_view(&Default::default());
+                let (compositor, changes) = (self.compositor.as_ref().unwrap(), &mut self.changes);
+                g.paint(compositor, &output, |view| {
+                    changes.submit(compositor, view, surface, picture, &overlay, Instant::now());
+                });
                 g.window.pre_present_notify();
                 frame.present();
-            } else {
-                self.changes.give_up();
-                sent = false;
-            }
-            if sent {
                 let video = self.applied_videos.pace();
                 self.timing.shown(Instant::now(), video);
             } else {
+                // Aside.
+                self.changes.follow(picture);
                 self.timing.not_shown();
             }
         }
@@ -1628,6 +1685,13 @@ impl Audience {
             self.next = Instant::now();
         }
         self.send(el, Frame::front(self.config.epoch, to_front));
+    }
+    /// A picture of the size before stays until the operator sends one that fits.
+    fn set_margins(&mut self, margins: Margins) {
+        if let Some(g) = &mut self.gpu {
+            g.margins = margins;
+            self.redraw_wanted = true;
+        }
     }
     /// Offers the applied video's state to the operator: at once when it
     /// changed state, else every `MEDIA_STATUS_INTERVAL` while it plays.
@@ -1875,6 +1939,13 @@ impl Audience {
                         self.step(el, to_front);
                     }
                 }
+                Ok(Forward::Margins(frame)) => {
+                    if let Ok((epoch, margins)) = frame.into_margins()
+                        && epoch == self.config.epoch
+                    {
+                        self.set_margins(margins);
+                    }
+                }
                 Err(_) => {
                     self.lose_controller(el);
                     return if self.detached { Ok(()) } else { Err(()) };
@@ -1885,6 +1956,18 @@ impl Audience {
     }
 }
 
+/// One that has a name; whether it is the primary one is not said.
+fn monitor_info(monitor: winit::monitor::MonitorHandle) -> Option<sela::settings::MonitorInfo> {
+    Some(sela::settings::MonitorInfo {
+        name: monitor.name()?,
+        width: monitor.size().width,
+        height: monitor.size().height,
+        x: monitor.position().x,
+        y: monitor.position().y,
+        primary: false,
+    })
+}
+
 struct Lister(Vec<sela::settings::MonitorInfo>);
 
 impl ApplicationHandler for Lister {
@@ -1893,15 +1976,10 @@ impl ApplicationHandler for Lister {
         self.0 = el
             .available_monitors()
             .filter_map(|m| {
-                let size = m.size();
-                let position = m.position();
+                let primary = primary.as_ref() == Some(&m);
                 Some(sela::settings::MonitorInfo {
-                    name: m.name()?,
-                    width: size.width,
-                    height: size.height,
-                    x: position.x,
-                    y: position.y,
-                    primary: primary.as_ref() == Some(&m),
+                    primary,
+                    ..monitor_info(m)?
                 })
             })
             .collect();
@@ -2176,6 +2254,8 @@ mod tests {
             assert!(!shares_monitor(true, &placement, 1), "the stage");
         }
         assert!(!shares_monitor(false, &on(Monitor::Index(0)), 1));
+        let place = OutputPlace::parse("0,0,1280,720").unwrap();
+        assert!(!shares_monitor(false, &Placement::At(place), 1));
     }
 
     #[test]
@@ -2202,7 +2282,7 @@ mod tests {
                     let got = shown(layer, scene, logo);
                     assert!(got != Scene || (layer == Layer::None && scene == Some(true)));
                     assert!(got != Logo || (layer == Layer::Logo && logo == Some(true)));
-                    assert!(got != Keep || matches!(layer, Layer::None | Layer::Clear));
+                    assert!(got != Keep || layer != Layer::Black);
                     if layer == Layer::Black {
                         assert_eq!(got, Black);
                     }
@@ -2212,7 +2292,8 @@ mod tests {
         assert_eq!(shown(Layer::Clear, Some(true), None), SceneBackground);
         assert_eq!(shown(Layer::Clear, None, None), Black);
         assert_eq!(shown(Layer::Clear, Some(false), Some(true)), Keep);
-        assert_eq!(shown(Layer::Logo, Some(true), Some(false)), Black);
+        assert_eq!(shown(Layer::Logo, Some(true), Some(false)), Keep);
+        assert_eq!(shown(Layer::Logo, Some(true), None), Black);
     }
 
     #[test]

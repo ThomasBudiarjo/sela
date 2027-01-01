@@ -8,10 +8,11 @@
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::capitals::{Capitals, Listed};
 use crate::clocks::{self, Format};
-use crate::format::SlideFormat;
+use crate::format::{Margins, SlideFormat};
 use crate::i18n::Language;
 use crate::labels::{Label, Labels};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
+use crate::output_place::{self, OutputPlace};
 use crate::pane_layout::{self, Layout};
 use crate::scripture::passage::{self, MIN_SIZES, PART_SIZES, Place};
 use crate::services::{MAX_SERVICES, Service};
@@ -121,6 +122,14 @@ pub struct Settings {
     /// Options › Advanced › "Advance Schedule after Go Live is pressed" is
     /// off (`advance_schedule=0`, written only then; EW default: on).
     pub hold_schedule: bool,
+    /// Options › Main Output › General › Custom Position: there instead of on
+    /// `output_monitor` (`output_place=left,top,width,height`).
+    pub output_place: Option<OutputPlace>,
+    /// Screen Margins on the same page (`screen_margins=left,top,right,bottom`).
+    pub screen_margins: Margins,
+    /// Options › Advanced › "Show live screen on startup" (`live_on_start=1`,
+    /// written only then; EW default: on).
+    pub live_on_start: bool,
     /// Auto-Expand Items When Dragging in the menu of a Schedule row
     /// (`expand_on_drag=1`, written only when on).
     pub expand_on_drag: bool,
@@ -463,6 +472,15 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
         let usable = !value.is_empty() && !value.chars().any(char::is_control);
         if key == "output_monitor" && usable {
             settings.output_monitor = Some(value.to_owned());
+        } else if key == "output_place" {
+            settings.output_place = OutputPlace::parse(value);
+        } else if key == "screen_margins" {
+            let sides = value.split(',').map(|side| side.parse().ok());
+            let sides = sides.collect::<Option<Vec<u16>>>();
+            let margins = sides.and_then(|sides| output_place::margins(sides.try_into().ok()?));
+            settings.screen_margins = margins.unwrap_or_default();
+        } else if key == "live_on_start" {
+            settings.live_on_start = value == "1";
         } else if key == "language" {
             // Unknown codes are ignored like unknown keys: English applies.
             settings.language = Language::from_code(value).unwrap_or_default();
@@ -550,6 +568,16 @@ pub fn render(settings: &Settings) -> String {
     let writable = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
     if let Some(name) = settings.output_monitor.as_deref().filter(|n| writable(n)) {
         text.push_str(&format!("output_monitor={name}\n"));
+    }
+    if let Some(place) = settings.output_place {
+        text.push_str(&format!("output_place={}\n", place.render()));
+    }
+    if settings.screen_margins != Margins::default() {
+        let [left, top, right, bottom] = output_place::sides(settings.screen_margins);
+        text.push_str(&format!("screen_margins={left},{top},{right},{bottom}\n"));
+    }
+    if settings.live_on_start {
+        text.push_str("live_on_start=1\n");
     }
     if settings.language != Language::default() {
         text.push_str(&format!("language={}\n", settings.language.code()));
@@ -1005,6 +1033,7 @@ pub fn monitor_arg(saved: Option<&str>, monitors: Option<&[MonitorInfo]>) -> Str
 pub fn stage_monitor_arg(
     saved: Option<&str>,
     audience: Option<&str>,
+    place: Option<OutputPlace>,
     monitors: Option<&[MonitorInfo]>,
 ) -> Option<String> {
     let Some(list) = monitors else {
@@ -1019,8 +1048,12 @@ pub fn stage_monitor_arg(
     let audience = audience
         .filter(|name| list.iter().any(|m| m.name == *name))
         .or_else(|| list.iter().find(|m| !m.primary).map(|m| m.name.as_str()));
+    let taken = |m: &MonitorInfo| match place {
+        Some(place) => place.shared(&OutputPlace::of(m)) > 0,
+        None => Some(m.name.as_str()) == audience,
+    };
     list.iter()
-        .find(|m| !m.primary && Some(m.name.as_str()) != audience)
+        .find(|m| !m.primary && !taken(m))
         .map(|free| format!("name:{}", free.name))
 }
 
@@ -1570,7 +1603,7 @@ mod tests {
         let three = [info("P", true), info("A", false), info("S", false)];
         // Default audience is the first non-primary monitor (A); the stage
         // takes the next free one.
-        let arg = |saved, audience, list| stage_monitor_arg(saved, audience, list);
+        let arg = |saved, audience, list| stage_monitor_arg(saved, audience, None, list);
         assert_eq!(arg(None, None, Some(&three[..])).as_deref(), Some("name:S"));
         assert_eq!(
             arg(None, Some("S"), Some(&three[..])).as_deref(),
@@ -1727,6 +1760,40 @@ mod tests {
         assert_eq!(parse(&text), Ok(held));
         let odd = parse("sela-settings 1\nadvance_schedule=maybe\n").unwrap();
         assert!(!odd.hold_schedule);
+    }
+
+    #[test]
+    fn the_place_of_the_output_round_trips_and_bad_values_keep_the_default() {
+        let plain = render(&Settings::default());
+        assert!(
+            !["output_place", "screen_margins", "live_on_start"]
+                .iter()
+                .any(|key| plain.contains(key))
+        );
+        let text =
+            "output_place=-1280,40,1280,720\nscreen_margins=1,20,300,2000\nlive_on_start=1\n";
+        let settings = parse(&format!("sela-settings 1\n{text}")).unwrap();
+        let place = settings.output_place.unwrap();
+        assert_eq!(
+            (place.x, place.y, place.width, place.height),
+            (-1280, 40, 1280, 720)
+        );
+        let margins = settings.screen_margins;
+        assert_eq!((margins.left, margins.top), (1, 20));
+        assert_eq!((margins.right, margins.bottom), (300, 2000));
+        assert!(settings.live_on_start);
+        assert!(render(&settings).contains(text));
+        for bad in [
+            "output_place=0,0,100,720\n",
+            "screen_margins=1,2,3\n",
+            "screen_margins=1,2,3,4,5\n",
+            "screen_margins=1,2,3,-4\n",
+            "screen_margins=1,2,3,2001\n",
+            "live_on_start=yes\n",
+        ] {
+            let settings = parse(&format!("sela-settings 1\n{bad}"));
+            assert_eq!(settings, Ok(Settings::default()), "{bad}");
+        }
     }
 
     #[test]

@@ -43,6 +43,7 @@ fn seeds() -> Vec<Vec<u8>> {
         encoded(&Frame::ready(Epoch(7), 4096)),
         encoded(&Frame::surface(Epoch(7), extent)),
         encoded(&Frame::front(Epoch(7), true)),
+        encoded(&Frame::margins(Epoch(7), Default::default())),
         encoded(&Frame::acknowledgment(Acknowledgment {
             stamp: stamp(),
             outcome: Outcome::Accepted,
@@ -345,6 +346,9 @@ fn check(bytes: &[u8]) {
         }
         if frame.is_front() {
             let _ = Frame::read(Cursor::new(&written)).unwrap().into_front();
+        }
+        if frame.is_margins() {
+            let _ = Frame::read(Cursor::new(&written)).unwrap().into_margins();
         }
         if frame.is_status() {
             let _ = Frame::read(Cursor::new(&written)).unwrap().into_status();

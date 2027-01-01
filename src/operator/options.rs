@@ -8,13 +8,18 @@
 use super::controls::{Look, check_box, dialog_surface, dialog_title, mark_disabled};
 use super::stage::OptionsSection;
 use super::*;
-use sela::settings::{self, MonitorInfo, Settings};
+use crate::{text_input, ui::icons};
+use sela::{
+    format::Margins,
+    settings::{self, MonitorInfo, Settings},
+};
 use std::sync::Mutex;
 
 mod alerts;
 mod foldback;
 mod fonts;
 mod labels;
+mod output;
 mod scripture;
 mod services;
 mod song;
@@ -127,6 +132,7 @@ pub(crate) struct SettingsState {
     /// `Settings::hold_schedule` being edited while Options is open.
     hold_draft: Option<bool>,
     advance_row: FocusHandle,
+    lister: MonitorLister,
     _monitor_scan: Option<Task<()>>,
     /// Main Output tab choice and the Song tab's copyright drafts.
     pub(crate) song: song::SongOptions,
@@ -138,12 +144,28 @@ pub(crate) struct SettingsState {
     pub(crate) scripture: scripture::ScriptureOptions,
     /// The Transitions tab's drafts (M0-07e).
     pub(crate) transitions: transitions::TransitionOptions,
+    /// Custom Position, Screen Margins and Live at start (M1-16a).
+    pub(crate) output: output::OutputOptions,
+    /// Live output may still turn on by itself (`start_live`).
+    pub(crate) start_live: bool,
     /// The Service Intervals being edited (M3-05).
     pub(crate) services: services::ServiceOptions,
     /// The table of Slide Labels being edited (M1-16a).
     pub(crate) labels: labels::LabelOptions,
     /// Foldback's tabs, and its Alerts and Clocks tab.
     pub(crate) clocks: foldback::ClockOptions,
+}
+
+/// Off the UI thread: it starts a process.
+fn scan_monitors(lister: MonitorLister, cx: &mut Context<Operator>) -> gpui::Task<()> {
+    let scan = cx.background_executor().spawn(async move { lister() });
+    cx.spawn(async move |this, cx| {
+        let monitors = scan.await;
+        let _ = this.update(cx, |this, cx| {
+            this.monitors_scanned(monitors);
+            cx.notify();
+        });
+    })
 }
 
 impl SettingsState {
@@ -162,14 +184,7 @@ impl SettingsState {
             worker.load().then_some(worker)
         });
         let lister = config.list_monitors;
-        let scan = cx.background_executor().spawn(async move { lister() });
-        let monitor_scan = cx.spawn(async move |this, cx| {
-            let monitors = scan.await;
-            let _ = this.update(cx, |this, cx| {
-                this.monitors_scanned(monitors);
-                cx.notify();
-            });
-        });
+        let monitor_scan = scan_monitors(lister.clone(), cx);
         let loaded = worker.is_none();
         let state = Self {
             current: Settings::default(),
@@ -194,12 +209,15 @@ impl SettingsState {
                 .focus_handle()
                 .tab_index(ADVANCE_TAB_INDEX)
                 .tab_stop(true),
+            lister,
             _monitor_scan: Some(monitor_scan),
             song: song::SongOptions::new(cx),
             fonts: fonts::FontOptions::new(cx),
             alerts: alerts::AlertOptions::new(cx),
             scripture: scripture::ScriptureOptions::new(cx),
             transitions: transitions::TransitionOptions::new(cx),
+            output: output::OutputOptions::new(cx),
+            start_live: true,
             services: services::ServiceOptions::new(cx),
             labels: labels::LabelOptions::new(cx),
             clocks: foldback::ClockOptions::new(cx),
@@ -219,33 +237,21 @@ impl SettingsState {
     }
 
     pub(super) fn sync_slot(&self) {
-        self.slot.set(settings::monitor_arg(
-            self.current.output_monitor.as_deref(),
-            self.monitors.as_deref(),
-        ));
-    }
-
-    /// Size of the monitor the audience opens on, resolved like
-    /// `monitor_arg`: the saved name, else the first non-primary monitor, else
-    /// the only one.
-    pub(crate) fn audience_extent(&self) -> Option<Extent> {
-        let list = self.monitors.as_deref()?;
-        let saved = self.current.output_monitor.as_deref();
-        let monitor = saved
-            .and_then(|name| list.iter().find(|m| m.name == name))
-            .or_else(|| list.iter().find(|m| !m.primary))
-            .or(list.first())?;
-        Some(Extent {
-            width: monitor.width,
-            height: monitor.height,
-        })
+        self.slot.set(match self.current.output_place {
+            Some(place) => format!("at:{}", place.render()),
+            None => settings::monitor_arg(
+                self.current.output_monitor.as_deref(),
+                self.monitors.as_deref(),
+            ),
+        });
     }
 
     fn monitor_missing(&self) -> bool {
-        settings::monitor_missing(
-            self.current.output_monitor.as_deref(),
-            self.monitors.as_deref(),
-        )
+        self.current.output_place.is_none()
+            && settings::monitor_missing(
+                self.current.output_monitor.as_deref(),
+                self.monitors.as_deref(),
+            )
     }
 }
 
@@ -304,12 +310,16 @@ impl Operator {
                         i18n::set_language(loaded.settings.language);
                         crate::ui::theme::set_dark(loaded.settings.dark);
                         let before = self.settings.current.transitions;
+                        let margins = self.settings.current.screen_margins;
                         self.settings.current = loaded.settings;
                         self.leave_scriptures(cx);
                         self.settings.sync_slot();
                         self.use_labels(cx);
                         if self.settings.current.transitions != before {
                             self.send_transitions();
+                        }
+                        if self.settings.current.screen_margins != margins {
+                            self.send_margins();
                         }
                         if self.settings.draft.is_some() {
                             self.settings.draft =
@@ -323,6 +333,7 @@ impl Operator {
                             self.begin_transitions();
                             self.begin_scripture_options();
                             self.begin_font_options(cx);
+                            self.begin_output(cx);
                             self.begin_services(cx);
                             self.begin_labels(cx);
                             self.begin_clocks(cx);
@@ -342,6 +353,7 @@ impl Operator {
                         self.song_order = self.settings.current.song_order;
                         self.catalog_stale = true;
                     }
+                    self.start_live();
                     // Live output may have come on before Foldback was known.
                     self.stage_inputs_landed();
                 }
@@ -416,8 +428,13 @@ impl Operator {
     /// The startup monitor scan answered. A stage start that waited for the
     /// list is decided again.
     pub(crate) fn monitors_scanned(&mut self, monitors: Vec<MonitorInfo>) {
+        // Those known stay when there is no answer.
+        if monitors.is_empty() && self.settings.monitors.is_some() {
+            return;
+        }
         self.settings.monitors = Some(monitors);
         self.settings.sync_slot();
+        self.start_live();
         self.stage_inputs_landed();
     }
 
@@ -467,6 +484,9 @@ impl Operator {
                     .unwrap_or_default()
             ));
         }
+        if self.settings.output_hidden() {
+            notes.push(t!(Msg::PlaceNowhere).into());
+        }
         notes.extend(self.settings.save_error.clone());
         (!notes.is_empty()).then(|| notes.join(" · "))
     }
@@ -475,6 +495,8 @@ impl Operator {
         if self.dialog.is_some() {
             return;
         }
+        // A projector may have been connected since.
+        self.settings._monitor_scan = Some(scan_monitors(self.settings.lister.clone(), cx));
         self.settings.draft = Some(self.settings.current.output_monitor.clone());
         self.settings.language_draft = Some(self.settings.current.language);
         self.settings.hold_draft = Some(self.settings.current.hold_schedule);
@@ -482,6 +504,7 @@ impl Operator {
         self.begin_transitions();
         self.begin_scripture_options();
         self.begin_font_options(cx);
+        self.begin_output(cx);
         self.begin_services(cx);
         self.begin_labels(cx);
         self.begin_clocks(cx);
@@ -502,6 +525,7 @@ impl Operator {
         let fonts = self.drafted_fonts(cx);
         let services = self.drafted_services(cx);
         let labels = self.drafted_labels(cx);
+        let output = self.drafted_output(cx);
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();
         let transitions = self.settings.transitions.draft.take();
@@ -549,7 +573,16 @@ impl Operator {
         // Reach every window and the keys at once.
         let labels = labels.unwrap_or_else(|| self.settings.current.labels.clone());
         let labels_changed = labels != self.settings.current.labels;
+        let output_was = output::Draft {
+            place: self.settings.current.output_place,
+            margins: self.settings.current.screen_margins,
+            start: self.settings.current.live_on_start,
+        };
+        let output = output.unwrap_or(output_was);
+        // Under a custom position the monitor does not count.
+        let moved = output.place != output_was.place || output.place.is_none() && monitor_changed;
         if !monitor_changed
+            && output == output_was
             && !language_changed
             && !copyright_changed
             && !hold_changed
@@ -565,6 +598,9 @@ impl Operator {
         }
         self.settings.applied = true;
         self.settings.current.output_monitor = draft;
+        self.settings.current.output_place = output.place;
+        self.settings.current.screen_margins = output.margins;
+        self.settings.current.live_on_start = output.start;
         self.settings.current.language = language;
         self.settings.current.copyright = copyright;
         self.settings.current.hold_schedule = hold;
@@ -596,10 +632,12 @@ impl Operator {
             i18n::set_language(language);
             cx.refresh_windows();
         }
-        if monitor_changed && self.output.is_some() {
-            // A new session spawns the audience on the chosen monitor.
+        if moved && self.output.is_some() {
+            // A new session spawns the audience in the chosen place.
             self.toggle_output();
             self.toggle_output();
+        } else if output.margins != output_was.margins {
+            self.send_margins();
         }
     }
 
@@ -717,13 +755,19 @@ impl Operator {
             })
     }
 
-    fn choose_monitor(&mut self, index: usize) {
+    /// The default, then the monitors, then Custom Position.
+    fn choose_monitor(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.settings.output.wrong = None;
+        if index > self.settings.monitors.as_ref().map_or(0, Vec::len) {
+            return self.choose_place(cx);
+        }
         let name = index
             .checked_sub(1)
             .and_then(|i| self.settings.monitors.as_ref()?.get(i))
             .map(|m| m.name.clone());
         if self.settings.loaded && self.settings.draft.is_some() {
             self.settings.draft = Some(name);
+            self.settings.output.custom = false;
         }
     }
 
@@ -797,9 +841,8 @@ impl Operator {
         if enabled { row } else { mark_disabled(row) }.into_any_element()
     }
 
-    /// Options › Advanced: the "Live Options" group (EW8-OBS-056). Its other
-    /// option, "Show live screen on startup", and the other groups are not
-    /// built yet.
+    /// Options › Advanced: the "Live Options" group (EW8-OBS-056). The other groups
+    /// are not built yet.
     fn advanced_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .debug_selector(|| "options-advanced-page".into())
@@ -811,6 +854,7 @@ impl Operator {
                     .font_weight(FontWeight::MEDIUM)
                     .child(t!(Msg::OptionsLiveHeading)),
             )
+            .child(self.live_on_start_row(cx))
             .child(self.option_check(
                 "options-advance-schedule",
                 t!(Msg::OptionsAdvanceSchedule),
@@ -843,7 +887,9 @@ impl Operator {
                     .tab_stop(true),
             );
         }
-        let draft_missing = settings::monitor_missing(draft.as_deref(), monitors.as_deref());
+        let custom = self.settings.output.custom;
+        let draft_missing =
+            !custom && settings::monitor_missing(draft.as_deref(), monitors.as_deref());
         let language_draft = self.settings.language_draft.unwrap_or_default();
         while self.settings.language_rows.len() < Language::ALL.len() {
             let index = self.settings.language_rows.len() as isize;
@@ -911,15 +957,25 @@ impl Operator {
                 Some(info.name.clone()),
             ));
         }
+        options.push((t!(Msg::CustomPosition).to_string(), None));
+        let last = options.len() - 1;
         let rows = options
             .into_iter()
             .enumerate()
             .map(|(index, (label, name))| {
-                let selected = draft == name;
+                let (focus, selected) = match index == last {
+                    true => (&self.settings.output.custom_row, custom),
+                    false => (&self.settings.rows[index], !custom && draft == name),
+                };
+                let (pressed, clicked) = (focus.clone(), focus.clone());
                 div()
                     .id(("options-monitor", index))
                     .debug_selector(move || format!("options-monitor-{index}"))
-                    .track_focus(&self.settings.rows[index])
+                    .role(Role::RadioButton)
+                    .aria_label(label.clone())
+                    .aria_selected(selected)
+                    .accessibility_id(format!("options-monitor-{index}"))
+                    .track_focus(focus)
                     .key_context("SelaControl")
                     .h(px(CONTROL_H + 2.))
                     .px_2()
@@ -932,9 +988,9 @@ impl Operator {
                     .hover(|d| d.bg(rgb(HOVER)))
                     .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
-                        if this.settings.rows[index].is_focused(window) {
+                        if pressed.is_focused(window) {
                             window.prevent_default();
-                            this.choose_monitor(index);
+                            this.choose_monitor(index, cx);
                             cx.notify();
                         }
                     }))
@@ -943,8 +999,8 @@ impl Operator {
                             if matches!(event, gpui::ClickEvent::Keyboard(_)) {
                                 return;
                             }
-                            this.settings.rows[index].focus(window, cx);
-                            this.choose_monitor(index);
+                            clicked.focus(window, cx);
+                            this.choose_monitor(index, cx);
                             cx.notify();
                         }),
                     )
@@ -1058,6 +1114,26 @@ impl Operator {
         let services_page = services.then(|| self.services_page(cx));
         let labels_page = labels.then(|| self.labels_page(cx));
         let advanced_page = advanced.then(|| self.advanced_page(cx));
+        let note = |text: SharedString, color| {
+            let note = div().text_size(px(TEXT_SMALL)).text_color(rgb(color));
+            note.child(text)
+        };
+        let monitor_rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(settings_loading.then(|| {
+                note(t!(Msg::LoadingSettings).into(), MUTED)
+                    .debug_selector(|| "options-loading".into())
+            }))
+            .children(loading.then(|| note(t!(Msg::DetectingMonitors).into(), MUTED)))
+            .child(div().flex().flex_col().gap_1().children(rows))
+            .children(draft_missing.then(|| {
+                let name = draft.as_deref().map(short).unwrap_or_default();
+                note(t!(Msg::MonitorMissingDialog, name = name).into(), WARNING)
+                    .debug_selector(|| "options-missing".into())
+            }));
+        let output_fields = self.output_fields(cx);
         let dialog = {
             dialog_surface()
                 .id("options-dialog")
@@ -1189,6 +1265,7 @@ impl Operator {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
+                                            .track_scroll(&self.settings.output.scroll)
                                             .p(px(DIALOG_PAD))
                                             .flex()
                                             .flex_col()
@@ -1223,33 +1300,9 @@ impl Operator {
                                                     .text_color(rgb(MUTED))
                                                     .child(t!(Msg::MonitorHint)),
                                             )
-                                            .children(settings_loading.then(|| {
-                                                div()
-                                                    .debug_selector(|| "options-loading".into())
-                                                    .text_size(px(TEXT_SMALL))
-                                                    .text_color(rgb(MUTED))
-                                                    .child(t!(Msg::LoadingSettings))
-                                            }))
-                                            .children(loading.then(|| {
-                                                div()
-                                                    .text_size(px(TEXT_SMALL))
-                                                    .text_color(rgb(MUTED))
-                                                    .child(t!(Msg::DetectingMonitors))
-                                            }))
-                                            .child(div().flex().flex_col().gap_1().children(rows))
-                                            .children(draft_missing.then(|| {
-                                                div()
-                                                    .debug_selector(|| "options-missing".into())
-                                                    .text_size(px(TEXT_SMALL))
-                                                    .text_color(rgb(WARNING))
-                                                    .child(t!(
-                                                        Msg::MonitorMissingDialog,
-                                                        name = draft
-                                                            .as_deref()
-                                                            .map(short)
-                                                            .unwrap_or_default()
-                                                    ))
-                                            }))
+                                            .child(monitor_rows)
+                                            // At `output::FIRST_ITEM`.
+                                            .children(output_fields)
                                             .child(
                                                 div()
                                                     .mt_4()
@@ -1291,6 +1344,62 @@ impl Operator {
         };
         Some(self.modal("options-backdrop", dialog, cx))
     }
+}
+
+/// A field with the two arrows EW has beside it; the arrow keys do the same.
+fn spin_box(
+    id: &str,
+    name: &str,
+    field: &Entity<TextInput>,
+    step: impl Fn(&mut Operator, bool, &mut Window, &mut Context<Operator>) + Copy + 'static,
+    cx: &mut Context<Operator>,
+) -> gpui::Div {
+    const ARROW_W: f32 = 18.;
+    let arrow = |up: bool, cx: &mut Context<Operator>| {
+        let (way, label, icon) = if up {
+            ("up", t!(Msg::OptionsMore, name = name), icons::CHEVRON_UP)
+        } else {
+            let label = t!(Msg::OptionsLess, name = name);
+            ("down", label, icons::CHEVRON_DOWN)
+        };
+        let id = format!("{id}-{way}");
+        let selector = id.clone();
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(label)
+            .accessibility_id(id)
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_SMALL))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(HOVER)))
+            .on_click(cx.listener(move |this, _, window, cx| step(this, up, window, cx)))
+            .child(icons::icon(icon, MUTED).size(px(10.)))
+    };
+    div()
+        .flex()
+        .capture_action(cx.listener(move |this, _: &text_input::Up, window, cx| {
+            cx.stop_propagation();
+            step(this, true, window, cx);
+        }))
+        .capture_action(cx.listener(move |this, _: &text_input::Down, window, cx| {
+            cx.stop_propagation();
+            step(this, false, window, cx);
+        }))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+        .child(
+            div()
+                .w(px(ARROW_W))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .child(arrow(true, cx))
+                .child(arrow(false, cx)),
+        )
 }
 
 /// A tab of the observed dialog that is not built yet.

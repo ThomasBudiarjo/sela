@@ -222,7 +222,7 @@ use operator::Operator;
 /// Internal child modes: `sela --audience EPOCH_HEX MONITOR [BACKEND]` and
 /// `sela --stage EPOCH_HEX MONITOR [BACKEND]` (the stage/confidence output,
 /// M3-01/M3-02), where MONITOR is a winit index, `secondary`, `window` or
-/// `name:DEVICE`. Spawned by the operator, one process per output.
+/// `name:DEVICE`, or for the audience `at:X,Y,WIDTH,HEIGHT`. Spawned by the operator, one process per output.
 fn audience_main(args: &[std::ffi::OsString], stage: bool) -> ! {
     let parsed = (|| {
         let (epoch, monitor, backend) = match args {
@@ -240,13 +240,16 @@ fn audience_main(args: &[std::ffi::OsString], stage: bool) -> ! {
             name if name.starts_with("name:") => audience::Placement::Fullscreen(
                 audience::Monitor::Named(name["name:".len()..].to_owned()),
             ),
+            place if place.starts_with("at:") => audience::Placement::At(
+                sela::output_place::OutputPlace::parse(&place["at:".len()..])?,
+            ),
             index => audience::Placement::Fullscreen(audience::Monitor::Index(index.parse().ok()?)),
         };
         Some((epoch, placement, audience::parse_backend(backend)?))
     })();
     let Some((epoch, placement, backend)) = parsed else {
         eprintln!(
-            "usage: sela <--audience|--stage> EPOCH_HEX <INDEX|secondary|window|name:DEVICE> [dx12|vulkan|metal|gl]"
+            "usage: sela <--audience|--stage> EPOCH_HEX <INDEX|secondary|window|name:DEVICE|at:X,Y,WIDTH,HEIGHT> [dx12|vulkan|metal|gl]"
         );
         std::process::exit(2);
     };

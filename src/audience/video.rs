@@ -128,6 +128,8 @@ impl ToolsCell {
 pub struct Key {
     pub source: VideoSource,
     pub extent: Extent,
+    /// Of the whole picture.
+    pub output: Extent,
     /// An element of a slide: bars of Maintain let through what is below.
     pub element: bool,
     pub version: ContentVersion,
@@ -233,7 +235,17 @@ impl Playback {
         (playing, std::mem::take(&mut inner.skipped))
     }
 
-    #[cfg(test)]
+    /// Play or Pause asked of the one it replaces while this one was prepared.
+    pub fn follow(&self, before: &Self) {
+        if self.key.replaces(&before.key) {
+            match before.state() {
+                PlayState::Playing => self.command(MediaAction::Play),
+                PlayState::Paused => self.command(MediaAction::Pause),
+                _ => false,
+            };
+        }
+    }
+
     pub fn state(&self) -> PlayState {
         self.shared.lock().timeline.state()
     }
@@ -251,12 +263,19 @@ impl Drop for Playback {
 pub struct Registry(Mutex<Vec<Weak<Playback>>>);
 
 impl Registry {
-    fn find(&self, key: &Key) -> Option<Arc<Playback>> {
+    fn find(&self, same: impl Fn(&Key) -> bool) -> Option<Arc<Playback>> {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         all.retain(|weak| weak.strong_count() > 0);
         all.iter()
             .filter_map(Weak::upgrade)
-            .find(|playback| playback.key == *key && playback.can_be_shared())
+            .find(|playback| same(&playback.key) && playback.can_be_shared())
+    }
+
+    /// State and place of the one this is to replace.
+    fn before(&self, key: &Key) -> Option<(PlayState, Duration)> {
+        let other = self.find(|other| key.replaces(other))?;
+        let inner = other.shared.lock();
+        Some((inner.timeline.state(), inner.presented))
     }
 
     fn add(&self, playback: &Arc<Playback>) {
@@ -280,6 +299,17 @@ pub struct Speaker {
 }
 
 impl Key {
+    /// The same video on an output of another size: that or its margins changed.
+    /// On an output of the same size it is an element of another slide.
+    fn replaces(&self, other: &Self) -> bool {
+        let moved = Self {
+            extent: self.extent,
+            output: self.output,
+            ..other.clone()
+        };
+        other.output != self.output && moved == *self
+    }
+
     /// FFmpeg repeats a whole file by itself, a part is opened again.
     fn repeats_part(&self) -> bool {
         self.source.repeat && !self.source.clip.is_whole()
@@ -415,26 +445,52 @@ pub fn prime(
     wake: Arc<dyn Fn() + Send + Sync>,
     speaker: &Speaker,
 ) -> Result<Arc<Playback>, Failure> {
-    if let Some(running) = registry.find(&key) {
+    if let Some(running) = registry.find(|other| *other == key) {
         return Ok(running);
     }
     let deadline = deadline
         .checked_sub(DEADLINE_MARGIN)
         .unwrap_or_else(Instant::now);
     let tools = tools.wait(deadline).ok_or(Failure::Unavailable)?;
+    let (state, place) = registry
+        .before(&key)
+        .unwrap_or((PlayState::Primed, Duration::ZERO));
+    // One that repeats has no place to go to (`Playback::command`).
+    let mut place = if key.source.repeat {
+        Duration::ZERO
+    } else {
+        place
+    };
+    // FFmpeg takes whole milliseconds, and rounded up it would leave out the
+    // frame that is there, which may be the last one.
+    let from = place.saturating_sub(Duration::from_millis(1));
+    let mut opened = open(&tools, &key, from, None, deadline);
+    if let Err(Failure::Decode(sela::media::MediaError::NoFrames)) = opened
+        && !place.is_zero()
+    {
+        // It stood where only sound is left.
+        place = Duration::ZERO;
+        opened = open(&tools, &key, place, None, deadline);
+    }
     let Opened {
         source,
         first,
         duration,
         has_audio,
-    } = open(&tools, &key, Duration::ZERO, None, deadline)?;
+    } = opened?;
     let texture = compositor.video_texture(key.extent);
     compositor
         .upload_frame(&texture, &first.rgba)
         .map_err(|_| Failure::Upload)?;
+    let mut timeline = Timeline::at(place);
+    match state {
+        PlayState::Paused => timeline.set_playing(false, Instant::now()),
+        PlayState::Ended => timeline.end(place),
+        _ => {}
+    }
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
-            timeline: Timeline::new(),
+            timeline,
             wanted: Wanted::default(),
             left: false,
             stop: false,
@@ -464,7 +520,7 @@ pub fn prime(
     };
     std::thread::Builder::new()
         .name("audience-video".into())
-        .spawn(move || player.run(source))
+        .spawn(move || player.run(source, place))
         .map_err(|_| Failure::Upload)?;
     registry.add(&playback);
     Ok(playback)
@@ -530,7 +586,7 @@ impl Player {
         Source::start(&self.tools, &self.key, Duration::ZERO, round, self.length)
     }
 
-    fn run(self, source: Source) {
+    fn run(self, source: Source, place: Duration) {
         let mut source = Some(source);
         // The round after it.
         let mut ahead: Option<Source> = None;
@@ -539,7 +595,10 @@ impl Player {
         let mut sound = self.speaker.as_ref().map(|speaker| {
             let own = self.key.source.clip.level.gain();
             let output = (speaker.open)(speaker.gain.clone(), own);
-            let decoder = Sound::decode(&self, Duration::ZERO, &output);
+            if !place.is_zero() {
+                output.flush(place);
+            }
+            let decoder = Sound::decode(&self, place, &output);
             Sound {
                 output,
                 decoder: Some(decoder),
@@ -788,6 +847,7 @@ mod tests {
                 clip: Clip::default(),
             },
             extent: EXTENT,
+            output: EXTENT,
             element: false,
             version: ContentVersion { id: 1, revision: 1 },
         }
@@ -991,6 +1051,179 @@ mod tests {
         // Play replays it from the start.
         playback.command(MediaAction::Play);
         wait("replaying", || playback.state() == PlayState::Playing);
+    }
+
+    #[test]
+    fn a_video_in_another_size_goes_on_as_it_was() {
+        let Some((compositor, tools)) = setup("a_video_in_another_size") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = clip_with_audio(&tools, dir.path(), "2", "2");
+        let (ms, scene) = (Duration::from_millis, ContentVersion { id: 7, revision: 1 });
+        let registry = Registry::default();
+        let sized = |repeat, width| {
+            let mut key = key(&path, repeat);
+            (key.extent.width, key.output.width) = (width, width);
+            let playback = prime(
+                &ToolsCell::ready(Some(tools.clone())),
+                &registry,
+                &compositor,
+                key,
+                Instant::now() + Duration::from_secs(5),
+                noop(),
+                &speaker(null_audio),
+            );
+            playback.unwrap()
+        };
+        let is = |playback: &Playback, state, place| {
+            let status = playback.status(scene);
+            (status.state, status.position) == (state, ms(place))
+        };
+        let first = sized(false, 160);
+        first.start();
+        first.command(MediaAction::Seek(ms(1200)));
+        first.command(MediaAction::Pause);
+        wait("the place", || is(&first, PlayState::Paused, 1200));
+        // Paused there, also once its slide is applied.
+        let second = sized(false, 128);
+        second.start();
+        std::thread::sleep(ms(200));
+        assert!(is(&second, PlayState::Paused, 1200));
+        drop(first);
+        // One that plays goes on from there, one that ended stands at its end.
+        second.command(MediaAction::Play);
+        wait("playing", || second.state() == PlayState::Playing);
+        let third = sized(false, 160);
+        assert_eq!(third.state(), PlayState::Primed);
+        assert!(third.status(scene).position >= ms(1200));
+        // Its clock too, or the picture would stand until the clock got there.
+        let clock = third.shared.lock().timeline.position(Instant::now());
+        assert!(clock >= ms(1200), "{clock:?}");
+        third.start();
+        drop(second);
+        wait("the end", || is(&third, PlayState::Ended, 1950));
+        let fourth = sized(false, 128);
+        assert_eq!(fourth.state(), PlayState::Ended, "before it is applied");
+        fourth.start();
+        std::thread::sleep(ms(200));
+        assert!(is(&fourth, PlayState::Ended, 1950));
+        // Behind the picture there is only sound: still a slide, and not playing.
+        fourth.command(MediaAction::Seek(ms(1990)));
+        wait("behind", || is(&fourth, PlayState::Ended, 1990));
+        assert_eq!(sized(false, 160).state(), PlayState::Ended);
+        // A background that repeats begins again, but not by itself.
+        let round = sized(true, 160);
+        round.start();
+        wait("a while", || round.status(scene).position >= ms(500));
+        round.command(MediaAction::Pause);
+        wait("paused", || round.state() == PlayState::Paused);
+        let other = sized(true, 128);
+        other.start();
+        assert!(is(&other, PlayState::Paused, 0));
+        // What is asked of the old one while the new one is prepared counts.
+        round.command(MediaAction::Play);
+        wait("playing again", || round.state() == PlayState::Playing);
+        other.follow(&round);
+        wait("playing too", || other.state() == PlayState::Playing);
+        round.command(MediaAction::Pause);
+        wait("paused again", || round.state() == PlayState::Paused);
+        other.follow(&round);
+        wait("paused too", || other.state() == PlayState::Paused);
+    }
+
+    /// A clip of MPEG-4 in MP4 with one keyframe, whose times are not whole
+    /// milliseconds.
+    fn mp4(tools: &Tools, dir: &Path, size: &str, frames: &str) -> PathBuf {
+        let out = dir.join(format!("{size}-{frames}.mp4"));
+        let status = Command::new(&tools.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc2=size={size}:rate=30"),
+            ])
+            .args([
+                "-frames:v",
+                frames,
+                "-c:v",
+                "mpeg4",
+                "-g",
+                "9999",
+                "-sc_threshold",
+                "1000000000",
+            ])
+            .arg(&out)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        out
+    }
+
+    fn prime_in(
+        (compositor, tools, registry): (&Arc<Compositor>, &Tools, &Registry),
+        (path, repeat, element): (&Path, bool, bool),
+        width: u32,
+        wait: u64,
+    ) -> Result<Arc<Playback>, Failure> {
+        let mut key = key(path, repeat);
+        (key.extent.width, key.element) = (width, element);
+        // An element of another slide: the output is as it was.
+        if !element {
+            key.output.width = width;
+        }
+        prime(
+            &ToolsCell::ready(Some(tools.clone())),
+            registry,
+            compositor,
+            key,
+            Instant::now() + Duration::from_millis(wait),
+            noop(),
+            &speaker(null_audio),
+        )
+    }
+
+    #[test]
+    fn one_that_ended_keeps_its_last_frame_in_another_size() {
+        let Some((compositor, tools)) = setup("one_that_ended") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let scene = ContentVersion { id: 7, revision: 1 };
+        for frames in ["28", "29", "30"] {
+            let path = mp4(&tools, dir.path(), "160x90", frames);
+            let registry = Registry::default();
+            let with = (&compositor, &tools, &registry);
+            let first = prime_in(with, (&path, false, false), 160, 5000).unwrap();
+            first.start();
+            wait("the end", || first.state() == PlayState::Ended);
+            let second = prime_in(with, (&path, false, false), 128, 5000).unwrap();
+            let (a, b) = (first.status(scene).position, second.status(scene).position);
+            assert!(
+                a.abs_diff(b) < Duration::from_millis(20),
+                "{frames}: {a:?} {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_element_of_another_size_on_the_next_slide_plays() {
+        let Some((compositor, tools)) = setup("an_element_of_another_size") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = clip(&tools, dir.path(), "2");
+        let registry = Registry::default();
+        let with = (&compositor, &tools, &registry);
+        let small = prime_in(with, (&path, true, true), 128, 5000).unwrap();
+        small.start();
+        small.command(MediaAction::Pause);
+        wait("paused", || small.state() == PlayState::Paused);
+        let large = prime_in(with, (&path, true, true), 160, 5000).unwrap();
+        small.leave();
+        large.start();
+        assert_eq!(large.state(), PlayState::Playing);
     }
 
     #[test]

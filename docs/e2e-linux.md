@@ -95,6 +95,9 @@ Files:
   Copyright Font in Options and reads their colors and places from a 1920x1080 audience.
   `slide-labels-x11.py` (M1-16a, no Windows counterpart yet): gives the chorus a color and a
   key in Options, reads the color in Live and the Song Editor, and jumps with the key.
+  `output-place-x11.py` (M1-16a, no Windows counterpart yet, two monitors): sets margins with a
+  picture live, then a custom position, and starts Sela with Live output on; reads the place of
+  the picture from the pixels of the whole desktop.
   `theme-kinds-x11.py` (M1-08c, no Windows counterpart yet): makes a scripture theme of a
   picture, drops pictures on one slide and on all slides of a scheduled psalm, saves, restarts
   and opens it again, and reads the audience's pixels.

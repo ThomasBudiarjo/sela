@@ -5,7 +5,6 @@ use super::super::controls::{
     DropDown, DropDownEvent, DropDowns, drop_down, drop_down_row, mark_disabled, push_button,
 };
 use super::*;
-use crate::{text_input, ui::icons};
 use gpui::ScrollHandle;
 use sela::{
     clocks::{DAY, spelled, time_of_day},
@@ -18,7 +17,6 @@ const STOPS: isize = 4;
 const SERVICES_TAB: isize = DIALOG_TAB_INDEX - STOPS * MAX_SERVICES as isize - 1;
 const DAY_W: f32 = 116.;
 const TIME_W: f32 = 112.;
-const ARROW_W: f32 = 18.;
 
 const DAY_NAMES: [Msg; 7] = [
     Msg::DayMonday,
@@ -280,7 +278,6 @@ impl Operator {
         drop_down(spec, on, cx)
     }
 
-    /// A time with the two arrows EW has beside it; the arrow keys do the same.
     fn service_time(
         &self,
         place: (usize, usize),
@@ -289,55 +286,11 @@ impl Operator {
     ) -> gpui::Div {
         let (row, stop) = place;
         let name = t!([Msg::ServiceStart, Msg::ServiceStop][stop]);
-        let arrow = |up: bool, cx: &mut Context<Self>| {
-            let (step, label, icon) = if up {
-                ("up", t!(Msg::OptionsMore, name = name), icons::CHEVRON_UP)
-            } else {
-                let label = t!(Msg::OptionsLess, name = name);
-                ("down", label, icons::CHEVRON_DOWN)
-            };
-            let id = format!("{}-{step}", TIME_IDS[row][stop]);
-            let selector = id.clone();
-            div()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || selector)
-                .role(Role::Button)
-                .aria_label(label)
-                .accessibility_id(id)
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_SMALL))
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(HOVER)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.step_service(place, up, window, cx);
-                }))
-                .child(icons::icon(icon, MUTED).size(px(10.)))
+        let step = move |this: &mut Self, up: bool, window: &mut Window, cx: &mut Context<Self>| {
+            this.step_service(place, up, window, cx);
         };
-        div()
-            .w(px(TIME_W))
-            .flex_shrink_0()
-            .flex()
-            .capture_action(cx.listener(move |this, _: &text_input::Up, window, cx| {
-                cx.stop_propagation();
-                this.step_service(place, true, window, cx);
-            }))
-            .capture_action(cx.listener(move |this, _: &text_input::Down, window, cx| {
-                cx.stop_propagation();
-                this.step_service(place, false, window, cx);
-            }))
-            .child(div().flex_1().min_w_0().child(time.clone()))
-            .child(
-                div()
-                    .w(px(ARROW_W))
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .child(arrow(true, cx))
-                    .child(arrow(false, cx)),
-            )
+        let time = spin_box(&TIME_IDS[row][stop], name, time, step, cx);
+        time.w(px(TIME_W)).flex_shrink_0()
     }
 
     pub(super) fn services_page(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {

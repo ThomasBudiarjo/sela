@@ -556,14 +556,20 @@ impl Operator {
         schedule.clear();
         self.schedule = schedule;
         self.settings.monitors = old_settings.monitors;
+        // Live output is as it was; only the start of Sela turns it on.
+        self.settings.start_live = false;
         // Until the settings worker answers with the same file: the stage
         // must not show a moment of default options.
         let transitions_differ = settings.transitions != old_settings.current.transitions;
+        let margins_differ = settings.screen_margins != old_settings.current.screen_margins;
         self.settings.current = settings;
         self.leave_scriptures(cx);
         self.settings.sync_slot();
         if transitions_differ {
             self.send_transitions();
+        }
+        if margins_differ {
+            self.send_margins();
         }
         self.video.cue_request = video.cue_request;
         self.video.take_posters(video.thumb_cache, cx);

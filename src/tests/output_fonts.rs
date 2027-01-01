@@ -53,7 +53,10 @@ fn opened(cx: &mut TestAppContext) -> Open {
 fn the_song_font_comes_before_the_default_font_and_after_the_theme(cx: &mut TestAppContext) {
     let (mut cx, operator, _dir) = opened(cx);
     options(&mut cx, &operator, false);
+    settings_ui::scroll_options(&mut cx, -2000.);
     click(&mut cx, "options-default-font");
+    cx.run_until_parked();
+    settings_ui::scroll_options(&mut cx, -2000.);
     // Italic, and the largest size of the list but one.
     pick(&mut cx, "font-style", "font-style-3");
     pick(&mut cx, "font-size", "font-size-3");
@@ -354,7 +357,10 @@ fn capitals_change_what_is_shown_and_not_the_song(cx: &mut TestAppContext) {
     let written = operator.read_with(&cx, |o, _| words(o));
     let stored = operator.read_with(&cx, |o, _| o.schedule.entries().to_vec());
     options(&mut cx, &operator, false);
+    settings_ui::scroll_options(&mut cx, -2000.);
     click(&mut cx, "options-default-font");
+    cx.run_until_parked();
+    settings_ui::scroll_options(&mut cx, -2000.);
     click(&mut cx, "options-tab-format");
     cx.run_until_parked();
     assert!(
