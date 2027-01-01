@@ -1110,12 +1110,25 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
   ([themes](themes.md#inheritance-explicit-field-by-field)). How EW ranks them is not known (PP-OPT-02).
 - **Menus.** EW opens a small window with tabs; here the same tabs open under the row, so that
   lists, Tab and a small window work. Not built: superscript, subscript, opacity of the letters,
-  Center and Inner outlines, joins, and the Format tab (capitals, word wrap).
+  Center and Inner outlines, joins and word wrap.
 - **Label.** It is drawn as the reference of a slide of Bible verses is: `Verse::reference` with
   `Side::Words`, so it is part of the fitted size and not of the slide's words. Lists, the stage and
   a screen reader have the words alone. Underlined at first, as in the manual's picture. A label never
   keeps a slide off the output: when neither its font, the bundled one nor that of the words has its
   letters, it is left out. The words alone decide whether a fixed size fits and the strip stays.
+- **Capitals.** Default Font and Song Font have the tab Format. One choice stands for EW's two check
+  boxes: As written, First letter of each line, All letters; Automatic says nothing. `src/capitals.rs`
+  writes the words of a slide when a song or verses become slides (`OutputFonts::dress`, `verse_item`),
+  so tiles, Text mode, the stage and a screen reader have what the output shows, and the song, the
+  Schedule and the Bible stay as they are. Of verses, a line is a whole verse: the lines of the slide
+  are only where it was wrapped. Verses are laid out after that, since capitals are wider. A capital
+  that the bundled font lacks is not used (Georgian), and a text that would be too long stays as it is.
+  Capitals keep no slide off the output: a line that they make too wide for a fixed size makes the words
+  smaller (only the number of lines is refused), and the bundled font stands in for one without them.
+  Compare in Check Schedule shows the words as written.
+- **Listed words.** In Song Font, for songs only. A word is listed when all of it is, without regard to
+  capitals; "God's", "l'Éternel" and "kasih-Mu" have the words God, Éternel and Mu. EW has it on with a list of which the
+  manual shows six words; Sela has these six and it is off, so that no song changes by itself.
 - **Copyright Font.** The strip has a face, style, color, underline, alignment and size of its own;
   outline and shadow are those of the words. What it does not say is as the words are, but it is
   upright, and white on a slide without words. Its pixels are told apart in the mask
@@ -1123,8 +1136,12 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
 - **Fonts that are missing.** Preview names them, those of Options too. The check of an opened
   schedule (`src/preflight.rs`) does not: it looks at what belongs to the schedule.
 - **Settings.** `font_default`, `font_song`, `font_label` and `font_copyright` hold
-  `SlideFormat::encode` in hexadecimal, so the library's bounds apply; with `font_label_show=1` and
-  `font_label_size=` all are written only when not the default. A damaged value keeps the default.
+  `SlideFormat::encode` in hexadecimal, so the library's bounds apply; `font_default_capitals` and
+  `font_song_capitals` are keys of their own, which an older Sela passes by; with `font_label_show=1` and
+  `font_label_size=`, `font_words=1` and `font_word_list=` all are written only when not the default. A damaged value keeps the default.
 
-Tests: `tests::output_fonts`, `output_fonts`, `settings`, `slides`, `text`. Native:
+Themes and the editors do not have capitals yet (M1-05k): `SlideFormat::capitals` in a library or a
+schedule needs a place in the codec and a version of its own.
+
+Tests: `tests::output_fonts`, `output_fonts`, `capitals`, `settings`, `slides`, `text`. Native:
 `scripts/output-fonts-x11.py`.

@@ -2,6 +2,7 @@
 //! with its Label Font (M1-16a, EW8-OBS-056). What a slide or its theme says comes
 //! first, then the Song Font, then the Default Font, then Sela's own look.
 use crate::{
+    capitals::{self, Capitals, Listed},
     format::SlideFormat,
     scene::Side,
     slides::{MAX_TEXT_BYTES, Projection, Reference, Verse, VerseFont},
@@ -16,6 +17,8 @@ pub struct OutputFonts {
     /// Of the words of songs and Bible verses.
     pub default: SlideFormat,
     pub song: SlideFormat,
+    /// Of songs only: no list changes the text of a Bible.
+    pub listed: Listed,
     pub show_label: bool,
     /// Its font, style, underline and color. The rest follows the words.
     pub label: SlideFormat,
@@ -27,6 +30,7 @@ impl Default for OutputFonts {
         Self {
             default: SlideFormat::default(),
             song: SlideFormat::default(),
+            listed: Listed::default(),
             show_label: false,
             // As in the picture of EasyWorship's manual, Main Song.
             label: SlideFormat {
@@ -46,13 +50,25 @@ impl OutputFonts {
         hasher.finish()
     }
 
-    /// Gives the slides of a song what neither they nor their theme say, and its
-    /// labels where they begin: the further pages of a part have none, as the
+    /// Gives the slides of a song what neither they nor their theme say, its
+    /// capitals, and its labels where they begin: the further pages of a part have none, as the
     /// slides without a label in EasyWorship.
     pub fn dress(&self, song: &mut Projection) {
         let base = self.song.over(&self.default);
+        let listed = self.listed.wanted();
         for (slide, page) in song.slides.iter_mut().zip(&song.pages) {
             slide.format = slide.format.over(&base);
+            if slide.format.capitals.is_some() || !listed.is_empty() {
+                let text = capitals::write(&slide.text, slide.format.capitals, &listed);
+                // Some capitals are longer, such as SS: too long is as written.
+                if text.len() <= MAX_TEXT_BYTES && text != slide.text {
+                    slide.text = text;
+                    if !slide.format.in_capitals() {
+                        // The listed words make a line wider too.
+                        slide.format.capitals = Some(Capitals::Lines);
+                    }
+                }
+            }
             let label = slide.label.trim();
             let first = page.is_none_or(|page| page.number == 1);
             let fits = label.len() + 1 + slide.text.len() <= MAX_TEXT_BYTES;
@@ -144,6 +160,30 @@ mod tests {
         };
         assert_eq!(of(0), (color(3), Some(false), Some(true)));
         assert_eq!(of(1), (color(2), Some(false), Some(true)));
+    }
+
+    #[test]
+    fn a_song_is_shown_in_the_capitals_that_come_first() {
+        let mut fonts = OutputFonts::default();
+        fonts.default.capitals = Some(Capitals::Words);
+        fonts.listed.words = Listed::parse("lord");
+        let long = "\u{390}".repeat(MAX_TEXT_BYTES / 2);
+        let shown = |fonts: &OutputFonts, text: &str| {
+            let mut song = projection(vec![slide("verse 1", text)], vec![None]);
+            fonts.dress(&mut song);
+            let slide = song.slides.remove(0);
+            (slide.text, slide.label)
+        };
+        let of = |fonts: &OutputFonts| shown(fonts, "my lord\nsings").0;
+        assert_eq!(of(&fonts), "MY LORD\nSINGS");
+        assert_eq!(shown(&fonts, "a").1, "verse 1", "the label is as written");
+        assert_eq!(shown(&fonts, &long).0, long, "what fits is not made longer");
+        fonts.song.capitals = Some(Capitals::AsWritten);
+        assert_eq!(of(&fonts), "my lord\nsings");
+        let plain = fonts.stamp();
+        fonts.listed.on = true;
+        assert_eq!(of(&fonts), "my Lord\nsings");
+        assert_ne!(fonts.stamp(), plain);
     }
 
     #[test]
@@ -301,5 +341,77 @@ mod tests {
             ..SlideFormat::default()
         };
         assert_eq!(color(own), [0, 9, 0]);
+    }
+
+    fn in_capitals(mut slide: Slide, size: u16) -> Slide {
+        slide.format.size = Some(Size::Fixed(size));
+        let mut fonts = OutputFonts::default();
+        fonts.song.capitals = Some(Capitals::Words);
+        let mut song = projection(vec![slide], vec![None]);
+        fonts.dress(&mut song);
+        song.slides.remove(0)
+    }
+
+    #[test]
+    fn capitals_make_a_fixed_size_smaller_and_refuse_nothing() {
+        let line = "amazing grace how sweet the sound that saved a wretch";
+        let built = |slide| cue(&slide, SlideFormat::default(), Resolved::bundled);
+        let shown = built(in_capitals(slide("", line), 60)).expect("shown as written at 60");
+        assert!((40..60).contains(&shown.text().unwrap().font_size()));
+        assert!(shown.footer().is_some(), "the strip is not in the way");
+        assert_eq!(
+            built(in_capitals(slide("", "one"), 60))
+                .unwrap()
+                .text()
+                .unwrap()
+                .font_size(),
+            60
+        );
+        // Nor do listed words, at the largest size that fits as written.
+        let mut fonts = OutputFonts::default();
+        fonts.listed.on = true;
+        fonts.listed.words = Listed::parse("sweet the that");
+        let fixed = |size| {
+            let mut one = slide("", line);
+            one.format.size = Some(Size::Fixed(size));
+            one
+        };
+        let most = (40..80).rev().find(|size| built(fixed(*size)).is_some());
+        let mut song = projection(vec![fixed(most.unwrap())], vec![None]);
+        fonts.dress(&mut song);
+        assert!(built(song.slides.remove(0)).is_some());
+        // Too many lines are refused as before.
+        let many = ["a"; 12].join("\n");
+        assert!(built(in_capitals(slide("", &many), 66)).is_none());
+    }
+
+    #[test]
+    fn a_font_without_a_capital_keeps_no_slide_off_the_screen() {
+        let fonts = crate::fonts::Fonts::new();
+        let inter = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/inter");
+        fonts.install_catalog(crate::fonts::Catalog::scan([inter]));
+        let format = SlideFormat {
+            font: Some("Inter".into()),
+            ..SlideFormat::default()
+        };
+        let face = fonts.resolve(&format);
+        assert!(face.warning().is_none());
+        let upper = |c: char| c.to_uppercase().collect::<String>();
+        let mut letters = ('\u{e0}'..'\u{2000}').filter(|c| {
+            face.writes(&c.to_string())
+                && !face.writes(&upper(*c))
+                && Resolved::bundled(&format).writes(&upper(*c))
+        });
+        let mut one = slide("", &format!("a{}", letters.next().expect("one of them")));
+        one.format = format;
+        let built = |slide: &Slide| {
+            cue(slide, SlideFormat::default(), |f: &SlideFormat| {
+                fonts.resolve(f)
+            })
+            .is_some()
+        };
+        assert!(built(&one), "as written");
+        let one = in_capitals(one, 60);
+        assert!(built(&one), "{}", one.text);
     }
 }

@@ -14,6 +14,7 @@
 use super::*;
 use crate::song_library::ScriptureUse;
 use gpui::{ListAlignment, ListState, WeakEntity, list};
+use sela::capitals;
 use sela::scripture::{
     self, Book, ParseError, Reference, Snapshot, VerseId,
     bundled::{self, Bundle},
@@ -515,8 +516,17 @@ impl Operator {
         // A theme's own font comes before the one of the options.
         let fonts = &self.settings.current.fonts;
         let words_font = options.words_font.format().over(&fonts.default);
-        let room = slides::verse_room(&look.theme.format.over(&words_font), *output);
-        let pages = passage::paginate(&snapshot.verses, options, room, source);
+        let format = look.theme.format.over(&words_font);
+        let room = slides::verse_room(&format, *output);
+        // Before they are laid out: capitals are wider, and a line of the slide is
+        // not one of the Bible.
+        let written: Option<Vec<_>> = format.capitals.map(|_| {
+            let verses = snapshot.verses.iter();
+            let write = |text: &str| capitals::write(text, format.capitals, &[]);
+            verses.map(|(id, text)| (*id, write(text))).collect()
+        });
+        let shown = written.as_deref().unwrap_or(&snapshot.verses);
+        let pages = passage::paginate(shown, options, room, source);
         let verses = slide_parts(pages.iter().filter_map(|p| p.verses.first().copied()));
         let slides: Vec<Slide> = pages
             .into_iter()

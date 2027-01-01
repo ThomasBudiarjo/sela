@@ -3,6 +3,7 @@
 //! downgrades, so a damaged file must give defaults and never a panic.
 use super::codecs::slide_formats;
 use super::{config, corpus, mutated, within};
+use crate::capitals::{Capitals, Listed};
 use crate::format::SlideFormat;
 use crate::i18n::Language;
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
@@ -57,6 +58,8 @@ const TOKENS: &[&str] = &[
     "font_label=\n",
     "font_label_show=1\n",
     "font_label_size=",
+    "font_words=1\n",
+    "font_word_list=",
     "font_copyright=",
     "CCLI License # 1",
     "stage_enabled=1\n",
@@ -115,6 +118,10 @@ fn layouts() -> impl Strategy<Value = Layout> {
         })
 }
 
+fn capitals() -> impl Strategy<Value = Option<Capitals>> {
+    proptest::option::of(proptest::sample::select(&Capitals::ALL[..]))
+}
+
 /// A font of Options, which has no time. Boxed: five of them overflow the stack.
 fn fonts() -> BoxedStrategy<SlideFormat> {
     let untimed = |format| SlideFormat {
@@ -167,7 +174,14 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 next,
                 ..StageSettings::default()
             }),
-        (fonts(), fonts(), any::<bool>(), fonts(), LABEL_SIZES),
+        (
+            fonts(),
+            fonts(),
+            any::<bool>(),
+            fonts(),
+            LABEL_SIZES,
+            (any::<bool>(), any::<String>(), capitals(), capitals()),
+        ),
     )
         .prop_map(
             |(
@@ -178,8 +192,9 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 layout,
                 copyright,
                 stage,
-                (default, song, show_label, label, label_percent),
+                (mut default, mut song, show_label, label, label_percent, (on, words, all, songs)),
             )| {
+                (default.capitals, song.capitals) = (all, songs);
                 let mut settings = Settings {
                     output_monitor,
                     language,
@@ -190,6 +205,10 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     fonts: OutputFonts {
                         default,
                         song,
+                        listed: Listed {
+                            on,
+                            words: Listed::parse(&words),
+                        },
                         show_label,
                         label,
                         label_percent,

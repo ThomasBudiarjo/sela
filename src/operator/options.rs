@@ -317,7 +317,7 @@ impl Operator {
                             self.settings.alerts.draft = Some(self.settings.current.alerts);
                             self.begin_transitions();
                             self.begin_scripture_options();
-                            self.begin_font_options();
+                            self.begin_font_options(cx);
                             self.begin_services(cx);
                             self.begin_clocks(cx);
                         }
@@ -475,7 +475,7 @@ impl Operator {
         self.settings.alerts.draft = Some(self.settings.current.alerts);
         self.begin_transitions();
         self.begin_scripture_options();
-        self.begin_font_options();
+        self.begin_font_options(cx);
         self.begin_services(cx);
         self.begin_clocks(cx);
         self.begin_song_options(cx);
@@ -492,7 +492,7 @@ impl Operator {
         };
         let copyright = self.song_options_draft(cx);
         self.settings.song.draft = None;
-        let fonts = self.settings.fonts.draft.take().map(|draft| draft.fonts);
+        let fonts = self.drafted_fonts(cx);
         let services = self.drafted_services(cx);
         // Alerts on the output follow at once (`poll_alerts`).
         let alerts = self.settings.alerts.draft.take();

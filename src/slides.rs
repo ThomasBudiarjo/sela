@@ -135,7 +135,11 @@ impl Slide {
     /// keep the whole slide off the screen.
     pub fn faces(&self, resolve: impl Fn(&SlideFormat) -> Resolved) -> Resolved {
         let face = |f: &SlideFormat| (f.font.clone(), f.bold, f.italic);
-        let words = resolve(&self.format);
+        let mut words = resolve(&self.format);
+        // It may have the letters and not their capitals.
+        if self.format.in_capitals() {
+            words = words.covering(&self.text, &self.format);
+        }
         let own = |part| {
             let format = self.part_format(part)?;
             let verse = self.verse.as_ref()?;
@@ -918,9 +922,21 @@ pub fn cue_with_footer(
                     true => (slide.text.as_str(), &bare),
                     false => (&*content, &marks),
                 };
+                // Nor do capitals, which only make the lines wider than they were
+                // written: their number alone decides.
+                let wider = slide.format.in_capitals();
+                let lines = own.split('\n').count() as f32;
+                let high = |room: TextBox| {
+                    let size =
+                        (room.height as f32 / (lines * LINE_HEIGHT)).min(room.height as f32 / 6.);
+                    Some(size.min(f32::from(MAX_FONT_SIZE)).floor() as u16)
+                };
                 let fits = |strip: Option<&Strip>| {
                     slide_box(&slide.format, extent, strip)
-                        .and_then(|room| fit_in(own, own_marks, resolved, room))
+                        .and_then(|room| match wider {
+                            true => high(room),
+                            false => fit_in(own, own_marks, resolved, room),
+                        })
                         .is_some_and(|fits| scaled <= fits)
                 };
                 if !fits(strip.as_ref()) {

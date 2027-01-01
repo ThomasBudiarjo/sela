@@ -153,11 +153,18 @@ from their slide, their theme or the Song Font. Songs and Bible verses use it.
   its words. **Label Font** sets its font, color and underline, and its size beside
   the words. A long part that Sela splits has its label on the first slide only.
 
-Each button opens its choices under it: font, size, color, style, outline, shadow
-and margins. **Automatic** says nothing, so the next font in line is used. **Reset**
+Each button opens its choices under it: font, size, color, style, outline, shadow,
+margins and capitals. **Automatic** says nothing, so the next font in line is used. **Reset**
 makes all of them automatic again; the label stays underlined. Preview changes with
 **OK**. Press **Go Live** to send the new look; until then Live stays as it is.
 Presentations do not use these fonts, and the Song Editor does not show them.
+
+The tab **Format** sets **Capitals**: as written, the first letter of each line, or
+all letters. In Song Font you can also tick **Capitalize the first letter of these
+words** and type words such as Tuhan, Yesus, Mu, with commas between them. Only
+what is shown changes, not the song. Bible text follows Capitals of the Default Font
+and never the list of words.
+
 Choose a fixed size with care: a song with too many lines for it cannot go live,
 as with a fixed size in a theme.
 

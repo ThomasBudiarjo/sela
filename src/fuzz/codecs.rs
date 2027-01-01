@@ -158,6 +158,7 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     shadow,
                     margins,
                     timing,
+                    capitals: None,
                 }
             },
         )

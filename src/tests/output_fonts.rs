@@ -341,3 +341,134 @@ fn a_font_that_is_not_installed_is_named_in_preview(cx: &mut TestAppContext) {
     operator.update(&mut cx, |o, _| o.settings.current.copyright.display = false);
     assert_eq!(named(&cx, "No Such Strip"), 0, "it is not drawn");
 }
+
+/// The words of the slides in Preview, as they are shown.
+fn words(o: &Operator) -> Vec<String> {
+    let slides = o.preview.iter().flat_map(|item| item.slides.iter());
+    slides.map(|slide| slide.text.clone()).collect()
+}
+
+#[gpui::test]
+fn capitals_change_what_is_shown_and_not_the_song(cx: &mut TestAppContext) {
+    let (mut cx, operator, dir) = opened(cx);
+    let written = operator.read_with(&cx, |o, _| words(o));
+    let stored = operator.read_with(&cx, |o, _| o.schedule.entries().to_vec());
+    options(&mut cx, &operator, false);
+    click(&mut cx, "options-default-font");
+    click(&mut cx, "options-tab-format");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("options-listed").is_none(),
+        "for songs only"
+    );
+    pick(&mut cx, "capitals", "capitals-3");
+    ok(&mut cx, &operator);
+    let upper: Vec<_> = written.iter().map(|text| text.to_uppercase()).collect();
+    assert_ne!(written, upper);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(words(o), upper);
+        assert_eq!(o.schedule.entries(), stored, "the song is as written");
+    });
+    // As written for songs, but for a word of the list.
+    let word = written[0].split(' ').next_back().unwrap().to_lowercase();
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    click(&mut cx, "options-tab-format");
+    pick(&mut cx, "capitals", "capitals-1");
+    assert!(cx.debug_bounds("options-listed-words").is_none());
+    // By keys: after the list are the check box and the words.
+    click(&mut cx, "capitals");
+    cx.simulate_keystrokes("escape tab enter tab ctrl-a");
+    cx.simulate_input(&format!("zzz {word}"));
+    ok(&mut cx, &operator);
+    let fonts = operator.read_with(&cx, |o, _| o.settings.current.fonts.clone());
+    assert!(fonts.listed.on);
+    assert_eq!(fonts.listed.words, ["zzz", word.as_str()]);
+    let shown = operator.read_with(&cx, |o, _| words(o));
+    let mut capital = word.clone();
+    capital[..1].make_ascii_uppercase();
+    assert_eq!(
+        shown,
+        written
+            .iter()
+            .map(|t| t.replace(&word, &capital))
+            .collect::<Vec<_>>()
+    );
+    assert_ne!(shown, written);
+    settle(&mut cx, &operator, "stored", |o| o.settings_idle());
+    let text = std::fs::read_to_string(dir.path().join("settings.txt")).unwrap();
+    assert_eq!(sela::settings::parse(&text).unwrap().fonts, fonts);
+    // What was typed before Cancel is gone when the window opens again.
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    click(&mut cx, "options-tab-format");
+    click(&mut cx, "capitals");
+    cx.simulate_keystrokes("escape tab tab ctrl-a");
+    cx.simulate_input("other");
+    click(&mut cx, "dialog-cancel");
+    options(&mut cx, &operator, false);
+    ok(&mut cx, &operator);
+    let kept = operator.read_with(&cx, |o, _| o.settings.current.fonts.clone());
+    assert_eq!(kept, fonts);
+    // Reset gives the first words back, and nothing changes them.
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    click(&mut cx, "font-reset");
+    ok(&mut cx, &operator);
+    let fonts = operator.read_with(&cx, |o, _| o.settings.current.fonts.clone());
+    assert_eq!(fonts.listed, sela::capitals::Listed::default());
+    assert_eq!(
+        operator.read_with(&cx, |o, _| words(o)),
+        upper,
+        "of the default font"
+    );
+}
+
+#[gpui::test]
+fn verses_have_capitals_by_verse_and_no_listed_words(cx: &mut TestAppContext) {
+    use sela::capitals::{Capitals, Listed};
+    let (mut cx, operator, _dir) = opened(cx);
+    operator.update(&mut cx, |o, _| {
+        o.scripture.bundles = super::scripture::bundles();
+        let fonts = &mut o.settings.current.fonts;
+        fonts.listed = Listed {
+            on: true,
+            words: Listed::parse("steady, reader"),
+        };
+    });
+    tab(&mut cx, "Scriptures");
+    settle(&mut cx, &operator, "translations", |o| {
+        !o.scripture.translations.is_empty()
+    });
+    super::scripture::type_box(&mut cx, &operator, "Psalm 119:1-3");
+    settle(&mut cx, &operator, "the psalm", |o| {
+        o.preview
+            .as_ref()
+            .is_some_and(|item| !item.verses.is_empty())
+    });
+    // Lines are wrapped by width, which capitals change: one line of words.
+    let shown = |cx: &VisualTestContext| {
+        let text = operator.read_with(cx, |o, _| words(o).join(" "));
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let written = shown(&cx);
+    let set = |cx: &mut VisualTestContext, how| {
+        operator.update(cx, |o, _| {
+            o.settings.current.fonts.default.capitals = Some(how);
+        });
+        rest(cx, &operator);
+    };
+    set(&mut cx, Capitals::Words);
+    assert_eq!(shown(&cx), written.to_uppercase());
+    operator.read_with(&cx, |o, _| {
+        for slide in o.preview.as_ref().unwrap().slides.iter() {
+            for number in &slide.verse.as_ref().unwrap().numbers {
+                let number = &slide.text[number.clone()];
+                assert!(number.trim().parse::<u32>().is_ok(), "{number:?}");
+            }
+        }
+    });
+    set(&mut cx, Capitals::Lines);
+    // Each verse begins with a capital already: no wrapped line begins anew.
+    assert_eq!(shown(&cx), written);
+}

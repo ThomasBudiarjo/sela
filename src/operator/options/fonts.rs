@@ -2,7 +2,7 @@
 //! Song Font, Label Font and Copyright Font. EasyWorship opens each as a small
 //! window with tabs; here it opens under its row, so its lists stay in reach of a
 //! small screen and of the Tab key. Superscript, opacity of the letters, the other
-//! kinds of outline and the Format tab are not built yet.
+//! kinds of outline and word wrapping are not built yet.
 
 use super::super::controls::{
     BUNDLED, DropDown, DropDownEvent, DropDowns, chosen_color, chosen_font, color_choice,
@@ -11,12 +11,13 @@ use super::super::controls::{
 use super::*;
 use crate::ui::icons;
 use sela::{
+    capitals::{Capitals, Listed, MAX_LIST},
     format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
     output_fonts::OutputFonts,
     slides::INSET,
 };
 
-/// Every menu has its button, four tabs and as many fields as the longest tab.
+/// Every menu has its button, five tabs and as many fields as the longest tab.
 const STOPS: usize = 1 + Page::ALL.len() + 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +99,7 @@ impl Menu {
                 Field::ShadowOpacity,
             ],
             (Page::Margins, _) => &[Field::Left, Field::Top, Field::Right, Field::Bottom],
+            (Page::Format, _) => &[Field::Capitals],
         }
     }
 
@@ -126,10 +128,17 @@ pub(crate) enum Page {
     Outline,
     Shadow,
     Margins,
+    Format,
 }
 
 impl Page {
-    const ALL: [Self; 4] = [Self::Font, Self::Outline, Self::Shadow, Self::Margins];
+    const ALL: [Self; 5] = [
+        Self::Font,
+        Self::Outline,
+        Self::Shadow,
+        Self::Margins,
+        Self::Format,
+    ];
 
     fn names(self) -> (&'static str, Msg) {
         match self {
@@ -137,6 +146,7 @@ impl Page {
             Self::Outline => ("outline", Msg::OptionsFontOutline),
             Self::Shadow => ("shadow", Msg::OptionsFontShadow),
             Self::Margins => ("margins", Msg::OptionsFontMargins),
+            Self::Format => ("format", Msg::OptionsFontFormat),
         }
     }
 }
@@ -164,6 +174,7 @@ pub(crate) enum Field {
     Top,
     Right,
     Bottom,
+    Capitals,
 }
 
 const STYLES: [((bool, bool), Msg); 4] = [
@@ -181,6 +192,11 @@ const VALIGNS: [(VAlign, Msg); 3] = [
     (VAlign::Top, Msg::MarginTop),
     (VAlign::Middle, Msg::OutlineCenter),
     (VAlign::Bottom, Msg::MarginBottom),
+];
+const CAPITALS: [(Capitals, Msg); 3] = [
+    (Capitals::AsWritten, Msg::CapitalsAsWritten),
+    (Capitals::Lines, Msg::CapitalsLines),
+    (Capitals::Words, Msg::CapitalsAll),
 ];
 const OPACITIES: [u16; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
@@ -224,6 +240,7 @@ impl Field {
             Self::Top => ("margin-top", Msg::MarginTop),
             Self::Right => ("margin-right", Msg::MarginRight),
             Self::Bottom => ("margin-bottom", Msg::MarginBottom),
+            Self::Capitals => ("capitals", Msg::OptionsCapitals),
         }
     }
 
@@ -332,6 +349,10 @@ impl Field {
                 let at = |own| VALIGNS.iter().position(|(align, _)| *align == own);
                 listed(VALIGNS.len(), font.valign.and_then(at))
             }
+            Self::Capitals => {
+                let at = |own| CAPITALS.iter().position(|(how, _)| *how == own);
+                listed(CAPITALS.len(), font.capitals.and_then(at))
+            }
             Self::Outline => listed(2, font.outline.map(|o| usize::from(o.enabled))),
             Self::Shadow => listed(2, font.shadow.map(|s| usize::from(s.enabled))),
             _ => color_choice(self.color(font)),
@@ -365,6 +386,7 @@ impl Field {
             Self::Underline => t!([Msg::RepeatingOff, Msg::RepeatingOn][at]).into(),
             Self::Align => t!(ALIGNS[at].1).into(),
             Self::VAlign => t!(VALIGNS[at].1).into(),
+            Self::Capitals => t!(CAPITALS[at].1).into(),
             Self::Outline => t!([Msg::FillNone, Msg::OutlineOuter][at]).into(),
             Self::Shadow => t!([Msg::FillNone, Msg::ShadowEnabled][at]).into(),
             _ => automatic(),
@@ -408,6 +430,7 @@ impl Field {
             Self::Underline => font.underline = own.map(|at| at == 1),
             Self::Align => font.align = own.map(|at| ALIGNS[at].0),
             Self::VAlign => font.valign = own.map(|at| VALIGNS[at].0),
+            Self::Capitals => font.capitals = own.map(|at| CAPITALS[at].0),
             // Turned off and on again, an effect is as it was.
             Self::Outline => {
                 font.outline = own.map(|at| Outline {
@@ -532,6 +555,9 @@ impl Draft {
         if menu == Menu::Label {
             self.fonts.label_percent = was.fonts.label_percent;
         }
+        if menu == Menu::Song {
+            self.fonts.listed = was.fonts.listed;
+        }
     }
 }
 
@@ -543,12 +569,19 @@ pub(crate) struct FontOptions {
     stops: [[FocusHandle; STOPS]; 4],
     resets: [FocusHandle; 4],
     label_focus: FocusHandle,
+    /// The listed words as they are typed, read on OK.
+    words: Entity<TextInput>,
     names: gpui::UniformListScrollHandle,
     lists: DropDowns<Field>,
 }
 
 impl FontOptions {
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
+        // After the check box on the page Format of the Song Font.
+        let words = cx.new(|cx| {
+            TextInput::new("", false, MAX_LIST, Menu::Song.stop() + 8, cx)
+                .expect("empty text is valid")
+        });
         let stop = |at: isize| cx.focus_handle().tab_index(at).tab_stop(true);
         Self {
             draft: None,
@@ -558,6 +591,7 @@ impl FontOptions {
                 .map(|menu| std::array::from_fn(|at| stop(menu.stop() + at.min(11) as isize))),
             resets: Menu::ALL.map(|menu| stop(menu.stop() + 11)),
             label_focus: stop(Menu::Label.stop() - 1),
+            words,
             names: gpui::UniformListScrollHandle::new(),
             lists: DropDowns::default(),
         }
@@ -565,8 +599,9 @@ impl FontOptions {
 }
 
 impl Operator {
-    pub(super) fn begin_font_options(&mut self) {
+    pub(super) fn begin_font_options(&mut self, cx: &mut Context<Self>) {
         let current = &self.settings.current;
+        let words = current.fonts.listed.text();
         self.settings.fonts.draft = Some(Draft {
             fonts: current.fonts.clone(),
             copyright: current.copyright.font.clone(),
@@ -574,6 +609,20 @@ impl Operator {
         self.settings.fonts.open = None;
         self.settings.fonts.page = Page::default();
         self.settings.fonts.lists = DropDowns::default();
+        self.type_listed(&words, cx);
+    }
+
+    fn type_listed(&self, words: &str, cx: &mut Context<Self>) {
+        self.settings.fonts.words.update(cx, |input, cx| {
+            let _ = input.set_text(words, cx);
+        });
+    }
+
+    /// The fonts as edited, with the words in their field.
+    pub(super) fn drafted_fonts(&mut self, cx: &App) -> Option<OutputFonts> {
+        let mut fonts = self.settings.fonts.draft.take()?.fonts;
+        fonts.listed.words = Listed::parse(self.settings.fonts.words.read(cx).text());
+        Some(fonts)
     }
 
     pub(crate) fn close_font_list(&mut self) -> bool {
@@ -688,10 +737,15 @@ impl Operator {
         let rows: Vec<_> = fields
             .map(|(at, &field)| self.font_field(menu, field, &stops[first + at], cx))
             .collect();
-        let reset = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+        let reset = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.edit_fonts(|draft| draft.reset(menu));
             this.settings.fonts.lists = DropDowns::default();
+            if menu == Menu::Song {
+                this.type_listed(&Listed::default().text(), cx);
+            }
         };
+        let listed = (menu, options.page) == (Menu::Song, Page::Format);
+        let listed = listed.then(|| self.listed_words(&stops[first + 1], cx));
         div()
             .id((id, 1usize))
             .debug_selector(move || format!("{id}-panel"))
@@ -710,20 +764,52 @@ impl Operator {
                 d.child(strip.border_color(rgb(BORDER)).children(tabs))
             })
             .child(
-                div().p_2().flex().flex_col().gap_1().children(rows).child(
-                    div().pt_1().flex().justify_end().child(
-                        push_button(
-                            "font-reset",
-                            t!(Msg::PlaceReset),
-                            &options.resets[menu as usize],
-                            None,
-                            reset,
-                            cx,
-                        )
-                        .child(t!(Msg::PlaceReset)),
+                div()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows)
+                    .children(listed)
+                    .child(
+                        div().pt_1().flex().justify_end().child(
+                            push_button(
+                                "font-reset",
+                                t!(Msg::PlaceReset),
+                                &options.resets[menu as usize],
+                                None,
+                                reset,
+                                cx,
+                            )
+                            .child(t!(Msg::PlaceReset)),
+                        ),
                     ),
-                ),
             )
+            .into_any_element()
+    }
+
+    /// "Automatically capitalize first character of these words".
+    fn listed_words(&self, focus: &FocusHandle, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let options = &self.settings.fonts;
+        let on = options.draft.as_ref().is_some_and(|d| d.fonts.listed.on);
+        options.words.update(cx, |input, _| {
+            input.set_accessible("options-listed-words", t!(Msg::OptionsListed));
+        });
+        let flip = |this: &mut Self| this.edit_fonts(|draft| draft.fonts.listed.on ^= true);
+        let name = t!(Msg::OptionsListed);
+        let check = self.option_check("options-listed", name, (on, true), focus, flip, cx);
+        let hint = div().text_size(px(TEXT_SMALL)).text_color(rgb(MUTED));
+        let words = div()
+            .debug_selector(|| "options-listed-words".into())
+            .child(options.words.clone());
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(check)
+            .when(on, |d| {
+                d.child(words).child(hint.child(t!(Msg::OptionsListedHint)))
+            })
             .into_any_element()
     }
 

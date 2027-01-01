@@ -328,6 +328,14 @@ impl ScheduleCheck {
     pub(crate) fn probe_compare(&self) -> Option<[usize; 2]> {
         Some(self.review.as_ref()?.compare.as_ref()?.slide)
     }
+
+    /// The words of the slides on both sides of Compare.
+    #[cfg(test)]
+    pub(crate) fn probe_compared(&self) -> Option<[Vec<String>; 2]> {
+        let sides = &self.review.as_ref()?.compare.as_ref()?.sides;
+        let words = |item: &Item| item.slides.iter().map(|slide| slide.text.clone()).collect();
+        Some(sides.each_ref().map(words))
+    }
 }
 
 impl Operator {
@@ -648,7 +656,18 @@ impl Operator {
         // Both start at the first slide that is not the same.
         let firsts = changed.iter().filter_map(|c| c.iter().position(|c| *c));
         let first = firsts.min().unwrap_or(0);
-        let sides = [row.item.clone(), library];
+        let mut sides = [row.item.clone(), library];
+        // As written: capitals of Options could hide what differs.
+        for (item, written) in sides.iter_mut().zip([&own, &theirs]) {
+            if item.slides.len() == written.len() {
+                let slides = item.slides.iter().zip(written);
+                let slides = slides.map(|(slide, written)| Slide {
+                    text: written.text.clone(),
+                    ..slide.clone()
+                });
+                item.slides = slides.collect();
+            }
+        }
         let slide = [0, 1].map(|side: usize| first.min(sides[side].slides.len().max(1) - 1));
         let scroll = [ScrollHandle::new(), ScrollHandle::new()];
         for side in 0..2 {

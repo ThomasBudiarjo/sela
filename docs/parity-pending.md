@@ -456,7 +456,10 @@ Common Windows prerequisites are listed once in
   above which alignment, in what size, with "Verse 1" on two slides, and with a long copyright line in
   a large Copyright Font. Does OK change the slide on Live? Sela now (best guess): slide, theme, Song
   Font, Default Font; the label on the first slide of a part, as large as the words and underlined;
-  the strip at most 72 large; Live keeps its slide. Re-run: `output-fonts-x11.py`.
+  the strip at most 72 large; Live keeps its slide. Format: record the whole
+  list of words. Show a song and verses with each check box and with both, a listed word with 's and
+  after a hyphen, and look at Words in the editor, the slide lists and the Foldback. Sela now: a verse
+  is one line, the list is for songs and off, and lists and stage show the capitals too. Re-run: `output-fonts-x11.py`.
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main
   Output › Scripture to the end, open Transitions › Show More, read every
   Alternate Output and Foldback tab, scroll Slide Labels below <EMPTY>.

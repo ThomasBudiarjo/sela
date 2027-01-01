@@ -6,7 +6,7 @@
 //! "off" settings (`Outline { enabled: false, .. }`) that stay distinct from
 //! `None` so a later theme default cannot turn them back on.
 
-use crate::timing::Timing;
+use crate::{capitals::Capitals, timing::Timing};
 
 /// Largest family name kept; installed names are far shorter.
 pub const MAX_FONT_NAME: usize = 128;
@@ -102,11 +102,19 @@ pub struct SlideFormat {
     pub margins: Option<Margins>,
     /// When the next slide follows by itself; `None` is On Click.
     pub timing: Option<Timing>,
+    /// Only the fonts of Options say it so far (M1-16a), and `settings` has keys of
+    /// its own for it: `encode` leaves it out.
+    pub capitals: Option<Capitals>,
 }
 
 impl SlideFormat {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The words are written in capitals, so they are wider than in the song.
+    pub fn in_capitals(&self) -> bool {
+        self.capitals.is_some_and(|how| how != Capitals::AsWritten)
     }
 
     /// Only how words stand in their box: size, vertical place and margins.
@@ -136,6 +144,7 @@ impl SlideFormat {
             shadow: self.shadow.or(base.shadow),
             margins: self.margins.or(base.margins),
             timing: self.timing.or(base.timing),
+            capitals: self.capitals.or(base.capitals),
         }
     }
 
@@ -379,6 +388,7 @@ pub(crate) mod tests {
                 delay: 5000,
                 looped: false,
             }),
+            capitals: None,
         }
     }
 

@@ -6,6 +6,7 @@
 //! (newer) version is treated as unreadable rather than guessed at.
 
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
+use crate::capitals::{Capitals, Listed};
 use crate::clocks::{self, Format};
 use crate::format::SlideFormat;
 use crate::i18n::Language;
@@ -644,9 +645,18 @@ fn accept_font(font: &mut SlideFormat, value: &str) {
             .and_then(|bytes| SlideFormat::decode(&bytes)),
     };
     if let Some(decoded) = decoded.filter(|font| font.timing.is_none()) {
-        *font = decoded;
+        *font = SlideFormat {
+            capitals: font.capitals,
+            ..decoded
+        };
     }
 }
+
+const CAPITALS: [(&str, Capitals); 3] = [
+    ("written", Capitals::AsWritten),
+    ("lines", Capitals::Lines),
+    ("all", Capitals::Words),
+];
 
 /// Takes one `font_*` line; a value out of bounds keeps the default.
 fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
@@ -654,6 +664,16 @@ fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
         "font_default" => accept_font(&mut fonts.default, value),
         "font_song" => accept_font(&mut fonts.song, value),
         "font_label" => accept_font(&mut fonts.label, value),
+        "font_default_capitals" | "font_song_capitals" => {
+            let font = match key {
+                "font_song_capitals" => &mut fonts.song,
+                _ => &mut fonts.default,
+            };
+            let found = CAPITALS.iter().find(|(name, _)| *name == value);
+            font.capitals = found.map(|(_, how)| *how);
+        }
+        "font_words" => fonts.listed.on = value == "1",
+        "font_word_list" => fonts.listed.words = Listed::parse(value),
         "font_label_show" => fonts.show_label = value == "1",
         "font_label_size" => {
             let percent = value.parse().ok().filter(|p| LABEL_SIZES.contains(p));
@@ -671,6 +691,16 @@ fn render_fonts(fonts: &OutputFonts, copyright: &SlideFormat, text: &mut String)
         ("font_label", &fonts.label, &default.label),
         ("font_copyright", copyright, &SlideFormat::default()),
     ] {
+        if let Some(how) = font.capitals {
+            let name = CAPITALS.iter().find(|(_, own)| *own == how);
+            let name = name.map_or("", |(name, _)| name);
+            text.push_str(&format!("{key}_capitals={name}\n"));
+        }
+        // A key of its own: an older Sela would refuse the whole font.
+        let font = &SlideFormat {
+            capitals: None,
+            ..font.clone()
+        };
         if font == was || !font.is_valid() {
             continue;
         }
@@ -681,6 +711,12 @@ fn render_fonts(fonts: &OutputFonts, copyright: &SlideFormat, text: &mut String)
         };
         let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         text.push_str(&format!("{key}={digits}\n"));
+    }
+    if fonts.listed.on {
+        text.push_str("font_words=1\n");
+    }
+    if fonts.listed.words != default.listed.words {
+        text.push_str(&format!("font_word_list={}\n", fonts.listed.text()));
     }
     if fonts.show_label {
         text.push_str("font_label_show=1\n");
@@ -1207,11 +1243,19 @@ mod tests {
         assert!(!render(&settings).contains("font_"));
         settings.fonts.song = bold.clone();
         settings.fonts.label = SlideFormat::default();
+        settings.fonts.song.capitals = Some(crate::capitals::Capitals::Words);
+        settings.fonts.listed.on = true;
+        settings.fonts.listed.words = Listed::parse("Tuhan, Yesus");
         settings.fonts.show_label = true;
         settings.fonts.label_percent = 60;
         settings.copyright.font = bold.clone();
         let text = render(&settings);
         assert!(text.contains("font_label=\n"), "{text}");
+        assert!(text.contains("font_word_list=Tuhan, Yesus\n"), "{text}");
+        // An older Sela has the font without the capitals.
+        assert!(text.contains("font_song_capitals=all\n"), "{text}");
+        let plain: String = bold.encode().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(text.contains(&format!("font_song={plain}\n")), "{text}");
         assert_eq!(parse(&text), Ok(settings));
         let read = |line: &str| parse(&format!("sela-settings 1\n{line}\n")).unwrap();
         let digits: String = bold.encode().iter().map(|b| format!("{b:02x}")).collect();

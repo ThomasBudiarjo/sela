@@ -9,6 +9,7 @@ pub mod assistant;
 pub mod autosave;
 pub mod background;
 pub mod bundle;
+pub mod capitals;
 pub mod clocks;
 pub mod collections;
 pub mod deck;

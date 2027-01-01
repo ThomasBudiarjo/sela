@@ -196,6 +196,7 @@ fn built_in() -> SlideFormat {
             bottom: inset,
         }),
         timing: None,
+        capitals: None,
     }
 }
 

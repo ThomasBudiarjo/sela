@@ -57,7 +57,7 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    Linux (record at the end). Next: PP-DSP-07 with EW, and a run on Windows, where the keyboard
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
-   Copyright Font, on Linux (record at the end). Next: capitals, the table of labels, then
+   Copyright Font and capitals, on Linux (record at the end). Next: the table of labels, then
    screen margins, custom position and Live output at start; PP-OPT-02 with EW.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
@@ -6649,3 +6649,25 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the Windows cross-check and 35 X11 scripts. Only this line changed afterwards.
 - Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
 - Next: capitals of the font menus, then the table of Slide Labels.
+
+### M1-16a — Capitals, second part (2027-01-01)
+
+- State: **active** (EW8-OBS-119, THO-1004). Default Font and Song Font have the tab Format with
+  Capitals, Song Font also a list of words that begin with a capital. Rules: `docs/operator-shell.md`,
+  Fonts of Main Output.
+- Decisions, best guesses until PP-OPT-02: one choice for EW's two check boxes; the words of the slide
+  are written anew, so lists and the stage show them too; a verse is one line; the list is off at first
+  and never touches Bible text.
+- The settings fuzz test found that a word of the list could hold a space before a mark without a
+  letter; the list is now cut at spaces first.
+- Review of candidate `79b048d4`: one major finding, a song at a fixed size that fits as written was
+  refused in capitals; five minor ones: a font without some capitals, settings that an older Sela could
+  not read, words after an apostrophe, Compare in capitals, and a list cut shorter than its field. All are
+  fixed, each with a test that fails without the rule.
+- 16 rules were taken out one by one: each time a test failed, two of them only after their test was made
+  stricter.
+- Full gate `scripts/gate.sh` on candidate `778b1c32`: PASS, 1,135 library and 816 program tests,
+  the Windows cross-check and 35 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
+- Next: the table of Slide Labels. Left of the font menus: superscript, opacity of the letters, Center
+  and Inner outlines, word wrap.

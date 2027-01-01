@@ -1475,6 +1475,13 @@ pub enum Msg {
     OptionsFontAlign,
     OptionsFontVAlign,
     OptionsFontFit,
+    OptionsFontFormat,
+    OptionsCapitals,
+    CapitalsAsWritten,
+    CapitalsLines,
+    CapitalsAll,
+    OptionsListed,
+    OptionsListedHint,
     FontRegular,
     FontBoldItalic,
     OptionsLess,
@@ -3078,6 +3085,13 @@ impl Msg {
         Msg::OptionsFontAlign,
         Msg::OptionsFontVAlign,
         Msg::OptionsFontFit,
+        Msg::OptionsFontFormat,
+        Msg::OptionsCapitals,
+        Msg::CapitalsAsWritten,
+        Msg::CapitalsLines,
+        Msg::CapitalsAll,
+        Msg::OptionsListed,
+        Msg::OptionsListedHint,
         Msg::FontRegular,
         Msg::FontBoldItalic,
         Msg::OptionsLess,
@@ -4915,6 +4929,15 @@ impl Msg {
             Self::OptionsFontAlign => "Text Alignment",
             Self::OptionsFontVAlign => "Vertical Align",
             Self::OptionsFontFit => "Resize to fit",
+            Self::OptionsFontFormat => "Format",
+            Self::OptionsCapitals => "Capitals",
+            Self::CapitalsAsWritten => "As written",
+            Self::CapitalsLines => "First letter of each line",
+            Self::CapitalsAll => "All letters",
+            Self::OptionsListed => "Capitalize the first letter of these words",
+            Self::OptionsListedHint => {
+                "Separate words with commas. Used for songs, not for Bible text."
+            }
             Self::FontRegular => "Regular",
             Self::FontBoldItalic => "Bold italic",
             Self::OptionsLess => "{name}: less",
@@ -6911,6 +6934,15 @@ impl Msg {
             Self::OptionsFontAlign => "Perataan teks",
             Self::OptionsFontVAlign => "Perataan tegak",
             Self::OptionsFontFit => "Sesuaikan otomatis",
+            Self::OptionsFontFormat => "Format",
+            Self::OptionsCapitals => "Huruf kapital",
+            Self::CapitalsAsWritten => "Seperti tertulis",
+            Self::CapitalsLines => "Awal setiap baris",
+            Self::CapitalsAll => "Semua huruf",
+            Self::OptionsListed => "Kapitalkan huruf pertama kata-kata ini",
+            Self::OptionsListedHint => {
+                "Pisahkan kata dengan koma. Dipakai untuk lagu, bukan teks Alkitab."
+            }
             Self::FontRegular => "Biasa",
             Self::FontBoldItalic => "Tebal miring",
             Self::OptionsLess => "{name}: kurangi",
@@ -7332,7 +7364,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1598);
+        assert_eq!(Msg::ALL.len(), 1605);
     }
 
     #[test]

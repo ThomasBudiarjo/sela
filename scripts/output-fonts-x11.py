@@ -12,7 +12,9 @@ A song with copyright text goes to a 1920x1080 output. By pointer and keyboard:
 2. OK stores them, Preview has them, and the output keeps its slide.
 3. Go Live shows all: the label in its color above the words in theirs, and the
    copyright strip in its color below them.
-4. A second start of Sela shows the same picture from what was stored.
+4. Song Font, Format: all letters as capitals, and a word typed in the list. The
+   words on the output are wider in the same size, the label is as before.
+5. A second start of Sela shows the same picture from what was stored.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ def body(session: nx.Session) -> str:
     def reach(aid: str) -> None:
         """Scrolls the page until the control is inside the window."""
         for _ in range(12):
-            x, y = control(aid).center
+            _, y = control(aid).center
             if 130 < y < height - 90:
                 return
             nx.scroll(window, width // 2 + 100, height // 2, 2 if y > 130 else -2)
@@ -162,7 +164,44 @@ def body(session: nx.Session) -> str:
         and max(rows["words"]) < min(rows["strip"])
     ):
         raise nx.Failure(f"label, words and strip are mixed: {summary['rows']}")
-    fonts = shown.digest()
+
+    def box(image: nx.Image, what: str) -> tuple[int, int, int, int]:
+        ink = [(x, y) for x, y, rgb in image.samples(1) if rgb == colors[what]]
+        xs, ys = zip(*ink, strict=True)
+        return min(xs), min(ys), max(xs), max(ys)
+
+    nx.press(window, "alt+e")
+    time.sleep(0.4)
+    nx.press(window, "Up", "Return")
+    time.sleep(0.6)
+    click("options-tab-song")
+    press("options-song-font")
+    press("options-tab-format")
+    press("capitals")
+    capture("09-capitals")
+    click("capitals-3")
+    press("options-listed")
+    reach("options-listed-words")
+    nx.click(window, *control("options-listed-words").center)
+    nx.press(window, "End")
+    nx.type_text(window, ", Yesus")
+    capture("10-listed-words")
+    click("dialog-confirm")
+    nx.wait_until(lambda: "Yesus" in settings.read_text(), 10, "the stored words")
+    small = nx.digest(screen)
+    click("go-live")
+    nx.wait_for_change(screen, small, 8.0, "the capitals live")
+    time.sleep(1.0)
+    capitals = nx.capture_stable(screen)
+    session.save(capitals, "audience-capitals")
+    boxes = {what: (box(shown, what), box(capitals, what)) for what in colors}
+    summary["boxes"] = boxes
+    was, now = boxes["words"]
+    if now[2] - now[0] <= (was[2] - was[0]) * 1.1:
+        raise nx.Failure(f"the words are not in capitals: {boxes['words']}")
+    if boxes["label"][0] != boxes["label"][1]:
+        raise nx.Failure(f"the label changed with the words: {boxes['label']}")
+    fonts = capitals.digest()
     nx.press(window, "ctrl+q")
     summary["exit"] = app.wait_exit()
     session.close_app(app)
@@ -177,7 +216,7 @@ def body(session: nx.Session) -> str:
     if (summary["exit"], summary["reopened_exit"]) != (0, 0):
         raise nx.Failure("the operator did not end well")
     return (
-        "Default, Song, Label and Copyright Font reach the output with the next Go Live, "
+        "Default, Song, Label and Copyright Font and capitals reach the output with the next Go Live, "
         "the slide on it stays until then, and a second start shows the same"
     )
 

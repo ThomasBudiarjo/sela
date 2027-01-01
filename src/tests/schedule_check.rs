@@ -297,6 +297,24 @@ fn compare_starts_at_the_difference_and_goes_from_item_to_item(cx: &mut TestAppC
     });
 }
 
+/// Two songs that differ only in their capitals would look the same.
+#[gpui::test]
+fn compare_shows_the_words_as_written(cx: &mut TestAppContext) {
+    let mut f = start(cx);
+    f.read();
+    f.operator.update(&mut f.cx, |o, _| {
+        o.settings.current.fonts.default.capitals = Some(sela::capitals::Capitals::Words);
+    });
+    f.cx.run_until_parked();
+    double_click(&mut f.cx, "check-row-1");
+    f.cx.run_until_parked();
+    let sides = f.operator.read_with(&f.cx, |o, _| {
+        o.schedule_check.probe_compared().expect("Compare is open")
+    });
+    assert_eq!(sides[0][1], "Edited for one Sunday");
+    assert_eq!(sides[1][2], "Newer last words");
+}
+
 #[gpui::test]
 fn a_song_changed_meanwhile_is_not_overwritten(cx: &mut TestAppContext) {
     let mut f = start(cx);
