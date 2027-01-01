@@ -69,7 +69,7 @@ impl SlideKind {
     }
 
     /// Its empty box for `role`, before a master is changed.
-    pub(super) fn space(self, role: Role) -> Element {
+    pub(crate) fn space(self, role: Role) -> Element {
         let (top, height, size, valign) = match (self, role) {
             (Self::Title, Role::Title) => (270, 300, 120, VAlign::Bottom),
             (Self::Title, _) => (590, 220, 64, VAlign::Top),

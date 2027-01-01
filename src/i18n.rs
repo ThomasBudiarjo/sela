@@ -749,6 +749,7 @@ pub enum Msg {
     ItemEditorTitle,
     ItemGone,
     ItemEditorWaits,
+    PresentationEditorWaits,
     ItemNotLoaded,
     EditorWords,
     EmptySlideHint,
@@ -1178,6 +1179,11 @@ pub enum Msg {
     ThemeShowCopyright,
     ThemeShowElements,
     ThemeElementsHint,
+    ThemeInUse,
+    ThemeFromLibrary,
+    MoreThemes,
+    ThemeSearch,
+    ThemeNone,
     ThemeMarginsHeader,
     MarginLeft,
     MarginRight,
@@ -2338,6 +2344,7 @@ impl Msg {
         Msg::ItemEditorTitle,
         Msg::ItemGone,
         Msg::ItemEditorWaits,
+        Msg::PresentationEditorWaits,
         Msg::ItemNotLoaded,
         Msg::EditorWords,
         Msg::EmptySlideHint,
@@ -2763,6 +2770,11 @@ impl Msg {
         Msg::ThemeShowCopyright,
         Msg::ThemeShowElements,
         Msg::ThemeElementsHint,
+        Msg::ThemeInUse,
+        Msg::ThemeFromLibrary,
+        Msg::MoreThemes,
+        Msg::ThemeSearch,
+        Msg::ThemeNone,
         Msg::ThemeMarginsHeader,
         Msg::MarginLeft,
         Msg::MarginRight,
@@ -4018,6 +4030,7 @@ impl Msg {
                 "This item changed or left the schedule meanwhile. Your edits are still here."
             }
             Self::ItemEditorWaits => "Save or discard in the Schedule Editor first",
+            Self::PresentationEditorWaits => "Save or discard in the Presentation Editor first",
             Self::ItemNotLoaded => {
                 "The song of this item could not be loaded, so nothing can be stored for it."
             }
@@ -4559,6 +4572,11 @@ impl Msg {
             Self::ThemeShowCopyright => "Copyright",
             Self::ThemeShowElements => "Text boxes, shapes and media",
             Self::ThemeElementsHint => "Preview shows them, this editor does not.",
+            Self::ThemeInUse => "THEME IN USE",
+            Self::ThemeFromLibrary => "From the library",
+            Self::MoreThemes => "MORE THEMES",
+            Self::ThemeSearch => "Search themes",
+            Self::ThemeNone => "No theme has that name.",
             Self::ThemeMarginsHeader => "MARGINS",
             Self::MarginLeft => "Left",
             Self::MarginRight => "Right",
@@ -5956,6 +5974,7 @@ impl Msg {
                 "Item ini sudah berubah atau tidak ada lagi di jadwal. Perubahan Anda masih di sini."
             }
             Self::ItemEditorWaits => "Simpan atau buang dulu di Editor Jadwal",
+            Self::PresentationEditorWaits => "Simpan atau buang dulu di Editor Presentasi",
             Self::ItemNotLoaded => {
                 "Lagu item ini tidak dapat dimuat, jadi tidak ada yang bisa disimpan untuknya."
             }
@@ -6519,6 +6538,11 @@ impl Msg {
             Self::ThemeShowCopyright => "Hak cipta",
             Self::ThemeShowElements => "Kotak teks, bentuk dan media",
             Self::ThemeElementsHint => "Tampil di Pratinjau, tidak di editor ini.",
+            Self::ThemeInUse => "TEMA YANG DIPAKAI",
+            Self::ThemeFromLibrary => "Dari pustaka",
+            Self::MoreThemes => "TEMA LAINNYA",
+            Self::ThemeSearch => "Cari tema",
+            Self::ThemeNone => "Tidak ada tema dengan nama itu.",
             Self::ThemeMarginsHeader => "MARGIN",
             Self::MarginLeft => "Kiri",
             Self::MarginRight => "Kanan",
@@ -7248,7 +7272,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1578);
+        assert_eq!(Msg::ALL.len(), 1584);
     }
 
     #[test]

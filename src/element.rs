@@ -20,7 +20,7 @@ use crate::{
 };
 pub use edit::{Align, Order, Place, Side};
 pub use kinds::{Role, SlideKind};
-pub use masters::{Layout, MAX_ENCODED as MAX_MASTERS_ENCODED, Masters};
+pub use masters::{Layout, MAX_ENCODED as MAX_MASTERS_ENCODED, Masters, Origin};
 pub use pictures::Pictures;
 pub use shapes::{Group, Shape};
 

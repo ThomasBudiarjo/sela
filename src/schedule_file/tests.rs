@@ -214,6 +214,26 @@ fn masters_round_trip_as_version_15() {
 }
 
 #[test]
+fn masters_of_themes_round_trip_as_version_17_and_only_they_raise_it() {
+    use crate::{element::SlideKind, look, schedule::ItemTheme, theme::tests};
+    let church = tests::church();
+    let look = || Some(ItemTheme::new(church.clone(), true));
+    let mut themed = item(1, "Themed");
+    themed.theme = look();
+    let mut verses = scripture(0, "SYA", true);
+    verses.theme = look();
+    let mut read = file(Vec::new());
+    read.scripture = vec![verses];
+    // A presentation with one in it.
+    let mut own = item(1, "Own");
+    own.song = look::with_own_theme(&tests::slides_of(&[SlideKind::Title]), &church);
+    for original in [file(vec![themed]), read, file(vec![own])] {
+        assert_eq!(value(&original)["version"], 17);
+        assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    }
+}
+
+#[test]
 fn theme_snapshots_round_trip_and_older_files_open_without_them() {
     use crate::schedule::ItemTheme;
     use crate::theme::Theme;

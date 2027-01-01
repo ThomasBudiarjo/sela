@@ -14,6 +14,7 @@ remain open (see [parity pending](parity-pending.md#stream-themes)).
 | `format` | a full `SlideFormat` (font, size Auto/Fixed, color, B/I/U, H/V alignment, Outer outline, shadow) plus **margins** | EW8-OBS-028..030 |
 | `background` | the theme's Master background (none/color/image with Maintain/Stretch/Zoom); `None` is black | EW8-OBS-037..043 |
 | `elements` | text boxes, verses, shapes, pictures and one video that stand on every slide (M4-01a) | EW8-OBS-116 |
+| `masters` | of a presentation theme: the Master and that of each kind of slide (M4-01b); `elements` and `format` are then what the Master says, but size, vertical place and margins in `format` stay the theme's own, for words that are in no box. The editor of such a theme keeps these three but does not show them, and Reset Look clears them | EW8-OBS-118 |
 | `show_copyright` | Theme Elements › copyright: draw the copyright strip | EW8-OBS-032, EW8-OBS-063 |
 
 The built-in theme (`Theme::built_in()`, shown as "Default (built-in)") has
@@ -28,7 +29,9 @@ A theme also has a **kind**: song, scripture or presentation (`theme::Kind`, M1-
 EW8-OBS-113). The kind says where the Themes tab lists it and what it can be the default of;
 any theme can be dropped on any item. Song themes keep their stored bytes (codec 1), so an
 older Sela still reads them; the others are codec 2 with a byte for the kind. A theme of any
-kind with elements is codec 3: the kind and `Elements::encode` at the end.
+kind with elements is codec 3: the kind and `Elements::encode` at the end. A presentation theme
+with masters is codec 4, which has those at the end and only size, vertical place and margins as its
+format.
 
 ## Inheritance (explicit, field by field)
 
@@ -57,8 +60,15 @@ kind with elements is codec 3: the kind and `Elements::encode` at the end.
    rather than the theme's. A slide that is only a picture has none, and neither has one that says
    so (`Elements::alone`): Song Editor › Format › Slide › Theme Elements. The Song Editor does
    not show them, as it shows nothing of the theme (M1-08a); Preview does.
-5. **Copyright strip**: drawn when the song has copyright text **and** the
-   theme shows the copyright element (`theme::copyright_strip`).
+5. **Title and content of a presentation** (M4-01b): a box that is as the masters of the
+   presentation have it looks and stands as the theme has that kind of box, on a slide of each
+   kind (`Theme::masters`). A theme without masters, also one of songs, has its one look on all
+   boxes. What a master of the theme has behind it is there too. A theme that is **in** the
+   presentation is part of its masters, and then no other theme shows
+   ([presentations](presentations.md#themes)).
+6. **Copyright strip**: drawn when the song has copyright text **and** the
+   theme shows the copyright element (`theme::copyright_strip`). In a presentation with a theme in
+   it, that one says so.
 
 `theme::apply(song, theme)` returns the song as it renders (never changing
 the stored song); the operator projects slides from it, so fonts, image
@@ -223,8 +233,8 @@ Implemented-unqualified, on Linux only (EW8-OBS-113, best guesses in PP-TH-09).
 - Verses are restyled in the Schedule and not in the library: `Operator::dress` gives an item
   its look, and `dress_verses` does so again on the next poll after anything it depends on
   changed. Slides are divided as before, whatever the size of the text.
-- A new blank presentation has the default presentation theme, and so has a library
-  presentation with words. PowerPoint slides are pictures: no theme shows on them.
+- A new presentation starts with the default presentation theme in it. One that was made before
+  has none in it and follows the default of the library. PowerPoint slides are pictures: no theme shows on them.
 - **Copy to Song, Scripture or Presentation Theme** in the menu of a file makes a theme with
   that file behind the words, named after it. The Themes tab opens on it.
 
@@ -265,7 +275,9 @@ as a new theme under a fresh id, so songs that named the deleted theme are
 not restyled by it (TH-BG-12). Cancel with
 changes asks Yes/No/Cancel. **Text**, **Scripture**, **Shape** and **Media** put elements on the
 theme as they do on a slide ([song-library.md](song-library.md#m4-01a--elements-of-a-slide));
-Reset Look takes them away too. The sample lyrics can be edited to try long or short text and
+Reset Look takes them away too. A theme for presentations is edited on its masters: its editor is
+that of presentations with only the Masters tab, and Theme, Animate and Presentation are off. The
+copyright is in the Slide tab there too. The sample lyrics can be edited to try long or short text and
 are not saved. Window title: "Theme Editor - <name>".
 
 ## Divergences from EasyWorship and missing workflows
@@ -307,6 +319,9 @@ song editor already does.
   duplicate, reopen), `schedule_file::tests` (v4 snapshots, v3 files,
   damaged snapshots), `transport::tests` (insets round trip and rejection),
   `audience::text::tests` (lyrics inside the margin box).
+- Presentation themes: `song_library::theme_list` (the list, its keys, the default in a new
+  presentation, the editor), `src/tests/presentations.rs` (Apply to Song, Apply to Item, the label
+  under Preview) and `scripts/presentation-themes-x11.py`.
 - I: `storage::tests` (schema 7→8 migration with verified backup, abort
   keeps schema 7, CRUD, default, song themes, bounds, corruption).
 - I: `storage::tests::song_themes_apply_to_every_song_or_to_none`,

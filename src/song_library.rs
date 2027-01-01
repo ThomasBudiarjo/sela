@@ -34,11 +34,14 @@ mod format_pane;
 mod master_mode;
 pub(crate) use format_pane::palette;
 mod presentation_mode;
+mod theme_list;
 mod theme_mode;
 mod times_pane;
 mod verse_pane;
-pub(crate) use presentation_mode::{blank_presentation, open_presentation};
+pub(crate) use presentation_mode::blank_presentation;
+pub(crate) use presentation_mode::open_presentation;
 use presentation_mode::{cell_text, set_cell_text};
+pub(crate) use theme_list::ThemeList;
 #[cfg(test)]
 pub(crate) use theme_mode::{
     COPYRIGHT as THEME_COPYRIGHT, MARGINS_DEFAULT as THEME_MARGINS_DEFAULT, RESET as THEME_RESET,
@@ -162,10 +165,14 @@ pub fn open_item(
 /// in them from now on could not be stored. One with words nobody stored keeps
 /// them.
 pub fn close_item_editors(only: Option<EntryId>, cx: &mut App) {
+    close_editors(|library| library.edits_item(only), cx);
+}
+
+fn close_editors(which: impl Fn(&Library) -> bool, cx: &mut App) {
     let editors = cx.windows().into_iter();
     for editor in editors.filter_map(|w| w.downcast::<Library>()) {
         let _ = editor.update(cx, |library, window, cx| {
-            if library.edits_item(only) {
+            if which(library) {
                 library.commit_delay(cx);
                 if !library.dirty(cx) {
                     window.remove_window();
@@ -179,14 +186,33 @@ pub fn close_item_editors(only: Option<EntryId>, cx: &mut App) {
 /// which only the open Schedule can take: that editor comes forward and asks
 /// about them. True while there are any.
 pub fn ask_item_editor(only: Option<EntryId>, cx: &mut App) -> bool {
+    ask_editor(|library| library.edits_item(only), cx)
+}
+
+/// The theme in these presentations of the library, or of these items, is about
+/// to be taken out, and their editors could not store what they have any more.
+/// One with words nobody stored asks about them, and this is true; the others
+/// close.
+pub fn ask_presentation_editors(
+    songs: &[sela::storage::Id],
+    items: &[EntryId],
+    cx: &mut App,
+) -> bool {
+    let waits = ask_editor(|library| library.edits_themed(songs, items), cx);
+    if !waits {
+        close_editors(|library| library.edits_themed(songs, items), cx);
+    }
+    waits
+}
+
+fn ask_editor(which: impl Fn(&Library) -> bool, cx: &mut App) -> bool {
     let editors = cx.windows().into_iter();
     editors
         .filter_map(|w| w.downcast::<Library>())
         .any(|editor| {
             editor
                 .update(cx, |library, window, cx| {
-                    let waits = library.edits_item(only)
-                        && (!library.commit_delay(cx) || library.dirty(cx));
+                    let waits = which(library) && (!library.commit_delay(cx) || library.dirty(cx));
                     if waits {
                         library.may_close_in(window, cx);
                         window.activate_window();
@@ -229,7 +255,8 @@ fn open_window(
                 library.open_version = version;
                 library.item = item;
                 if presentation {
-                    library.begin(presentation_mode::blank_presentation(), None, cx);
+                    let song = theme_list::new_presentation(cx);
+                    library.begin(song, None, cx);
                 }
                 library
             });
@@ -857,6 +884,7 @@ pub(crate) struct Library {
     format: bool,
     pane: format_pane::Pane,
     canvas: canvas::Canvas,
+    tiles: theme_list::Tiles,
     lookup: verse_pane::Lookup,
     /// Ctrl+A whole-song selection: every cell's text is selected, format
     /// changes apply to every slide and typing replaces the song text.
@@ -891,6 +919,22 @@ impl Library {
     fn edits_item(&self, only: Option<EntryId>) -> bool {
         let edited = self.item.as_ref().map(|(id, _)| *id);
         edited.is_some() && only.is_none_or(|only| edited == Some(only))
+    }
+
+    /// Whether one of these has a stored theme in it and is edited here.
+    fn edits_themed(&self, songs: &[sela::storage::Id], items: &[EntryId]) -> bool {
+        // What is still being read may have one.
+        let reads = match &self.pending {
+            Some(Pending::Load(version)) => Some(*version),
+            _ => self.open_version,
+        };
+        (reads.is_some() || self.baseline.masters().theme().is_some())
+            && match &self.item {
+                Some((item, _)) => items.contains(item),
+                None => reads
+                    .or(self.version)
+                    .is_some_and(|v| songs.contains(&v.id)),
+            }
     }
 
     fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -1002,6 +1046,7 @@ impl Library {
             format: false,
             pane: format_pane::Pane::new(cx),
             canvas: canvas::Canvas::new(cx),
+            tiles: Default::default(),
             lookup: verse_pane::Lookup::new(cx),
             all: false,
             all_focus: None,
@@ -2318,6 +2363,7 @@ impl Library {
             }
             false
         });
+        self.forget_tiles(cx);
         if !self.locked() {
             self.ensure_preview(cx);
             self.ensure_thumbnails(cx);
@@ -3053,6 +3099,7 @@ impl Render for Library {
         let single = themed || self.item.is_some() || self.presentation;
         self.ensure_preview(cx);
         self.ensure_thumbnails(cx);
+        self.ensure_tiles(cx);
         let busy = self.pending.is_some();
         let dirty = self.dirty(cx);
         let viewport = window.viewport_size();
@@ -3355,6 +3402,8 @@ impl Render for Library {
                                         ]
                                         .into_iter()
                                         .filter(|(index, _, _)| match *index {
+                                            // Of a theme these are all there is.
+                                            14 | 17 => !(themed && self.presentation),
                                             20 => !(themed || self.presentation),
                                             master_mode::MASTERS => self.presentation,
                                             _ => true,
@@ -3465,7 +3514,7 @@ impl Render for Library {
                                         d.child(self.button(7, "+", cx))
                                             .child(self.button(8, "−", cx))
                                     })
-                                    .when(themed, |d| {
+                                    .when(themed && !self.presentation, |d| {
                                         d.child(
                                             div()
                                                 .text_size(px(11.))

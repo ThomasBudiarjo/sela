@@ -290,9 +290,9 @@ copyright strip shows. A slide's own settings win over the theme. In the
 | **Duplicate** | Copy a theme. **Default (built-in)** cannot be edited or deleted, so duplicate it to make your own |
 | **Delete** | Becomes **Confirm Delete**. Press again to delete |
 | **Set as Default** | Use it for songs, scriptures or presentations with no theme of their own |
-| **Apply to Song** | Style the songs selected in the **Songs** tab |
+| **Apply to Song** | Style the songs selected in the **Songs** tab, or the song or presentation in Preview |
 | **Apply to Item** | Style the selected schedule items |
-| **Item: Song Theme** | Return selected items to their song's theme |
+| **Item: Song Theme** | Return selected items to their song's theme. A presentation that had a theme of its own before **Apply to Item** does not get that one back: choose it again, or add the presentation once more |
 
 To try a theme, select a song or a schedule item and double-click the theme: Preview
 shows it at once. A schedule item keeps it. A song from the library only wears it until you
@@ -517,7 +517,15 @@ pictures of their slides.
 dragging it, and style the chosen one in **Format**. An empty box is not on the screen. Words in a
 text box you add with **Text** are only on the slide, not in **Words** and not on the stage display.
 
-To change the look of all slides at once, open **Masters**, beside **Slides**. The **Master** is for the
+To give all slides another look, choose **Theme ▾** and press a theme under **More Themes**. The
+presentation keeps that theme, also when you change the theme later. A new presentation starts with
+the default theme for presentations. To make one, choose **Presentations** in the **Themes** tab and
+press **New Theme**: its title and content each have a look and a place of their own.
+
+**Apply to Song** and **Apply to Item** in the **Themes** tab give a presentation another theme too. What
+you changed under **Masters** goes with the old theme, unless that was **Default (built-in)**.
+
+To change something for all slides of this presentation only, open **Masters**, beside **Slides**. The **Master** is for the
 whole presentation, and each one below it is for the slides of one kind. Choose one, then set its
 background, style or move its boxes, or add a logo. The slides follow, except in what you changed
 on a slide itself.

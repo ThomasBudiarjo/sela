@@ -20,7 +20,8 @@
 //! slides of them (`theme_verses`), version 11 what stands on a slide besides its
 //! words (`elements` of a section), version 12 pictures and videos among them,
 //! version 13 those of a theme, version 14 slides of a kind, version 15 masters
-//! (`masters` of a song), version 16 slides that loop and masters with a timing.
+//! (`masters` of a song), version 16 slides that loop and masters with a timing,
+//! version 17 masters of a theme and a theme in a presentation.
 //! Each is written only when the schedule has what it adds. Readers reject a
 //! version they do not know instead of guessing. Formats and backgrounds are
 //! embedded as hex of their own library codecs (`SlideFormat::encode`,
@@ -50,7 +51,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -88,6 +89,9 @@ pub const MASTERS_VERSION: u32 = 15;
 /// First version whose slides may loop (`timing::Timing::looped`), and whose
 /// masters may have a timing.
 pub const LOOP_SLIDE_VERSION: u32 = 16;
+/// First version whose themes may have masters, and whose presentations may have
+/// a theme in them (`element::Masters::theme`).
+pub const THEME_MASTERS_VERSION: u32 = 17;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -419,6 +423,11 @@ pub(crate) fn has_elements(look: &ItemTheme) -> bool {
     look.themes().any(|theme| !theme.elements.is_empty())
 }
 
+/// Whether a theme of `look` has masters.
+pub(crate) fn has_masters(look: &ItemTheme) -> bool {
+    look.themes().any(|theme| theme.masters.is_some())
+}
+
 /// An item's look as JSON members (`theme`, `theme_explicit`, `theme_verses`);
 /// autosave revisions reuse it.
 pub(crate) fn theme_json(look: &ItemTheme) -> Map<String, Value> {
@@ -569,7 +578,13 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
     let mut looks = verses.clone().chain(songs.clone());
-    let version = if loops {
+    let themed = masters.clone().any(|masters| masters.theme().is_some())
+        || looks
+            .clone()
+            .any(|(look, _)| look.as_ref().is_some_and(has_masters));
+    let version = if themed {
+        THEME_MASTERS_VERSION
+    } else if loops {
         LOOP_SLIDE_VERSION
     } else if masters.next().is_some() {
         MASTERS_VERSION

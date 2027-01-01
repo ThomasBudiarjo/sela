@@ -109,6 +109,16 @@ impl SlideFormat {
         *self == Self::default()
     }
 
+    /// Only how words stand in their box: size, vertical place and margins.
+    pub fn placement(&self) -> Self {
+        Self {
+            size: self.size,
+            valign: self.valign,
+            margins: self.margins,
+            ..Self::default()
+        }
+    }
+
     /// This format's fields over `base`: every field set here wins, every
     /// unset field takes `base`'s value. Lays a slide's own format over its
     /// theme, field by field (M1-08 inheritance).

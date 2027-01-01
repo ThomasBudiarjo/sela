@@ -196,7 +196,7 @@ impl Library {
             .flex_shrink_0()
             .child(button)
             .when(open, |d| {
-                let list = self.menu_list(Menu::Kinds, cx);
+                let list = self.theme_popover(cx);
                 d.child(self.popover(list, cx))
             })
     }

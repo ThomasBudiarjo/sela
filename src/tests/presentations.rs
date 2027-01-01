@@ -523,3 +523,206 @@ fn written_slides_are_read_and_edited_like_any_other(cx: &mut TestAppContext) {
     let row = cx.debug_bounds("text-row-0").unwrap();
     assert!(row.size.height > px(60.), "two lines: {row:?}");
 }
+
+/// M4-01b: the theme in a presentation shows whatever the library's default is,
+/// until the operator gives the presentation or its item another.
+#[gpui::test]
+fn another_theme_takes_the_place_of_the_one_in_a_presentation(cx: &mut TestAppContext) {
+    use sela::theme::{Kind, Theme};
+    let dir = tempfile::tempdir().unwrap();
+    let library = library_with_song(&dir);
+    let colored = |name: &str, color| Theme {
+        kind: Kind::Presentation,
+        background: Some(sela::background::Background::color(color)),
+        ..Theme::new(name)
+    };
+    let [advent, church] = [
+        colored("Advent", [0, 0, 200]),
+        colored("Church", [200, 0, 0]),
+    ];
+    let mut repo = sela::storage::Repository::open(&library).unwrap();
+    let mut song = crate::song_library::blank_presentation();
+    song.title = "Notices".into();
+    let song = sela::look::with_own_theme(&song, &church);
+    let stored = repo.save_presentation(song).unwrap();
+    repo.save_theme(&advent).unwrap();
+    repo.save_theme(&church).unwrap();
+    repo.set_default_theme(Kind::Presentation, Some(advent.id))
+        .unwrap();
+    drop(repo);
+    let (mut cx, operator, _) = with_library(cx, Some(library.clone()), "apply");
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(&mut cx, &operator, "the list", |o| {
+        o.presentation_titles() == ["Notices"] && o.themes.loaded
+    });
+    let background = |o: &Operator| o.preview.as_ref()?.slides[0].background.clone();
+    let shows = |theme: &Theme| {
+        let wanted = theme.background.clone();
+        move |o: &Operator| background(o) == wanted
+    };
+    click(&mut cx, "Presentations");
+    click(&mut cx, "presentation-0");
+    settle(&mut cx, &operator, "its own", shows(&church));
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.theme_label().as_deref(), Some("Theme: Church"));
+        assert!(o.theme_notes().is_empty());
+    });
+
+    // On an item, which leaves the library's as it is.
+    operator.update(&mut cx, |o, cx| {
+        o.add_entry(usize::MAX, stored, "Notices".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "the item", |o| {
+        shows(&church)(o) && o.preview.as_ref().unwrap().entry.is_some()
+    });
+    click(&mut cx, "Themes");
+    click(&mut cx, "theme-kind-presentations");
+    click(&mut cx, "theme-1");
+    click(&mut cx, "theme-apply-item");
+    settle(&mut cx, &operator, "on the item", shows(&advent));
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.theme_label().as_deref(), Some("Theme: Advent"));
+        assert!(!o.playlists_waiting());
+    });
+
+    // On the presentation itself.
+    click(&mut cx, "Presentations");
+    click(&mut cx, "presentation-0");
+    settle(&mut cx, &operator, "still its own", |o| {
+        shows(&church)(o) && o.preview.as_ref().unwrap().entry.is_none()
+    });
+    click(&mut cx, "Themes");
+    click(&mut cx, "theme-1");
+    operator.update_in(&mut cx, |o, w, cx| o.probe_apply_to_song(w, cx));
+    settle(&mut cx, &operator, "in its place", |o| {
+        let shown = o.preview.as_ref().unwrap();
+        shows(&advent)(o) && shown.version.revision == 2 && !shown.tried
+    });
+}
+
+#[gpui::test]
+fn a_blank_presentation_in_the_schedule_keeps_the_theme_it_began_with(cx: &mut TestAppContext) {
+    use sela::theme::{Kind, Theme};
+    let dir = tempfile::tempdir().unwrap();
+    let library = library_with_song(&dir);
+    let advent = Theme {
+        kind: Kind::Presentation,
+        background: Some(sela::background::Background::color([0, 0, 200])),
+        ..Theme::new("Advent")
+    };
+    let mut repo = sela::storage::Repository::open(&library).unwrap();
+    repo.save_theme(&advent).unwrap();
+    repo.set_default_theme(Kind::Presentation, Some(advent.id))
+        .unwrap();
+    drop(repo);
+    let (mut cx, operator, _) = with_library(cx, Some(library), "apply");
+    settle(&mut cx, &operator, "themes", |o| o.themes.loaded);
+    operator.update(&mut cx, |o, _| o.add_blank());
+    settle(&mut cx, &operator, "the item", |o| {
+        let shown = o.preview.as_ref().filter(|p| p.entry.is_some());
+        shown.is_some_and(|p| p.own_theme.as_ref().is_some_and(|t| t.id == advent.id))
+    });
+}
+
+/// Its editor could not store them any more, and an item would be said to have a
+/// theme that it does not show.
+#[gpui::test]
+fn words_nobody_stored_hold_back_another_theme_for_a_presentation(cx: &mut TestAppContext) {
+    use crate::tests::item_edit::{OK, edit, editor_closes, press, retitle};
+    use sela::theme::{Kind, Theme};
+    let dir = tempfile::tempdir().unwrap();
+    let library = library_with_song(&dir);
+    let [advent, church] = ["Advent", "Church"].map(|name| Theme {
+        kind: Kind::Presentation,
+        background: Some(sela::background::Background::color([0, 0, 200])),
+        ..Theme::new(name)
+    });
+    let mut repo = sela::storage::Repository::open(&library).unwrap();
+    let mut song = crate::song_library::blank_presentation();
+    song.title = "Notices".into();
+    let stored = repo
+        .save_presentation(sela::look::with_own_theme(&song, &church))
+        .unwrap();
+    repo.save_theme(&advent).unwrap();
+    drop(repo);
+    let (mut cx, operator, _) = with_library(cx, Some(library), "apply");
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(&mut cx, &operator, "the list", |o| {
+        o.presentation_titles() == ["Notices"] && o.themes.loaded
+    });
+    operator.update(&mut cx, |o, cx| {
+        o.add_entry(usize::MAX, stored, "Notices".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let label = |o: &Operator| o.theme_label().unwrap_or_default();
+    let said = |o: &Operator| o.themes.message.clone().unwrap().0;
+
+    // The item.
+    click(&mut cx, "schedule-item-0");
+    settle(&mut cx, &operator, "the item", |o| {
+        o.preview.as_ref().is_some_and(|p| p.entry.is_some()) && o.request.is_none()
+    });
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    retitle(&mut editor_cx, &editor, "Typed");
+    click(&mut cx, "Themes");
+    operator.update(&mut cx, |o, _| o.themes.selected = advent.id);
+    click(&mut cx, "theme-apply-item");
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(said(o), "Save or discard in the Schedule Editor first");
+        assert!(!o.playlists_waiting());
+        assert_eq!(label(o), "Theme: Church");
+    });
+    press(&mut editor_cx, &editor, OK);
+    editor_closes(&mut cx, 0);
+    click(&mut cx, "theme-apply-item");
+    settle(&mut cx, &operator, "its theme", |o| {
+        label(o) == "Theme: Advent"
+    });
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(o.schedule.entries()[0].name(), "Typed");
+    });
+
+    // The presentation of the library.
+    click(&mut cx, "Presentations");
+    click(&mut cx, "presentation-0");
+    settle(&mut cx, &operator, "the presentation", |o| {
+        o.preview.as_ref().is_some_and(|p| p.entry.is_none()) && o.request.is_none()
+    });
+    let before = editor_windows(&cx);
+    operator.update(&mut cx, |o, cx| o.edit_presentation(cx));
+    let (mut editor_cx, editor) = opened_editor(&mut cx, &before, |(version, _, busy)| {
+        version.is_some() && !busy
+    });
+    retitle(&mut editor_cx, &editor, "Typed too");
+    operator.update_in(&mut cx, |o, window, cx| o.probe_apply_to_song(window, cx));
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(said(o), "Save or discard in the Presentation Editor first");
+    });
+    press(&mut editor_cx, &editor, 1);
+    settle_editor(&mut editor_cx, &editor, |(version, _, busy)| {
+        !busy && version.is_some_and(|v| v.revision == 2)
+    });
+    settle(&mut cx, &operator, "the new title", |o| {
+        o.presentation_titles() == ["Typed too"] && o.request.is_none()
+    });
+    // Nothing is left to store in it, so it makes way; so does one that still
+    // reads the revision before.
+    operator.update(&mut cx, |o, cx| o.edit_presentation(cx));
+    assert_eq!(editor_windows(&cx).len(), 2);
+    operator.update_in(&mut cx, |o, window, cx| o.probe_apply_to_song(window, cx));
+    assert_eq!(editor_windows(&cx).len(), 0);
+    // While that is being stored nothing else is, and no editor closes for it.
+    operator.update(&mut cx, |o, cx| o.edit_presentation(cx));
+    operator.update_in(&mut cx, |o, window, cx| o.probe_apply_to_song(window, cx));
+    assert_eq!(editor_windows(&cx).len(), 1);
+    operator.read_with(&cx, |o, _| {
+        assert!(said(o).starts_with("A theme change is still running"));
+    });
+    settle(&mut cx, &operator, "the theme", |o| {
+        label(o) == "Theme: Advent"
+    });
+}

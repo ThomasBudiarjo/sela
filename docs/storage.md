@@ -195,6 +195,13 @@ have a timing (the second codec of `Masters`: a zero, or a one and the timing, f
 kind, behind what the first codec has). Masters without one keep the first codec. A schedule with
 either is version 16, written only then.
 
+Schema 24 gives a theme room for its masters (`themes.payload` up to 201024 bytes, `theme::MAX_ENCODED`)
+and is the first whose presentations may have a theme in them: its id, its name, whether it shows the
+copyright, and the size, vertical place and margins of words in no box, in the third codec of `Masters`. Masters without one keep the codec they had. `set_song_themes` takes such a theme out of
+the presentations it is given, as a new revision, in the same transaction. A schedule with a theme
+that has masters, or with a theme in a presentation, is version 17, and an autosave with the former
+version 7, both written only then.
+
 ## Alert templates (schema 11, M3-04)
 
 Type: `src/alerts/template.rs`. Table `alert_templates` and queries:

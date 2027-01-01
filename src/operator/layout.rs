@@ -130,6 +130,7 @@ impl Render for Operator {
         self.song_import_render(window, cx);
         self.sync_window_title(window);
         self.share_scripture(cx);
+        self.share_themes(cx);
         if self.activation.is_none() {
             self.activation = Some(cx.observe_window_activation(window, |this, window, _| {
                 if window.is_window_active() {

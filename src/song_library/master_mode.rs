@@ -3,7 +3,10 @@
 //! tab of a song (`Library::layouts`) with more than a background.
 use super::presentation_mode::kind_name;
 use super::*;
-use sela::{background::Background, element::Role as Holds};
+use sela::{
+    background::Background,
+    element::{Masters, Role as Holds},
+};
 
 /// Editor button index of the tab.
 pub(super) const MASTERS: usize = 39;
@@ -48,6 +51,33 @@ fn sample(role: Holds) -> &'static str {
         Holds::Content => Msg::SampleContent,
         Holds::Scripture => Msg::SampleScripture,
     })
+}
+
+/// A master as a slide with samples in its boxes. `background` is that of the
+/// Master.
+pub(super) fn master_page(
+    masters: &Masters,
+    background: Option<&Background>,
+    master: Option<SlideKind>,
+) -> sela::slides::Slide {
+    let mut elements = masters.elements(master).clone();
+    for element in &mut elements.list {
+        if let Some(role) = element.role {
+            element.words = sample(role).into();
+        }
+    }
+    if master.is_some() {
+        elements = elements.over(&masters.standing(None));
+    }
+    let section = Section {
+        elements,
+        id: SectionId(Id([0; 16])),
+        label: String::new(),
+        lyrics: String::new(),
+        format: Default::default(),
+        background: master.and_then(|kind| masters.of(kind).background.clone()),
+    };
+    sela::slides::section_slide(&section, background)
 }
 
 impl Library {
@@ -132,25 +162,7 @@ impl Library {
 
     /// A master as a slide with samples in its boxes.
     pub(super) fn master_slide(&self, master: Option<SlideKind>) -> sela::slides::Slide {
-        let masters = self.draft.masters();
-        let mut elements = masters.elements(master).clone();
-        for element in &mut elements.list {
-            if let Some(role) = element.role {
-                element.words = sample(role).into();
-            }
-        }
-        if master.is_some() {
-            elements = elements.over(&masters.standing(None));
-        }
-        let section = Section {
-            elements,
-            id: SectionId(Id([0; 16])),
-            label: String::new(),
-            lyrics: String::new(),
-            format: Default::default(),
-            background: master.and_then(|kind| masters.of(kind).background.clone()),
-        };
-        sela::slides::section_slide(&section, self.draft.master.as_ref())
+        master_page(self.draft.masters(), self.draft.master.as_ref(), master)
     }
 
     /// The slides the tabs have thumbnails of, those to draw first in front.

@@ -566,6 +566,7 @@ impl Operator {
             theme_stamp: look.stamp(),
             tried: entry.is_none() && self.themes.composed_for(version).is_some(),
             theme_name: theme_name(&look.theme),
+            own_theme: None,
             theme_missing: false,
             theme_unloaded,
             wish: VERSES,

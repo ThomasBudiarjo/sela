@@ -3,7 +3,12 @@
 //! reaches slides that were changed themselves is a best guess (PP-ED-10). A
 //! timing on a master reaches them the same way.
 use super::{Element, Elements, Role, SlideKind};
-use crate::{background::Background, format::SlideFormat, timing::Timing};
+use crate::{
+    background::Background,
+    format::{Align, SlideFormat},
+    theme::{MAX_NAME, Theme, ThemeId, name_ok},
+    timing::Timing,
+};
 use std::sync::LazyLock;
 
 /// Encoded size of all masters, checked before decoding.
@@ -11,11 +16,13 @@ pub const MAX_ENCODED: usize = 200_000;
 const CODEC: u8 = 1;
 /// With timings behind the rest.
 const TIMED: u8 = 2;
+/// With the theme they came from behind the timings.
+const THEMED: u8 = 3;
 /// The boxes of the Master: one for titles, one for all other words.
 const BOXES: [Role; 2] = [Role::Title, Role::Content];
 
 /// The master of one kind of slide.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Layout {
     /// `None` follows the Master.
     pub background: Option<Background>,
@@ -25,8 +32,20 @@ pub struct Layout {
     pub elements: Elements,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The theme that a presentation has in it, as it was when it was chosen.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Origin {
+    pub id: ThemeId,
+    pub name: String,
+    pub show_copyright: bool,
+    /// How words that are not in a box stand (`SlideFormat::placement`).
+    pub placement: SlideFormat,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Masters {
+    /// No theme of the library or of an item shows on a presentation with one.
+    theme: Option<Origin>,
     /// Of the Master. Its background is that of the song, `Song::master`.
     all: Elements,
     timing: Option<Timing>,
@@ -35,6 +54,7 @@ pub struct Masters {
 }
 
 static BUILT_IN: LazyLock<Masters> = LazyLock::new(|| Masters {
+    theme: None,
     all: Elements {
         kind: None,
         ..Elements::of_kind(SlideKind::TitleContent)
@@ -84,8 +104,71 @@ impl Masters {
         new
     }
 
+    pub fn theme(&self) -> Option<&Origin> {
+        self.theme.as_ref()
+    }
+
+    /// As those of a presentation that `theme` was chosen for.
+    pub(crate) fn of_theme(theme: &Theme) -> Self {
+        let (id, name) = (theme.id, theme.name.clone());
+        Self {
+            theme: Some(Origin {
+                id,
+                name,
+                show_copyright: theme.show_copyright,
+                placement: theme.format.placement(),
+            }),
+            ..theme.masters()
+        }
+    }
+
+    pub(crate) fn without_theme(self) -> Self {
+        Self {
+            theme: None,
+            ..self
+        }
+    }
+
+    /// With the timings of `other`, which a theme says nothing of.
+    pub(crate) fn timed_as(mut self, other: &Self) -> Self {
+        self.timing = other.timing;
+        for (to, from) in self.kinds.iter_mut().zip(&other.kinds) {
+            to.timing = from.timing;
+        }
+        self
+    }
+
+    /// Sela's own with the look of `format` in every box, and `standing` on the
+    /// Master. Sizes and places are those of the boxes.
+    pub(crate) fn in_look(format: &SlideFormat, standing: &Elements) -> Self {
+        let own = Self::built_in();
+        let mut all = own.all.clone();
+        for element in &mut all.list {
+            element.format = text_look(format).over(&element.format);
+        }
+        all.list.splice(0..0, standing.list.iter().cloned());
+        own.with(None, all)
+    }
+
+    /// The look of words that are not in a box: that of the Master's content.
+    pub(crate) fn look(&self) -> SlideFormat {
+        let content = self.all.holding(Role::Content);
+        let look = content.map(|content| text_look(&content.format));
+        let look = look.unwrap_or_default();
+        SlideFormat {
+            // Which they have anyway.
+            align: look.align.filter(|align| *align != Align::Center),
+            ..look
+        }
+    }
+
+    /// How words that are not in a box look under the theme in the presentation.
+    pub(crate) fn loose(&self) -> Option<SlideFormat> {
+        Some(self.theme()?.placement.over(&self.look()))
+    }
+
     /// The empty box a new slide of `kind` has for `role`.
-    pub(super) fn space(&self, kind: SlideKind, role: Role) -> Element {
+    pub(crate) fn space(&self, kind: SlideKind, role: Role) -> Element {
         let space = self.of(kind).elements.holding(role).cloned();
         let space = space.unwrap_or_else(|| kind.space(role));
         Element {
@@ -110,6 +193,44 @@ impl Masters {
         standing.retain(|e| e.role.is_none());
         standing.kind = None;
         standing
+    }
+
+    /// All that stands behind a slide of `kind`, or one without a kind.
+    pub(crate) fn backdrop(&self, kind: Option<SlideKind>) -> Elements {
+        let all = self.standing(None);
+        kind.map_or_else(|| all.clone(), |_| self.standing(kind).over(&all))
+    }
+
+    /// These over those of a theme: what still is as Sela has it is as the theme
+    /// has it.
+    pub(crate) fn over(&self, theme: &Self) -> Self {
+        let mut new = self.clone();
+        for kind in SlideKind::ALL {
+            for role in kind.roles() {
+                let boxes = [Self::built_in(), theme].map(|m| m.of(kind).elements.holding(*role));
+                let to = new.of_mut(kind).elements.holding_mut(*role);
+                if let ([Some(own), Some(theme)], Some(to)) = (boxes, to) {
+                    pass_on(own, theme, to, false);
+                }
+            }
+        }
+        new
+    }
+
+    /// Gives the boxes of a slide the place and look they have here.
+    pub(crate) fn renew(&self, slide: &mut Elements) {
+        let Some(kind) = slide.kind else {
+            return;
+        };
+        for element in slide.list.iter_mut().filter(|e| !e.locked) {
+            if let Some(role) = element.role {
+                let words = std::mem::take(&mut element.words);
+                *element = Element {
+                    words,
+                    ..self.space(kind, role)
+                };
+            }
+        }
     }
 
     /// With other elements on one master. What changed on the Master changes on
@@ -172,6 +293,10 @@ impl Masters {
         };
         let kinds = SlideKind::ALL.iter().zip(&self.kinds);
         self.timings().all(|t| t.is_none_or(|t| t.is_valid()))
+            && self.theme.as_ref().is_none_or(|from| {
+                let placement = &from.placement;
+                name_ok(&from.name) && placement.is_valid() && *placement == placement.placement()
+            })
             && self.all.kind.is_none()
             && sound(&self.all, &BOXES)
             && kinds.into_iter().all(|(kind, layout)| {
@@ -218,10 +343,16 @@ impl Masters {
 
     /// Canonical bytes: the codec, the elements of the Master, then the
     /// background and the elements of each kind. What is Sela's own is empty. If
-    /// any has a timing, those follow: a zero, or a one and the timing.
+    /// any has a timing, those follow: a zero, or a one and the timing. Of a theme,
+    /// its ID, its name, whether it shows the copyright and its placement, empty
+    /// for none, follow the timings.
     pub fn encode(&self) -> Vec<u8> {
-        let timed = self.is_timed();
-        let mut out = vec![if timed { TIMED } else { CODEC }];
+        let codec = match self.theme {
+            Some(_) => THEMED,
+            None if self.is_timed() => TIMED,
+            None => CODEC,
+        };
+        let mut out = vec![codec];
         let mut blob = |bytes: Vec<u8>| {
             out.extend((bytes.len() as u16).to_le_bytes());
             out.extend(bytes);
@@ -237,9 +368,21 @@ impl Masters {
             blob(background.map(Background::encode).unwrap_or_default());
             blob(changed(&layout.elements, &own.elements));
         }
-        for timing in self.timings().filter(|_| timed) {
+        for timing in self.timings().filter(|_| codec != CODEC) {
             out.push(u8::from(timing.is_some()));
             out.extend(timing.iter().flat_map(|timing| timing.to_bytes()));
+        }
+        if let Some(theme) = &self.theme {
+            out.extend(theme.id.0);
+            out.extend((theme.name.len() as u16).to_le_bytes());
+            out.extend(theme.name.as_bytes());
+            out.push(u8::from(theme.show_copyright));
+            let placement = match theme.placement.is_default() {
+                true => Vec::new(),
+                false => theme.placement.encode(),
+            };
+            out.extend((placement.len() as u16).to_le_bytes());
+            out.extend(placement);
         }
         out
     }
@@ -250,11 +393,10 @@ impl Masters {
             return None;
         }
         let mut r = super::Reader(bytes);
-        let timed = match r.u8()? {
-            CODEC => false,
-            TIMED => true,
-            _ => return None,
-        };
+        let codec = r.u8()?;
+        if !(CODEC..=THEMED).contains(&codec) {
+            return None;
+        }
         fn elements(bytes: &[u8], to: &mut Elements) -> Option<()> {
             if !bytes.is_empty() {
                 let new = Elements::decode(bytes)?;
@@ -272,7 +414,7 @@ impl Masters {
             };
             elements(r.blob()?, &mut layout.elements)?;
         }
-        if timed {
+        if codec != CODEC {
             let kinds = masters.kinds.iter_mut().map(|l| &mut l.timing);
             for timing in std::iter::once(&mut masters.timing).chain(kinds) {
                 *timing = match r.u8()? {
@@ -281,7 +423,26 @@ impl Masters {
                     _ => return None,
                 };
             }
-            masters.is_timed().then_some(())?;
+            (codec != TIMED || masters.is_timed()).then_some(())?;
+        }
+        if codec == THEMED {
+            let id = ThemeId(r.take(16)?.try_into().ok()?);
+            let name = r.blob()?;
+            (name.len() <= MAX_NAME).then_some(())?;
+            let name = std::str::from_utf8(name).ok()?.to_owned();
+            let show_copyright = match r.u8()? {
+                byte @ 0..=1 => byte == 1,
+                _ => return None,
+            };
+            masters.theme = Some(Origin {
+                id,
+                name,
+                show_copyright,
+                placement: match r.blob()? {
+                    [] => SlideFormat::default(),
+                    bytes => SlideFormat::decode(bytes).filter(|p| !p.is_default())?,
+                },
+            });
         }
         let own = masters == *Self::built_in();
         (r.0.is_empty() && !own && masters.is_valid()).then_some(masters)
@@ -298,6 +459,18 @@ impl Elements {
         let list = order.iter().map(|at| self.list[*at].clone());
         self.list = list.collect();
         at.and_then(|at| order.iter().position(|was| *was == at))
+    }
+}
+
+/// What a look says of words wherever they stand: not their size, their place in
+/// a box or its margins.
+fn text_look(format: &SlideFormat) -> SlideFormat {
+    SlideFormat {
+        size: None,
+        valign: None,
+        margins: None,
+        timing: None,
+        ..format.clone()
     }
 }
 
@@ -537,12 +710,40 @@ mod tests {
         let timed = new.with_timing(Some(SlideKind::Blank), timing);
         let bytes = timed.encode();
         assert_eq!(bytes[0], 2);
-        assert_eq!(Masters::decode(&bytes), Some(timed));
+        assert_eq!(Masters::decode(&bytes), Some(timed.clone()));
         for len in 0..bytes.len() {
             assert_eq!(Masters::decode(&bytes[..len]), None, "{len}");
         }
         let none = [&bytes[..bytes.len() - 11], &[0; 6]].concat();
         assert_eq!(Masters::decode(&none), None, "codec 2 for nothing");
+        // With a theme in them, also one that is as Sela's own.
+        let size_40 = || SlideFormat {
+            size: Some(Size::Fixed(40)),
+            ..Default::default()
+        };
+        let named = |masters: &Masters| Masters {
+            theme: Some(Origin {
+                id: ThemeId([6; 16]),
+                name: "Ünï".into(),
+                show_copyright: false,
+                placement: size_40(),
+            }),
+            ..masters.clone()
+        };
+        for masters in [named(&new), named(own), named(&timed)] {
+            let bytes = masters.encode();
+            assert_eq!(bytes[0], 3);
+            assert_eq!(Masters::decode(&bytes), Some(masters));
+            for len in 0..bytes.len() {
+                assert_eq!(Masters::decode(&bytes[..len]), None, "{len}");
+            }
+            assert_eq!(Masters::decode(&[&bytes[..], &[0]].concat()), None);
+            // The copyright is shown or not.
+            let mut odd = bytes.clone();
+            let placement = size_40().encode().len() + 2;
+            odd[bytes.len() - placement - 1] = 2;
+            assert_eq!(Masters::decode(&odd), None);
+        }
 
         let refused = |change: &dyn Fn(&mut Masters)| {
             let mut bad = new.clone();
@@ -551,6 +752,34 @@ mod tests {
             assert_eq!(Masters::decode(&bad.encode()), None);
         };
         refused(&|m| m.all.list[0].words = "Words".into());
+        refused(&|m| {
+            let (id, name) = (ThemeId([6; 16]), "a\tb".into());
+            m.theme = Some(Origin {
+                id,
+                name,
+                show_copyright: true,
+                placement: Default::default(),
+            });
+        });
+        for format in [
+            SlideFormat {
+                bold: Some(true),
+                ..Default::default()
+            },
+            SlideFormat {
+                size: Some(Size::Fixed(u16::MAX)),
+                ..Default::default()
+            },
+        ] {
+            refused(&|m| {
+                m.theme = Some(Origin {
+                    id: ThemeId([6; 16]),
+                    name: "N".into(),
+                    show_copyright: true,
+                    placement: format.clone(),
+                });
+            });
+        }
         refused(&|m| m.all.kind = Some(SlideKind::TitleContent));
         refused(&|m| m.all.alone = true);
         refused(&|m| m.kinds[0].elements.list.truncate(1));

@@ -785,7 +785,27 @@ impl Library {
             theme.name = name.trim().to_owned();
         }
         if let Some(format) = input.get("format") {
-            apply_format(&mut theme.format, format)?;
+            match &theme.masters {
+                None => apply_format(&mut theme.format, format)?,
+                Some(masters) => {
+                    // A title and a content are not of one size: that, and the
+                    // margins, are for words that are not in a box.
+                    let mut elements = masters.elements(None).clone();
+                    for holder in elements.list.iter_mut().filter(|e| e.role.is_some()) {
+                        let own = holder.format.placement();
+                        apply_format(&mut holder.format, format)?;
+                        holder.format = SlideFormat {
+                            size: own.size,
+                            valign: own.valign,
+                            margins: own.margins,
+                            ..std::mem::take(&mut holder.format)
+                        };
+                    }
+                    let masters = masters.with(None, elements);
+                    apply_format(&mut theme.format, format)?;
+                    theme = theme.with_masters(masters);
+                }
+            }
         }
         if let Some(value) = input.get("background")
             && let Some(changed) = background(value)?
@@ -977,6 +997,27 @@ mod tests {
         assert_eq!(shown["slides"][0]["theme_elements"], false);
         let themes = run(&mut library, "list_themes", json!({})).unwrap();
         assert_eq!(themes["themes"][0]["elements"], named);
+    }
+
+    #[test]
+    fn the_look_of_a_presentation_theme_is_that_of_its_boxes() {
+        use crate::element::{Role, SlideKind};
+        let (_dir, mut library) = library();
+        let church = crate::theme::tests::church();
+        library.with(|db| db.save_theme(&church)).unwrap();
+        let input =
+            json!({ "theme_id": hex(&church.id.0), "format": { "bold": true, "size": 90 } });
+        run(&mut library, "save_theme", input).unwrap();
+        let theme = library.with(|db| db.themes()).unwrap().themes.remove(0);
+        assert_eq!(theme.format.bold, Some(true));
+        let masters = theme.masters();
+        let title = masters.of(SlideKind::Title).elements.holding(Role::Title);
+        let format = &title.unwrap().format;
+        assert_eq!((format.bold, format.color), (Some(true), Some([200, 0, 0])));
+        // Titles and content keep a size each.
+        let own = SlideKind::Title.space(Role::Title).format.size;
+        assert_eq!(format.size, own);
+        assert_eq!(theme.format.size, Some(Size::Fixed(90)));
     }
 
     #[test]

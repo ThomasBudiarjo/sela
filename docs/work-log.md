@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** the Masters of M4-01b, then M1-03c (one monitor and Ctrl+Space) and M1-16a, in the order of
+**Resume here:** M1-03c (one monitor and Ctrl+Space), then M1-16a, in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -61,7 +61,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    the Scriptures tab can be turned off.
    Next: PP-BIB-05 and PP-BIB-12 to PP-BIB-14 with EW, then more free Bibles (M4-04b).
 0. **M4-01b Presentation Editor**: a presentation is written in Words and Slides with five kinds of
-   slide, on Linux (record at the end). Next: Masters, then PP-ED-10 with EW.
+   slide, has Masters, a theme, slide timing and loops, on Linux (records at the end). Next: PP-ED-10
+   with EW, and a Windows script.
 0. **M1-12c Profiles › Utilities**: Reset Songs to Default Theme, Rebuild Search Keys and Clear
    Thumbnail Cache, on Linux (record at the end). Next: PP-PROF-03 with EW.
 0. **M6-01 assistant** (owner request): agent, tools and panel are built and
@@ -6562,3 +6563,39 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   `presentation-timing-x11.py` also passed in Indonesian at 760x460.
 - Not run: Windows, a real GPU, comparison with EW (PP-MED-09, PP-ED-10).
 - Next: themes in the Theme list of the Presentation Editor.
+
+### M4-01b — Presentation Editor, themes (2027-01-01)
+
+- State: **implemented-unqualified** (EW8-OBS-118, THO-1006); with this the features of M4-01b are there.
+- Theme ▾ lists the presentation themes beside the kinds, with pictures and a search. A chosen theme
+  is put into the presentation and all slides follow it. A theme for presentations is edited on its
+  masters, so its title and content look and stand apart. Rules: `docs/presentations.md`, Themes.
+- Code: `src/song_library/theme_list.rs`, `Theme::masters` in `src/theme.rs`, `Masters::of_theme` and
+  `Masters::theme` in `src/element/masters.rs`, `look::with_own_theme` and `look::without_theme`. Library
+  schema 24, schedule file version 17, autosave version 7.
+- Found on the way: a theme gave its background and its elements to a slide with a kind, but never
+  its font or color, because the boxes have those themselves. Boxes that are as the presentation has
+  them now take the theme's.
+- Decisions, best guesses until PP-ED-10: one theme for the whole presentation; it is a copy; the look
+  that slides had of their own goes; a theme applied or dropped from outside takes its place; a new
+  presentation has the default theme in it from the start.
+- An independent review found a blocker: Apply to Song and Apply to Item deleted what was put on the
+  masters of every new presentation, because each has Sela's own theme in it. Three major faults too: an
+  open editor of that presentation could not be saved any more, an older presentation theme lost its
+  size, vertical place and margins when it was edited, and Apply to Item said it worked when the item's
+  editor held it back. These are fixed with tests, and so are seven of eight small faults but for the
+  order of items in the queue; the eighth, Item: Song
+  Theme, is described in the guide.
+- A second review found five small faults. Four are fixed with tests: a margin that was typed went to
+  the box chosen next, an editor that still read its presentation was missed, the Theme list marked the
+  wrong row after a search, and Apply to Song closed editors when it could not run. Left: the assistant
+  gives a presentation another theme without asking an open editor.
+- Rules without a test: Go Live waits until a theme is out of an item, the item in Preview goes first,
+  New Blank Presentation waits for the themes of the library and leaves out one that is too full, old
+  pictures in the list are released, no note about other themes and no In Preview badge while a theme
+  is in the presentation.
+- Checked: `scripts/gate.sh` on Linux passed: 1,115 library and 797 program tests, the Windows
+  cross-check and 33 native scripts. Before the fixes of both reviews, `presentation-themes-x11.py` also
+  passed in Indonesian at 760x460.
+- Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
+- Next: M1-03c (one monitor and Ctrl+Space), then M1-16a.

@@ -8,7 +8,7 @@
 //! Theme"). Nothing here changes Live: a themed item reaches the audience
 //! only through the next Go Live.
 use super::*;
-use crate::operator::controls::chrome_button;
+use crate::{operator::controls::chrome_button, operator::playlist::Want, song_library::ThemeList};
 use sela::{
     look,
     scene::Part,
@@ -119,6 +119,8 @@ pub(crate) struct ThemeState {
     /// The last load failed: `set` may not be the library's (it can be
     /// empty), so no schedule entry captures a snapshot from it.
     pub(crate) failed: bool,
+    /// The editors do not know of `set` yet (`ThemeList`).
+    unshared: bool,
     /// The library may have changed: reload when the worker is free.
     pub(crate) stale: bool,
     /// A load failed on a transient lock or a full queue: reload at this
@@ -153,6 +155,7 @@ impl ThemeState {
             set: ThemeSet::default(),
             loaded: false,
             failed: false,
+            unshared: false,
             stale: true,
             retry_at: None,
             job: None,
@@ -186,6 +189,14 @@ impl ThemeState {
         std::iter::once(Theme::built_in())
             .chain(own.cloned())
             .collect()
+    }
+
+    /// The rows as their pictures have them: Sela's own theme is one of every
+    /// kind, and each kind has other samples.
+    pub(crate) fn drawn(&self) -> impl Iterator<Item = Theme> {
+        let kind = self.kind;
+        let rows = self.rows().into_iter();
+        rows.map(move |theme| Theme { kind, ..theme })
     }
 
     pub(crate) fn selected_theme(&self) -> Option<Theme> {
@@ -252,6 +263,7 @@ impl Operator {
         match result {
             Ok(set) => {
                 self.themes.set = set;
+                self.themes.unshared = true;
                 self.themes.loaded = true;
                 self.themes.failed = false;
                 self.themes.retry_at = None;
@@ -298,6 +310,8 @@ impl Operator {
                         self.themes
                             .composed
                             .take_if(|(song, _)| songs.contains(&song.id));
+                        // A presentation with a theme in it has a new revision.
+                        self.catalog_stale = true;
                         Some((t!(Msg::ThemeAppliedSong, name = name, count = count), false))
                     }
                 };
@@ -364,16 +378,28 @@ impl Operator {
         ));
     }
 
+    pub(crate) fn share_themes(&mut self, cx: &mut App) {
+        if std::mem::take(&mut self.themes.unshared) {
+            cx.set_global(ThemeList::of(&self.themes.set));
+        }
+    }
+
     fn queue_theme(&mut self, command: storage::Command, job: ThemeJob) {
-        if self.worker.is_none() {
-            self.themes.message = Some((t!(Msg::NoLibraryOpen).into(), true));
-            return;
+        if !self.theme_job_refused() {
+            self.themes.job = Some((command, job));
         }
-        if self.themes.job.is_some() || matches!(self.request, Some(Request::Themes(_))) {
-            self.themes.message = Some((t!(Msg::ThemeBusy).into(), true));
-            return;
-        }
-        self.themes.job = Some((command, job));
+    }
+
+    /// Whether no theme change can be queued now; the message says why.
+    fn theme_job_refused(&mut self) -> bool {
+        let busy = self.themes.job.is_some() || matches!(self.request, Some(Request::Themes(_)));
+        let why = match self.worker {
+            None => Msg::NoLibraryOpen,
+            Some(_) if busy => Msg::ThemeBusy,
+            Some(_) => return false,
+        };
+        self.themes.message = Some((t!(why).into(), true));
+        true
     }
 
     /// The theme a library song or a passage renders with now.
@@ -456,6 +482,7 @@ impl Operator {
             theme_key: applied.key(),
             theme_stamp: applied.stamp(),
             theme_name: theme_name(&applied),
+            own_theme: song.masters().theme().cloned(),
             tried: bare.is_some(),
             theme_missing: missing,
             theme_unloaded: unloaded,
@@ -583,8 +610,12 @@ impl Operator {
     /// "Theme: name" under Preview for an item with a theme of its own
     /// look (the built-in look stays unlabelled, as before themes).
     pub(crate) fn theme_label(&self) -> Option<String> {
-        let item = self.preview.as_ref().filter(|item| item.theme_key != 0)?;
-        Some(t!(Msg::ThemeUsing, name = item.theme_name))
+        let item = self.preview.as_ref()?;
+        let name = match &item.own_theme {
+            Some(own) => (own.id != ThemeId::BUILT_IN).then_some(&own.name)?,
+            None => (item.theme_key != 0).then_some(&item.theme_name)?,
+        };
+        Some(t!(Msg::ThemeUsing, name = name))
     }
 
     /// Theme notes for the Preview pane: a missing song theme and faces
@@ -594,7 +625,9 @@ impl Operator {
             return Vec::new();
         };
         let mut notes = Vec::new();
-        if item.theme_unloaded {
+        if item.own_theme.is_some() {
+            // No other shows on it.
+        } else if item.theme_unloaded {
             notes.push(t!(Msg::ThemeUnavailable).to_string());
         } else if item.theme_missing {
             notes.push(t!(Msg::ThemeMissing).to_string());
@@ -713,6 +746,14 @@ impl Operator {
                             true,
                         ));
                     }
+                    // Before any editor closes for it.
+                    (Some(_), false) if self.theme_job_refused() => {}
+                    (Some(_), false)
+                        if crate::song_library::ask_presentation_editors(&songs, &[], cx) =>
+                    {
+                        let why = t!(Msg::PresentationEditorWaits).into();
+                        self.themes.message = Some((why, true));
+                    }
                     (Some(theme), false) => {
                         let count = songs.len();
                         self.queue_theme(
@@ -736,8 +777,18 @@ impl Operator {
                 if ids.is_empty() {
                     self.themes.message = Some((t!(Msg::ThemeSelectItem).into(), true));
                 } else if action == ThemeAction::ApplyItem {
-                    if let Some(theme) = selected {
+                    if crate::song_library::ask_presentation_editors(&[], &ids, cx) {
+                        self.themes.message = Some((t!(Msg::ItemEditorWaits).into(), true));
+                    } else if let Some(theme) = selected {
                         let count = self.schedule.set_theme(&ids, Some(&theme));
+                        // One that is in a presentation would show instead. That of
+                        // Preview goes first: Go Live waits for it.
+                        ids.sort_by_key(|id| Some(*id) != self.selected_entry);
+                        for id in ids {
+                            if !self.has_verses(id) {
+                                self.want_playlist(Want::Free(id));
+                            }
+                        }
                         self.themes.message = Some((
                             t!(
                                 Msg::ThemeAppliedItem,
@@ -787,7 +838,7 @@ impl Operator {
         }
         let extent = self.background_extent();
         self.prune_theme_thumbs(extent, window, cx);
-        let Some(theme) = self.themes.rows().into_iter().find(|t| {
+        let Some(theme) = self.themes.drawn().find(|t| {
             !self
                 .themes
                 .thumbs
@@ -829,7 +880,7 @@ impl Operator {
     /// so the cache holds at most one per row, and releases each dropped
     /// image's atlas sprite in every window, the operator window included.
     fn prune_theme_thumbs(&mut self, extent: Extent, window: &mut Window, cx: &mut Context<Self>) {
-        let stamps: HashSet<u64> = self.themes.rows().iter().map(Theme::stamp).collect();
+        let stamps: HashSet<u64> = self.themes.drawn().map(|t| t.stamp()).collect();
         let stale: Vec<_> = self
             .themes
             .thumbs
@@ -949,6 +1000,7 @@ impl Operator {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let rows = self.themes.rows();
+        let drawn: Vec<u64> = self.themes.drawn().map(|t| t.stamp()).collect();
         while self.themes.rows.len() < rows.len() {
             let index = self.themes.rows.len() as isize;
             self.themes.rows.push(
@@ -960,7 +1012,9 @@ impl Operator {
         self.ensure_theme_thumbs(window, cx);
         let extent = self.background_extent();
         let default = self.themes.default_id();
-        let previewed = self.preview.as_ref().map(|item| item.theme_stamp);
+        let previewed = self.preview.as_ref();
+        let previewed = previewed.filter(|item| item.own_theme.is_none());
+        let previewed = previewed.map(|item| item.theme_stamp);
         div()
             .id("theme-list")
             .role(Role::List)
@@ -978,7 +1032,7 @@ impl Operator {
                 let thumb = self
                     .themes
                     .thumbs
-                    .get(&(theme.stamp(), extent.width, extent.height));
+                    .get(&(drawn[index], extent.width, extent.height));
                 let mut badges = Vec::new();
                 if id == default {
                     badges.push(t!(Msg::ThemeDefaultBadge).to_string());

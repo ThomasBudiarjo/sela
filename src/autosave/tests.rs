@@ -1416,6 +1416,17 @@ fn a_revision_keeps_scripture_items() {
     let body: Value = serde_json::from_slice(body).unwrap();
     assert_eq!(body["version"], 6);
     assert_eq!(decode_revision(&encoded).unwrap(), boxed);
+    let church = crate::theme::tests::church();
+    schedule.set_theme(&[schedule.entries()[1].id], Some(&church));
+    let church = Revision {
+        snapshot: Snapshot::of(&schedule),
+        ..revision.clone()
+    };
+    let encoded = encode_revision(&church);
+    let body = encoded.split(|b| *b == b'\n').next().unwrap();
+    let body: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(body["version"], 7);
+    assert_eq!(decode_revision(&encoded).unwrap(), church);
 
     // Rewrite the body (and its checksum) to tamper with one field.
     let resign = |edit: &dyn Fn(&mut Value)| {

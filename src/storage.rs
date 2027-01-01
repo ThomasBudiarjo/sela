@@ -229,6 +229,9 @@ impl Song {
         } else {
             // Its words are not in a box.
             standing.behind = standing.list.len();
+            if let Some(loose) = masters.loose() {
+                section.format = section.format.over(&loose);
+            }
         }
         section.elements = section.elements.over(&standing);
         section
@@ -457,10 +460,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 23] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+const SCHEMA_VERSIONS: [i64; 24] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
 ];
-const CURRENT: i64 = 23;
+const CURRENT: i64 = 24;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -481,7 +484,7 @@ PRAGMA user_version=18;";
 // The first schema whose elements may be pictures and videos: an older Sela would call
 // them damaged.
 const SCHEMA19: &str = "PRAGMA user_version=19;";
-// Room for the elements of a theme, `theme::MAX_ENCODED`. Schema 20 is also the
+// Room for the elements of a theme. Schema 20 is also the
 // first whose slides may say something of those (`element::Elements::says_theme`).
 const SCHEMA20: &str = "ALTER TABLE themes RENAME TO themes_without_elements;
 CREATE TABLE themes(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=33792));
@@ -498,6 +501,13 @@ PRAGMA user_version=22;";
 // The first schema whose slides may loop (`timing::Timing::looped`) and whose
 // masters may have a timing: an older Sela would call them damaged.
 const SCHEMA23: &str = "PRAGMA user_version=23;";
+// Room for the masters of a theme, `theme::MAX_ENCODED`. Schema 24 is also the
+// first whose presentations may have a theme in them (`element::Masters::theme`).
+const SCHEMA24: &str = "ALTER TABLE themes RENAME TO themes_without_masters;
+CREATE TABLE themes(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=201024));
+INSERT INTO themes SELECT id,revision,payload FROM themes_without_masters;
+DROP TABLE themes_without_masters;
+PRAGMA user_version=24;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -974,6 +984,7 @@ impl Repository {
             tx.execute_batch(SCHEMA21)?;
             tx.execute_batch(SCHEMA22)?;
             tx.execute_batch(SCHEMA23)?;
+            tx.execute_batch(SCHEMA24)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1196,6 +1207,13 @@ impl Repository {
         }
         if version < 23 && upgrade {
             tx.execute_batch(SCHEMA23)?;
+        }
+        if version < 24 && upgrade {
+            tx.execute_batch(SCHEMA24)?;
+            #[cfg(test)]
+            if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA24").is_some() {
+                std::process::abort();
+            }
         }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
@@ -2325,10 +2343,29 @@ impl Repository {
     }
     /// `set_song_theme` for several songs in one transaction: every song
     /// changes or none does. A deleted or unknown song, or a theme the
-    /// library no longer has, is `Missing` and leaves every song as it was.
+    /// library no longer has, is `Missing` and leaves every song as it was. A
+    /// presentation with a theme in it gets a revision without that one.
     pub fn set_song_themes(&mut self, songs: &[Id], theme: Option<ThemeId>) -> Result<()> {
         if songs.len() > MAX_SONG_THEME_BATCH {
             return Err(Error::Invalid);
+        }
+        let mut freed = Vec::new();
+        for id in songs {
+            let head = self.db.query_row(
+                "SELECT head FROM songs WHERE id=? AND deleted=0 AND kind=?",
+                params![&id.0[..], KIND_PRESENTATION],
+                |r| r.get(0),
+            );
+            if let Some(revision) = head.optional()? {
+                let version = Version { id: *id, revision };
+                let song = self.song(version)?;
+                let first = freed
+                    .iter()
+                    .all(|(freed, _): &(Version, Song)| freed.id != *id);
+                if first && song.masters().theme().is_some() {
+                    freed.push((version, crate::look::without_theme(&song)));
+                }
+            }
         }
         let tx = self
             .db
@@ -2345,6 +2382,9 @@ impl Repository {
             if !exists {
                 return Err(Error::Missing);
             }
+        }
+        for (version, song) in &freed {
+            write_song(&tx, Some(*version), song)?;
         }
         for song in songs {
             let live: bool = tx.query_row(
@@ -6185,6 +6225,77 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_eq!(repo.song(new).unwrap(), song);
         assert_eq!(repo.song(old).unwrap(), before);
     }
+    /// A schema 23 library: a current one with a smaller place for themes.
+    fn schema23(path: &std::path::Path) -> Theme {
+        let theme = crate::theme::tests::styled();
+        let mut repo = Repository::open(path).unwrap();
+        repo.save_theme(&theme).unwrap();
+        repo.db
+            .execute_batch(
+                "CREATE TABLE smaller(id BLOB PRIMARY KEY CHECK(length(id)=16), revision INTEGER NOT NULL CHECK(revision>0), payload BLOB NOT NULL CHECK(length(payload)<=33792));
+                INSERT INTO smaller SELECT * FROM themes;
+                DROP TABLE themes;
+                ALTER TABLE smaller RENAME TO themes;
+                PRAGMA user_version=23;",
+            )
+            .unwrap();
+        theme
+    }
+    #[test]
+    fn schema23_themes_get_room_for_masters_behind_a_verified_backup() {
+        use crate::element::{Element, SlideKind, tests::FRAME};
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let old = schema23(&path);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.themes().unwrap().themes, std::slice::from_ref(&old));
+        assert_eq!(schema_of(&d.path().join("library.schema23-backup")), 23);
+        // As much as one may have on each of its masters.
+        let mut masters = Masters::built_in().clone();
+        for kind in SlideKind::ALL.map(Some) {
+            let mut elements = masters.elements(kind).clone();
+            while elements.list.len() < crate::element::MAX_ELEMENTS {
+                elements.add(Element {
+                    words: "a".repeat(900),
+                    ..Element::text(FRAME)
+                });
+            }
+            elements.boxes_in_front(None);
+            masters = masters.with(kind, elements);
+        }
+        let big = crate::theme::tests::church().with_masters(masters);
+        assert!(big.encode().len() > 120_000);
+        let set = repo.save_theme(&big).unwrap();
+        assert_eq!(set.themes, [big, old]);
+    }
+    #[test]
+    fn schema23_migration_abort_keeps_schema23_and_the_verified_backup() {
+        const CHILD: &str = "SELA_ABORT_MIGRATION_SCHEMA24";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let _ = Repository::open(std::path::Path::new(&path));
+            panic!("schema 24 abort hook did not run");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let theme = schema23(&path);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::tests::schema23_migration_abort_keeps_schema23_and_the_verified_backup",
+            ])
+            .env(CHILD, &path)
+            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(schema_of(&path), 23);
+        let backup = d.path().join("library.schema23-backup");
+        assert_eq!(schema_of(&backup), 23);
+        let old = Repository::open_internal(&backup, false).unwrap();
+        assert_eq!(old.themes().unwrap().themes, [theme]);
+    }
     /// The slides that were timed themselves keep that.
     #[test]
     fn slides_take_the_time_of_their_master_where_they_had_it() {
@@ -6668,6 +6779,29 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_eq!(repo.song_theme(v.id).unwrap(), None);
         repo.delete_song(v2).unwrap();
         assert_eq!(repo.set_song_theme(v.id, None), Err(Error::Missing));
+    }
+    #[test]
+    fn a_library_theme_takes_the_place_of_the_one_in_a_presentation() {
+        use crate::{element::SlideKind, look, theme::tests};
+        let (_d, _p, mut repo) = fixture();
+        let bare = tests::slides_of(&[SlideKind::Title, SlideKind::TitleContent]);
+        let themed = look::with_own_theme(&bare, &tests::church());
+        let a = repo.save_presentation(themed.clone()).unwrap();
+        assert_eq!(repo.song(a).unwrap(), themed);
+        let b = repo.save_presentation(bare.clone()).unwrap();
+        let navy = tests::styled();
+        repo.save_theme(&navy).unwrap();
+        let gone = [a.id, Id([8; 16])];
+        assert_eq!(repo.set_song_themes(&gone, None), Err(Error::Missing));
+        repo.set_song_themes(&[a.id, b.id, a.id], Some(navy.id))
+            .unwrap();
+        let heads: Vec<_> = repo.presentations().unwrap().into_iter().collect();
+        let revision = |id| heads.iter().find(|(v, _)| v.id == id).unwrap().0.revision;
+        assert_eq!((revision(a.id), revision(b.id)), (2, 1));
+        let freed = repo.song(Version { revision: 2, ..a }).unwrap();
+        assert_eq!(freed, bare);
+        assert_eq!(repo.song(a).unwrap(), themed);
+        assert_eq!(repo.song_theme(a.id).unwrap(), Some(navy.id));
     }
     #[test]
     fn song_themes_apply_to_every_song_or_to_none() {

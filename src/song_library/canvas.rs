@@ -133,7 +133,7 @@ pub(super) struct Canvas {
     /// Give the slide the keys with the next frame.
     pub(super) refocus: bool,
     pub(super) words: Entity<TextInput>,
-    /// Of the Shape list.
+    /// Of the Shape list and the Theme list.
     pub(super) search: Entity<TextInput>,
     pub(super) shapes: ScrollHandle,
     /// Where the slide was painted last.
@@ -163,8 +163,6 @@ impl Canvas {
         let search = cx.new(|cx| {
             let mut input = TextInput::new("", false, 64, 36, cx).expect("empty text is valid");
             input.set_flow(false);
-            input.set_placeholder(t!(Msg::ShapeSearch));
-            input.set_accessible("shape-search", t!(Msg::ShapeSearch));
             input.use_document_history(|_, _| {});
             input
         });
@@ -762,7 +760,10 @@ impl Library {
                     let open = s.pane.menu.as_ref().map(|open| open.menu);
                     let own = [&search, &verses, &s.pane.menu_focus];
                     let gone = !own.into_iter().any(|own| own.is_focused(w));
-                    let list = matches!(open, Some(Menu::Shapes | Menu::Insert | Menu::Verses));
+                    let list = matches!(
+                        open,
+                        Some(Menu::Shapes | Menu::Insert | Menu::Verses | Menu::Kinds)
+                    );
                     if list && gone {
                         s.pane.menu = None;
                         cx.notify();

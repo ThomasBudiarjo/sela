@@ -43,6 +43,8 @@ pub(crate) enum Want {
         slide: Option<SlidePart>,
     },
     Edit(EntryId),
+    /// The theme in a presentation makes way for that of the item.
+    Free(EntryId),
 }
 
 impl Want {
@@ -50,14 +52,15 @@ impl Want {
     fn items(&self) -> Vec<EntryId> {
         match self {
             Self::Combine { into, items } => std::iter::once(into).chain(items).copied().collect(),
-            Self::Add { into, .. } | Self::Look { into, .. } | Self::Edit(into) => vec![*into],
+            Self::Add { into, .. } | Self::Look { into, .. } => vec![*into],
+            Self::Edit(into) | Self::Free(into) => vec![*into],
         }
     }
 
     /// The item that gets another look.
     fn changes(&self) -> Option<EntryId> {
         match self {
-            Self::Add { into, .. } | Self::Look { into, .. } => Some(*into),
+            Self::Add { into, .. } | Self::Look { into, .. } | Self::Free(into) => Some(*into),
             _ => None,
         }
     }
@@ -586,7 +589,9 @@ impl Operator {
                 std::iter::once(into).chain(items).map(version).collect()
             }
             Want::Add { into, stored, .. } => Some(vec![version(into)?, stored.as_ref()?.0]),
-            Want::Edit(id) | Want::Look { into: id, .. } => Some(vec![version(id)?]),
+            Want::Edit(id) | Want::Free(id) | Want::Look { into: id, .. } => {
+                Some(vec![version(id)?])
+            }
         }
     }
 
@@ -663,6 +668,7 @@ impl Operator {
                     self.add_entry(at, version, title);
                 }
             }
+            Want::Free(_) => {}
             Want::Look { .. } => {
                 self.themes.message = Some((t!(Msg::LookOnlyWords).into(), true));
             }
@@ -719,6 +725,21 @@ impl Operator {
         }
         let decks = songs.iter().all(deck::is_deck);
         let (into, gone, edit) = match &want {
+            Want::Free(into) => {
+                let song = look::without_theme(&songs[0]);
+                if song != songs[0] {
+                    let store = Store {
+                        into: *into,
+                        from,
+                        want: Some(want),
+                        gone: Vec::new(),
+                        edit: false,
+                        theme: None,
+                    };
+                    self.playlists.store = Some((song, store));
+                }
+                return;
+            }
             Want::Edit(id) if !decks => return self.edit_words(*id, cx),
             _ if !decks => return self.change_look(want, from, &songs),
             Want::Look { .. } => return self.not_a_deck(want),

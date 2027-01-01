@@ -9,6 +9,7 @@
 //! theme-only controls. Reset returns the draft to the built-in look as one
 //! undo step.
 use super::*;
+use sela::element::Masters;
 use sela::format::{MAX_MARGIN, Margins};
 use sela::i18n::Language;
 use sela::theme::{AspectIssue, Kind, Theme, ThemeId};
@@ -175,8 +176,13 @@ pub(super) fn theme_window_title(name: &str) -> String {
 /// The sample song a theme is edited as: one slide of sample lyrics with
 /// the theme's format and background, the name as its title.
 pub(super) fn sample(theme: &Theme) -> Song {
+    // That of presentations is its masters (`master_mode`), and the slide is
+    // never shown.
+    let whole = theme.kind == Kind::Presentation;
+    let masters = Some(theme.masters()).filter(|own| whole && own != Masters::built_in());
+    let slide = (!whole).then_some(theme);
     Song {
-        masters: Default::default(),
+        masters: masters.map(Box::new),
         title: theme.name.clone(),
         authors: String::new(),
         copyright: if theme.show_copyright {
@@ -189,14 +195,17 @@ pub(super) fn sample(theme: &Theme) -> Song {
         song_number: String::new(),
         variants: Vec::new(),
         sections: vec![Section {
-            elements: theme.elements.clone(),
+            elements: slide.map(|t| t.elements.clone()).unwrap_or_default(),
             id: SectionId::allocate(),
             label: String::new(),
-            lyrics: layout_sample().to_owned(),
-            format: theme.format.clone(),
-            background: theme.background.clone(),
+            lyrics: slide.map_or("", |_| layout_sample()).to_owned(),
+            format: match whole {
+                true => theme.format.placement(),
+                false => theme.format.clone(),
+            },
+            background: slide.and_then(|t| t.background.clone()),
         }],
-        master: None,
+        master: theme.background.clone().filter(|_| whole),
         looping: false,
     }
 }
@@ -228,7 +237,9 @@ impl Library {
         self.fields[0].update(cx, |f, _| f.set_placeholder(t!(Msg::ThemeNamePlaceholder)));
         self.format = true;
         self.pane.tab = format_pane::Tab::Text;
+        self.presentation = theme.kind == Kind::Presentation;
         self.begin(sample(&theme), None, cx);
+        self.layouts = self.presentation;
         self.set_status(t!(Msg::ThemeEditing));
     }
 
@@ -236,7 +247,7 @@ impl Library {
     pub(super) fn draft_theme(&self, song: &Song) -> Option<Theme> {
         let edit = self.theme.as_ref()?;
         let slide = song.sections.first();
-        Some(Theme {
+        let theme = Theme {
             id: edit.id,
             kind: edit.kind,
             name: song.title.trim().to_owned(),
@@ -245,7 +256,12 @@ impl Library {
                 .and_then(|s| s.background.clone())
                 .or_else(|| song.master.clone()),
             elements: slide.map(|s| s.elements.clone()).unwrap_or_default(),
+            masters: None,
             show_copyright: !song.copyright.trim().is_empty(),
+        };
+        Some(match edit.kind {
+            Kind::Presentation => theme.with_masters(song.masters().clone()),
+            _ => theme,
         })
     }
 
@@ -279,6 +295,8 @@ impl Library {
             | 20..=28
             | times_pane::ANIMATE
             | times_pane::PRESENTATION => {}
+            // Its masters are all there is.
+            14 | 17 | 19 | presentation_mode::KINDS if self.presentation => {}
             _ => return false,
         }
         let _ = window;
@@ -293,7 +311,8 @@ impl Library {
         if self.fields[0].read(cx).error().is_some() || !sela::theme::name_ok(&theme.name) {
             self.reject_status(t!(Msg::ThemeNameInvalid, max = sela::theme::MAX_NAME));
         } else if !theme.is_valid() || theme.encode().len() > sela::theme::MAX_ENCODED {
-            self.reject_status(t!(Msg::FormatOutOfRange));
+            let why = refused(&song, Msg::FormatOutOfRange);
+            self.reject_status(why.unwrap_or_else(|| t!(Msg::FormatOutOfRange).into()));
         } else {
             let stored = self.theme.as_ref().is_some_and(|edit| edit.stored);
             let command = if stored {
@@ -317,6 +336,7 @@ impl Library {
             section.background = None;
             section.elements = Default::default();
         }
+        song.masters = None;
         song.master = None;
         song.copyright = SAMPLE_COPYRIGHT.into();
         self.set_chosen(None);
@@ -397,6 +417,21 @@ impl Library {
         cx.notify();
     }
 
+    pub(super) fn commit_margins(&mut self, cx: &mut Context<Self>) {
+        for side in SIDES {
+            let typed = self.theme.as_ref().is_some_and(|edit| {
+                let index = side as usize;
+                let text = edit.margins[index].read(cx).text().trim();
+                edit.shown[index]
+                    .as_deref()
+                    .is_some_and(|shown| shown != text)
+            });
+            if typed {
+                self.commit_margin(side, cx);
+            }
+        }
+    }
+
     fn clear_margins(&mut self, cx: &mut Context<Self>) {
         if self.pane_format().margins.is_some() {
             self.apply_format(cx, |f| f.margins = None);
@@ -475,7 +510,7 @@ impl Library {
     /// Slide tab: Theme Elements (EW8-OBS-032). Of a theme its copyright, of a
     /// slide whether it shows what stands on every slide of its theme.
     pub(super) fn theme_elements(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.layouts {
+        if self.layouts && self.theme.is_none() {
             return None;
         }
         let (button, id, name, shown) = match self.theme {
@@ -779,13 +814,18 @@ pub(crate) fn theme_preview(
     if let Some(ratio) = sela::theme::low_contrast(theme, luminance) {
         warnings.push(t!(Msg::ThemeWarnContrast, ratio = format!("{ratio:.1}")));
     }
-    let slide = sela::slides::Slide {
-        elements: theme.elements.clone(),
-        verse: None,
-        label: String::new(),
-        text: layout_sample().to_owned(),
-        format: theme.format.clone(),
-        background: theme.background.clone(),
+    let slide = match theme.kind {
+        Kind::Presentation => {
+            master_mode::master_page(&theme.masters(), theme.background.as_ref(), None)
+        }
+        _ => sela::slides::Slide {
+            elements: theme.elements.clone(),
+            verse: None,
+            label: String::new(),
+            text: layout_sample().to_owned(),
+            format: theme.format.clone(),
+            background: theme.background.clone(),
+        },
     };
     let resolved = slide.faces(|format| sela::fonts::shared().resolve(format));
     let backdrops = Backdrops::new(profile.map(Path::to_path_buf));

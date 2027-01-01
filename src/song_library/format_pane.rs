@@ -6,7 +6,6 @@
 //! only.
 use super::canvas::{Grip, Run};
 use super::element_pane::{ROW, shape_name};
-use super::presentation_mode::kind_name;
 use super::*;
 use crate::ui::theme::{self, ACCENT, BORDER, FAINT};
 use sela::background::{Background, Fill, VideoRef};
@@ -373,7 +372,7 @@ pub(super) enum Menu {
     Shapes,
     /// The toolbar's Scripture list (`verse_pane`), which has its own rows.
     Verses,
-    /// The toolbar's Theme list of a presentation (`presentation_mode`).
+    /// The toolbar's Theme list of a presentation (`theme_list`).
     Kinds,
     /// How a slide gives way to the next (`times_pane`).
     Advance,
@@ -1620,6 +1619,7 @@ impl Library {
     /// Stores what is typed in a number field, before the pane shows another
     /// element: the focus leaves the field only after that.
     pub(super) fn commit_typed(&mut self, cx: &mut Context<Self>) {
+        self.commit_margins(cx);
         for num in NUMS {
             let i = num.index();
             let text = self.pane.nums[i].read(cx).text().trim();
@@ -1796,14 +1796,7 @@ impl Library {
                     .map(|s| (shape_name(s).into(), true, false))
                     .collect()
             }
-            Menu::Kinds => {
-                let section = self.draft.sections.get(self.section);
-                let has = section.and_then(|section| section.elements.kind);
-                let kinds = SlideKind::ALL.iter();
-                kinds
-                    .map(|kind| (kind_name(*kind).into(), true, has == Some(*kind)))
-                    .collect()
-            }
+            Menu::Kinds => self.kind_rows(cx),
             Menu::Advance => self.advance_rows(),
             Menu::Color(_) | Menu::Verses => Vec::new(),
         }
@@ -1823,6 +1816,17 @@ impl Library {
         if self.pane.menu.as_ref().is_some_and(|o| o.menu == menu) {
             self.close_menu(window, cx);
             return;
+        }
+        if matches!(menu, Menu::Shapes | Menu::Kinds) {
+            let (id, name) = match menu {
+                Menu::Shapes => ("shape-search", t!(Msg::ShapeSearch)),
+                _ => ("theme-search", t!(Msg::ThemeSearch)),
+            };
+            self.canvas.search.update(cx, |f, cx| {
+                f.set_placeholder(name);
+                f.set_accessible(id, name);
+                let _ = f.set_text("", cx);
+            });
         }
         let highlight = self
             .menu_rows(menu, cx)
@@ -1856,9 +1860,6 @@ impl Library {
             self.list_media(cx);
         }
         if menu == Menu::Shapes {
-            self.canvas.search.update(cx, |f, cx| {
-                let _ = f.set_text("", cx);
-            });
             let search = self.canvas.search.read(cx).focus_handle(cx);
             search.focus(window, cx);
         } else if menu == Menu::Verses {
@@ -1886,10 +1887,11 @@ impl Library {
         }
     }
 
-    fn menu_step(&mut self, down: bool, cx: &mut Context<Self>) {
+    fn menu_step(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         match self.pane.menu.as_ref().map(|open| open.menu) {
             Some(Menu::Shapes) => self.move_shape(if down { ROW } else { -ROW }, cx),
             Some(Menu::Verses) => self.step_verse(down, false, cx),
+            Some(Menu::Kinds) => self.move_in_themes((0, if down { 1 } else { -1 }), window, cx),
             _ => self.move_highlight(down, cx),
         }
     }
@@ -2046,7 +2048,10 @@ impl Library {
             }
             (Menu::Kinds, i) => {
                 self.close_menu(window, cx);
-                return self.change_kind(SlideKind::ALL[i], window, cx);
+                return match SlideKind::ALL.get(i) {
+                    Some(kind) => self.change_kind(*kind, window, cx),
+                    None => self.choose_theme(i - SlideKind::ALL.len(), window, cx),
+                };
             }
             (Menu::Advance, i) => self.choose_advance(i, cx),
             (Menu::Color(_) | Menu::Verses, _) => {}
@@ -2353,8 +2358,12 @@ impl Library {
                             .occlude()
                             .key_context("SelaMenu")
                             .track_focus(&self.pane.menu_focus)
-                            .on_action(cx.listener(|s, _: &MenuUp, _, cx| s.menu_step(false, cx)))
-                            .on_action(cx.listener(|s, _: &MenuDown, _, cx| s.menu_step(true, cx)))
+                            .on_action(
+                                cx.listener(|s, _: &MenuUp, w, cx| s.menu_step(false, w, cx)),
+                            )
+                            .on_action(
+                                cx.listener(|s, _: &MenuDown, w, cx| s.menu_step(true, w, cx)),
+                            )
                             .on_action(cx.listener(|s, _: &MenuConfirm, w, cx| {
                                 match s.pane.menu.clone() {
                                     Some(open) if open.menu == Menu::Verses => s.add_verses(cx),
@@ -2373,23 +2382,25 @@ impl Library {
                                 }
                             }))
                             .on_action(cx.listener(|s, _: &MenuDismiss, w, cx| s.close_menu(w, cx)))
-                            .on_action(cx.listener(|s, _: &MenuPreviousCategory, _, cx| {
+                            .on_action(cx.listener(|s, _: &MenuPreviousCategory, w, cx| {
                                 match s.pane.menu.as_ref().map(|open| open.menu) {
                                     Some(Menu::Media | Menu::Insert) => {
                                         s.media_category(MediaKind::Videos, cx)
                                     }
                                     Some(Menu::Shapes) => s.move_shape(-1, cx),
                                     Some(Menu::Verses) => s.step_bible(false, cx),
+                                    Some(Menu::Kinds) => s.move_in_themes((-1, 0), w, cx),
                                     _ => {}
                                 }
                             }))
-                            .on_action(cx.listener(|s, _: &MenuNextCategory, _, cx| {
+                            .on_action(cx.listener(|s, _: &MenuNextCategory, w, cx| {
                                 match s.pane.menu.as_ref().map(|open| open.menu) {
                                     Some(Menu::Media | Menu::Insert) => {
                                         s.media_category(MediaKind::Images, cx)
                                     }
                                     Some(Menu::Shapes) => s.move_shape(1, cx),
                                     Some(Menu::Verses) => s.step_bible(true, cx),
+                                    Some(Menu::Kinds) => s.move_in_themes((1, 0), w, cx),
                                     _ => {}
                                 }
                             }))

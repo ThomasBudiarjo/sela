@@ -333,16 +333,30 @@ pub(crate) fn masters() -> BoxedStrategy<Masters> {
     let background = proptest::option::of(backgrounds());
     let one = proptest::option::of(kind());
     let timing = proptest::option::of((one.clone(), timings()));
-    (one, elements().boxed(), kind(), background, timing)
-        .prop_map(|(master, standing, kind, background, timing)| {
+    let theme = proptest::option::of(any::<[u8; 16]>());
+    (one, elements().boxed(), kind(), background, timing, theme)
+        .prop_map(|(master, standing, kind, background, timing, theme)| {
             let own = Masters::built_in();
             let mut elements = own.elements(master).clone();
             elements.list.extend(plain(standing).list);
             elements.boxes_in_front(None);
             let mut masters = own.with(master, elements);
             masters.of_mut(kind).background = background;
-            match timing {
+            let masters = match timing {
                 Some((master, timing)) => masters.with_timing(master, Some(timing)),
+                None => masters,
+            };
+            match theme {
+                Some(id) => Masters::of_theme(&Theme {
+                    id: ThemeId(id),
+                    name: "N\u{e9}w".into(),
+                    masters: Some(masters.into()),
+                    format: SlideFormat {
+                        size: (id[0] > 127).then_some(Size::Fixed(40)),
+                        ..SlideFormat::default()
+                    },
+                    ..Theme::built_in()
+                }),
                 None => masters,
             }
         })
@@ -361,16 +375,27 @@ pub(crate) fn themes() -> BoxedStrategy<Theme> {
         any::<bool>(),
         proptest::sample::select(crate::theme::Kind::ALL.to_vec()),
         proptest::option::of(elements().boxed()),
+        proptest::option::of(masters()),
     )
         .prop_map(
-            |(id, name, format, background, show_copyright, kind, elements)| Theme {
-                id: ThemeId(id),
-                kind,
-                name: name.trim_end().to_string(),
-                format,
-                background,
-                elements: elements.map_or_else(Default::default, plain),
-                show_copyright,
+            |(id, name, format, background, show_copyright, kind, elements, masters)| {
+                let theme = Theme {
+                    id: ThemeId(id),
+                    kind,
+                    name: name.trim_end().to_string(),
+                    format,
+                    background,
+                    elements: elements.map_or_else(Default::default, plain),
+                    masters: None,
+                    show_copyright,
+                };
+                match masters {
+                    Some(masters) if kind == crate::theme::Kind::Presentation => {
+                        let bare = Masters::built_in().clone();
+                        theme.with_masters(masters.timed_as(&bare).without_theme())
+                    }
+                    _ => theme,
+                }
             },
         )
         .prop_filter("a valid theme", Theme::is_valid)

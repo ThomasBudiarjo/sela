@@ -157,7 +157,43 @@ and a video. **Edit Slide Layouts** in the Slide tab goes to the master of the s
 - The boxes of a master cannot be deleted, and nothing is written in them. Slides are added and
   removed in Words and Slides only.
 - A picture, video or theme dropped on a whole item of the Schedule also takes the place of the
-  backgrounds of the masters. What stands on them stays.
+  backgrounds of the masters. What stands on them stays, unless it came with a theme
+  ([below](#themes)).
+
+### Themes
+
+**Theme ▾** has the theme in use with the kinds of slide at the left, and **More Themes** at the
+right: the presentation themes of the library with a picture of their Master, Sela's own first, and
+a search (`song_library/theme_list.rs`).
+
+- A theme that is chosen is put into the presentation (`look::with_own_theme`), in one undo step. Its
+  masters become those of the presentation and its background that of the Master. Every slide
+  follows them: what its boxes and its background had of their own goes. Words, times, locked boxes
+  and whatever else stands on a slide stay, and so does a slide that is only a picture.
+- The presentation keeps the theme as it was. A later edit of the theme in the Themes tab does not
+  reach it; choosing the theme again does. Its masters can be changed in the Masters tab without
+  changing the theme.
+- No other theme shows on such a presentation, neither the library's default nor one the item has.
+  The line under Preview names the one in it.
+- **Apply to Song**, **Apply to Item** and a theme that is dropped on the item take it out again, so
+  the theme that was just chosen shows. Its masters go with it, **also what was changed on them since**;
+  what the slides have of their own stays. Sela's own theme has nothing to take along: there
+  everything that was put on the masters stays. Apply to Song stores a new revision for that, and the
+  Schedule keeps the one it has until **Update items in Schedule**. **Item: Song Theme** neither takes
+  a theme out nor brings back one that Apply to Item took out.
+- In the Themes tab, an editor with words nobody stored comes forward first, and nothing is applied
+  until they are stored or discarded (`song_library::ask_presentation_editors`). One without closes,
+  since the presentation has another revision. The assistant does not ask: an editor that is open on a
+  presentation whose theme it changes can no longer store its words.
+- Whether the copyright shows is what the theme in the presentation says.
+- A theme with so much on it that the boxes do not fit beside it is not put into a new presentation. It
+  shows as the library's default then.
+- The list stays as it was when it was opened.
+- New Presentation and New Blank Presentation start with the default theme for presentations in them,
+  also when that is Sela's own. An older presentation, and an imported deck, has none.
+- A theme that is dropped on one slide is for that slide, title and content apart.
+- Keys: `Down` and `Up` go through the kinds, `Right` goes to the themes, `Up` from their first row
+  goes to the search field, Enter chooses.
 
 ### Slide timing and loops
 
@@ -179,12 +215,14 @@ and a video. **Edit Slide Layouts** in the Slide tab goes to the master of the s
 - Presentation has **Loop Presentation**, for songs too.
 - Slides shows the time of a slide at the end of its name.
 
-Open in M4-01b: themes in the Theme list, with it a theme that styles the title and the content
-apart. The theme editor has no Animate, and Animate no transition for a slide yet (M4-02a). Checks:
+Open in M4-01b: more than one theme in a presentation, as EW's list may allow, song and scripture
+themes in More Themes, and a theme made from the masters of a presentation. The theme editor has no
+Animate, and Animate no transition for a slide yet (M4-02a). Checks:
 `element::kinds`, `element::masters`, `song_library::presentation_mode`,
-`song_library::master_mode`, `song_library::times_pane`, the last test of
-`src/tests/presentations.rs`, `scripts/presentation-editor-x11.py`,
-`scripts/presentation-masters-x11.py` and `scripts/presentation-timing-x11.py`.
+`song_library::master_mode`, `song_library::theme_list`, `song_library::times_pane`, the last tests
+of `src/tests/presentations.rs`, `scripts/presentation-editor-x11.py`,
+`scripts/presentation-masters-x11.py`, `scripts/presentation-themes-x11.py` and
+`scripts/presentation-timing-x11.py`.
 
 ## How the export runs
 

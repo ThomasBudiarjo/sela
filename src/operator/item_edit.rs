@@ -7,6 +7,7 @@ use super::*;
 use crate::ui::icons;
 use sela::theme::{Kind, Wish};
 use sela::{
+    look,
     schedule::{Entry, MAX_REMARK_BYTES, Remarks},
     settings::{ItemsView, WindowView},
 };
@@ -372,10 +373,15 @@ impl Operator {
     /// New Blank Presentation…: an item of one empty Title slide, open for
     /// editing.
     pub(crate) fn add_blank(&mut self) {
-        let song = storage::Song {
-            title: t!(Msg::PlaylistNew).into(),
-            ..crate::song_library::blank_presentation()
-        };
+        let mut song = crate::song_library::blank_presentation();
+        song.title = t!(Msg::PlaylistNew).into();
+        if self.themes.trusted() {
+            let theme = self.themes.set.default_theme(Kind::Presentation);
+            let themed = look::with_own_theme(&song, &theme);
+            if themed.validate().is_ok() {
+                song = themed;
+            }
+        }
         self.queue(storage::Command::BlankItem(song), Request::BlankItem);
     }
 

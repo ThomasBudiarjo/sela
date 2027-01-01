@@ -278,7 +278,7 @@ Common Windows prerequisites are listed once in
   the new one goes, and what `Ctrl+Enter` does. Change a Title slide with words to Content Only, Blank and
   Scripture, then back: which words are left? Record the list under Theme with two presentation
   themes, whether an empty box is seen in Live, how Words shows a slide without boxes, and what Edit Presentation… does with an
-  imported PowerPoint file. Sela now: `docs/presentations.md`; Theme lists the kinds and no themes,
+  imported PowerPoint file. Sela now: `docs/presentations.md`; Theme lists the kinds and the themes,
   a new slide goes after the one shown, words without a box stay as a text box. Re-run:
   `presentation-editor-x11.py`, `cargo test --bin sela presentation_mode`.
   Masters: record which boxes the Master has and what they say. Give one Title slide a title of
@@ -290,6 +290,14 @@ Common Windows prerequisites are listed once in
   a slide keeps what was changed on it; the look on the Master goes to all kinds, the place only to
   the same place; the star is behind the words; boxes stay. Re-run: `presentation-masters-x11.py`,
   `cargo test --bin sela master_mode`.
+  Themes: make two presentation themes with another title color, background and a star on the
+  Master. In a presentation with a moved box, a background on one slide and a shape on another, choose
+  the second theme under Theme: for one slide or for all, what of the slides stays, and can slides have
+  different themes? Edit the theme in the Themes tab: does the presentation follow? Then drop a theme
+  on its row in the Schedule and use Apply to Song. What does a new presentation start with? Sela now:
+  for all slides; words, times and other elements stay, looks go; the presentation keeps the theme as it
+  was; a dropped or applied theme takes its place; the default theme at the start. Re-run:
+  `presentation-themes-x11.py`, `cargo test --bin sela theme_list`.
 
 - [ ] **PP-ED-09 Elements of a theme** (M4-01a, EW8-OBS-117). Steps: in the Theme Editor add a text
   box, a star behind the words, a picture and a repeating video; Apply the theme to a song whose

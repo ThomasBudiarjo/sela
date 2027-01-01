@@ -256,6 +256,8 @@ pub(super) struct Item {
     pub(super) theme_key: u64,
     pub(super) theme_stamp: u64,
     pub(super) theme_name: String,
+    /// The theme in the presentation, which shows in its place (M4-01b).
+    pub(super) own_theme: Option<sela::element::Origin>,
     /// The theme is only tried, in place of the look the song has of its own.
     pub(super) tried: bool,
     /// The song named a theme the library no longer has.

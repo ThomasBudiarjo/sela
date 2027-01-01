@@ -20,7 +20,7 @@
 //! theme, else the library default of its kind, else the built-in theme.
 use crate::{
     background::{Aspect, Background},
-    element::{self, Elements},
+    element::{self, Elements, Masters},
     format::SlideFormat,
     scene::Extent,
     storage::Song,
@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 /// Longest theme name, in bytes.
 pub const MAX_NAME: usize = 128;
 /// Encoded size bound, checked by storage and schedule files before decoding.
-pub const MAX_ENCODED: usize = 1024 + element::MAX_ENCODED;
+pub const MAX_ENCODED: usize = 1024 + element::MAX_MASTERS_ENCODED;
 /// Themes a library holds; a save past it is refused.
 pub const MAX_THEMES: usize = 256;
 /// WCAG 2 contrast below which text is flagged (the large-text AA level;
@@ -45,6 +45,8 @@ const CODEC: u8 = 1;
 const KIND_CODEC: u8 = 2;
 /// A theme of any kind with elements: codec 2 and those.
 const ELEMENTS_CODEC: u8 = 3;
+/// A presentation theme with masters, which say its look and its elements.
+const MASTERS_CODEC: u8 = 4;
 
 /// What a theme is made for (EW8 Themes tab). It says where the theme is
 /// listed and what it can be the default of; its look fits anything.
@@ -114,6 +116,10 @@ pub struct Theme {
     pub background: Option<Background>,
     /// What stands on every slide besides its words.
     pub elements: Elements,
+    /// Of a presentation theme: the Master and that of each kind of slide
+    /// (M4-01b). `elements` and all of `format` but its placement are what the
+    /// Master says (`with_masters`). `None` is Sela's own in the look of this theme.
+    pub masters: Option<Box<Masters>>,
     /// Theme Elements › copyright (EW8-OBS-032).
     pub show_copyright: bool,
 }
@@ -129,6 +135,7 @@ impl Theme {
             format: SlideFormat::default(),
             background: None,
             elements: Elements::default(),
+            masters: None,
             show_copyright: true,
         }
     }
@@ -146,8 +153,34 @@ impl Theme {
         }
     }
 
+    /// How it has the slides of a presentation.
+    pub fn masters(&self) -> Masters {
+        match &self.masters {
+            Some(masters) => (**masters).clone(),
+            None => Masters::in_look(&self.format, &self.elements),
+        }
+    }
+
+    pub fn with_masters(self, masters: Masters) -> Self {
+        Self {
+            format: self.format.placement().over(&masters.look()),
+            elements: masters.standing(None),
+            masters: (masters != *Masters::built_in()).then(|| masters.into()),
+            ..self
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
-        name_ok(&self.name)
+        let masters = self.masters.as_ref().is_none_or(|masters| {
+            self.kind == Kind::Presentation
+                && masters.is_valid()
+                && !masters.is_timed()
+                && masters.theme().is_none()
+                && self.format == self.format.placement().over(&masters.look())
+                && self.elements == masters.standing(None)
+        });
+        masters
+            && name_ok(&self.name)
             && self.format.is_valid()
             && self.background.as_ref().is_none_or(Background::is_valid)
             && self.elements.is_valid()
@@ -158,17 +191,22 @@ impl Theme {
     /// What fills its background and its elements, for whoever looks after the
     /// files.
     pub fn fills(&self) -> impl Iterator<Item = &Background> {
-        self.background.iter().chain(self.elements.fills())
+        let masters = self.masters.iter().flat_map(|masters| masters.fills());
+        let own = self.background.iter().chain(self.elements.fills());
+        own.chain(masters)
     }
 
     pub fn fills_mut(&mut self) -> impl Iterator<Item = &mut Background> {
         let own = self.background.iter_mut();
-        own.chain(self.elements.fills_mut())
+        let masters = self.masters.iter_mut().flat_map(|m| m.fills_mut());
+        own.chain(self.elements.fills_mut()).chain(masters)
     }
 
     /// How its words and those of its elements look.
     pub fn formats(&self) -> impl Iterator<Item = &SlideFormat> {
-        std::iter::once(&self.format).chain(self.elements.formats())
+        let masters = self.masters.iter().flat_map(|masters| masters.formats());
+        let own = std::iter::once(&self.format).chain(self.elements.formats());
+        own.chain(masters)
     }
 
     /// Renders like the built-in theme (whatever its name or id).
@@ -176,6 +214,7 @@ impl Theme {
         self.format.is_default()
             && self.background.is_none()
             && self.elements.is_empty()
+            && self.masters.is_none()
             && self.show_copyright
     }
 
@@ -199,6 +238,9 @@ impl Theme {
         if !self.elements.is_empty() {
             hash.update(self.elements.encode());
         }
+        if let Some(masters) = &self.masters {
+            hash.update(masters.encode());
+        }
         u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap()).max(1)
     }
 
@@ -211,9 +253,11 @@ impl Theme {
 
     /// Canonical bytes: codec, id, name, format and background blobs (empty
     /// for none), the copyright flag, the kind unless it is a song theme without
-    /// elements, and the elements.
+    /// elements, and the elements. Of a theme with masters those come last, and of its
+    /// format only the placement is there: they say the rest.
     pub fn encode(&self) -> Vec<u8> {
         let codec = match self.kind {
+            _ if self.masters.is_some() => MASTERS_CODEC,
             _ if !self.elements.is_empty() => ELEMENTS_CODEC,
             Kind::Song => CODEC,
             _ => KIND_CODEC,
@@ -222,10 +266,13 @@ impl Theme {
         out.extend_from_slice(&self.id.0);
         out.push(self.name.len().min(usize::from(u8::MAX)) as u8);
         out.extend_from_slice(self.name.as_bytes());
-        let format = if self.format.is_default() {
-            Vec::new()
-        } else {
-            self.format.encode()
+        let format = match codec {
+            MASTERS_CODEC => self.format.placement(),
+            _ => self.format.clone(),
+        };
+        let format = match format.is_default() {
+            true => Vec::new(),
+            false => format.encode(),
         };
         out.push(format.len() as u8);
         out.extend_from_slice(&format);
@@ -243,6 +290,9 @@ impl Theme {
         if codec == ELEMENTS_CODEC {
             out.extend(self.elements.encode());
         }
+        if let Some(masters) = &self.masters {
+            out.extend(masters.encode());
+        }
         out
     }
 
@@ -259,7 +309,7 @@ impl Theme {
             Some(head)
         };
         let codec = take(1)?[0];
-        if !(CODEC..=ELEMENTS_CODEC).contains(&codec) {
+        if !(CODEC..=MASTERS_CODEC).contains(&codec) {
             return None;
         }
         let id = ThemeId(take(16)?.try_into().ok()?);
@@ -300,7 +350,15 @@ impl Theme {
             format,
             background,
             elements,
+            masters: None,
             show_copyright,
+        };
+        let theme = match codec {
+            MASTERS_CODEC if theme.format == theme.format.placement() => {
+                theme.with_masters(Masters::decode(std::mem::take(&mut rest))?)
+            }
+            MASTERS_CODEC => return None,
+            _ => theme,
         };
         (rest.is_empty() && theme.is_valid()).then_some(theme)
     }
@@ -318,19 +376,39 @@ pub fn name_ok(name: &str) -> bool {
 
 /// The song as it renders under `theme`: every slide's format laid over the
 /// theme's, the theme's elements behind its own, and the theme background as the
-/// master when the song has none. A slide that is only a picture stays that.
+/// master when the song has none. A slide that is only a picture stays that. The
+/// boxes of a presentation that are as its masters have them are as the theme's
+/// have them. A presentation with a theme in it shows no other.
 /// The song's own data is never changed, so removing a theme restores it.
 pub fn apply(song: &Song, theme: &Theme) -> Song {
-    let mut out = song.laid_out().into_owned();
-    if theme.is_neutral() {
-        return out;
+    if theme.is_neutral() || song.masters().theme().is_some() {
+        return song.laid_out().into_owned();
     }
+    let kinds = song.sections.iter().any(|s| s.elements.kind.is_some());
+    let masters = kinds.then(|| theme.masters());
+    let mut boxed = std::borrow::Cow::Borrowed(song);
+    if let Some(masters) = &masters {
+        let (before, after) = (song.masters(), song.masters().over(masters));
+        for section in &mut boxed.to_mut().sections {
+            after.reach(before, &mut section.elements);
+        }
+    }
+    let mut out = boxed.laid_out().into_owned();
     // Its pictures may be that of the master.
     let deck = crate::deck::is_deck(song);
     for (section, own) in out.sections.iter_mut().zip(&song.sections) {
         section.format = section.format.over(&theme.format);
-        if !deck && !crate::look::is_picture(own) {
+        if deck || crate::look::is_picture(own) {
+            continue;
+        }
+        let kind = masters.as_ref().zip(section.elements.kind);
+        let Some((masters, kind)) = kind else {
             section.elements = section.elements.over(&theme.elements);
+            continue;
+        };
+        section.elements = section.elements.over(&masters.backdrop(Some(kind)));
+        if section.background.is_none() && song.master.is_none() {
+            section.background = masters.of(kind).background.clone();
         }
     }
     if out.master.is_none() {
@@ -339,11 +417,16 @@ pub fn apply(song: &Song, theme: &Theme) -> Song {
     out
 }
 
+/// The theme in a presentation is the one that shows (M4-01b).
+fn says_copyright(song: &Song, theme: &Theme) -> bool {
+    let own = song.masters().theme();
+    own.map_or(theme.show_copyright, |own| own.show_copyright)
+}
+
 /// The copyright strip text under `theme` (`slides::copyright_strip`), or
 /// `None` when the theme hides the copyright element.
 pub fn copyright_strip(song: &Song, theme: &Theme) -> Option<String> {
-    theme
-        .show_copyright
+    says_copyright(song, theme)
         .then(|| crate::slides::copyright_strip(song))
         .flatten()
 }
@@ -352,8 +435,7 @@ pub fn copyright_strip(song: &Song, theme: &Theme) -> Option<String> {
 /// `None` when the theme hides the copyright element; the Copyright Info
 /// options still shape its text when a cue is built.
 pub fn copyright_of(song: &Song, theme: &Theme) -> Option<crate::slides::CopyrightStrip> {
-    theme
-        .show_copyright
+    says_copyright(song, theme)
         .then(|| crate::slides::CopyrightStrip::of(song))
         .flatten()
 }
@@ -509,11 +591,12 @@ pub(crate) mod tests {
             },
             background: Some(Background::color([10, 20, 70])),
             elements: Elements::default(),
+            masters: None,
             show_copyright: false,
         }
     }
 
-    fn song() -> Song {
+    pub(crate) fn song() -> Song {
         Song {
             masters: Default::default(),
             title: "Theme Fixture".into(),
@@ -729,6 +812,180 @@ pub(crate) mod tests {
             }
             assert_eq!(Theme::decode(&bytes[..bytes.len() - 1]), None);
         }
+    }
+
+    /// Titles in red on every master, content to the left, a logo on all, and a
+    /// gray background for titles.
+    pub(crate) fn church() -> Theme {
+        use element::{Role, SlideKind};
+        let mut elements = Masters::built_in().elements(None).clone();
+        elements.holding_mut(Role::Title).unwrap().format.color = Some([200, 0, 0]);
+        let content = elements.holding_mut(Role::Content).unwrap();
+        content.format.align = Some(Align::Left);
+        content.format.size = Some(Size::Fixed(44));
+        content.frame.left = 250;
+        elements.add(element::tests::picture("Logo.png"));
+        elements.boxes_in_front(None);
+        let mut masters = Masters::built_in().with(None, elements);
+        masters.of_mut(SlideKind::Title).background = Some(Background::color([60; 3]));
+        Theme {
+            kind: Kind::Presentation,
+            background: Some(Background::color([10, 20, 70])),
+            ..Theme::new("Church")
+        }
+        .with_masters(masters)
+    }
+
+    #[test]
+    fn masters_of_a_theme_say_its_look_and_are_stored_alone() {
+        let theme = church();
+        assert!(theme.is_valid());
+        // Size and place are of the box, not of words elsewhere.
+        let look = SlideFormat {
+            align: Some(Align::Left),
+            ..Default::default()
+        };
+        assert_eq!(theme.format, look);
+        assert_eq!(theme.elements.list, [element::tests::picture("Logo.png")]);
+        let bytes = theme.encode();
+        assert_eq!(bytes[0], 4, "an older Sela says it cannot read it");
+        assert_eq!(Theme::decode(&bytes), Some(theme.clone()));
+        for len in 0..bytes.len() {
+            assert_eq!(Theme::decode(&bytes[..len]), None, "{len}");
+        }
+        assert_eq!(Theme::decode(&[&bytes[..], &[0]].concat()), None);
+        // What the masters say is not said twice.
+        let bold = SlideFormat {
+            bold: Some(true),
+            ..Default::default()
+        };
+        let (at, bold) = (18 + theme.name.len(), bold.encode());
+        assert_eq!(bytes[at], 0);
+        let twice = [&bytes[..at], &[bold.len() as u8], &bold, &bytes[at + 1..]];
+        assert_eq!(Theme::decode(&twice.concat()), None);
+        // How words stand that are in no box is the theme's own to say.
+        let mut placed = theme.clone();
+        placed.format.size = Some(Size::Fixed(40));
+        placed.format.valign = Some(crate::format::VAlign::Bottom);
+        assert!(placed.is_valid());
+        assert_eq!(Theme::decode(&placed.encode()), Some(placed.clone()));
+        let again = placed.clone().with_masters(placed.masters());
+        assert_eq!(again, placed);
+        // Masters alone are a look too.
+        let mut title = Masters::built_in().elements(None).clone();
+        title.holding_mut(element::Role::Title).unwrap().format.bold = Some(true);
+        let masters = Masters::built_in().with(None, title);
+        let only = Theme {
+            kind: Kind::Presentation,
+            ..Theme::new("Only")
+        };
+        let only = only.with_masters(masters);
+        assert!(only.format.is_default() && !only.is_neutral());
+        // What looks the same in songs is another theme.
+        let bare = Theme {
+            masters: None,
+            ..theme.clone()
+        };
+        assert_ne!(bare.key(), theme.key());
+        // Masters as Sela has them are none.
+        let plain = theme.clone().with_masters(Masters::built_in().clone());
+        assert_eq!((&plain.masters, plain.encode()[0]), (&None, 2));
+        assert!(plain.format.is_default() && plain.elements.is_empty());
+
+        let refused = |change: &dyn Fn(&mut Theme)| {
+            let mut bad = theme.clone();
+            change(&mut bad);
+            assert!(!bad.is_valid());
+        };
+        refused(&|t| t.kind = Kind::Song);
+        refused(&|t| t.format.bold = Some(true));
+        refused(&|t| t.elements = Elements::default());
+        let timing = crate::timing::Timing::new(crate::timing::Advance::Fixed, 5000, false);
+        let own = theme.masters();
+        for masters in [own.with_timing(None, timing), Masters::of_theme(&theme)] {
+            let bad = theme.clone().with_masters(masters);
+            assert!(!bad.is_valid());
+            assert_eq!(Theme::decode(&bad.encode()), None);
+        }
+    }
+
+    /// Each slide is of this kind; its first box says the kind.
+    pub(crate) fn slides_of(kinds: &[element::SlideKind]) -> Song {
+        let mut song = song();
+        song.sections.truncate(1);
+        let bare = song.sections.remove(0);
+        for kind in kinds {
+            let mut elements = Elements::of_kind(*kind);
+            if let Some(first) = elements.list.first_mut() {
+                first.words = format!("{kind:?}");
+            }
+            song.sections.push(Section {
+                id: SectionId::allocate(),
+                lyrics: String::new(),
+                elements,
+                ..bare.clone()
+            });
+        }
+        song
+    }
+
+    #[test]
+    fn a_theme_styles_the_title_and_the_content_of_a_presentation() {
+        use element::{Role, SlideKind};
+        let theme = church();
+        let mut song = slides_of(&SlideKind::ALL);
+        // One title has a color and a place of its own.
+        let own = song.sections[1].elements.holding_mut(Role::Title).unwrap();
+        own.format.color = Some([0, 200, 0]);
+        own.frame.left = 5;
+        let themed = apply(&song, &theme);
+        let at = |kind: SlideKind, role| {
+            let slide = &themed.sections[kind as usize - 1];
+            slide.elements.holding(role).unwrap()
+        };
+        let red = Some([200, 0, 0]);
+        assert_eq!(at(SlideKind::Title, Role::Title).format.color, red);
+        let own = at(SlideKind::TitleContent, Role::Title);
+        assert_eq!((own.format.color, own.frame.left), (Some([0, 200, 0]), 5));
+        let body = at(SlideKind::TitleContent, Role::Content);
+        assert_eq!(body.format.color, None);
+        assert_eq!(body.format.align, Some(Align::Left));
+        assert_eq!(body.format.size, Some(Size::Fixed(44)));
+        assert_eq!(body.frame.left, 250);
+        // Verses go on filling their box.
+        let verses = at(SlideKind::Scripture, Role::Scripture);
+        assert_eq!(verses.format.align, Some(Align::Left));
+        let verse_box = SlideKind::Scripture.space(Role::Scripture);
+        assert_eq!(verses.format.size, verse_box.format.size);
+        for (section, kind) in themed.sections.iter().zip(SlideKind::ALL) {
+            let logos = section.elements.list.iter().filter(|e| e.file().is_some());
+            assert_eq!(logos.count(), 1, "{kind:?}");
+            let gray = Some(Background::color([60; 3]));
+            let expected = gray.filter(|_| kind == SlideKind::Title);
+            assert_eq!(section.background, expected);
+        }
+        assert_eq!(themed.master, theme.background);
+        // What the presentation has on its masters is over that of the theme.
+        let mut elements = song.masters().elements(None).clone();
+        elements.holding_mut(Role::Title).unwrap().format.color = Some([0, 0, 200]);
+        song.set_masters(song.masters().with(None, elements));
+        let themed = apply(&song, &theme);
+        let title = themed.sections[0].elements.holding(Role::Title).unwrap();
+        assert_eq!(title.format.color, Some([0, 0, 200]));
+        let body = themed.sections[1].elements.holding(Role::Content).unwrap();
+        assert_eq!(body.frame.left, 250);
+        song.master = Some(Background::color([1; 3]));
+        let themed = apply(&song, &theme);
+        assert_eq!(themed.sections[0].background, None, "nor behind it");
+        assert_eq!(themed.master, song.master);
+        // A theme that has no masters is its look in every box.
+        let song = slides_of(&SlideKind::ALL);
+        let themed = apply(&song, &styled());
+        let title = themed.sections[0].elements.holding(Role::Title).unwrap();
+        assert_eq!(title.format.color, styled().format.color);
+        assert_eq!(title.format.font, styled().format.font);
+        let space = SlideKind::Title.space(Role::Title);
+        assert_eq!(title.format.size, space.format.size);
     }
 
     /// The words of each element, and how many are behind those of the slide.
