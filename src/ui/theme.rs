@@ -62,6 +62,14 @@ pub(crate) fn rgba(color: impl Into<Color>) -> gpui::Rgba {
     gpui::rgba(shown(color.into()))
 }
 
+/// Black or white, whichever is easier to read on `fill`.
+pub(crate) fn ink_on(fill: [u8; 3]) -> [u8; 3] {
+    let linear = fill.map(|c| (f32::from(c) / 255.).powf(2.2));
+    let light = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+    // Where the contrast with black and with white is the same.
+    if light > 0.179 { [0; 3] } else { [255; 3] }
+}
+
 // Surfaces and text.
 pub(crate) const CHROME: Color = color(0xf4f4f3, 0x202224);
 pub(crate) const SURFACE: Color = color(0xfafaf9, 0x27292c);

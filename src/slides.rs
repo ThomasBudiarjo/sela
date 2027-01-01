@@ -45,6 +45,16 @@ pub struct Slide {
 }
 
 impl Slide {
+    /// It shows Bible verses. The label of a song above its words is a reference
+    /// too (`OutputFonts::dress`), beside the words.
+    pub fn is_scripture(&self) -> bool {
+        let verse = self.verse.as_ref();
+        verse.is_some_and(|verse| {
+            let reference = verse.reference.as_ref();
+            reference.is_none_or(|r| r.side != Side::Words)
+        })
+    }
+
     /// Its words, for lists, the stage and a screen reader. On a slide of a
     /// presentation they are in its text boxes (M4-01b).
     pub fn said(&self) -> Cow<'_, str> {

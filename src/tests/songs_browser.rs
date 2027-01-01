@@ -521,9 +521,9 @@ fn options_song_tab_is_reachable_by_keyboard_and_escape_discards(cx: &mut TestAp
     assert!(reached, "the Song tab is a tab stop");
     cx.simulate_keystrokes("enter");
     assert!(cx.debug_bounds("options-song-page").is_some());
-    // The first checkbox follows the tab strip; Space/Enter toggles it.
+    // The first checkbox follows the tabs and the sections; Space/Enter toggles it.
     let mut toggled = false;
-    for _ in 0..10 {
+    for _ in 0..20 {
         cx.simulate_keystrokes("tab");
         let on_first =
             cx.update(|window, cx| operator.read(cx).settings.song.check_focused(1, window));

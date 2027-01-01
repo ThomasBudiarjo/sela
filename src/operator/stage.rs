@@ -43,6 +43,7 @@ pub(crate) enum OptionsSection {
     MainOutput,
     Foldback,
     ServiceIntervals,
+    SlideLabels,
     Advanced,
 }
 
@@ -561,6 +562,7 @@ impl Operator {
     pub(crate) fn select_options_section(&mut self, section: OptionsSection) {
         if self.dialog == Some(Dialog::Options) {
             self.stage.section = section;
+            self.dialog_message = None;
         }
     }
 

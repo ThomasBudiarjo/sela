@@ -260,6 +260,7 @@ type TypingHook = Box<dyn FnMut(&str, bool, bool, &mut Window, &mut App) -> bool
 #[derive(Clone, Copy)]
 struct Flow {
     bold: bool,
+    ink: theme::Color,
 }
 
 pub struct TextInput {
@@ -369,7 +370,17 @@ impl TextInput {
     /// consumed, so the owner can move between cells.
     #[allow(dead_code)] // Standalone input_check has no document cells.
     pub fn set_flow(&mut self, bold: bool) {
-        self.flow = Some(Flow { bold });
+        self.flow = Some(Flow {
+            bold,
+            ink: theme::TEXT,
+        });
+    }
+    /// The color of the text of a document cell.
+    #[allow(dead_code)] // Standalone input_check has no document cells.
+    pub fn set_ink(&mut self, ink: theme::Color) {
+        if let Some(flow) = &mut self.flow {
+            flow.ink = ink;
+        }
     }
     /// Platform text input (typing, IME) is offered to `hook` first; a
     /// consumed change is not applied. The hook runs while this field is
@@ -835,7 +846,7 @@ impl Render for TextInput {
             .when(flow.is_some_and(|f| f.bold), |d| {
                 d.font_weight(FontWeight::BOLD)
             })
-            .text_color(rgb(theme::TEXT))
+            .text_color(rgb(flow.map_or(theme::TEXT, |f| f.ink)))
             .text_size(px(13.))
             .line_height(px(ROW))
             .on_action(cx.listener(|s, _: &Left, _, cx| s.horizontal(false, false, cx)))

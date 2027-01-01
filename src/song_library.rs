@@ -16,11 +16,13 @@ use sela::background::{Aspect, ImageRef, Plan, plan};
 use sela::element::{Elements, SlideKind};
 use sela::i18n::Msg;
 use sela::images::Substitute;
+use sela::labels::{Label, Labels, SCRIPTURE};
 use sela::scene::{ContentVersion, Extent, PreparedBackground, RendererCapabilities};
 use sela::schedule::EntryId;
 use sela::storage::{Command, Error, Id, Reply, Section, Song, Version, Worker};
 use sela::t;
 use std::{
+    cell::RefCell,
     collections::{HashMap, VecDeque},
     ops::Range,
     path::PathBuf,
@@ -448,48 +450,90 @@ impl History {
     }
 }
 
-/// Label-kind palette: EW8-OBS-024 hues as the ink over light tints, and the
-/// other way around in the dark interface. Unknown labels use the Verse hue, as observed.
+/// Colors of a label: EW8-OBS-024 hues as the ink over light tints, and the other
+/// way around in the dark interface, unless the table of labels has its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Kind {
     pub(crate) ink: theme::Color,
     pub(crate) bar: theme::Color,
     pub(crate) border: theme::Color,
 }
-const VERSE: Kind = Kind {
-    ink: theme::color(0x314686, 0xc3cffa),
-    bar: theme::color(0xe3e8f5, 0x2a3350),
-    border: theme::color(0xb7c2e3, 0x3b4770),
-};
-pub(crate) fn kind(label: &str) -> Kind {
-    let label = label.trim().to_lowercase();
-    let starts = |words: &[&str]| words.iter().any(|w| label.starts_with(w));
-    if starts(&["chorus", "pre-chorus", "pre chorus", "prechorus"]) {
-        Kind {
+
+/// Sela's own colors for a row of the table. Names it does not know have the Verse
+/// hue, as observed.
+fn own_kind(name: &str) -> Kind {
+    let name: String = name.split(['-', ' ']).collect();
+    match name.to_lowercase().as_str() {
+        "chorus" | "prechorus" => Kind {
             ink: theme::color(0x5b3146, 0xf2c8da),
             bar: theme::color(0xf3e5eb, 0x42293a),
             border: theme::color(0xdbbccb, 0x633a4f),
-        }
-    } else if starts(&["bridge", "tag"]) {
-        Kind {
+        },
+        "bridge" | "tag" => Kind {
             ink: theme::color(0x511c51, 0xeec6ee),
             bar: theme::color(0xf0e2f0, 0x3d263f),
             border: theme::color(0xd5b6d5, 0x5a3a5d),
-        }
-    } else if starts(&["ending", "end"]) {
-        Kind {
+        },
+        "end" | "ending" | "<scripture>" => Kind {
             ink: theme::color(0x511c1c, 0xf4c8c5),
             bar: theme::color(0xf4e2e2, 0x45292a),
             border: theme::color(0xdbb8b8, 0x653b3b),
-        }
-    } else if starts(&["intro"]) {
-        Kind {
+        },
+        "intro" | "introduction" => Kind {
             ink: theme::color(0x315b46, 0xbfe7d1),
             bar: theme::color(0xe1f1e8, 0x23392f),
             border: theme::color(0xb5d8c5, 0x345645),
-        }
-    } else {
-        VERSE
+        },
+        "<empty>" => Kind {
+            ink: theme::MUTED,
+            bar: theme::HOVER,
+            border: theme::BORDER,
+        },
+        _ => Kind {
+            ink: theme::color(0x314686, 0xc3cffa),
+            bar: theme::color(0xe3e8f5, 0x2a3350),
+            border: theme::color(0xb7c2e3, 0x3b4770),
+        },
+    }
+}
+
+/// The colors of a row of the table. Over a color of its own, text without one is
+/// black or white, whichever is easier to read.
+pub(crate) fn row_kind(row: &Label) -> Kind {
+    let mut kind = own_kind(&row.name);
+    let both = |[r, g, b]: [u8; 3]| {
+        let color = u32::from_be_bytes([0, r, g, b]);
+        theme::color(color, color)
+    };
+    if let Some(fill) = row.colors[0] {
+        (kind.bar, kind.border) = (both(fill), both(fill));
+        kind.ink = both(theme::ink_on(fill));
+    }
+    if let Some(ink) = row.colors[1] {
+        kind.ink = both(ink);
+    }
+    kind
+}
+
+thread_local! {
+    /// The table in use; all windows are drawn on one thread.
+    static LABELS: RefCell<Labels> = RefCell::default();
+}
+
+/// Chooses the table whose colors all windows show; the caller repaints them.
+pub(crate) fn set_labels(labels: Labels) {
+    LABELS.set(labels);
+}
+
+pub(crate) fn kind(label: &str) -> Kind {
+    LABELS.with_borrow(|labels| row_kind(labels.row(label)))
+}
+
+/// The colors of the label of a slide; that of Bible verses is their reference.
+pub(crate) fn slide_kind(slide: &sela::slides::Slide) -> Kind {
+    match slide.is_scripture() {
+        true => LABELS.with_borrow(|labels| row_kind(labels.special(SCRIPTURE))),
+        false => kind(&slide.label),
     }
 }
 
@@ -2554,7 +2598,7 @@ impl Library {
                     .rounded(px(4.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(if labeled { kind.border } else { theme::BORDER }))
+                    .border_color(rgb(kind.border))
                     .child(
                         div()
                             .relative()
@@ -2594,17 +2638,11 @@ impl Library {
                             .text_size(px(12.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .map(|d| {
-                                if labeled {
-                                    d.bg(rgb(kind.bar))
-                                        .text_color(rgb(kind.ink))
-                                        .child(section.label.clone())
-                                } else {
-                                    d.bg(rgb(theme::HOVER))
-                                        .text_color(rgb(theme::MUTED))
-                                        .italic()
-                                        .child(t!(Msg::SlideN, index = index + 1))
-                                }
+                            .bg(rgb(kind.bar))
+                            .text_color(rgb(kind.ink))
+                            .map(|d| match labeled {
+                                true => d.child(section.label.clone()),
+                                false => d.italic().child(t!(Msg::SlideN, index = index + 1)),
                             })
                             .children(section.format.timing.map(|timing| {
                                 div()
@@ -2896,6 +2934,7 @@ impl Library {
     fn slide_row(&self, index: usize, kind: Kind, cx: &mut Context<Self>) -> Div {
         let selected = self.all || index == self.section;
         let labeled = !self.cells[index][LABEL].read(cx).text().is_empty();
+        self.cells[index][LABEL].update(cx, |label, _| label.set_ink(kind.ink));
         let nav = |part: usize, cx: &mut Context<Self>| {
             div()
                 .on_action(cx.listener(move |s, _: &text_input::Up, w, cx| {
@@ -3487,11 +3526,7 @@ impl Render for Library {
                                                 .rounded(px(4.))
                                                 .overflow_hidden()
                                                 .bg(rgb(theme::FIELD))
-                                                .border_color(rgb(if label.is_empty() {
-                                                    theme::BORDER
-                                                } else {
-                                                    kind.border
-                                                }))
+                                                .border_color(rgb(kind.border))
                                                 .children(
                                                     group
                                                         .clone()
@@ -4194,13 +4229,13 @@ mod tests {
 
     #[test]
     fn label_kinds_and_groups_follow_observed_palette() {
-        assert_eq!(kind("Verse 2"), VERSE);
-        assert_eq!(kind("etsaer"), VERSE);
+        assert_eq!(kind("Verse 2"), kind("etsaer"));
         assert_eq!(kind("Chorus"), kind("Pre-Chorus"));
         assert_eq!(kind("Bridge"), kind("tag"));
-        assert_ne!(kind("Chorus"), VERSE);
+        assert_ne!(kind("Chorus"), kind("Verse"));
         assert_ne!(kind("Bridge"), kind("Chorus"));
         assert_ne!(kind("Ending"), kind("Intro"));
+        assert_ne!(kind(""), kind("etsaer"));
         assert_eq!(kind("Ending").ink, theme::color(0x511c1c, 0xf4c8c5));
         assert_eq!(kind("Intro").ink, theme::color(0x315b46, 0xbfe7d1));
         assert_eq!(groups(["", "", "Chorus", "", "Tag"]), [0..2, 2..4, 4..5]);

@@ -860,8 +860,9 @@ Options… › Main Output › Alerts**. A change reaches alerts that are alread
 | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copy, cut, paste it | Song Editor, element of the slide |
 
 **Label keys** act on the live item and work wherever `Right` works. Press the
-letter, an optional number from 1 to 30, then `Enter`, without a long pause.
-`V` `2` `Enter` jumps to Verse 2. `C` `Enter` jumps to the first Chorus.
+letter, an optional number, then `Enter`, without a long pause.
+`V` `2` `Enter` jumps to Verse 2. `C` `Enter` jumps to the first Chorus. With Bible
+verses live, `S` `1` `6` `Enter` jumps to verse 16.
 
 | Key | Label | Key | Label |
 | --- | --- | --- | --- |
@@ -869,6 +870,20 @@ letter, an optional number from 1 to 30, then `Enter`, without a long pause.
 | `C` | Chorus | `E` | Ending |
 | `R` | Pre-Chorus | `T` | Tag |
 | `Shift+B` | Bridge | `M` | Misc |
+| `S` | Bible verse | | |
+
+Change the letters under **Edit › Options... › Slide Labels**. The table there also
+sets the color of each label in the slide lists and the Song Editor:
+
+1. Press **Add Label** and type a name, such as Reff. Leave out the number: "Reff 2"
+   follows the row Reff.
+2. Choose its **Color**, **Text** and **Shortcut**. **Automatic** is Sela's own color.
+3. Press **OK**.
+
+`B`, `N` and `P` already do something on Live, so as the key of a label they need
+`Shift`. **Any other label** is for names that are not in the table. **Reset** brings
+the first table back. When you import songs from EasyWorship, the names in the table
+are also recognized as labels.
 
 ## Stage display
 

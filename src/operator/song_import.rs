@@ -429,6 +429,7 @@ impl Operator {
                                 .iter()
                                 .map(|(_, title)| title.clone())
                                 .collect(),
+                            labels: Arc::new(this.settings.current.labels.clone()),
                         };
                         this.start_song_import_from(source)
                     }

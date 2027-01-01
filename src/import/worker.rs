@@ -6,6 +6,7 @@
 //! operator commits accepted songs through the storage worker.
 use super::batch::{self, FileError, MAX_FILES, MAX_STAGED_BYTES, Staged};
 use super::ew_library::{self, Library, LibraryError};
+use crate::labels::Labels;
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -63,6 +64,8 @@ pub enum Source {
         /// library is over `MAX_FILES`, songs with other titles are read
         /// first (`ew_library::Library::song_ids`).
         known_titles: Arc<[String]>,
+        /// The table of Options › Slide Labels.
+        labels: Arc<Labels>,
     },
 }
 
@@ -72,6 +75,7 @@ impl Source {
         Self::EasyWorship {
             folder,
             known_titles: Arc::from(Vec::new()),
+            labels: Arc::default(),
         }
     }
 }
@@ -196,7 +200,8 @@ fn run(
         Source::EasyWorship {
             folder,
             known_titles,
-        } => run_library(job, folder, known_titles, events, pace),
+            labels,
+        } => run_library(job, folder, (known_titles, labels), events, pace),
     }
 }
 
@@ -252,7 +257,7 @@ fn run_paths(
 fn run_library(
     job: &Job,
     folder: &std::path::Path,
-    known_titles: &[String],
+    (known_titles, labels): (&[String], &Labels),
     events: &mpsc::SyncSender<Event>,
     pace: Option<&(dyn Fn(usize) + Send + Sync)>,
 ) -> Result<(), ()> {
@@ -315,7 +320,9 @@ fn run_library(
             });
         }
         let result = within_budget(index, &mut held, || {
-            library.song(rowid).and_then(|row| ew_library::stage(&row))
+            library
+                .song(rowid)
+                .and_then(|row| ew_library::stage(&row, labels))
         });
         send(Event::File {
             job: job.id,
@@ -610,6 +617,7 @@ mod tests {
                 Source::EasyWorship {
                     folder: dir.path().to_path_buf(),
                     known_titles: known.into(),
+                    labels: Arc::default(),
                 },
             )
             .unwrap();

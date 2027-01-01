@@ -154,6 +154,7 @@ impl Operator {
         self.settings.language_draft = None;
         self.settings.song.draft = None;
         self.settings.services.close();
+        self.settings.labels.close();
         self.stage.draft = None;
         self.stage.message_input = None;
         self.profiles.manager = None;

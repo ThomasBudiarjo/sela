@@ -85,56 +85,78 @@ const LIVE_PANE: &str = "SelaLivePane && !SelaTextInput";
 #[action(namespace = sela, no_json)]
 pub struct SlideNumber(pub usize);
 
-/// Label shortcuts as GPUI multi-keystroke bindings ("v 1 enter"): an unknown
-/// sequence replays as ordinary keys and nothing changes. GPUI forgets what was
-/// typed after a second, but only when its first key is a binding too: hence
-/// `BeginSlideKeys`, which does nothing. It comes first, or it would win over
-/// the longer ones. Bridge needs Shift+B because bare B is Black, the key
-/// presenter remotes send. A number alone means the slide.
-fn label_bindings() -> Vec<KeyBinding> {
-    let digits = |number: usize| {
-        let digits: Vec<String> = number.to_string().chars().map(String::from).collect();
-        digits.join(" ")
-    };
+/// Slide numbers and label shortcuts as GPUI multi-keystroke bindings ("v 1
+/// enter"): an unknown sequence replays as ordinary keys and nothing changes. GPUI
+/// forgets what was typed after a second, but only when its first key is a binding
+/// too: hence `BeginSlideKeys`, which does nothing. It comes first, or it would win
+/// over the longer ones. A number alone means the slide.
+fn begin_slide_keys(key: &str) -> KeyBinding {
+    KeyBinding::new(key, BeginSlideKeys, Some(NAVIGATE))
+}
+
+fn digits(number: usize) -> String {
+    let digits: Vec<String> = number.to_string().chars().map(String::from).collect();
+    digits.join(" ")
+}
+
+fn slide_bindings() -> Vec<KeyBinding> {
     let slide = |number| {
         let keys = format!("{} enter", digits(number));
         KeyBinding::new(&keys, SlideNumber(number), Some(NAVIGATE))
     };
-    let begin = |key: &str| KeyBinding::new(key, BeginSlideKeys, Some(NAVIGATE));
-    let mut bindings: Vec<KeyBinding> = (1..=9).map(|digit| begin(&digits(digit))).collect();
-    let letters = ["c", "e", "i", "m", "r", "t", "v", "shift-b"];
-    bindings.extend(letters.map(begin));
-    bindings.extend((1..=SLIDE_NUMBERS).map(slide));
-    for letter in ['c', 'e', 'i', 'm', 'r', 't', 'v', 'b'] {
-        let prefix = if letter == 'b' {
-            "shift-b".to_owned()
-        } else {
-            letter.to_string()
+    let begin = (1..=9).map(|digit| begin_slide_keys(&digits(digit)));
+    begin.chain((1..=SLIDE_NUMBERS).map(slide)).collect()
+}
+
+/// Letters that mean something on Live by themselves: as the key of a label they
+/// need Shift. A bare B is Black, the key presenter remotes send.
+pub(crate) const SHIFTED: [char; 3] = ['b', 'n', 'p'];
+
+/// The letters that are bound, and the highest number after each.
+#[derive(Default)]
+struct LabelKeys(std::collections::HashMap<char, u32>);
+
+impl gpui::Global for LabelKeys {}
+
+/// Binds the keys of the table of labels (Options › Slide Labels). One that a
+/// label no longer has stays bound and does nothing. The key of Bible verses is
+/// followed by the number of a verse, which can have three digits.
+pub(crate) fn bind_label_keys(labels: &sela::labels::Labels, cx: &mut App) {
+    for row in labels.rows() {
+        let Some(key) = row.key else { continue };
+        let most = match row.name == sela::labels::SCRIPTURE {
+            true => SLIDE_NUMBERS as u32,
+            false => LABEL_NUMBERS,
         };
-        let jump = |number| LabelJump {
-            key: letter,
-            number,
-        };
-        bindings.push(KeyBinding::new(
-            &format!("{prefix} enter"),
-            jump(None),
-            Some(NAVIGATE),
-        ));
-        for number in 1..=LABEL_NUMBERS {
-            bindings.push(KeyBinding::new(
-                &format!("{prefix} {} enter", digits(number as usize)),
-                jump(Some(number)),
-                Some(NAVIGATE),
-            ));
+        let known = cx.default_global::<LabelKeys>().0.get(&key).copied();
+        if known.is_some_and(|known| known >= most) {
+            continue;
         }
+        let first = match SHIFTED.contains(&key) {
+            true => format!("shift-{key}"),
+            false => key.to_string(),
+        };
+        let jump = |number| LabelJump { key, number };
+        let mut bindings = Vec::new();
+        if known.is_none() {
+            let alone = format!("{first} enter");
+            bindings.push(begin_slide_keys(&first));
+            bindings.push(KeyBinding::new(&alone, jump(None), Some(NAVIGATE)));
+        }
+        bindings.extend((known.unwrap_or(0) + 1..=most).map(|number| {
+            let keys = format!("{first} {} enter", digits(number as usize));
+            KeyBinding::new(&keys, jump(Some(number)), Some(NAVIGATE))
+        }));
+        cx.bind_keys(bindings);
+        cx.global_mut::<LabelKeys>().0.insert(key, most);
     }
-    bindings
 }
 
 fn bind_operator_keys(cx: &mut App) {
     text_input::bind_keys(cx);
     song_library::bind_keys(cx);
-    cx.bind_keys(label_bindings());
+    cx.bind_keys(slide_bindings());
+    bind_label_keys(&Default::default(), cx);
     cx.bind_keys([
         KeyBinding::new("right", LiveNextSlide, Some(STEP)),
         KeyBinding::new("left", LivePreviousSlide, Some(STEP)),

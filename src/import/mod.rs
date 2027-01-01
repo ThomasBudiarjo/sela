@@ -43,7 +43,7 @@ pub struct ParsedSong {
 /// A labelled group of slides, such as OpenLyrics `<verse name="v1">`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedSection {
-    /// Display label in Sela's vocabulary (`labels::parse`), such as "Verse 1"
+    /// Display label in Sela's vocabulary (`labels`), such as "Verse 1"
     /// or "Chorus"; a source label outside it is kept verbatim.
     pub label: String,
     /// Slide texts with `\n` line breaks; each becomes one `storage::Section`.
@@ -330,7 +330,10 @@ mod tests {
         assert_eq!(label_for_code(""), None);
         for code in ["v2", "c", "b1", "p", "e", "i", "t", "o"] {
             let label = label_for_code(code).unwrap();
-            assert!(crate::labels::parse(&label).is_some(), "{label}");
+            assert!(
+                crate::labels::Labels::default().parse(&label).is_some(),
+                "{label}"
+            );
         }
     }
 
@@ -370,7 +373,7 @@ mod tests {
         for parsed in [
             opensong::parse(opensong.as_bytes()),
             chordpro::parse(chordpro.as_bytes()),
-            ew_rtf::parse(ew_rtf.as_bytes()),
+            ew_rtf::parse(ew_rtf.as_bytes(), &Default::default()),
         ] {
             let parsed = parsed.unwrap();
             assert!(parsed.warnings.contains(&Warning::LimitReached));

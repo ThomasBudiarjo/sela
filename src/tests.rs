@@ -45,6 +45,7 @@ mod safety_lane;
 mod schedule_check;
 mod scripture;
 mod scrutiny_r2;
+mod slide_labels;
 mod slide_tiles;
 mod song_import;
 mod songs_browser;
@@ -2980,7 +2981,7 @@ mod settings_ui {
         });
     }
 
-    fn start_loading(
+    pub(super) fn start_loading(
         cx: &mut TestAppContext,
         dir: &tempfile::TempDir,
         writer: settings::Writer,

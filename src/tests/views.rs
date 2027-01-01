@@ -1209,6 +1209,13 @@ fn text_colors_stay_readable_on_their_surfaces() {
         let kind = crate::song_library::kind(label);
         pairs.extend([(kind.ink, kind.bar), (kind.ink, kind.border)]);
     }
+    // Every color a label can get, with text that Sela chooses.
+    for fill in crate::song_library::palette().concat() {
+        let mut label = sela::labels::Label::named("Reff");
+        label.colors[0] = Some(fill);
+        let kind = crate::song_library::row_kind(&label);
+        pairs.push((kind.ink, kind.bar));
+    }
     for dark in [false, true] {
         let name = if dark { "dark" } else { "light" };
         let at = |color: Color| if dark { color.dark } else { color.light };

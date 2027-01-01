@@ -1,6 +1,6 @@
 use super::controls::chrome_button;
 use super::*;
-use crate::song_library::kind;
+use crate::song_library::slide_kind;
 use sela::{
     element::paint::Play, masks::SubmissionState, preparation::cue::LIVE_DEPTH, scene::Part,
     transition::Transitions,
@@ -376,12 +376,11 @@ pub(crate) fn text_row(
     page: Option<slides::Page>,
     border: Color,
 ) -> gpui::Div {
-    let (bar, ink) = if slide.label.trim().is_empty() {
-        (HOVER, MUTED)
-    } else {
-        let kind = kind(&slide.label);
-        // The bar tint of the editor is too pale beside this canvas.
-        (kind.border, kind.ink)
+    let kind = slide_kind(slide);
+    // The bar tint of the editor is too pale beside this canvas.
+    let bar = match slide.label.trim().is_empty() {
+        true => kind.bar,
+        false => kind.border,
     };
     // The caller names the row itself.
     let card = div()
@@ -405,7 +404,7 @@ pub(crate) fn text_row(
                 .px(px(SPACE_S))
                 .bg(rgb(bar))
                 .text_size(px(TEXT_SMALL))
-                .text_color(rgb(ink))
+                .text_color(rgb(kind.ink))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(
                     div()

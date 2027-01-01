@@ -57,8 +57,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    Linux (record at the end). Next: PP-DSP-07 with EW, and a run on Windows, where the keyboard
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
-   Copyright Font and capitals, on Linux (record at the end). Next: the table of labels, then
-   screen margins, custom position and Live output at start; PP-OPT-02 with EW.
+   Copyright Font, capitals and the table of Slide Labels, on Linux (record at the end). Next:
+   screen margins, custom position and Live output at start; PP-OPT-02 and PP-OPT-03 with EW.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6671,3 +6671,23 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
 - Next: the table of Slide Labels. Left of the font menus: superscript, opacity of the letters, Center
   and Inner outlines, word wrap.
+
+### M1-16a — Table of Slide Labels, third part (2027-01-01)
+
+- State: **active** (EW8-OBS-120, THO-1004). Options › Slide Labels has EasyWorship's table: names,
+  two colors and a key for each label. Rules: `docs/operator-shell.md`, Slide Labels.
+- Decisions: the section of 8.0.49, not the menu of the later manual; Automatic keeps Sela's tints; the
+  three last rows cannot be removed; S and a number go to that Bible verse (best guess, PP-OPT-03).
+- "Interlude", "Slide" and "Vamp" alone on a line now begin a part in an EasyWorship library import, as
+  they are in EW's table.
+- Review of candidate `68539fdc`: one major finding, V 1 Enter went to "Verse 2a" as if it were verse 1;
+  seven minor ones: a name that ends in a number took longer numbers, Greek and Turkish capitals, tints
+  that depended on the spelling, Tab went to rows out of view, the keys were lost when the settings
+  arrived late, rows without a name for a screen reader, verses of a second chapter. All are fixed, each
+  with a test except the names for a screen reader.
+- 28 rules were taken out one by one: each time a test failed, two of them only after their test was made
+  stricter.
+- Full gate `scripts/gate.sh` on candidate `34ac8240`: PASS, 1,143 library and 825 program tests,
+  the Windows cross-check and 36 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, a real GPU, a real screen reader, comparison with EW (PP-OPT-03).
+- Next: screen margins, custom position and Live output at start, the last part of M1-16a.

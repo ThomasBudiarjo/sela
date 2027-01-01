@@ -31,9 +31,10 @@ fn info(id: &str, language: &str) -> TranslationInfo {
 /// (another versification), and no John 4.
 pub(super) fn bundles() -> Vec<Bundle> {
     let mut a = Vec::new();
-    for verse in 1..=24 {
+    let long = (1..=24).chain([112]).map(|verse| (119, verse));
+    for (chapter, verse) in long.chain((3..=14).map(|verse| (120, verse))) {
         a.push((
-            v(19, 119, verse),
+            v(19, chapter, verse),
             format!("Psalm line {verse} keeps a steady synthetic cadence for the reader to follow"),
         ));
     }

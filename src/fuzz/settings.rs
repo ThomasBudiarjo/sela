@@ -6,6 +6,7 @@ use super::{config, corpus, mutated, within};
 use crate::capitals::{Capitals, Listed};
 use crate::format::SlideFormat;
 use crate::i18n::Language;
+use crate::labels::{Label, Labels, OTHER};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
 use crate::pane_layout::{Layout, Placement};
 use crate::settings::{self, MAX_RECENT, ParseError, Settings, StageSettings};
@@ -118,6 +119,18 @@ fn layouts() -> impl Strategy<Value = Layout> {
         })
 }
 
+fn labels() -> impl Strategy<Value = Labels> {
+    let color = || proptest::option::of(any::<[u8; 3]>());
+    let key = proptest::option::of(proptest::char::range('a', 'z'));
+    let name = prop_oneof![any::<String>(), Just(OTHER.to_owned())];
+    let row = (name, [color(), color()], key);
+    let row = row.prop_map(|(name, colors, key)| Label { name, colors, key });
+    proptest::collection::vec(row, 0..6).prop_map(|rows| match rows.is_empty() {
+        true => Labels::default(),
+        false => Labels::new(rows),
+    })
+}
+
 fn capitals() -> impl Strategy<Value = Option<Capitals>> {
     proptest::option::of(proptest::sample::select(&Capitals::ALL[..]))
 }
@@ -181,6 +194,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             fonts(),
             LABEL_SIZES,
             (any::<bool>(), any::<String>(), capitals(), capitals()),
+            labels(),
         ),
     )
         .prop_map(
@@ -192,7 +206,15 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 layout,
                 copyright,
                 stage,
-                (mut default, mut song, show_label, label, label_percent, (on, words, all, songs)),
+                (
+                    mut default,
+                    mut song,
+                    show_label,
+                    label,
+                    label_percent,
+                    (on, words, all, songs),
+                    labels,
+                ),
             )| {
                 (default.capitals, song.capitals) = (all, songs);
                 let mut settings = Settings {
@@ -202,6 +224,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     layout,
                     copyright,
                     stage,
+                    labels,
                     fonts: OutputFonts {
                         default,
                         song,

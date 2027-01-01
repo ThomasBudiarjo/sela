@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 use super::{
     MAX_FILE_BYTES, MAX_SECTIONS, MAX_SLIDES, Parsed, ParsedSection, ParsedSong, Rejected, Warning,
 };
+use crate::labels::Labels;
 
 /// Deepest group nesting accepted. EW8 words nest three levels.
 pub const MAX_DEPTH: usize = 64;
 
 /// Parses one song's words. Metadata comes from `Songs.db`, so only
 /// `sections` and `warnings` are filled.
-pub fn parse(words: &[u8]) -> Parsed {
+/// `labels` are the names that begin a part where a song has no marks for it.
+pub fn parse(words: &[u8], labels: &Labels) -> Parsed {
     if words.len() > MAX_FILE_BYTES {
         return Err(Rejected::TooLarge);
     }
@@ -20,7 +22,7 @@ pub fn parse(words: &[u8]) -> Parsed {
     let document = Reader::new(words, &mut song).read()?;
     let drafts = match document.dialect {
         Dialect::Ew8 => ew8_sections(&document.paragraphs),
-        Dialect::Legacy => legacy_sections(&document.paragraphs),
+        Dialect::Legacy => legacy_sections(&document.paragraphs, labels),
     };
     finish(drafts, &mut song)?;
     song.fit_to_model()?;
@@ -554,9 +556,9 @@ fn slide_text<'a>(paragraphs: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// Slides are separated by blank lines. A block whose first line is a label
-/// in `labels::parse` starts a section; other blocks join the previous
+/// of the table starts a section; other blocks join the previous
 /// labelled section, or become "Verse N" when there is none to join.
-fn legacy_sections(paragraphs: &[Paragraph]) -> Vec<Draft> {
+fn legacy_sections(paragraphs: &[Paragraph], labels: &Labels) -> Vec<Draft> {
     let lines: Vec<&str> = paragraphs
         .iter()
         .flat_map(|p| p.text.split('\n'))
@@ -569,7 +571,7 @@ fn legacy_sections(paragraphs: &[Paragraph]) -> Vec<Draft> {
         .split(|line| line.is_empty())
         .filter(|b| !b.is_empty())
     {
-        let body = if crate::labels::parse(block[0]).is_some() {
+        let body = if labels.parse(block[0]).is_some() {
             drafts.push(Draft::new(block[0]));
             joinable = true;
             &block[1..]
@@ -625,6 +627,10 @@ mod tests {
     use crate::import::SLIDE_BYTES;
     use proptest::prelude::*;
     use proptest::test_runner::FileFailurePersistence;
+
+    fn parse(words: &[u8]) -> Parsed {
+        super::parse(words, &Labels::default())
+    }
 
     fn fixture(name: &str) -> Vec<u8> {
         let path = format!(
@@ -824,6 +830,21 @@ mod tests {
     }
 
     #[test]
+    fn legacy_words_have_the_labels_of_the_table() {
+        let words =
+            b"{\\rtf1 Bait 2\\par one\\par\\par Reff\\par two\\par\\par Interlude\\par three\\par}";
+        let labels = Labels::new(["Bait", "Reff"].map(crate::labels::Label::named));
+        let song = super::parse(words, &labels).unwrap();
+        assert_eq!(
+            song.sections,
+            [
+                section("Bait 2", &["one"]),
+                section("Reff", &["two", "Interlude\nthree"]),
+            ]
+        );
+    }
+
+    #[test]
     fn legacy_blocks_without_a_label_become_numbered_verses() {
         assert_eq!(
             sections("{\\rtf1 one a\\par one b\\par\\par two\\par \\par\\par three}"),
@@ -835,11 +856,11 @@ mod tests {
         );
         assert_eq!(
             sections(
-                "{\\rtf1 opening\\par\\par CHORUS\\par sing\\par\\par sing more\\par\\par Interlude\\par}"
+                "{\\rtf1 opening\\par\\par CHORUS\\par sing\\par\\par sing more\\par\\par Selah\\par}"
             ),
             [
                 section("Verse 1", &["opening"]),
-                section("CHORUS", &["sing", "sing more", "Interlude"]),
+                section("CHORUS", &["sing", "sing more", "Selah"]),
             ]
         );
     }

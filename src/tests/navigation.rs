@@ -8,7 +8,7 @@ fn on_screen(o: &Operator, label: &str) -> bool {
     o.on_screen() == Some(label)
 }
 
-fn live_hymn(
+pub(super) fn live_hymn(
     cx: &mut TestAppContext,
     dir: &tempfile::TempDir,
 ) -> (VisualTestContext, Entity<Operator>) {

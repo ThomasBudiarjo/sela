@@ -10,6 +10,7 @@ use crate::capitals::{Capitals, Listed};
 use crate::clocks::{self, Format};
 use crate::format::SlideFormat;
 use crate::i18n::Language;
+use crate::labels::{Label, Labels};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
 use crate::pane_layout::{self, Layout};
 use crate::scripture::passage::{self, MIN_SIZES, PART_SIZES, Place};
@@ -143,6 +144,9 @@ pub struct Settings {
     /// Options › Service Intervals, one `service=` line each, in the order
     /// they were added.
     pub services: Vec<Service>,
+    /// Options › Slide Labels, one `label=` line for each row, written only when
+    /// the table is not the default.
+    pub labels: Labels,
 }
 
 /// Options › Main Output › Alerts, with the defaults of EW8-OBS-056.
@@ -445,6 +449,7 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
     }
     let mut settings = Settings::default();
     let mut layout = pane_layout::Parts::default();
+    let mut labels = Vec::new();
     for (index, line) in lines.enumerate() {
         if line.trim().is_empty() {
             continue;
@@ -512,6 +517,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             if settings.services.len() < MAX_SERVICES {
                 settings.services.extend(Service::parse(value));
             }
+        } else if key == "label" {
+            labels.extend(Label::parse(value));
         } else if key.starts_with("stage_") {
             settings.stage.accept(key, value);
         } else if key == "recent" && usable {
@@ -523,6 +530,9 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
                 settings.recent_schedules.push(path);
             }
         }
+    }
+    if !labels.is_empty() {
+        settings.labels = Labels::new(labels);
     }
     let stage = &mut settings.stage;
     if stage.clock_corner == stage.service_corner {
@@ -606,6 +616,11 @@ pub fn render(settings: &Settings) -> String {
     }
     for service in &settings.services {
         text.push_str(&format!("service={}\n", service.render()));
+    }
+    if settings.labels != Labels::default() {
+        for label in settings.labels.rows() {
+            text.push_str(&format!("label={}\n", label.render()));
+        }
     }
     settings.stage.render(&mut text);
     for path in settings.recent_schedules.iter().take(MAX_RECENT) {
@@ -1742,6 +1757,26 @@ mod tests {
         let many = "service=Sun 10:00:00 12:00:00\n".repeat(MAX_SERVICES + 1);
         let settings = parse(&format!("sela-settings 1\n{many}")).unwrap();
         assert_eq!(settings.services.len(), MAX_SERVICES);
+    }
+
+    #[test]
+    fn a_table_of_labels_round_trips_and_bad_rows_are_left_out() {
+        assert!(!render(&Settings::default()).contains("label="));
+        let mut reff = Label::named("Reff, 2nd");
+        reff.colors[0] = Some([1, 0, 254]);
+        reff.key = Some('f');
+        // All names but one removed: the others do not come back.
+        let settings = Settings {
+            labels: Labels::new([reff]),
+            ..Settings::default()
+        };
+        let text = render(&settings);
+        assert!(text.contains("label=f,0100fe,-,Reff, 2nd\n"), "{text}");
+        assert_eq!(parse(&text), Ok(settings.clone()));
+        let text = format!("{text}label=f,red,-,Bait\nlabel=\n");
+        assert_eq!(parse(&text), Ok(settings));
+        let none = parse("sela-settings 1\nlabel=\n").unwrap();
+        assert_eq!(none, Settings::default(), "a damaged table is the default");
     }
 
     #[test]

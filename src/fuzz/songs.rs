@@ -29,7 +29,7 @@ impl Format {
             Self::OpenLyrics => openlyrics::parse(bytes),
             Self::OpenSong => opensong::parse(bytes),
             Self::ChordPro => chordpro::parse(bytes),
-            Self::EwRtf => ew_rtf::parse(bytes),
+            Self::EwRtf => ew_rtf::parse(bytes, &Default::default()),
         }
     }
 

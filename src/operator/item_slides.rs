@@ -3,7 +3,7 @@
 //! file or a theme on it. Which items are open is not saved.
 use super::playlist::{Becomes, SlidePart};
 use super::*;
-use crate::{song_library::kind, ui::icons};
+use crate::{song_library::slide_kind, ui::icons};
 use item_edit::ItemMenu;
 use sela::{deck, schedule::Entry, settings::ItemsView};
 
@@ -662,7 +662,7 @@ impl Operator {
         let line = said.lines().find(|line| !line.trim().is_empty());
         let line = line.unwrap_or_default().trim().to_owned();
         let label = (!slide.label.trim().is_empty()).then(|| {
-            let kind = kind(&slide.label);
+            let kind = slide_kind(slide);
             div()
                 .flex_shrink_0()
                 .max_w(px(96.))

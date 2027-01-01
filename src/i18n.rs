@@ -1476,6 +1476,20 @@ pub enum Msg {
     OptionsFontVAlign,
     OptionsFontFit,
     OptionsFontFormat,
+    LabelsHeading,
+    LabelsHint,
+    LabelName,
+    LabelFill,
+    LabelInk,
+    LabelKey,
+    LabelNoKey,
+    LabelNone,
+    LabelOther,
+    LabelScripture,
+    LabelAdd,
+    LabelRemove,
+    LabelNameBad,
+    LabelNameTwice,
     OptionsCapitals,
     CapitalsAsWritten,
     CapitalsLines,
@@ -3086,6 +3100,20 @@ impl Msg {
         Msg::OptionsFontVAlign,
         Msg::OptionsFontFit,
         Msg::OptionsFontFormat,
+        Msg::LabelsHeading,
+        Msg::LabelsHint,
+        Msg::LabelName,
+        Msg::LabelFill,
+        Msg::LabelInk,
+        Msg::LabelKey,
+        Msg::LabelNoKey,
+        Msg::LabelNone,
+        Msg::LabelOther,
+        Msg::LabelScripture,
+        Msg::LabelAdd,
+        Msg::LabelRemove,
+        Msg::LabelNameBad,
+        Msg::LabelNameTwice,
         Msg::OptionsCapitals,
         Msg::CapitalsAsWritten,
         Msg::CapitalsLines,
@@ -4930,6 +4958,22 @@ impl Msg {
             Self::OptionsFontVAlign => "Vertical Align",
             Self::OptionsFontFit => "Resize to fit",
             Self::OptionsFontFormat => "Format",
+            Self::LabelsHeading => "Slide Labels and Shortcuts",
+            Self::LabelsHint => {
+                "Songs show their labels in these colors. To jump to a label on Live, press its key, a number if you want, and Enter. B, N and P need Shift."
+            }
+            Self::LabelName => "Label",
+            Self::LabelFill => "Color",
+            Self::LabelInk => "Text",
+            Self::LabelKey => "Shortcut",
+            Self::LabelNoKey => "None",
+            Self::LabelNone => "No label",
+            Self::LabelOther => "Any other label",
+            Self::LabelScripture => "Bible verses",
+            Self::LabelAdd => "Add Label",
+            Self::LabelRemove => "Remove this label",
+            Self::LabelNameBad => "A label needs a letter or a number, and cannot begin with <",
+            Self::LabelNameTwice => "This label is in the table twice",
             Self::OptionsCapitals => "Capitals",
             Self::CapitalsAsWritten => "As written",
             Self::CapitalsLines => "First letter of each line",
@@ -6935,6 +6979,22 @@ impl Msg {
             Self::OptionsFontVAlign => "Perataan tegak",
             Self::OptionsFontFit => "Sesuaikan otomatis",
             Self::OptionsFontFormat => "Format",
+            Self::LabelsHeading => "Label Slide dan Tombolnya",
+            Self::LabelsHint => {
+                "Label lagu memakai warna ini. Untuk melompat ke label di Live, tekan tombolnya, nomor bila perlu, lalu Enter. B, N, dan P memakai Shift."
+            }
+            Self::LabelName => "Label",
+            Self::LabelFill => "Warna",
+            Self::LabelInk => "Teks",
+            Self::LabelKey => "Tombol",
+            Self::LabelNoKey => "Tanpa",
+            Self::LabelNone => "Tanpa label",
+            Self::LabelOther => "Label lain",
+            Self::LabelScripture => "Ayat Alkitab",
+            Self::LabelAdd => "Tambah Label",
+            Self::LabelRemove => "Hapus label ini",
+            Self::LabelNameBad => "Label perlu huruf atau angka, dan tidak boleh diawali <",
+            Self::LabelNameTwice => "Label ini ada dua kali di tabel",
             Self::OptionsCapitals => "Huruf kapital",
             Self::CapitalsAsWritten => "Seperti tertulis",
             Self::CapitalsLines => "Awal setiap baris",
@@ -7364,7 +7424,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1605);
+        assert_eq!(Msg::ALL.len(), 1619);
     }
 
     #[test]

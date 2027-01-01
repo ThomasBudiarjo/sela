@@ -5,7 +5,7 @@
 use super::*;
 use super::{controls::Look, item_slides::Wanted};
 use crate::ui::icons;
-use sela::{labels, settings::WindowView};
+use sela::{labels::SCRIPTURE, settings::WindowView};
 
 impl Operator {
     /// Home/End: first or last slide of the live item.
@@ -190,14 +190,33 @@ impl Operator {
     /// A completed label shortcut acts on Live only; an unknown label, or
     /// nothing live, changes nothing (EW8-OBS-052 best guess).
     pub(crate) fn jump_label(&mut self, key: char, number: Option<u32>) {
-        let Some(kind) = labels::Kind::from_key(key) else {
+        let labels = &self.settings.current.labels;
+        if !labels.rows().iter().any(|row| row.key == Some(key)) {
             return;
-        };
+        }
         let Some(item) = &self.live else {
             self.live_message = Some(t!(Msg::LiveNothingLive).into());
             return;
         };
-        if let Some(index) = labels::find(&item.slides, kind, number) {
+        let found = match &item.passage {
+            // A number is that of a verse: the slide on which it begins. Of several
+            // chapters with that verse, the one on the screen comes first.
+            Some(passage) if labels.special(SCRIPTURE).key == Some(key) => match number {
+                Some(number) => {
+                    let on_screen = self.requested_slide().and_then(|at| item.verses.get(at));
+                    let chapter = on_screen.map(|(first, _)| first.chapter);
+                    let verses = passage.snapshot.verses.iter().map(|(id, _)| *id);
+                    let verse = verses
+                        .filter(|id| u32::from(id.verse) == number)
+                        .min_by_key(|id| Some(id.chapter) != chapter);
+                    verse.map(|id| item.slide_of(Some((id, 0))))
+                }
+                None => Some(0),
+            },
+            Some(_) => None,
+            None => labels.find(&item.slides, key, number),
+        };
+        if let Some(index) = found {
             self.end_waiting_go_live();
             self.send(index);
         }

@@ -93,6 +93,8 @@ Files:
   output in front with SIGSTOP and kills the operator behind one.
   `output-fonts-x11.py` (M1-16a, no Windows counterpart yet): sets the Default, Song, Label and
   Copyright Font in Options and reads their colors and places from a 1920x1080 audience.
+  `slide-labels-x11.py` (M1-16a, no Windows counterpart yet): gives the chorus a color and a
+  key in Options, reads the color in Live and the Song Editor, and jumps with the key.
   `theme-kinds-x11.py` (M1-08c, no Windows counterpart yet): makes a scripture theme of a
   picture, drops pictures on one slide and on all slides of a scheduled psalm, saves, restarts
   and opens it again, and reads the audience's pixels.

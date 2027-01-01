@@ -1145,3 +1145,37 @@ schedule needs a place in the codec and a version of its own.
 
 Tests: `tests::output_fonts`, `output_fonts`, `capitals`, `settings`, `slides`, `text`. Native:
 `scripts/output-fonts-x11.py`.
+
+## Slide Labels (M1-16a, 2027-01-01)
+
+Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-120). Code: `src/labels.rs` (the
+table), `src/operator/options/labels.rs` (its page), `bind_label_keys` in `src/main.rs`,
+`row_kind` in `src/song_library.rs`.
+
+- **Place.** A section of its own, as observed in 8.0.49. In the manual of a later version the same
+  table is a menu of Main Output › Song.
+- **Rows.** The names and keys of EW. Three rows are always there, at the end: no label, any other
+  label, Bible verses; they have no X here, which EW shows on every row. The others are sorted by name
+  on OK. Spaces, hyphens and capitals do not tell names apart, so a name cannot be there twice; a row
+  without a name is none. EW has no Reset.
+- **Which row a label has.** The longest name it begins with, unless a letter follows: "Chorus (soft)"
+  is a chorus, "Chorusline" is not. To jump, only a number may follow: V 1 does not go to "Verse 2a".
+  With the rows Verse and Verse 1, "Verse 10" is a Verse.
+- **Colors.** Automatic is Sela's own tint, light or dark with the interface; EW's table has its strong
+  colors there. Over a chosen color, text on Automatic is black or white. Text view, the slides under
+  a Schedule item and the Song Editor show them, at once on OK. Tiles keep their plain captions.
+- **Keys.** A letter, an optional number and Enter. The bindings are made from the table; B, N and P
+  need Shift, since alone they are Black, Next and Previous on Live. A letter that no row has any more
+  stays bound and does nothing. Rows can share a letter (END, ENDING): the first slide of either.
+- **Key of Bible verses.** The number is that of a verse, up to 999; the slide on which it begins goes
+  live, first in the chapter on the screen, then in the others of the passage. Best guess: EW's table
+  gives S to the row, and the manual does not say what it does.
+- **The page.** Tab goes through the rows and scrolls to the one it reaches. Until the settings are
+  loaded there are no rows.
+- **Import.** In songs from an EasyWorship library without marks for labels, a line that is a name of
+  the table begins a part ([import](import.md)). The table in use when the import starts counts.
+- **Settings.** One `label=key,color,text,NAME` line for each row, only when the table is not the
+  default. A damaged row is left out.
+
+Tests: `tests::slide_labels`, `labels`, `settings`, `import::ew_rtf`. Native:
+`scripts/slide-labels-x11.py`.

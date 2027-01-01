@@ -14,6 +14,7 @@
 //! ew-library-import) the checks against a real EW 8.0.49 library copy.
 use super::batch::{self, FileError, Format, Staged};
 use super::{MAX_FILE_BYTES, ParsedSong, Rejected, Warning, ew_rtf, song};
+use crate::labels::Labels;
 use crate::storage::{MAX_ADMINISTRATOR, MAX_SONG_NUMBER};
 use rusqlite::{Connection, OpenFlags, limits::Limit, types::ValueRef};
 use std::{
@@ -670,7 +671,7 @@ fn one_line(text: &str) -> String {
 
 /// Maps one row onto the song model (docs/import.md, "EasyWorship
 /// library", field table).
-pub fn parse(row: &EwSong) -> Result<ParsedSong, FileError> {
+pub fn parse(row: &EwSong, labels: &Labels) -> Result<ParsedSong, FileError> {
     if row.words_too_large {
         return Err(FileError::Rejected(
             Some(Format::EasyWorship),
@@ -680,8 +681,8 @@ pub fn parse(row: &EwSong) -> Result<ParsedSong, FileError> {
     let Some(words) = &row.words else {
         return Err(FileError::MissingWords);
     };
-    let mut parsed =
-        ew_rtf::parse(words).map_err(|r| FileError::Rejected(Some(Format::EasyWorship), r))?;
+    let mut parsed = ew_rtf::parse(words, labels)
+        .map_err(|r| FileError::Rejected(Some(Format::EasyWorship), r))?;
     let lyrics = std::mem::take(&mut parsed.warnings);
     for name in &row.invalid_text {
         parsed.warn(Warning::InvalidField((*name).into()));
@@ -733,8 +734,8 @@ pub fn parse(row: &EwSong) -> Result<ParsedSong, FileError> {
 }
 
 /// One row staged for the preview, with its `song_uid` as the source id.
-pub fn stage(row: &EwSong) -> Result<Staged, FileError> {
-    let parsed = parse(row)?;
+pub fn stage(row: &EwSong, labels: &Labels) -> Result<Staged, FileError> {
+    let parsed = parse(row, labels)?;
     let song = song::to_song(&parsed).map_err(|_| FileError::TooLargeForLibrary)?;
     Ok(Staged {
         format: Format::EasyWorship,
@@ -759,6 +760,10 @@ pub(crate) mod fixture;
 mod tests {
     use super::fixture::{FixtureSong, ew8_words, hashes, write_databases, write_library};
     use super::*;
+
+    fn stage(row: &EwSong) -> Result<Staged, FileError> {
+        super::stage(row, &Labels::default())
+    }
 
     const MORNING: FixtureSong = FixtureSong {
         title: "Morning Over the Harbor",

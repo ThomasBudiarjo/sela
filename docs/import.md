@@ -319,7 +319,7 @@ recorded, never lyric text:
   between slides, including before a label paragraph that starts a new group.
 - The sample parses into two sections: one label with slides of 3, 2 and 1
   lines, then one label with a 1-line slide. That matches its four
-  `slide_uids`. Both labels are custom (not in `labels::parse`).
+  `slide_uids`. Both labels are custom (not in the default table).
 
 The older dialect comes from the research on the EW demo package (mission
 research `ew-import-and-ux.md`, Part A). It is generic RichEdit RTF with
@@ -340,8 +340,8 @@ may start with a label line such as `Verse 1`.
   next slide. Blank lines stay inside their slide (EW8-OBS-023). A lyric line
   that reads "Chorus" stays lyrics.
 - **Legacy.** Blocks are separated by blank lines. If a block's first line
-  parses with `labels::parse` ("Verse 2", "CHORUS", "Pre-Chorus 1"), it
-  becomes the label, kept as written. A block without a label joins the
+  is one of the table in Options › Slide Labels ("Verse 2", "CHORUS",
+  "Pre-Chorus 1", or a name the user added; `Labels::parse`), it becomes the label, kept as written. A block without a label joins the
   previous labelled section. If there is none, it becomes "Verse N", numbered
   1, 2, ... across the generated labels only. A label alone on its block
   labels the blocks that follow it.

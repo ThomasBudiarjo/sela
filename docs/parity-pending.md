@@ -180,7 +180,7 @@ Common Windows prerequisites are listed once in
   Steps: with a saved song whose labels are Verse 1/Chorus, Live focused,
   press V 1 Enter, C Enter, B 1 Enter (and Shift+B), with Preview focused too.
   Sela now (best guess): C/E/I/M/R/T/V + number + Enter on the Live pane jump
-  Live; Bridge is Shift+B because bare B is Black. Re-run:
+  Live, S to a Bible verse (PP-OPT-03); Bridge is Shift+B because bare B is Black. Re-run:
   `navigation-windows.py`.
   **RUN-W08, 2026-12-28**: S, a number and Enter did nothing on nonstandard labels.
   Needs a song with Verse/Chorus labels.
@@ -460,6 +460,12 @@ Common Windows prerequisites are listed once in
   list of words. Show a song and verses with each check box and with both, a listed word with 's and
   after a hyphen, and look at Words in the editor, the slide lists and the Foldback. Sela now: a verse
   is one line, the list is for songs and off, and lists and stage show the capitals too. Re-run: `output-fonts-x11.py`.
+- [ ] **PP-OPT-03 Slide Labels** (EW8-OBS-120, M1-16a). Steps: in EW, read the colors of every row.
+  Give CHORUS another color and key, add REFF, remove TAG, and try to add CHORUS again, an empty name
+  and "VERSE 2". Look at Words, Slides and the slide lists, and at a label that is not in the table.
+  With a song live press the new key and the old one; with Psalm 119 live press S, 1, 1, 9, Enter, and
+  S, Enter. Can EMPTY, OTHER and SCRIPTURE be removed? Import a library with a part named REFF. Sela
+  now: see [Slide Labels](operator-shell.md). Re-run: `slide-labels-x11.py`.
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main
   Output › Scripture to the end, open Transitions › Show More, read every
   Alternate Output and Foldback tab, scroll Slide Labels below <EMPTY>.
