@@ -38,7 +38,11 @@ fn pin(name: &str, original: &Path) -> VideoRef {
     }
 }
 
-fn song(title: &str, background: Option<Background>, master: Option<Background>) -> Song {
+pub(super) fn song(
+    title: &str,
+    background: Option<Background>,
+    master: Option<Background>,
+) -> Song {
     Song {
         masters: Default::default(),
         title: title.into(),
@@ -897,6 +901,7 @@ fn the_controls_are_for_the_video_that_plays(cx: &mut TestAppContext) {
     let automatic = Some(Timing {
         advance: Advance::Automatic,
         delay: 0,
+        looped: false,
     });
     edit(&mut cx, &operator, |slides| {
         // The lost video over the one that is there, then the latter beside
@@ -1025,6 +1030,7 @@ fn a_timed_slide_does_not_wait_for_the_end_of_a_video_that_repeats(cx: &mut Test
             slide.format.timing = Some(Timing {
                 advance: Advance::Automatic,
                 delay: 100,
+                looped: false,
             });
         }
     });

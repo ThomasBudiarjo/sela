@@ -159,12 +159,32 @@ and a video. **Edit Slide Layouts** in the Slide tab goes to the master of the s
 - A picture, video or theme dropped on a whole item of the Schedule also takes the place of the
   backgrounds of the masters. What stands on them stays.
 
+### Slide timing and loops
+
+**Animate** and **Presentation**, beside Format, open panes of their own
+(`song_library/times_pane.rs`), also for songs and for items of the Schedule. How slides go on is in
+[media](media.md#playlists), and a slide with words goes on as a picture does.
+
+- Animate has Advance, Delay and **Loop Slide** for the slide shown, or for all slides of a song
+  that are selected with `Ctrl+A`. **Use for All Slides** gives the others the same.
+- On a master, the time goes to its slides where they had the same as the master, like the rest of
+  its look. That of the Master goes to the masters of all kinds. A new slide has the time of its
+  master, and one that is given another kind takes that of the other master if it had its own
+  master's. A run of steps with the arrows is one undo step.
+- A delay that is typed is for the slide it was typed for, also when another one is chosen before
+  Enter. A step, a save, closing and any button take it too. What is no time is refused: Save
+  and OK then do nothing, and the window stays open the first time.
+- A slide with Loop Slide does not give way by itself. It keeps its Advance and Delay for when Loop
+  Slide is turned off. Masters have no Loop Slide in the pane, since only one slide can loop.
+- Presentation has **Loop Presentation**, for songs too.
+- Slides shows the time of a slide at the end of its name.
+
 Open in M4-01b: themes in the Theme list, with it a theme that styles the title and the content
-apart, and slide timing and Loop Presentation in the editor (set them with the
-[list of slides](media.md#playlists) for pictures and videos). Checks: `element::kinds`,
-`element::masters`, `song_library::presentation_mode`, `song_library::master_mode`, the last test of
-`src/tests/presentations.rs`, `scripts/presentation-editor-x11.py` and
-`scripts/presentation-masters-x11.py`.
+apart. The theme editor has no Animate, and Animate no transition for a slide yet (M4-02a). Checks:
+`element::kinds`, `element::masters`, `song_library::presentation_mode`,
+`song_library::master_mode`, `song_library::times_pane`, the last test of
+`src/tests/presentations.rs`, `scripts/presentation-editor-x11.py`,
+`scripts/presentation-masters-x11.py` and `scripts/presentation-timing-x11.py`.
 
 ## How the export runs
 

@@ -69,6 +69,10 @@ Files:
   `presentation-masters-x11.py` (M4-01b, no Windows counterpart yet): sets a background, a star and
   the place of a title in the Masters tab, stores them, and reads on the audience which slides
   follow which master, also with `--language id` and `--size 760x460`.
+  `presentation-timing-x11.py` (M4-01b, no Windows counterpart yet): gives the Master two seconds,
+  turns on Loop Presentation, and reads on the audience that three slides with words follow each
+  other and come round, and that one with Loop Slide stays until Right; also with `--language id`
+  and `--size 760x460`.
   `schedule-items-x11.py` (M1-09a, no Windows counterpart yet): changes the words of one of
   two copies of a song, gives it a title and a note, moves, cuts and pastes it, and compares
   the audience's pixels before, after and after a restart. `item-look-x11.py` (M1-09b, no

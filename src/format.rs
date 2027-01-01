@@ -367,6 +367,7 @@ pub(crate) mod tests {
             timing: Some(Timing {
                 advance: crate::timing::Advance::Fixed,
                 delay: 5000,
+                looped: false,
             }),
         }
     }

@@ -375,6 +375,8 @@ pub(super) enum Menu {
     Verses,
     /// The toolbar's Theme list of a presentation (`presentation_mode`).
     Kinds,
+    /// How a slide gives way to the next (`times_pane`).
+    Advance,
 }
 
 /// EW8-OBS-027: the Slide pane, and a Text tab beside it for the slide's
@@ -697,8 +699,13 @@ pub(super) enum Ctl {
     Lock,
     Unlock,
     TabMedia,
+    // Of the other panes (`times_pane`).
+    Advance,
+    LoopSlide,
+    TimeAll,
+    LoopPresentation,
 }
-const CTLS: usize = 51;
+const CTLS: usize = 55;
 impl Ctl {
     fn tab(self) -> isize {
         TAB + match self {
@@ -753,6 +760,9 @@ impl Ctl {
             Ctl::FlipDown => ELEMENT + 52,
             Ctl::Lock => ELEMENT + 53,
             Ctl::Unlock => ELEMENT + 54,
+            Ctl::Advance | Ctl::LoopPresentation => 0,
+            Ctl::LoopSlide => 2,
+            Ctl::TimeAll => 3,
         }
     }
 }
@@ -798,6 +808,9 @@ pub(super) struct Pane {
     /// The same for a chosen element.
     pub(super) element_tab: Tab,
     pub(super) media: Media,
+    /// Kept while the pane is closed, as the tab is.
+    pub(super) page: super::times_pane::Page,
+    pub(super) times: super::times_pane::Times,
 }
 
 impl Pane {
@@ -833,10 +846,12 @@ impl Pane {
             tab: Tab::Text,
             element_tab: Tab::Style,
             media: Media::default(),
+            page: Default::default(),
+            times: super::times_pane::Times::new(field(32, TAB + 1, cx)),
         }
     }
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        self.nums.iter().chain(std::iter::once(&self.hex))
+        self.nums.iter().chain([&self.hex, &self.times.delay])
     }
     /// Reload every field from the draft on the next render.
     pub(super) fn reload(&mut self) {
@@ -1532,6 +1547,10 @@ impl Library {
         self.pane.menu = None;
         if open {
             self.pane.tab = Tab::Slide;
+            // The masters of a presentation have a time too.
+            if !self.format || !self.presentation {
+                self.pane.page = Default::default();
+            }
             self.format = true;
             // The Words cells are not rendered here; Fill ▾ takes the focus
             // so keys continue in the pane and Undo and Save bubble up.
@@ -1785,6 +1804,7 @@ impl Library {
                     .map(|kind| (kind_name(*kind).into(), true, has == Some(*kind)))
                     .collect()
             }
+            Menu::Advance => self.advance_rows(),
             Menu::Color(_) | Menu::Verses => Vec::new(),
         }
     }
@@ -2028,6 +2048,7 @@ impl Library {
                 self.close_menu(window, cx);
                 return self.change_kind(SlideKind::ALL[i], window, cx);
             }
+            (Menu::Advance, i) => self.choose_advance(i, cx),
             (Menu::Color(_) | Menu::Verses, _) => {}
         }
         self.close_menu(window, cx);

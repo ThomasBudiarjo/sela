@@ -10,7 +10,7 @@ use sela::{
     background::Fill,
     deck, look,
     masks::SubmissionState,
-    playback::PlayState,
+    playback::{PlayState, clock_text, place_text},
     schedule::ItemTheme,
     storage::{Command, MediaFile, Song},
     theme::Theme,
@@ -151,6 +151,41 @@ impl Playlists {
     }
 }
 
+/// How a slide gives way, beside its name.
+pub(crate) fn timing_text(timing: Option<Timing>) -> String {
+    let (advance, delay, looped) = Timing::parts(timing);
+    let time = match delay % 1000 {
+        0 => clock_text(Duration::from_millis(delay.into())),
+        _ => place_text(delay),
+    };
+    match advance {
+        _ if looped => t!(Msg::LoopSlide).into(),
+        Advance::Click => t!(Msg::AdvanceClick).into(),
+        Advance::Fixed => time,
+        Advance::Automatic if delay == 0 => t!(Msg::AdvanceAutomatic).into(),
+        Advance::Automatic => format!("{} + {time}", t!(Msg::AdvanceAutomatic)),
+    }
+}
+
+/// What that means. `video` is as in `Timing::advancing`.
+pub(crate) fn timing_note(timing: Option<Timing>, video: bool) -> &'static str {
+    let (advance, _, looped) = Timing::parts(timing);
+    t!(match advance {
+        _ if looped => Msg::LoopSlideNote,
+        Advance::Click => Msg::AdvanceClickNote,
+        Advance::Automatic if video => Msg::AdvanceVideoNote,
+        Advance::Fixed if video => Msg::AdvanceFixedNote,
+        _ => Msg::AdvanceImageNote,
+    })
+}
+
+/// In EW's order.
+pub(crate) const ADVANCES: [(Advance, Msg); 3] = [
+    (Advance::Click, Msg::AdvanceClick),
+    (Advance::Automatic, Msg::AdvanceAutomatic),
+    (Advance::Fixed, Msg::AdvanceFixed),
+];
+
 /// The slide on screen when another one is to follow it by itself.
 struct Timed {
     request: u64,
@@ -171,6 +206,21 @@ impl Item {
             Some(_) if self.looping && count > 0 => Some(0),
             _ => None,
         }
+    }
+
+    /// The slide that follows `index` by itself. One that loops comes again, with
+    /// the rest of its words where they need several pages and there is a time to
+    /// read them.
+    fn follows(&self, index: usize, timing: Timing) -> Option<usize> {
+        if !timing.looped {
+            return self.neighbour(index, 1);
+        }
+        let page = self.pages.get(index).copied().flatten();
+        let page = page.filter(|_| timing.delay > 0);
+        Some(page.map_or(index, |page| match page.number < page.of {
+            true => index + 1,
+            false => index + 1 - usize::from(page.of),
+        }))
     }
 
     /// Only images and videos, so its slides can be ordered and timed.
@@ -202,16 +252,54 @@ impl Operator {
     /// starts from the beginning, also when the slide before showed the same, and
     /// so does one on a slide that has ended when that slide comes again.
     pub(crate) fn send_from_start(&mut self, index: usize) {
-        let again = self
-            .live
-            .as_ref()
-            .and_then(|item| item.slides.get(index))
-            .is_some_and(|slide| self.is_on_air_alone(slide))
-            || self.ended_on_air(index);
+        let again = self.starts_again(index);
         self.send(index);
         if again {
             self.restart_video();
         }
+    }
+
+    fn starts_again(&self, index: usize) -> bool {
+        let slide = self.live.as_ref().and_then(|item| item.slides.get(index));
+        // One that is to wait for the end needs a video that has not ended yet.
+        let waits = slide.is_some_and(|slide| {
+            let timing = slide.format.timing;
+            timing.is_some_and(|t| t.advance == Advance::Automatic)
+        });
+        let status = self.output.as_ref().and_then(Supervisor::media_status);
+        let ended = status.is_some_and(|status| status.state == PlayState::Ended);
+        slide.is_some_and(|slide| self.is_on_air_alone(slide))
+            || self.ended_on_air(index)
+            || (waits && ended && self.keeps_video(index))
+    }
+
+    /// The same for a slide that follows by itself: a video that both have and
+    /// whose end was waited for plays once more, and so does that of a slide that
+    /// loops. The renderer alone would keep it as it is.
+    fn plays_again(&self, timed: &Timed) -> bool {
+        let round = timed.timing.looped && timed.next <= timed.index;
+        let waited = timed.timing.advance == Advance::Automatic
+            && timed.video == Some(Some(PlayState::Ended));
+        (round || waited) && self.keeps_video(timed.next)
+    }
+
+    /// Whether the renderer goes on with the video on air for the slide at
+    /// `index`. Another part of the file is opened anew, and so is one among the
+    /// elements of another slide: the one before must not begin again meanwhile.
+    fn keeps_video(&self, index: usize) -> bool {
+        let slide = self.live.as_ref().and_then(|i| i.slides.get(index));
+        let same = self.live.as_ref().map(Item::projected);
+        let same = same == self.on_air.as_ref().map(Item::projected);
+        let shown = match self.presented {
+            Some(sent) if sent.background => slide.and_then(|s| s.background.as_ref()),
+            Some(sent) if same && sent.slide == index => slide.and_then(|s| s.elements.film()),
+            _ => None,
+        };
+        matches!(
+            (background::plan(shown), self.live_video()),
+            (Plan::Video(video, aspect, false, clip), Some((on_air, shape, false, played)))
+                if *video == on_air && aspect == shape && clip == played
+        )
     }
 
     fn timed(&self) -> Option<Timed> {
@@ -223,8 +311,8 @@ impl Operator {
             return None;
         }
         let slide = item.slides.get(index)?;
-        let mut timing = slide.format.timing?;
-        let next = item.neighbour(index, 1)?;
+        let timing = slide.format.timing;
+        let mut timing = timing.filter(|t| t.advance != Advance::Click)?;
         let shown = self.live_video();
         // A video beside or behind words that repeats has no end to wait for.
         let words = !slide.text.is_empty() || !slide.elements.is_empty();
@@ -237,13 +325,14 @@ impl Operator {
         {
             return None;
         }
-        if failed || (!sent.clean && video.is_none()) {
+        if failed || (!sent.clean && video.is_none() && !words) {
             // The renderer could not show it and keeps the slide before, or it
-            // shows black for a file that is gone: one broken file does not
-            // hold up the show (best guess).
+            // shows only black for a file that is gone: one broken file does
+            // not hold up the show (best guess). Words are still to be read.
             timing = Timing {
                 advance: Advance::Fixed,
                 delay: 0,
+                ..timing
             };
             video = None;
         } else if endless && video != Some(Some(PlayState::Paused)) {
@@ -252,7 +341,7 @@ impl Operator {
         Some(Timed {
             request,
             index,
-            next,
+            next: item.follows(index, timing)?,
             timing,
             video,
         })
@@ -289,11 +378,15 @@ impl Operator {
         {
             return false;
         }
-        // A single picture that loops is already there.
-        if timed.next == timed.index && timed.video.is_none() {
+        let again = self.starts_again(timed.next) || self.plays_again(&timed);
+        // What loops and does not begin again is already there.
+        if timed.next == timed.index && !again {
             return false;
         }
-        self.send_from_start(timed.next);
+        self.send(timed.next);
+        if again {
+            self.restart_video();
+        }
         true
     }
 

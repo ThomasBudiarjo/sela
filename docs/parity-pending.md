@@ -512,9 +512,13 @@ Common Windows prerequisites are listed once in
   Presentation", in the Schedule only; combining opens the dialog; at least one second a
   picture; Automatic turns Repeating off; masks do not stop the time, a paused clip does; a
   missing file is passed after one second; a joined presentation loops if a part of it
-  did; Live keeps its slides. Known differences: no Loop Slide, no "Always start slide from
-  beginning", no transition per slide; times are set in a dialog of its own, not in the
-  presentation editor.
+  did; Live keeps its slides. Known differences: no "Always start slide from beginning", no
+  transition per slide; the times of pictures and videos are set in a dialog of its own. Loop Slide:
+  turn it on for a slide with a clip, once On Click, once Automatic with a Delay of 3 seconds, once with
+  a Fixed Duration shorter than the clip; when does the clip begin again? Do the same with Repeating
+  Off and on a slide whose words need two pages. Then press Next, and let Loop Presentation come
+  round to it. Sela now: On Click and Automatic without a delay the clip repeats, else it begins again
+  after the time; both pages take turns if there is a delay; Next goes on, and the loop stops at that slide.
   Re-run: `playlist-x11.py`, `cargo test --bin sela tests::playlist`.
 - [ ] **PP-MED-10 Files and themes on an item or a slide** (EW8-OBS-109, M1-09b). Steps, with
   a song in the Schedule twice, one slide of it with a background of its own: drop a

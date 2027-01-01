@@ -226,7 +226,7 @@ which replaces the limits of the October plan.
 | M4-04b | Fonts of the words, the verse number and the reference in Options › Scripture; Enable Scripture Support; more free Bibles; a short name of the translation that can be changed | active: all but more free Bibles is done (2026-12-30, Linux only). Compare with EW (PP-BIB-12 to PP-BIB-14) |
 | M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | planned |
 | M4-01a | Slides made of elements: text boxes, pictures, videos, shapes, scripture; order, size, rotation, fill, border, shadow, reflection, opacity | active: text boxes, Bible verses, shapes, pictures and videos on the slides of songs and presentations, and on themes for every slide, are done (2026-12-31, Linux only). Open: Media as the fill of a shape, elements on the master of a song, several elements at once. Compare with EW (PP-ED-08, PP-ED-09) |
-| M4-01b | Presentation Editor with Words, Slides and Masters; New Presentation; Title, Title and Content, Content Only, Blank and Scripture slides | active: the editor with Words, Slides, Masters, the five kinds, New and Edit is done (2026-12-31, Linux only). Open: slide timing and Loop Presentation in the editor, themes in its Theme list. Compare with EW (PP-ED-10) |
+| M4-01b | Presentation Editor with Words, Slides and Masters; New Presentation; Title, Title and Content, Content Only, Blank and Scripture slides | active: the editor with Words, Slides, Masters, the five kinds, slide timing, Loop Slide, Loop Presentation, New and Edit is done (2026-12-31, Linux only). Open: themes in its Theme list. Compare with EW (PP-ED-10) |
 | M4-01c | Editor extras: gradient fill, bullets and numbers, superscript, import of a text document, spell check | planned |
 | M4-05a | Reports of what was used, and printing of songs and schedules | planned |
 | M4-06a | PDF import (owner's order) and exchange of presentation files | planned |
@@ -251,7 +251,7 @@ which replaces the limits of the October plan.
 | M1-08d | Import and Export Theme File…, Update Themes in Schedule (THO-1036) | planned |
 | M2-06b | Small gaps in the Media tab and in collections: list view, sorting, Media Usage, the gear menu (THO-1037) | planned |
 | M3-04a | Alerts: the two font menus in Options, dragging a token (THO-1038) | planned |
-| M4-02a | Loop Slide, a time for slides with words, Preview Output, a transition for each slide (THO-1039) | planned |
+| M4-02a | Loop Slide, a time for slides with words, Preview Output, a transition for each slide (THO-1039) | active: Loop Slide and a time for slides with words are done with M4-01b (2026-12-31, Linux only). Open: "Always start slide from beginning", Preview Output, a transition for each slide |
 | M2-09 | DVD clips. Playing a film disc needs libraries whose license Sela cannot ship | blocked |
 | M4-12 | Media Store and Premium Media: EasyWorship's own paid service. Sela can only import the files | blocked |
 
@@ -1863,8 +1863,10 @@ presentation editor (M4-01).
   `tests::playlist`, `playlist-x11.py`).
 - [x] Verify no orphaned timer can advance a later manually selected live item
   (`tests::playlist`, `playlist-x11.py` step 5).
-- [ ] Loop Slide and "Always start slide from beginning" (EW8-OBS-105).
-- [ ] Timing for songs, scripture and slides with words (with M4-01).
+- [x] Loop Slide (EW8-OBS-105), with M4-01b.
+- [ ] "Always start slide from beginning" (EW8-OBS-105).
+- [x] Timing for songs and slides with words, with M4-01b.
+- [ ] Timing for verses that are an item of their own.
 
 Acceptance: timed announcements remain predictable under edit/prepare load.
 

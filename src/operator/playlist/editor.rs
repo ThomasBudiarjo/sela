@@ -11,7 +11,7 @@ use crate::{
     text_input,
     ui::icons,
 };
-use sela::playback::{clock_text, place_text, read_place};
+use sela::playback::read_place;
 
 /// The title, the slides, then the settings, in the order they are drawn.
 const TITLE_TAB: isize = DIALOG_TAB_INDEX - 200;
@@ -25,12 +25,6 @@ const PICTURE: (f32, f32) = (57., 32.);
 const LABEL_W: f32 = 72.;
 const PICK_W: f32 = 168.;
 const DELAY_W: f32 = 100.;
-/// What an arrow adds to the delay, in milliseconds.
-const STEP: u32 = 1000;
-/// EW's example of a fixed duration.
-const FIRST_DELAY: u32 = 5000;
-/// On Click, then EW's order.
-const ADVANCES: [Option<Advance>; 3] = [None, Some(Advance::Automatic), Some(Advance::Fixed)];
 
 /// The focus handles after the slides, by place.
 #[derive(Clone, Copy)]
@@ -39,6 +33,7 @@ enum Part {
     Down,
     Remove,
     Advance,
+    LoopSlide,
     All,
     Loop,
 }
@@ -52,7 +47,7 @@ pub(super) struct Editor {
     title: Entity<TextInput>,
     delay: Entity<TextInput>,
     lists: DropDowns<()>,
-    focus: [FocusHandle; 6],
+    focus: [FocusHandle; 7],
     rows: Vec<FocusHandle>,
     scroll: ScrollHandle,
     saving: bool,
@@ -74,30 +69,12 @@ impl Editor {
         deck::is_video(&self.song.sections[self.selected])
     }
 
-    /// On Click has no delay.
     fn advance(&self) -> usize {
-        let now = self.timing().map(|t| t.advance);
-        ADVANCES.iter().position(|a| *a == now).unwrap_or(0)
+        Timing::parts(self.timing()).0 as usize
     }
 
     fn typed_delay(&self, cx: &App) -> Option<u32> {
         read_place(self.delay.read(cx).text()).filter(|delay| *delay <= Timing::LONGEST)
-    }
-}
-
-/// How a slide gives way, beside its name.
-fn timing_text(timing: Option<Timing>) -> String {
-    let Some(Timing { advance, delay }) = timing else {
-        return t!(Msg::AdvanceClick).into();
-    };
-    let time = match delay % 1000 {
-        0 => clock_text(Duration::from_millis(delay.into())),
-        _ => place_text(delay),
-    };
-    match advance {
-        Advance::Fixed => time,
-        Advance::Automatic if delay == 0 => t!(Msg::AdvanceAutomatic).into(),
-        Advance::Automatic => format!("{} + {time}", t!(Msg::AdvanceAutomatic)),
     }
 }
 
@@ -151,7 +128,7 @@ impl Operator {
             title,
             delay,
             lists: DropDowns::default(),
-            focus: [0, 1, 2, 3, 5, 6].map(|at| {
+            focus: [0, 1, 2, 3, 5, 6, 7].map(|at| {
                 let focus = cx.focus_handle().tab_index(REST_TAB + at);
                 focus.tab_stop(true)
             }),
@@ -217,11 +194,7 @@ impl Operator {
         if let Some(editor) = &mut self.playlists.editor
             && let Some(timing) = editor.timing()
         {
-            let delay = match longer {
-                true => (timing.delay + STEP).min(Timing::LONGEST),
-                false => timing.delay.saturating_sub(STEP),
-            };
-            editor.set_timing(Some(Timing { delay, ..timing }));
+            editor.set_timing(Some(timing.stepped(longer)));
             self.show_delay(cx);
         }
     }
@@ -230,17 +203,8 @@ impl Operator {
         let Some(editor) = &mut self.playlists.editor else {
             return;
         };
-        let before = editor.timing().map_or(0, |t| t.delay);
-        editor.set_timing(ADVANCES[choice].map(|advance| Timing {
-            advance,
-            delay: match advance {
-                Advance::Fixed if before == 0 => FIRST_DELAY,
-                Advance::Automatic if editor.timing().is_none() && !editor.is_video() => {
-                    FIRST_DELAY
-                }
-                _ => before,
-            },
-        }));
+        let to = ADVANCES[choice].0;
+        editor.set_timing(Timing::advancing(editor.timing(), to, editor.is_video()));
         self.dialog_message = None;
         self.show_delay(cx);
     }
@@ -503,11 +467,7 @@ impl Operator {
     }
 
     fn advance_field(&self, editor: &Editor, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let names = [
-            t!(Msg::AdvanceClick),
-            t!(Msg::AdvanceAutomatic),
-            t!(Msg::AdvanceFixed),
-        ];
+        let names = ADVANCES.map(|(_, name)| t!(name));
         let at = editor.advance();
         let list = editor.lists.open.map(|()| {
             let rows = names.into_iter().enumerate().map(|(choice, label)| {
@@ -545,7 +505,7 @@ impl Operator {
     }
 
     fn delay_field(&self, editor: &Editor, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if editor.timing().is_none() {
+        if editor.advance() == Advance::Click as usize {
             // Its place stays, so nothing moves when a time is chosen.
             return div()
                 .debug_selector(|| "playlist-no-delay".into())
@@ -637,15 +597,12 @@ impl Operator {
                 )
                 .child(field)
         };
-        let note = match editor.timing().map(|t| t.advance) {
-            None => Msg::AdvanceClickNote,
-            Some(Advance::Automatic) if video => Msg::AdvanceVideoNote,
-            Some(Advance::Fixed) if video => Msg::AdvanceFixedNote,
-            Some(_) => Msg::AdvanceImageNote,
-        };
+        let note = timing_note(editor.timing(), video);
         let small = || div().text_size(px(TEXT_SMALL)).text_color(rgb(MUTED));
         let same = deck_kinds(&editor.song, video);
-        let all = (same > 1).then(|| {
+        // Only one slide can be the one that loops.
+        let looped = editor.timing().is_some_and(|timing| timing.looped);
+        let all = (same > 1 && !looped).then(|| {
             let label = t!(if video {
                 Msg::PlaylistAllVideos
             } else {
@@ -658,6 +615,12 @@ impl Operator {
                 .flex()
                 .child(push_button("playlist-all", label, focus, None, press, cx).child(label))
         });
+        let flip_slide = |this: &mut Self| {
+            if let Some(editor) = &mut this.playlists.editor {
+                let (advance, delay, looped) = Timing::parts(editor.timing());
+                editor.set_timing(Timing::new(advance, delay, !looped));
+            }
+        };
         let flip = |this: &mut Self| {
             if let Some(editor) = &mut this.playlists.editor {
                 editor.song.looping = !editor.song.looping;
@@ -671,7 +634,15 @@ impl Operator {
             .gap_2()
             .child(field(Msg::AdvanceLabel, self.advance_field(editor, cx)))
             .child(field(Msg::DelayLabel, self.delay_field(editor, cx)))
-            .child(small().child(t!(note)))
+            .child(div().flex().ml(px(-SPACE_S)).child(check_button(
+                "playlist-loop-slide",
+                t!(Msg::LoopSlide),
+                looped,
+                &editor.focus[Part::LoopSlide as usize],
+                flip_slide,
+                cx,
+            )))
+            .child(small().child(note))
             .children(all)
             .child(div().flex_1())
             .child(div().flex().ml(px(-SPACE_S)).child(check_button(

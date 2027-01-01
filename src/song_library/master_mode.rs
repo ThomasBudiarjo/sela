@@ -31,6 +31,11 @@ fn master_id(master: Option<SlideKind>) -> SectionId {
     SectionId(Id(id))
 }
 
+/// Whose ID it is, if it is that of a master.
+pub(super) fn master_of(id: SectionId) -> Option<Option<SlideKind>> {
+    PAGES.into_iter().find(|master| master_id(*master) == id)
+}
+
 pub(super) fn master_name(master: Option<SlideKind>) -> &'static str {
     master.map_or(t!(Msg::SongMaster), kind_name)
 }
@@ -188,7 +193,11 @@ impl Library {
     pub(super) fn follow_master(&mut self, before: &Song) -> bool {
         let (was, new) = (before.masters(), self.draft.masters());
         let mut changed = PAGES.into_iter().filter(|page| match page {
-            None => before.master != self.draft.master || was.elements(None) != new.elements(None),
+            None => {
+                before.master != self.draft.master
+                    || was.elements(None) != new.elements(None)
+                    || was.timing(None) != new.timing(None)
+            }
             Some(kind) => was.of(*kind) != new.of(*kind),
         });
         let Some(master) = changed.next() else {

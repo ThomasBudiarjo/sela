@@ -398,17 +398,26 @@ slides (EW8-OBS-105/106), and so does Sela.
 
 - `src/deck.rs`: a deck is a song whose slides are only images and videos, as an imported
   PowerPoint file is. `join` puts several into one of at most 128 slides.
-- `src/timing.rs`: Advance and Delay of a slide, and `Shown`, which counts its time. Time is
-  passed in, so the rules are tested without waiting.
+- `src/timing.rs`: Advance, Delay and Loop Slide of a slide, and `Shown`, which counts its time. Time
+  is passed in, so the rules are tested without waiting.
+- A slide with Loop Slide is followed by itself (`Item::follows`); if its words need several pages
+  and it has a delay, by the next page and then the first. Its video repeats when nothing is to be
+  waited for, else it plays to its end, or for the fixed time, and begins again after the delay. A
+  picture just stays.
 - `src/operator/playlist.rs` sends the next slide from the operator's poll, through the
   same call as Next. There is no timer that could go off late. The time belongs to the
   request whose slide the renderer acknowledged, so any other slide starts a new one.
 - Nothing follows by itself while a cue, a held Go Live or a file check is on its way.
 - The renderer reports where a video is. Its end starts the delay; an end reported while the
   same file is being opened again does not count. A paused video holds the time.
-- A slide whose file is gone (black) or that the renderer could not open (the slide before
-  it stays) is passed after one second, whatever its delay. A slide that cannot even be
-  prepared ends the show, and the Live pane says why.
+- A video that two slides share plays on from one to the next, but once its end was waited for it
+  begins again on the next. So it does when the operator goes to a slide that waits for the end
+  of a video that is over. Another part of the file, or a video among the elements of another
+  slide, is opened anew, and the one before stays at its end until then.
+- A looped slide with nothing to begin again is not sent again.
+- A slide without words or elements whose file is gone (black), or a slide that the renderer
+  could not open (the slide before it stays) is passed after one second, whatever its delay.
+  A slide that cannot even be prepared ends the show, and the Live pane says why.
 - Only a Go Live whose row is still selected holds the show.
 - While Edit Presentation… is open, files dropped on an item wait and join what it saves.
 - Masks do not stop the time (best guess).

@@ -467,7 +467,8 @@ Use this for announcements before the service, or a row of videos.
 
 4. **Use for All Images** or **Use for All Videos** gives the others the same time.
 5. Turn on **Loop Presentation** to start again after the last slide, until you send
-   something else live.
+   something else live. **Loop Slide** keeps one slide on until you go to another; its video plays
+   again and again.
 6. Press **OK**, then **Go Live** as usual.
 
 A slide always stays at least one second, unless a video ends sooner. You can still press **Next ›** and
@@ -520,6 +521,12 @@ To change the look of all slides at once, open **Masters**, beside **Slides**. T
 whole presentation, and each one below it is for the slides of one kind. Choose one, then set its
 background, style or move its boxes, or add a logo. The slides follow, except in what you changed
 on a slide itself.
+
+To let slides go on by themselves, press **Animate**, choose **Fixed Duration** and type the time in
+**Delay**. **Use for All Slides** gives the others the same time; on the **Master** it is for every slide
+that has no time of its own. For announcements before the service, also press **Presentation** and
+turn on **Loop Presentation**. A slide with **Loop Slide** stays until you go to another one. All of
+this works for songs too: `Ctrl+A` in **Words** selects all slides.
 
 To change one, select it and press **Edit…**, or right-click it and choose **Edit
 Presentation…**. The Schedule keeps the version it had: use **Update items in Schedule**. For one service only, choose **Edit

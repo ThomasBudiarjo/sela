@@ -1,5 +1,6 @@
 //! Provisional native authoring window. All durable I/O belongs to storage::Worker.
 //! Layout and Words behavior follow EW8-OBS-021..026; see docs/song-library.md.
+use crate::operator::playlist::timing_text;
 use crate::ui::{
     theme::{self, rgb, rgba},
     wait::Wait,
@@ -34,6 +35,7 @@ mod master_mode;
 pub(crate) use format_pane::palette;
 mod presentation_mode;
 mod theme_mode;
+mod times_pane;
 mod verse_pane;
 pub(crate) use presentation_mode::{blank_presentation, open_presentation};
 use presentation_mode::{cell_text, set_cell_text};
@@ -163,8 +165,11 @@ pub fn close_item_editors(only: Option<EntryId>, cx: &mut App) {
     let editors = cx.windows().into_iter();
     for editor in editors.filter_map(|w| w.downcast::<Library>()) {
         let _ = editor.update(cx, |library, window, cx| {
-            if library.edits_item(only) && !library.dirty(cx) {
-                window.remove_window();
+            if library.edits_item(only) {
+                library.commit_delay(cx);
+                if !library.dirty(cx) {
+                    window.remove_window();
+                }
             }
         });
     }
@@ -180,7 +185,8 @@ pub fn ask_item_editor(only: Option<EntryId>, cx: &mut App) -> bool {
         .any(|editor| {
             editor
                 .update(cx, |library, window, cx| {
-                    let waits = library.edits_item(only) && library.dirty(cx);
+                    let waits = library.edits_item(only)
+                        && (!library.commit_delay(cx) || library.dirty(cx));
                     if waits {
                         library.may_close_in(window, cx);
                         window.activate_window();
@@ -796,7 +802,7 @@ pub(crate) struct Library {
     field_edits: [u64; 6],
     /// Label and lyrics cell per section; always parallel to `draft.sections`.
     cells: Vec<[Entity<TextInput>; 2]>,
-    buttons: [FocusHandle; 40],
+    buttons: [FocusHandle; 42],
     subscriptions: Vec<Subscription>,
     focus_lost: Option<Subscription>,
     task: Option<Task<()>>,
@@ -949,6 +955,9 @@ impl Library {
                 } else if i == master_mode::MASTERS {
                     // Beside Slides, which is painted first.
                     18
+                } else if matches!(i, times_pane::ANIMATE | times_pane::PRESENTATION) {
+                    // The same beside Format.
+                    19
                 } else {
                     i as isize + 1
                 })
@@ -1241,6 +1250,7 @@ impl Library {
             self.confirm_delete = false;
             self.load_fields(cx);
             self.pane.reload();
+            self.pane.times.forget();
             // The caret follows the restored slide instead of staying in a
             // cell that now holds a different slide.
             if self.on_masters() {
@@ -1274,6 +1284,10 @@ impl Library {
         if self.pending.is_some() {
             self.set_status(t!(Msg::WaitPendingClose));
             cx.notify();
+            return false;
+        }
+        // What is typed as a delay is not in the draft yet.
+        if !self.commit_delay(cx) {
             return false;
         }
         if self.dirty(cx) {
@@ -1386,6 +1400,7 @@ impl Library {
         self.master = None;
         self.pane.drag = None;
         self.pane.reload();
+        self.pane.times.forget();
         self.set_chosen(None);
         // Not on a slide of another song.
         self.lookup.no_enter();
@@ -1564,6 +1579,10 @@ impl Library {
             return;
         }
         self.record(self.current(cx));
+        if !self.commit_delay(cx) && matches!(index, 1 | 2 | 15) {
+            // Saved it would be the time from before, without a word.
+            return;
+        }
         if self.theme_button_action(index, window, cx) {
             cx.notify();
             return;
@@ -1586,11 +1605,8 @@ impl Library {
             canvas::VERSES if verse_pane::scripture_options(cx).is_some() => {
                 self.open_menu(format_pane::Menu::Verses, window, cx)
             }
-            18 => {
-                self.format = !self.format;
-                if !self.format {
-                    self.pane.menu = None;
-                }
+            18 | times_pane::ANIMATE | times_pane::PRESENTATION => {
+                self.toggle_page(times_pane::Page::of(index));
             }
             // EW8-OBS-036: back to Words ends the whole-song selection.
             14 => {
@@ -1814,12 +1830,15 @@ impl Library {
                 cx.notify();
                 return;
             }
+            let mut format = sela::format::SlideFormat::default();
             let (at, elements) = match self.presentation {
                 // UNOBSERVED best guess: after the slide shown (PP-ED-10).
-                true => (
-                    (section + 1).min(candidate.sections.len()),
-                    candidate.masters().slide(SlideKind::TitleContent),
-                ),
+                true => {
+                    let kind = SlideKind::TitleContent;
+                    format.timing = candidate.masters().timing(Some(kind));
+                    let at = (section + 1).min(candidate.sections.len());
+                    (at, candidate.masters().slide(kind))
+                }
                 false => (candidate.sections.len(), Elements::default()),
             };
             let new = Section {
@@ -1827,7 +1846,7 @@ impl Library {
                 id: SectionId::allocate(),
                 label: String::new(),
                 lyrics: String::new(),
-                format: Default::default(),
+                format,
                 background: None,
             };
             candidate.sections.insert(at, new);
@@ -2201,6 +2220,8 @@ impl Library {
         if self.locked() || index >= self.draft.sections.len() {
             return;
         }
+        // An undo of it goes to the slide it is for.
+        self.commit_delay(cx);
         self.exit_all(cx);
         if self.slides {
             self.section = index;
@@ -2514,13 +2535,16 @@ impl Library {
                             }),
                     )
                     // EW8-OBS-024 caption bar: label-kind fill, or grey
-                    // italic "Slide N" when unlabeled.
+                    // italic "Slide N" when unlabeled. The time of a slide that has
+                    // one is at its end.
                     .child(
                         div()
                             .h(px(24.))
                             .px_2()
                             .flex()
                             .items_center()
+                            .justify_between()
+                            .gap_2()
                             .text_size(px(12.))
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -2535,7 +2559,15 @@ impl Library {
                                         .italic()
                                         .child(t!(Msg::SlideN, index = index + 1))
                                 }
-                            }),
+                            })
+                            .children(section.format.timing.map(|timing| {
+                                div()
+                                    .debug_selector(move || format!("slide-time-{index}"))
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .not_italic()
+                                    .child(timing_text(Some(timing)))
+                            })),
                     ),
             )
     }
@@ -2897,6 +2929,9 @@ impl Library {
     pub(crate) fn probe_title_field(&self) -> Entity<TextInput> {
         self.fields[0].clone()
     }
+    pub(crate) fn probe_delay_field(&self) -> Entity<TextInput> {
+        self.pane.times.delay.clone()
+    }
     /// The footer Apply button: saves without closing.
     pub(crate) fn probe_apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.action(1, window, cx);
@@ -2988,6 +3023,9 @@ impl Render for Library {
             if !self.presentation || self.section != cell.0 {
                 self.choose_element(None, cx);
             }
+            if self.section != cell.0 {
+                self.commit_delay(cx);
+            }
             self.section = cell.0;
             if self.presentation {
                 // Format is for the box whose words are typed.
@@ -3060,7 +3098,7 @@ impl Render for Library {
         };
         let rejected = self.preview.as_ref().is_some_and(|p| p.image.is_none());
         let image = self.preview.as_ref().and_then(|p| p.image.clone());
-        let format_pane = show_format.then(|| self.format_pane(window, cx));
+        let format_pane = show_format.then(|| self.open_page(window, cx));
         div()
             .key_context("Sela SongLibrary")
             .track_focus(&self.focus)
@@ -3130,17 +3168,18 @@ impl Render for Library {
                     .child(self.shape_button(elements, cx))
                     .child(self.media_button(elements, cx))
                     .child(div().flex_1())
-                    .child({
-                        div()
-                            .border_b_2()
-                            .border_color(rgb(if self.format {
-                                theme::ACCENT
-                            } else {
-                                theme::CHROME
-                            }))
-                            .child(self.button(18, t!(Msg::EditorFormat), cx))
-                    })
-                    .children([t!(Msg::EditorAnimate), t!(Msg::EditorPresentation)].map(inert))
+                    .child(self.page_button(18, Msg::EditorFormat, true, cx))
+                    // The master of a song has no time, nor has a theme (THO-1006).
+                    .children(
+                        [
+                            (times_pane::ANIMATE, Msg::EditorAnimate),
+                            (times_pane::PRESENTATION, Msg::EditorPresentation),
+                        ]
+                        .map(|(index, name)| {
+                            let enabled = !themed && (!self.layouts || self.presentation);
+                            self.page_button(index, name, enabled, cx)
+                        }),
+                    )
                     .when(!self.presentation, |d| {
                         d.child(div().w(px(1.)).h(px(40.)).mx_2().bg(rgb(theme::BORDER)))
                     })

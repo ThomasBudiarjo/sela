@@ -6530,3 +6530,35 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   Masters after an undo.
 - Not run: Windows, a real GPU, comparison with EW (PP-ED-10).
 - Next: slide timing, Loop Slide and Loop Presentation in the editor.
+
+### M4-01b — Presentation Editor, slide timing and loops (2026-12-31)
+
+- State: **active**; this part is implemented-unqualified (EW8-OBS-105, THO-1006, and Loop Slide and
+  a time for slides with words of M4-02a, THO-1039).
+- Animate and Presentation in the toolbar of the editor open panes: Advance, Delay and Loop Slide of
+  a slide, of all slides or of a master, and Loop Presentation. For songs and items of the Schedule
+  too. Loop Slide is also in the dialog for pictures and videos. Rules: `docs/presentations.md`,
+  Slide timing and loops.
+- Code: `src/song_library/times_pane.rs`, `Timing::looped` and `Advance::Click` in `src/timing.rs`,
+  `Masters::with_timing`, `Item::follows` in `src/operator/playlist.rs`. Library schema 23 and
+  schedule file version 16, each only because an older Sela would call the new values damaged.
+- Decisions, best guesses until PP-MED-09 and PP-ED-10: a slide follows the time of its master where it
+  had the same; Loop Slide stops a loop of the whole presentation at that slide; the pages of long
+  words take turns; masters have no Loop Slide.
+- An independent review found a blocker: after Discard the next arrow step on a master went back to
+  before slides that were added since, and deleted them. Two major faults too: the video behind the
+  words of a slide that loops stood still at its end, and slides with words over a lost file rushed
+  past at one a second. Fixed with tests, and five small faults.
+- A second review found a major fault in one of these fixes: a video that had just ended began again
+  for a moment while the next slide opened another part of the same file. Only a video that the
+  renderer keeps is started again now. Also fixed with tests: a mouse click on Save or OK stored the
+  old time when the field held no time; a delay typed in the editor of a Schedule item was lost when
+  the Schedule ended; Next to a slide that waits for the end of a video that was over stood still.
+- Rules without a test: the delay field is read-only while saving, Animate and Presentation are off
+  for themes and on Layouts of a song, a video on a master does not count for Automatic, a slide that
+  failed keeps its loop, and "Use for all" is hidden for a looped slide in the dialog.
+- Checked: `scripts/gate.sh` on Linux passed: 1,102 library and 785 program tests, the Windows
+  cross-check and 32 native scripts. Before the fixes of the second review,
+  `presentation-timing-x11.py` also passed in Indonesian at 760x460.
+- Not run: Windows, a real GPU, comparison with EW (PP-MED-09, PP-ED-10).
+- Next: themes in the Theme list of the Presentation Editor.

@@ -187,6 +187,7 @@ mod tests {
     const TIMED: Option<Timing> = Some(Timing {
         advance: Advance::Fixed,
         delay: 5,
+        looped: false,
     });
 
     /// Red words with a color of their own, bare words, no words, a picture.

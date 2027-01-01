@@ -15,7 +15,6 @@ use crate::{
         RendererCapabilities, ShadowStyle, TextStyle,
     },
     storage::{Section, Song, Version},
-    timing::Advance,
 };
 use std::{
     borrow::Cow,
@@ -380,20 +379,21 @@ pub fn section_pages(section: &Section, master: Option<&Background>) -> Vec<Slid
 /// One section's slide: trailing spaces and surrounding blank lines dropped.
 pub fn section_slide(section: &Section, master: Option<&Background>) -> Slide {
     let mut background = background::resolve(section.background.as_ref(), master).cloned();
-    // One that repeats never ends, and the next slide waits for its end
-    // (UNOBSERVED best guess).
-    let ends = matches!(section.format.timing, Some(t) if t.advance == Advance::Automatic);
-    if let Some(Background {
-        fill: Fill::Video { repeat, .. },
-        ..
-    }) = &mut background
-    {
-        *repeat &= !ends;
+    let mut elements = section.elements.clone();
+    let repeats = section.format.timing.and_then(|timing| timing.repeats());
+    if let Some(repeats) = repeats {
+        // A video beside the words may go on when the slide ends by itself.
+        let beside = elements.fills_mut().filter(|_| repeats);
+        for fill in background.iter_mut().chain(beside) {
+            if let Fill::Video { repeat, .. } = &mut fill.fill {
+                *repeat = repeats;
+            }
+        }
     }
     Slide {
         background,
         verse: None,
-        elements: section.elements.clone(),
+        elements,
         label: section.label.clone(),
         text: section
             .lyrics

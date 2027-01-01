@@ -189,6 +189,10 @@ impl Song {
         let before = self.masters.take();
         let before = before.as_deref().unwrap_or(Masters::built_in());
         for section in &mut self.sections {
+            let kind = section.elements.kind;
+            if section.format.timing == before.timing(kind) {
+                section.format.timing = masters.timing(kind);
+            }
             masters.reach(before, &mut section.elements);
         }
         let own = masters == *Masters::built_in();
@@ -453,10 +457,10 @@ const SCHEMA9: &str =
     "ALTER TABLE songs ADD COLUMN kind INTEGER NOT NULL DEFAULT 0 CHECK(kind IN (0,1));
 CREATE INDEX songs_presentations ON songs(id) WHERE kind<>0;
 PRAGMA user_version=9;";
-const SCHEMA_VERSIONS: [i64; 22] = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+const SCHEMA_VERSIONS: [i64; 23] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
 ];
-const CURRENT: i64 = 22;
+const CURRENT: i64 = 23;
 /// `songs.kind` of a presentation; songs are 0.
 const KIND_PRESENTATION: i64 = 1;
 // Rows exist only for revisions that loop. Schema 16 is also the first whose
@@ -491,6 +495,9 @@ const SCHEMA21: &str = "PRAGMA user_version=21;";
 // them, by `element::Masters::encode`.
 const SCHEMA22: &str = "CREATE TABLE song_masters(song BLOB NOT NULL, revision INTEGER NOT NULL, masters BLOB NOT NULL CHECK(length(masters)<=200000), PRIMARY KEY(song,revision), FOREIGN KEY(song,revision) REFERENCES song_revisions(id,revision));
 PRAGMA user_version=22;";
+// The first schema whose slides may loop (`timing::Timing::looped`) and whose
+// masters may have a timing: an older Sela would call them damaged.
+const SCHEMA23: &str = "PRAGMA user_version=23;";
 // The first schema whose search index has the current shape (`SEARCH`); a
 // file at this schema or later rebuilds a damaged index itself, since no later
 // migration step rebuilds it.
@@ -966,6 +973,7 @@ impl Repository {
             tx.execute_batch(SCHEMA20)?;
             tx.execute_batch(SCHEMA21)?;
             tx.execute_batch(SCHEMA22)?;
+            tx.execute_batch(SCHEMA23)?;
             version = CURRENT;
         } else if app != APP || !SCHEMA_VERSIONS.contains(&version) {
             return Err(Error::Unsupported);
@@ -1185,6 +1193,9 @@ impl Repository {
             if std::env::var_os("SELA_ABORT_MIGRATION_SCHEMA22").is_some() {
                 std::process::abort();
             }
+        }
+        if version < 23 && upgrade {
+            tx.execute_batch(SCHEMA23)?;
         }
         if version >= 2 || upgrade {
             tx.prepare("SELECT section FROM section_ids")?;
@@ -5931,6 +5942,7 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         looped.sections[0].format.timing = Some(crate::timing::Timing {
             advance: crate::timing::Advance::Fixed,
             delay: 5000,
+            looped: false,
         });
         let second = r.save_song(Some(first), looped.clone()).unwrap();
         assert_eq!(r.song(first).unwrap(), plain);
@@ -6139,6 +6151,70 @@ CREATE VIRTUAL TABLE song_search USING fts5(title, lyrics, metadata, tokenize='u
         assert_eq!(repo.song(new), Err(Error::Corrupt));
         song.masters = Some(Masters::built_in().clone().into());
         assert_eq!(song.validate(), Err(Error::Invalid), "those are not stored");
+    }
+    /// Schema 22 has the tables of a current one.
+    #[test]
+    fn schema22_migration_changes_nothing_and_slides_can_loop_after_it() {
+        use crate::timing::{Advance, Timing};
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("library");
+        let mut repo = Repository::open(&path).unwrap();
+        let picture = |name: &str| {
+            let picture = crate::element::tests::picture(name);
+            picture.image().unwrap().clone()
+        };
+        let mut song = titled("Twenty-two");
+        song.set_masters(crate::element::tests::masters(
+            picture("Logo.png"),
+            picture("Sky.png"),
+        ));
+        let old = repo.save_presentation(song.clone()).unwrap();
+        repo.db.execute_batch("PRAGMA user_version=22;").unwrap();
+        drop(repo);
+        let mut repo = Repository::open(&path).unwrap();
+        assert_eq!(schema_of(&path), CURRENT);
+        assert_eq!(repo.song(old).unwrap(), song);
+        assert_eq!(schema_of(&d.path().join("library.schema22-backup")), 22);
+
+        let before = song.clone();
+        let timing = Timing::new(Advance::Click, 0, true);
+        song.set_masters(song.masters().with_timing(None, timing));
+        assert_ne!(song, before);
+        assert!(song.sections.iter().all(|s| s.format.timing == timing));
+        let new = repo.save_song(Some(old), song.clone()).unwrap();
+        assert_eq!(repo.song(new).unwrap(), song);
+        assert_eq!(repo.song(old).unwrap(), before);
+    }
+    /// The slides that were timed themselves keep that.
+    #[test]
+    fn slides_take_the_time_of_their_master_where_they_had_it() {
+        use crate::element::SlideKind;
+        use crate::timing::{Advance, Timing};
+        let timing = |delay| Timing::new(Advance::Fixed, delay, false);
+        let mut song = titled("Notices");
+        song.sections.truncate(1);
+        song.sections[0].elements = Elements::of_kind(SlideKind::Title);
+        for kind in [Some(SlideKind::Blank), None, Some(SlideKind::Title)] {
+            let mut section = song.sections[0].clone();
+            section.id = SectionId::allocate();
+            section.elements = kind.map_or_else(Elements::default, Elements::of_kind);
+            song.sections.push(section);
+        }
+        song.sections[3].format.timing = timing(9000);
+        let times = |song: &Song| -> Vec<_> {
+            let times = song.sections.iter().map(|s| s.format.timing);
+            times.map(|t| t.map_or(0, |t| t.delay)).collect()
+        };
+        let masters = song.masters().with_timing(None, timing(5000));
+        song.set_masters(masters);
+        assert_eq!(times(&song), [5000, 5000, 5000, 9000]);
+        let title = Some(SlideKind::Title);
+        let masters = song.masters().with_timing(title, timing(2000));
+        song.set_masters(masters);
+        assert_eq!(times(&song), [2000, 5000, 5000, 9000]);
+        song.set_masters(Masters::built_in().clone());
+        assert_eq!(times(&song), [0, 0, 0, 9000]);
+        assert!(song.masters.is_none());
     }
     #[test]
     fn schema21_migration_abort_keeps_schema21_and_the_verified_backup() {

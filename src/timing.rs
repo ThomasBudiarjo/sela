@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Advance {
+    /// When the operator goes on. Only with Loop Slide: without it a slide has no
+    /// timing at all.
+    Click,
     /// When its video ends; a picture has no end, so it is only the delay.
     Automatic,
     /// After the delay, whatever is on it.
@@ -20,6 +23,8 @@ pub struct Timing {
     pub advance: Advance,
     /// In milliseconds.
     pub delay: u32,
+    /// Loop Slide: it comes again instead of the next one.
+    pub looped: bool,
 }
 
 /// How long a video that was just sent may still be reported as ended: it is
@@ -31,10 +36,65 @@ impl Timing {
     /// a loop of them never flickers (best guess, EW has no such limit).
     pub const SHORTEST: u32 = 1000;
     pub const LONGEST: u32 = 24 * 60 * 60 * 1000;
+    /// EW's example of a fixed duration.
+    pub const FIRST: u32 = 5000;
+    /// What an arrow adds to the delay.
+    pub const STEP: u32 = 1000;
     pub const BYTES: usize = 5;
+    const LOOPED: u8 = 0x80;
+
+    /// `None` for a slide that only waits for the operator.
+    pub fn new(advance: Advance, delay: u32, looped: bool) -> Option<Self> {
+        let click = advance == Advance::Click;
+        (!click || looped).then_some(Self {
+            advance,
+            delay: if click { 0 } else { delay },
+            looped,
+        })
+    }
+
+    /// The three settings, also of a slide without a timing.
+    pub fn parts(timing: Option<Self>) -> (Advance, u32, bool) {
+        timing.map_or((Advance::Click, 0, false), |t| {
+            (t.advance, t.delay, t.looped)
+        })
+    }
+
+    /// `timing` with another Advance. `video` is whether the slide has one whose
+    /// end it can wait for; any other slide needs a time.
+    pub fn advancing(timing: Option<Self>, advance: Advance, video: bool) -> Option<Self> {
+        let (was, before, looped) = Self::parts(timing);
+        let delay = match advance {
+            Advance::Fixed if before == 0 => Self::FIRST,
+            Advance::Automatic if was == Advance::Click && !video => Self::FIRST,
+            _ => before,
+        };
+        Self::new(advance, delay, looped)
+    }
+
+    /// One arrow longer or shorter.
+    pub fn stepped(self, longer: bool) -> Self {
+        let delay = match longer {
+            true => (self.delay + Self::STEP).min(Self::LONGEST),
+            false => self.delay.saturating_sub(Self::STEP),
+        };
+        Self { delay, ..self }
+    }
 
     pub fn is_valid(&self) -> bool {
         self.delay <= Self::LONGEST
+            && Self::new(self.advance, self.delay, self.looped) == Some(*self)
+    }
+
+    /// Whether its videos play again and again: a slide that loops without a
+    /// wait in between. `None` leaves them as they are.
+    pub fn repeats(&self) -> Option<bool> {
+        match (self.advance, self.looped && self.delay == 0) {
+            (Advance::Click | Advance::Automatic, true) => Some(true),
+            // The end of one that repeats never comes (UNOBSERVED best guess).
+            (Advance::Automatic, false) => Some(false),
+            _ => None,
+        }
     }
 
     pub fn to_bytes(self) -> [u8; Self::BYTES] {
@@ -42,7 +102,11 @@ impl Timing {
         bytes[0] = match self.advance {
             Advance::Automatic => 0,
             Advance::Fixed => 1,
+            Advance::Click => 2,
         };
+        if self.looped {
+            bytes[0] |= Self::LOOPED;
+        }
         bytes[1..].copy_from_slice(&self.delay.to_le_bytes());
         bytes
     }
@@ -51,12 +115,14 @@ impl Timing {
     pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Option<Self> {
         let [advance, delay @ ..] = bytes;
         let timing = Self {
-            advance: match advance {
+            advance: match advance & !Self::LOOPED {
                 0 => Advance::Automatic,
                 1 => Advance::Fixed,
+                2 => Advance::Click,
                 _ => return None,
             },
             delay: u32::from_le_bytes(delay),
+            looped: advance & Self::LOOPED != 0,
         };
         timing.is_valid().then_some(timing)
     }
@@ -98,6 +164,7 @@ impl Shown {
         let delay = Duration::from_millis(timing.delay.into());
         let shortest = Duration::from_millis(Timing::SHORTEST.into());
         let total = match (timing.advance, video) {
+            (Advance::Click, _) => return None,
             (Advance::Fixed, Some(Some(PlayState::Paused))) => {
                 return Some(delay.max(shortest).saturating_sub(self.waited));
             }
@@ -133,18 +200,27 @@ mod tests {
     }
 
     fn timing(advance: Advance, delay: u32) -> Timing {
-        Timing { advance, delay }
+        Timing::new(advance, delay, false).unwrap()
     }
 
     #[test]
     fn bytes_round_trip_and_anything_else_is_refused() {
         for advance in [Advance::Automatic, Advance::Fixed] {
             for delay in [0, 1, 5000, Timing::LONGEST] {
-                let timing = timing(advance, delay);
-                assert_eq!(Timing::from_bytes(timing.to_bytes()), Some(timing));
+                for looped in [false, true] {
+                    let timing = Timing::new(advance, delay, looped).unwrap();
+                    assert_eq!(Timing::from_bytes(timing.to_bytes()), Some(timing));
+                }
             }
         }
-        assert_eq!(Timing::from_bytes([2, 0, 0, 0, 0]), None);
+        let click = Timing::new(Advance::Click, 5000, true).unwrap();
+        assert_eq!(click.delay, 0);
+        assert_eq!(Timing::from_bytes(click.to_bytes()), Some(click));
+        // What says nothing is no timing, and there is one way to say the rest.
+        assert_eq!(Timing::new(Advance::Click, 0, false), None);
+        for bytes in [[2, 0, 0, 0, 0], [0x82, 1, 0, 0, 0], [3, 0, 0, 0, 0]] {
+            assert_eq!(Timing::from_bytes(bytes), None);
+        }
         let long = timing(Advance::Fixed, Timing::LONGEST + 1);
         assert_eq!(Timing::from_bytes(long.to_bytes()), None);
     }
@@ -198,6 +274,23 @@ mod tests {
         assert_eq!(left(4999), None);
         assert_eq!(left(5000), None);
         assert_eq!(left(5016), Some(ms(0)));
+    }
+
+    #[test]
+    fn videos_of_a_slide_that_loops_repeat_unless_it_waits() {
+        use Advance::*;
+        for (advance, delay, looped, repeats) in [
+            (Click, 0, true, Some(true)),
+            (Automatic, 0, true, Some(true)),
+            // It comes again after the delay, so its video has to end.
+            (Automatic, 3000, true, Some(false)),
+            (Automatic, 0, false, Some(false)),
+            (Fixed, 0, true, None),
+            (Fixed, 5000, false, None),
+        ] {
+            let timing = Timing::new(advance, delay, looped).unwrap();
+            assert_eq!(timing.repeats(), repeats, "{timing:?}");
+        }
     }
 
     #[test]

@@ -385,6 +385,13 @@ pub enum Msg {
     DelayLabel,
     DelayLonger,
     DelayShorter,
+    LoopSlide,
+    LoopSlideNote,
+    SectionSlideTiming,
+    TimingForAll,
+    TimingMixed,
+    TimingOfMaster,
+    LoopPresentationNote,
     ScheduleUpToDate,
     ScheduleItemsUpdated,
     UpdateItemsConfirm,
@@ -1977,6 +1984,13 @@ impl Msg {
         Msg::DelayLabel,
         Msg::DelayLonger,
         Msg::DelayShorter,
+        Msg::LoopSlide,
+        Msg::LoopSlideNote,
+        Msg::SectionSlideTiming,
+        Msg::TimingForAll,
+        Msg::TimingMixed,
+        Msg::TimingOfMaster,
+        Msg::LoopPresentationNote,
         Msg::ScheduleUpToDate,
         Msg::ScheduleItemsUpdated,
         Msg::UpdateItemsConfirm,
@@ -3575,7 +3589,7 @@ impl Msg {
             Self::PlaylistAllVideos => "Use for All Videos",
             Self::PlaylistLoop => "Loop Presentation",
             Self::PlaylistNote => {
-                "What is live stays as it is. To add a slide, drop an image or a video on this item in the Schedule."
+                "What is live stays as it is. To add a slide, drop an image or a video on this item."
             }
             Self::AdvanceLabel => "Advance",
             Self::AdvanceClick => "On Click",
@@ -3588,6 +3602,19 @@ impl Msg {
             Self::DelayLabel => "Delay",
             Self::DelayLonger => "One second longer",
             Self::DelayShorter => "One second shorter",
+            Self::LoopSlide => "Loop Slide",
+            Self::LoopSlideNote => {
+                "Stays until you go to another slide. A video on it plays again."
+            }
+            Self::SectionSlideTiming => "Slide Timing",
+            Self::TimingForAll => "Use for All Slides",
+            Self::TimingMixed => "Different",
+            Self::TimingOfMaster => {
+                "Also for the slides of this master, except those with a time of their own."
+            }
+            Self::LoopPresentationNote => {
+                "The first slide follows the last one, until you go live with another item. Slides set to On Click still wait for you."
+            }
             Self::ScheduleUpToDate => "Schedule items are up to date",
             Self::ScheduleItemsUpdated => "Updated {count} item(s) in the schedule",
             Self::UpdateItemsConfirm => "Update",
@@ -5488,7 +5515,7 @@ impl Msg {
             Self::PlaylistAllVideos => "Pakai untuk Semua Video",
             Self::PlaylistLoop => "Ulangi Presentasi",
             Self::PlaylistNote => {
-                "Yang sedang tayang tidak berubah. Untuk menambah slide, seret gambar atau video ke item ini di Jadwal."
+                "Yang tayang tidak berubah. Untuk menambah slide, seret gambar atau video ke item ini."
             }
             Self::AdvanceLabel => "Berpindah",
             Self::AdvanceClick => "Saat Diklik",
@@ -5501,6 +5528,17 @@ impl Msg {
             Self::DelayLabel => "Jeda",
             Self::DelayLonger => "Satu detik lebih lama",
             Self::DelayShorter => "Satu detik lebih singkat",
+            Self::LoopSlide => "Ulangi Slide Ini",
+            Self::LoopSlideNote => "Tetap tayang sampai Anda pindah slide. Videonya diputar ulang.",
+            Self::SectionSlideTiming => "Waktu Slide",
+            Self::TimingForAll => "Pakai untuk Semua Slide",
+            Self::TimingMixed => "Berbeda-beda",
+            Self::TimingOfMaster => {
+                "Berlaku juga untuk slide dari master ini, kecuali yang waktunya sudah diatur sendiri."
+            }
+            Self::LoopPresentationNote => {
+                "Slide pertama tayang lagi setelah slide terakhir, sampai Anda menayangkan item lain. Slide dengan Saat Diklik tetap menunggu Anda."
+            }
             Self::ScheduleUpToDate => "Item jadwal sudah terbaru",
             Self::ScheduleItemsUpdated => "{count} item di jadwal diperbarui",
             Self::UpdateItemsConfirm => "Perbarui",
@@ -7210,7 +7248,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1571);
+        assert_eq!(Msg::ALL.len(), 1578);
     }
 
     #[test]

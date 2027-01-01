@@ -20,7 +20,7 @@
 //! slides of them (`theme_verses`), version 11 what stands on a slide besides its
 //! words (`elements` of a section), version 12 pictures and videos among them,
 //! version 13 those of a theme, version 14 slides of a kind, version 15 masters
-//! (`masters` of a song).
+//! (`masters` of a song), version 16 slides that loop and masters with a timing.
 //! Each is written only when the schedule has what it adds. Readers reject a
 //! version they do not know instead of guessing. Formats and backgrounds are
 //! embedded as hex of their own library codecs (`SlideFormat::encode`,
@@ -50,7 +50,7 @@ use std::{
 
 pub const FORMAT: &str = "sela-schedule";
 /// Newest version this Sela reads and writes.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 /// Version written when the schedule has no scripture items.
 pub const SONGS_ONLY_VERSION: u32 = 4;
 /// First version with scripture items.
@@ -85,6 +85,9 @@ pub const KINDS_VERSION: u32 = 14;
 /// First version whose presentations may have masters of their own
 /// (`element::Masters`).
 pub const MASTERS_VERSION: u32 = 15;
+/// First version whose slides may loop (`timing::Timing::looped`), and whose
+/// masters may have a timing.
+pub const LOOP_SLIDE_VERSION: u32 = 16;
 pub const EXTENSION: &str = "selaschedule";
 pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -551,18 +554,24 @@ pub fn encode(file: &ScheduleFile) -> Result<Vec<u8>, WriteError> {
                 _ => None,
             })
     });
-    let timed = file.items.iter().any(|item| {
+    let mut timings = file.items.iter().flat_map(|item| {
         let theme = item.theme.iter().map(|theme| &theme.theme.format);
-        let mut formats = item.song.sections.iter().map(|s| &s.format).chain(theme);
-        item.song.looping || formats.any(|format| format.timing.is_some())
+        let formats = item.song.sections.iter().map(|s| &s.format).chain(theme);
+        formats.filter_map(|format| format.timing)
     });
+    let mut masters = file.items.iter().filter_map(|i| i.song.masters.as_ref());
+    let loops = timings.clone().any(|timing| timing.looped)
+        || masters.clone().any(|masters| masters.is_timed());
+    let timed = file.items.iter().any(|item| item.song.looping) || timings.next().is_some();
     let songs_remarks = file.items.iter().map(|item| &item.remarks);
     let mut remarks = songs_remarks.chain(file.scripture.iter().map(|item| &item.remarks));
     let verses = file.scripture.iter().map(|item| (&item.theme, true));
     let songs = file.items.iter().map(|item| (&item.theme, false));
     let mut sections = file.items.iter().flat_map(|item| &item.song.sections);
     let mut looks = verses.clone().chain(songs.clone());
-    let version = if file.items.iter().any(|item| item.song.masters.is_some()) {
+    let version = if loops {
+        LOOP_SLIDE_VERSION
+    } else if masters.next().is_some() {
         MASTERS_VERSION
     } else if sections.clone().any(|s| s.elements.says_kind()) {
         KINDS_VERSION

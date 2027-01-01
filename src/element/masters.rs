@@ -1,13 +1,16 @@
 //! The masters of a presentation (M4-01b, EW8-OBS-118): how the slides of each
 //! kind look, and the Master, whose changes reach all kinds. How a change
-//! reaches slides that were changed themselves is a best guess (PP-ED-10).
+//! reaches slides that were changed themselves is a best guess (PP-ED-10). A
+//! timing on a master reaches them the same way.
 use super::{Element, Elements, Role, SlideKind};
-use crate::{background::Background, format::SlideFormat};
+use crate::{background::Background, format::SlideFormat, timing::Timing};
 use std::sync::LazyLock;
 
 /// Encoded size of all masters, checked before decoding.
 pub const MAX_ENCODED: usize = 200_000;
 const CODEC: u8 = 1;
+/// With timings behind the rest.
+const TIMED: u8 = 2;
 /// The boxes of the Master: one for titles, one for all other words.
 const BOXES: [Role; 2] = [Role::Title, Role::Content];
 
@@ -16,6 +19,8 @@ const BOXES: [Role; 2] = [Role::Title, Role::Content];
 pub struct Layout {
     /// `None` follows the Master.
     pub background: Option<Background>,
+    /// `None` is On Click.
+    timing: Option<Timing>,
     /// Its empty boxes in front of what stands on every slide of the kind.
     pub elements: Elements,
 }
@@ -24,6 +29,7 @@ pub struct Layout {
 pub struct Masters {
     /// Of the Master. Its background is that of the song, `Song::master`.
     all: Elements,
+    timing: Option<Timing>,
     /// As in `SlideKind::ALL`.
     kinds: [Layout; 5],
 }
@@ -33,8 +39,10 @@ static BUILT_IN: LazyLock<Masters> = LazyLock::new(|| Masters {
         kind: None,
         ..Elements::of_kind(SlideKind::TitleContent)
     },
+    timing: None,
     kinds: SlideKind::ALL.map(|kind| Layout {
         background: None,
+        timing: None,
         elements: Elements::of_kind(kind),
     }),
 });
@@ -56,6 +64,24 @@ impl Masters {
     /// Of the master of `kind`, or of the Master.
     pub fn elements(&self, kind: Option<SlideKind>) -> &Elements {
         kind.map_or(&self.all, |kind| &self.of(kind).elements)
+    }
+
+    /// How slides of `kind`, or without one, give way to the next.
+    pub fn timing(&self, kind: Option<SlideKind>) -> Option<Timing> {
+        kind.map_or(self.timing, |kind| self.of(kind).timing)
+    }
+
+    /// With another timing on one master. That of the Master is for all kinds.
+    pub fn with_timing(&self, kind: Option<SlideKind>, timing: Option<Timing>) -> Self {
+        let mut new = self.clone();
+        match kind {
+            Some(kind) => new.of_mut(kind).timing = timing,
+            None => {
+                new.timing = timing;
+                new.kinds.iter_mut().for_each(|l| l.timing = timing);
+            }
+        }
+        new
     }
 
     /// The empty box a new slide of `kind` has for `role`.
@@ -145,7 +171,8 @@ impl Masters {
                 && last.clone().all(|e| e.role.is_some())
         };
         let kinds = SlideKind::ALL.iter().zip(&self.kinds);
-        self.all.kind.is_none()
+        self.timings().all(|t| t.is_none_or(|t| t.is_valid()))
+            && self.all.kind.is_none()
             && sound(&self.all, &BOXES)
             && kinds.into_iter().all(|(kind, layout)| {
                 layout.elements.kind == Some(*kind)
@@ -173,6 +200,16 @@ impl Masters {
         self.all.formats().chain(kinds)
     }
 
+    /// That of the Master, then those of the kinds.
+    fn timings(&self) -> impl Iterator<Item = Option<Timing>> {
+        std::iter::once(self.timing).chain(self.kinds.iter().map(|l| l.timing))
+    }
+
+    /// Whether they say something an older Sela does not know.
+    pub fn is_timed(&self) -> bool {
+        self.timings().any(|timing| timing.is_some())
+    }
+
     /// About what they take in memory.
     pub fn bytes(&self) -> usize {
         let kinds = self.kinds.iter().map(|layout| layout.elements.bytes());
@@ -180,9 +217,11 @@ impl Masters {
     }
 
     /// Canonical bytes: the codec, the elements of the Master, then the
-    /// background and the elements of each kind. What is Sela's own is empty.
+    /// background and the elements of each kind. What is Sela's own is empty. If
+    /// any has a timing, those follow: a zero, or a one and the timing.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = vec![CODEC];
+        let timed = self.is_timed();
+        let mut out = vec![if timed { TIMED } else { CODEC }];
         let mut blob = |bytes: Vec<u8>| {
             out.extend((bytes.len() as u16).to_le_bytes());
             out.extend(bytes);
@@ -198,6 +237,10 @@ impl Masters {
             blob(background.map(Background::encode).unwrap_or_default());
             blob(changed(&layout.elements, &own.elements));
         }
+        for timing in self.timings().filter(|_| timed) {
+            out.push(u8::from(timing.is_some()));
+            out.extend(timing.iter().flat_map(|timing| timing.to_bytes()));
+        }
         out
     }
 
@@ -207,9 +250,11 @@ impl Masters {
             return None;
         }
         let mut r = super::Reader(bytes);
-        if r.u8()? != CODEC {
-            return None;
-        }
+        let timed = match r.u8()? {
+            CODEC => false,
+            TIMED => true,
+            _ => return None,
+        };
         fn elements(bytes: &[u8], to: &mut Elements) -> Option<()> {
             if !bytes.is_empty() {
                 let new = Elements::decode(bytes)?;
@@ -226,6 +271,17 @@ impl Masters {
                 bytes => Some(Background::decode(bytes)?),
             };
             elements(r.blob()?, &mut layout.elements)?;
+        }
+        if timed {
+            let kinds = masters.kinds.iter_mut().map(|l| &mut l.timing);
+            for timing in std::iter::once(&mut masters.timing).chain(kinds) {
+                *timing = match r.u8()? {
+                    0 => None,
+                    1 => Some(Timing::from_bytes(r.take(Timing::BYTES)?.try_into().ok()?)?),
+                    _ => return None,
+                };
+            }
+            masters.is_timed().then_some(())?;
         }
         let own = masters == *Self::built_in();
         (r.0.is_empty() && !own && masters.is_valid()).then_some(masters)
@@ -287,6 +343,7 @@ mod tests {
     use super::*;
     use crate::element::{Frame, Shape};
     use crate::format::{Align, Size, VAlign};
+    use crate::timing::Advance;
 
     const RED: [u8; 3] = [200, 0, 0];
 
@@ -411,6 +468,20 @@ mod tests {
     }
 
     #[test]
+    fn the_time_of_the_master_is_that_of_all_kinds() {
+        let timing = |delay| Timing::new(Advance::Fixed, delay, false);
+        let title = Some(SlideKind::Title);
+        let own = Masters::built_in().with_timing(title, timing(3000));
+        assert_eq!(own.timing(title), timing(3000));
+        assert_eq!(
+            (own.timing(None), own.timing(Some(SlideKind::Blank))),
+            (None, None)
+        );
+        let new = own.with_timing(None, timing(7000));
+        assert!(new.timings().all(|t| t == timing(7000)));
+    }
+
+    #[test]
     fn a_slide_that_becomes_another_kind_is_as_its_master() {
         let own = Masters::built_in();
         let mut masters = own.clone();
@@ -456,8 +527,22 @@ mod tests {
         }
         assert_eq!(Masters::decode(&[&bytes[..], &[0]].concat()), None);
         let mut other = bytes.clone();
-        other[0] = 2;
-        assert_eq!(Masters::decode(&other), None);
+        for codec in [2, 3] {
+            other[0] = codec;
+            assert_eq!(Masters::decode(&other), None);
+        }
+        // An older Sela reads those without a timing.
+        assert_eq!(bytes[0], 1);
+        let timing = Timing::new(Advance::Fixed, 5000, true);
+        let timed = new.with_timing(Some(SlideKind::Blank), timing);
+        let bytes = timed.encode();
+        assert_eq!(bytes[0], 2);
+        assert_eq!(Masters::decode(&bytes), Some(timed));
+        for len in 0..bytes.len() {
+            assert_eq!(Masters::decode(&bytes[..len]), None, "{len}");
+        }
+        let none = [&bytes[..bytes.len() - 11], &[0; 6]].concat();
+        assert_eq!(Masters::decode(&none), None, "codec 2 for nothing");
 
         let refused = |change: &dyn Fn(&mut Masters)| {
             let mut bad = new.clone();

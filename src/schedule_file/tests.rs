@@ -467,6 +467,7 @@ fn slides_that_go_on_and_loops_round_trip_as_version_8() {
     let timing = Some(crate::timing::Timing {
         advance: crate::timing::Advance::Automatic,
         delay: 1500,
+        looped: false,
     });
     let mut looped = file(vec![item(1, "Loop")]);
     looped.items[0].song.looping = true;
@@ -478,6 +479,21 @@ fn slides_that_go_on_and_loops_round_trip_as_version_8() {
     themed.items[0].theme = Some(crate::schedule::ItemTheme::new(theme, true));
     for original in [looped, timed, themed] {
         assert_eq!(value(&original)["version"], 8);
+        assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
+    }
+}
+
+#[test]
+fn slides_that_loop_and_timed_masters_round_trip_as_version_16() {
+    use crate::timing::{Advance, Timing};
+    let mut looped = item(1, "Loop");
+    looped.song.sections[0].format.timing = Timing::new(Advance::Click, 0, true);
+    let mut timed = item(2, "Notices");
+    let timing = Timing::new(Advance::Fixed, 5000, false);
+    let masters = timed.song.masters().with_timing(None, timing);
+    timed.song.set_masters(masters);
+    for original in [file(vec![looped]), file(vec![timed])] {
+        assert_eq!(value(&original)["version"], 16);
         assert_eq!(decode(&encode(&original).unwrap()).unwrap(), original);
     }
 }

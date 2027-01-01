@@ -269,7 +269,16 @@ impl Library {
             RESET => self.reset_theme(cx),
             MARGINS_DEFAULT => self.clear_margins(cx),
             COPYRIGHT => self.toggle_copyright(cx),
-            0 | 3 | 7 | 8 | 9 | 12 | 13 | 20..=28 => {}
+            0
+            | 3
+            | 7
+            | 8
+            | 9
+            | 12
+            | 13
+            | 20..=28
+            | times_pane::ANIMATE
+            | times_pane::PRESENTATION => {}
             _ => return false,
         }
         let _ = window;

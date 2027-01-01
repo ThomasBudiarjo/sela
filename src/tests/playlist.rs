@@ -92,7 +92,7 @@ const TO_ITS_END: &str = "playlist-advance-1";
 const FIVE_SECONDS: &str = "playlist-advance-2";
 
 fn timed(advance: Advance, delay: u32) -> Option<Timing> {
-    Some(Timing { advance, delay })
+    Timing::new(advance, delay, false)
 }
 
 #[gpui::test]
@@ -959,4 +959,324 @@ fn closing_waits_for_items_only_so_long(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
     assert_eq!(windows(&cx), 0);
+}
+
+/// A song with a slide for each of `parts`, timed so, in Preview; the output is on.
+fn words(cx: &mut TestAppContext, parts: &[(&str, Option<Timing>)], looping: bool) -> Open {
+    words_over(cx, parts, looping, |_| None)
+}
+
+fn words_over(
+    cx: &mut TestAppContext,
+    parts: &[(&str, Option<Timing>)],
+    looping: bool,
+    behind: impl FnOnce(&std::path::Path) -> Option<sela::background::Background>,
+) -> Open {
+    let dir = tempfile::tempdir().unwrap();
+    let (library, _) = library_with_video_song(&dir);
+    let mut song = super::video_assets::song("Announcements", None, behind(dir.path()));
+    let first = song.sections[0].clone();
+    song.looping = looping;
+    song.sections = parts
+        .iter()
+        .map(|(words, timing)| {
+            let mut section = first.clone();
+            section.id = sela::arrangement::SectionId::allocate();
+            section.lyrics = (*words).into();
+            section.format.timing = *timing;
+            section
+        })
+        .collect();
+    let mut repository = sela::storage::Repository::open(&library).unwrap();
+    repository.save_song(None, song).unwrap();
+    drop(repository);
+    let (mut cx, operator) = open_with(cx, library, Arc::new(|| Ok(located())));
+    settle(&mut cx, &operator, "located", ready);
+    super::video_playback::preview(&mut cx, &operator, "Announcements");
+    (cx, operator, dir)
+}
+
+/// What is on screen stays there for `wait`.
+fn stays(cx: &mut VisualTestContext, operator: &Entity<Operator>, index: usize, wait: u64) {
+    let sent = operator.read_with(cx, |o, _| o.request_generation);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(wait) {
+        operator.update(cx, |o, cx| o.poll(cx));
+        assert!(operator.read_with(cx, |o, _| on_slide(index)(o)));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let now = operator.read_with(cx, |o, _| o.request_generation);
+    assert_eq!(now, sent, "sent again for nothing");
+}
+
+#[gpui::test]
+fn slides_with_words_go_on_by_themselves_and_round_again(cx: &mut TestAppContext) {
+    let parts = [
+        ("One", timed(Advance::Fixed, 1000)),
+        ("Two", timed(Advance::Automatic, 0)),
+    ];
+    let (mut cx, operator, _dir) = words(cx, &parts, true);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    settle(&mut cx, &operator, "the second", on_slide(1));
+    settle(&mut cx, &operator, "the first again", on_slide(0));
+}
+
+/// Loop Slide: only this one is shown until the operator goes on, with all the
+/// words it has.
+#[gpui::test]
+fn a_slide_that_loops_comes_again_instead_of_the_next(cx: &mut TestAppContext) {
+    let long = vec!["Many lines"; sela::slides::PAGE_LINES + 1].join("\n");
+    let parts = [
+        (long.as_str(), Timing::new(Advance::Fixed, 1000, true)),
+        ("Two", Timing::new(Advance::Fixed, 1000, true)),
+        ("Three", Timing::new(Advance::Click, 0, true)),
+        ("Four", None),
+    ];
+    let (mut cx, operator, _dir) = words(cx, &parts, false);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the first page", on_slide(0));
+    settle(&mut cx, &operator, "the rest of its words", on_slide(1));
+    settle(&mut cx, &operator, "the first page again", on_slide(0));
+    for (index, name) in [(2, "the second"), (3, "the third")] {
+        operator.update(&mut cx, |o, _| o.send_from_start(index));
+        settle(&mut cx, &operator, name, on_slide(index));
+        stays(&mut cx, &operator, index, 1300);
+    }
+    // The operator still goes on.
+    click(&mut cx, "live-next");
+    settle(&mut cx, &operator, "the last", on_slide(4));
+}
+
+/// A video on it begins again, after the delay when it has one.
+#[gpui::test]
+fn the_video_of_a_slide_that_loops_plays_again(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let (mut cx, operator, _dir) = three_items(cx);
+    combine(&mut cx, &operator);
+    click(&mut cx, "playlist-slide-1");
+    cx.run_until_parked();
+    click(&mut cx, "playlist-advance");
+    cx.run_until_parked();
+    click(&mut cx, TO_ITS_END);
+    cx.run_until_parked();
+    click(&mut cx, "playlist-longer");
+    cx.run_until_parked();
+    click(&mut cx, "playlist-loop-slide");
+    cx.run_until_parked();
+    click(&mut cx, "dialog-confirm");
+    settle(&mut cx, &operator, "saved", |o| {
+        let looped = Timing::new(Advance::Automatic, 1000, true);
+        o.dialog.is_none() && slides(o)[1].1 == looped
+    });
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "preview-slide-1");
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the video", on_slide(1));
+    end_of_video(&mut cx, &operator);
+    settle(&mut cx, &operator, "it ends", |o| {
+        media_state(o) == Some(PlayState::Ended)
+    });
+    settle(&mut cx, &operator, "it plays again", |o| {
+        on_slide(1)(o) && media_state(o) == Some(PlayState::Playing)
+    });
+}
+
+/// The renderer keeps a video that ended when its slide comes again.
+#[gpui::test]
+fn the_video_behind_words_that_loop_plays_again(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let parts = [("One", Timing::new(Advance::Automatic, 1000, true))];
+    let (mut cx, operator, _dir) = words_over(cx, &parts, false, |profile| {
+        let video = sela::videos::video_ref(profile, "motion.mp4").unwrap();
+        Some(sela::background::Background::video(video))
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the slide", on_slide(0));
+    end_of_video(&mut cx, &operator);
+    for (name, state) in [("over", PlayState::Ended), ("again", PlayState::Playing)] {
+        settle(&mut cx, &operator, name, |o| media_state(o) == Some(state));
+    }
+}
+
+/// A fixed time does not wait for the end: the video begins again with the first
+/// page of the slide. One that repeats behind the words plays on.
+#[gpui::test]
+fn a_loop_of_a_fixed_time_starts_a_video_that_does_not_repeat(cx: &mut TestAppContext) {
+    let long = vec!["Many lines"; sela::slides::PAGE_LINES + 1].join("\n");
+    let parts = [(long.as_str(), Timing::new(Advance::Fixed, 1000, true))];
+    for repeats in [false, true] {
+        let (mut cx, operator, _dir) = words_over(cx, &parts, false, |profile| {
+            let video = sela::videos::video_ref(profile, "motion.mp4").unwrap();
+            let mut behind = sela::background::Background::video(video);
+            if let sela::background::Fill::Video { repeat, .. } = &mut behind.fill {
+                *repeat = repeats;
+            }
+            Some(behind)
+        });
+        click(&mut cx, "go-live");
+        settle(&mut cx, &operator, "the first page", on_slide(0));
+        let again = std::cell::Cell::new(false);
+        for (name, page) in [("the second", 1), ("the first again", 0)] {
+            settle(&mut cx, &operator, name, |o| {
+                let sent = o.output.as_ref().unwrap().media_pending();
+                again.set(again.get() || sent == Some(MediaAction::Restart));
+                on_slide(page)(o)
+            });
+        }
+        assert_eq!(again.get(), !repeats, "repeats: {repeats}");
+    }
+}
+
+/// Two slides over one video, each until it ends; then the pages of one that
+/// loops without a time, which nobody could read.
+#[gpui::test]
+fn each_slide_over_the_same_video_waits_for_its_end(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let long = vec!["Many lines"; sela::slides::PAGE_LINES + 1].join("\n");
+    let end = timed(Advance::Automatic, 0);
+    let looped = Timing::new(Advance::Automatic, 0, true);
+    let parts = [("One", end), ("Two", end), (long.as_str(), looped)];
+    let (mut cx, operator, _dir) = words_over(cx, &parts, false, |profile| {
+        let video = sela::videos::video_ref(profile, "motion.mp4").unwrap();
+        Some(sela::background::Background::video(video))
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    end_of_video(&mut cx, &operator);
+    settle(&mut cx, &operator, "the second, from its start", |o| {
+        on_slide(1)(o) && media_state(o) == Some(PlayState::Playing)
+    });
+    end_of_video(&mut cx, &operator);
+    settle(&mut cx, &operator, "the one that loops", on_slide(2));
+    stays(&mut cx, &operator, 2, 1500);
+}
+
+/// Only a slide that shows nothing without its file is passed over.
+#[gpui::test]
+fn words_over_a_lost_picture_keep_their_time(cx: &mut TestAppContext) {
+    let time = timed(Advance::Fixed, 60_000);
+    let (mut cx, operator, _dir) =
+        words_over(cx, &[("One", time), ("Two", time)], true, |profile| {
+            let images = sela::images::images_dir(profile);
+            std::fs::create_dir_all(&images).unwrap();
+            let file = images.join("Sun.png");
+            std::fs::write(&file, png(4, 3, [200, 9, 9, 255])).unwrap();
+            let image = sela::images::image_ref(profile, "Sun.png").unwrap();
+            std::fs::remove_file(file).unwrap();
+            Some(sela::background::Background::image(image))
+        });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "asked or live", |o| {
+        o.dialog.is_some() || on_slide(0)(o)
+    });
+    if operator.read_with(&cx, |o, _| o.dialog.is_some()) {
+        cx.run_until_parked();
+        click(&mut cx, "dialog-confirm");
+    }
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    stays(&mut cx, &operator, 0, 1500);
+}
+
+/// The last slide keeps the ended video, or opens one of its own: nothing plays
+/// again that nobody waited for, and the one before does not begin meanwhile.
+#[gpui::test]
+fn only_a_video_that_goes_on_begins_again(cx: &mut TestAppContext) {
+    let end = timed(Advance::Automatic, 0);
+    let time = timed(Advance::Fixed, 1000);
+    for (name, timing) in [
+        ("another part", end),
+        ("a fixed time", time),
+        ("beside", end),
+    ] {
+        let mut one = cx.clone();
+        let (mut cx, operator, dir) = words(&mut one, &[("One", timing), ("Two", None)], false);
+        let video = sela::videos::video_ref(dir.path(), "motion.mp4").unwrap();
+        operator.update(&mut cx, |o, _| {
+            let item = o.preview.as_mut().unwrap();
+            let mut slides = item.slides.to_vec();
+            for (at, slide) in slides.iter_mut().enumerate() {
+                if name == "beside" {
+                    let frame = sela::element::Frame {
+                        left: 0,
+                        top: 0,
+                        width: 640,
+                        height: 360,
+                    };
+                    slide.elements.list = vec![sela::element::Element::film(video.clone(), frame)];
+                    continue;
+                }
+                let mut behind = sela::background::Background::video(video.clone());
+                if let Fill::Video { repeat, clip, .. } = &mut behind.fill {
+                    *repeat = false;
+                    clip.start = if name == "another part" && at == 1 {
+                        5000
+                    } else {
+                        0
+                    };
+                }
+                slide.background = Some(behind);
+            }
+            item.slides = slides.into();
+        });
+        click(&mut cx, "go-live");
+        settle(&mut cx, &operator, "the first", on_slide(0));
+        end_of_video(&mut cx, &operator);
+        let start = Instant::now();
+        while !operator.read_with(&cx, |o, _| on_slide(1)(o))
+            || start.elapsed() < Duration::from_millis(1500)
+        {
+            assert!(start.elapsed() < Duration::from_secs(10), "{name}");
+            operator.update(&mut cx, |o, cx| o.poll(cx));
+            operator.read_with(&cx, |o, _| {
+                let pending = o.output.as_ref().unwrap().media_pending();
+                assert_ne!(pending, Some(MediaAction::Restart), "{name}");
+            });
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Its video goes on by itself, so there is nothing to send again.
+#[gpui::test]
+fn a_loop_over_a_video_that_repeats_is_not_sent_again(cx: &mut TestAppContext) {
+    let parts = [("One", Timing::new(Advance::Fixed, 1000, true))];
+    let (mut cx, operator, _dir) = words_over(cx, &parts, false, |profile| {
+        let video = sela::videos::video_ref(profile, "motion.mp4").unwrap();
+        let mut behind = sela::background::Background::video(video);
+        if let Fill::Video { repeat, .. } = &mut behind.fill {
+            *repeat = true;
+        }
+        Some(behind)
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the slide", on_slide(0));
+    stays(&mut cx, &operator, 0, 2500);
+}
+
+/// Next before the delay is over: the slide waits for the end, not for nothing.
+#[gpui::test]
+fn next_to_a_slide_that_waits_for_the_end_begins_the_video(cx: &mut TestAppContext) {
+    use super::video_playback::media_state;
+    use sela::playback::PlayState;
+    let end = timed(Advance::Automatic, 60_000);
+    let parts = [("One", end), ("Two", end)];
+    let (mut cx, operator, _dir) = words_over(cx, &parts, false, |profile| {
+        let video = sela::videos::video_ref(profile, "motion.mp4").unwrap();
+        Some(sela::background::Background::video(video))
+    });
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "the first", on_slide(0));
+    end_of_video(&mut cx, &operator);
+    settle(&mut cx, &operator, "over", |o| {
+        media_state(o) == Some(PlayState::Ended)
+    });
+    click(&mut cx, "live-next");
+    settle(&mut cx, &operator, "from its start", |o| {
+        on_slide(1)(o) && media_state(o) == Some(PlayState::Playing)
+    });
 }

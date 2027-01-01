@@ -70,9 +70,9 @@ No automatic garbage collection, library-refresh or cascade deletion exists.
 Snapshot occurrence identity currently is `(schedule ID, revision, position)`;
 stable cross-edit/live selection identity belongs to M1-09, not this storage slice.
 
-Fresh schema 0 initializes schema 22. Existing schema 1 to 21 upgrades only after
-the verified backup gate documented below, straight to schema 22 behind exactly
-one `<profile>.schema{N}-backup` (`schema1-backup` to `schema20-backup`, N = the
+Fresh schema 0 initializes schema 23. Existing schema 1 to 22 upgrades only after
+the verified backup gate documented below, straight to schema 23 behind exactly
+one `<profile>.schema{N}-backup` (`schema1-backup` to `schema22-backup`, N = the
 version found on open). Schema 9 adds `songs.kind`: 1 marks a presentation
 (M4-06, [presentations](presentations.md)), which the Songs list, search,
 import duplicates and `heads` leave out; every existing row is a song. Schema 10
@@ -87,7 +87,8 @@ schema 15 one new column in it. Schema 16 adds `song_loops`: a row for each song
 that starts over after its last slide. Schema 17 gives
 `theme_default` a row for each kind of theme ([themes](themes.md)). Schema 18 adds
 [elements of slides](#elements-of-slides-schema-18-m4-01a) in one new table. Schema 20 gives a
-theme room for elements, schema 21 marks slides of a kind, and schema 22 adds masters. None of them changes what an existing row means. A schema-0 database
+theme room for elements, schema 21 marks slides of a kind, schema 22 adds masters, and schema 23 marks slides that loop and masters
+with a time. None of them changes what an existing row means. A schema-0 database
 with user objects is foreign and rejected. Migration and validation share one
 transaction; failed migration drops/rolls back it. Nonmatching application IDs,
 newer/unsupported versions, SQLite quick-check/foreign-key failures and malformed
@@ -187,6 +188,12 @@ row for each revision that changed one. It holds the elements of the Master and 
 elements of the master of each kind; what is Sela's own is empty. The background of the Master stays
 in `song_backgrounds`. A schedule with masters is version 15 (`masters` of a song), written only
 then.
+
+Schema 23 changes no table. It is the first whose slides may loop (the highest bit of the first byte
+of a timing; 2 in the others is On Click, which is stored only with a loop) and whose masters may
+have a timing (the second codec of `Masters`: a zero, or a one and the timing, for the Master and each
+kind, behind what the first codec has). Masters without one keep the first codec. A schedule with
+either is version 16, written only then.
 
 ## Alert templates (schema 11, M3-04)
 

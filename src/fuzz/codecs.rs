@@ -130,16 +130,7 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     bottom,
                 }),
         ),
-        proptest::option::of(
-            (any::<bool>(), 0..=Timing::LONGEST).prop_map(|(fixed, delay)| {
-                let advance = if fixed {
-                    Advance::Fixed
-                } else {
-                    Advance::Automatic
-                };
-                Timing { advance, delay }
-            }),
-        ),
+        proptest::option::of(timings()),
     )
         .prop_map(
             |(
@@ -170,6 +161,18 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                 }
             },
         )
+}
+
+fn timings() -> impl Strategy<Value = Timing> {
+    let advance = prop_oneof![
+        Just(Advance::Click),
+        Just(Advance::Automatic),
+        Just(Advance::Fixed)
+    ];
+    (advance, 0..=Timing::LONGEST, any::<bool>()).prop_map(|(advance, delay, looped)| {
+        let looped = looped || advance == Advance::Click;
+        Timing::new(advance, delay, looped).expect("one that loops is a timing")
+    })
 }
 
 fn clips() -> impl Strategy<Value = Clip> {
@@ -329,15 +332,19 @@ pub(crate) fn masters() -> BoxedStrategy<Masters> {
     let kind = || proptest::sample::select(SlideKind::ALL.to_vec());
     let background = proptest::option::of(backgrounds());
     let one = proptest::option::of(kind());
-    (one, elements().boxed(), kind(), background)
-        .prop_map(|(master, standing, kind, background)| {
+    let timing = proptest::option::of((one.clone(), timings()));
+    (one, elements().boxed(), kind(), background, timing)
+        .prop_map(|(master, standing, kind, background, timing)| {
             let own = Masters::built_in();
             let mut elements = own.elements(master).clone();
             elements.list.extend(plain(standing).list);
             elements.boxes_in_front(None);
             let mut masters = own.with(master, elements);
             masters.of_mut(kind).background = background;
-            masters
+            match timing {
+                Some((master, timing)) => masters.with_timing(master, Some(timing)),
+                None => masters,
+            }
         })
         .prop_filter("changed", |masters| masters != Masters::built_in())
         .boxed()

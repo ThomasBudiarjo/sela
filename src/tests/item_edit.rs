@@ -69,6 +69,7 @@ pub(super) fn editor_closes(cx: &mut VisualTestContext, left: usize) {
 }
 
 const APPLY: usize = 1;
+const ANIMATE: usize = 40;
 pub(super) const OK: usize = 15;
 /// Of the question before an editor closes.
 pub(super) const DISCARD: usize = 10;
@@ -354,6 +355,40 @@ fn words_in_an_items_editor_hold_back_what_ends_the_schedule(cx: &mut TestAppCon
         assert_eq!(names(o)[0], "Typed");
         assert!(matches!(o.dialog, Some(Dialog::Unsaved(_))));
     });
+}
+
+/// A delay that is typed but not entered is a change too, and what is no time
+/// is not dropped without a word.
+#[gpui::test]
+fn a_delay_typed_in_an_items_editor_holds_back_what_ends_the_schedule(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = three_songs(cx);
+    let (mut editor_cx, editor) = edit(&mut cx, &operator, 0);
+    press(&mut editor_cx, &editor, ANIMATE);
+    for button in ["format-Advance", "format-menu-2"] {
+        editor_cx.run_until_parked();
+        click(&mut editor_cx, button);
+    }
+    press(&mut editor_cx, &editor, APPLY);
+    settle_editor(&mut editor_cx, &editor, |(_, _, busy)| !busy);
+    let field = editor.read_with(&editor_cx, |e, _| e.probe_delay_field());
+    let asks = |cx: &mut VisualTestContext| cx.read(crate::song_library::editor_prompt_open);
+    for (typed, asked) in [("soon", false), ("9", true)] {
+        editor_cx.run_until_parked();
+        editor_cx.update(|_, cx| field.update(cx, |f, cx| f.set_text(typed, cx)).unwrap());
+        let waits = cx.update(|_, cx| crate::song_library::ask_item_editor(None, cx));
+        assert!(waits, "{typed}");
+        assert_eq!(asks(&mut cx), asked, "{typed}");
+    }
+    press(&mut editor_cx, &editor, CANCEL);
+    // The Schedule ends all the same: the editor stays with the time.
+    editor_cx.run_until_parked();
+    press(&mut editor_cx, &editor, APPLY);
+    settle_editor(&mut editor_cx, &editor, |(_, _, busy)| !busy);
+    editor_cx.run_until_parked();
+    editor_cx.update(|_, cx| field.update(cx, |f, cx| f.set_text("7", cx)).unwrap());
+    cx.update(|_, cx| crate::song_library::close_item_editors(None, cx));
+    cx.run_until_parked();
+    assert_eq!(editor_windows(&cx).len(), 1);
 }
 
 /// Don't Save covers the schedule, not what is typed while Sela waits to close.

@@ -147,6 +147,9 @@ impl Library {
         let Some(section) = song.sections.get_mut(self.section) else {
             return;
         };
+        if section.format.timing == masters.timing(section.elements.kind) {
+            section.format.timing = masters.timing(Some(kind));
+        }
         // The words of a slide that had no kind go where its content goes.
         let words = std::mem::take(&mut section.lyrics);
         if !words.trim().is_empty() {
