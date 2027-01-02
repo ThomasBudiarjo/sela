@@ -1,8 +1,9 @@
-//! Default Font, Song Font, Label Font and Copyright Font of Options (M1-16a,
-//! EW8-OBS-056).
+//! Default Font, Song Font, Label Font and Copyright Font of Options, and the
+//! fonts of presentations (M1-16a, EW8-OBS-056, EW8-OBS-122).
 use super::item_look::{Open, navy, open, rest, show, tab};
 use super::*;
-use sela::format::{Size, SlideFormat};
+use sela::element::{Elements, Role, SlideKind};
+use sela::format::{Align, Size, SlideFormat};
 use sela::scene::Part;
 
 fn options(cx: &mut VisualTestContext, operator: &Entity<Operator>, song: bool) {
@@ -269,26 +270,91 @@ fn the_copyright_font_is_looked_for_again_once_the_fonts_are_known(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_presentation_has_none_of_these_fonts_and_no_label(cx: &mut TestAppContext) {
-    let blank = |song: &mut sela::storage::Song| {
-        let kind = sela::element::SlideKind::Blank;
-        song.sections[0].elements.kind = Some(kind);
+fn a_presentation_has_fonts_of_its_own_and_no_label(cx: &mut TestAppContext) {
+    let titled = |song: &mut sela::storage::Song| {
+        let mut elements = Elements::of_kind(SlideKind::Title);
+        for (role, words) in [(Role::Title, "Welcome"), (Role::Subtitle, "to all")] {
+            elements.holding_mut(role).unwrap().words = words.into();
+        }
+        song.sections[0].elements = elements;
+        song.sections[0].lyrics = "".into();
     };
-    let (mut cx, operator, _dir) = super::item_look::open_with(cx, "apply", blank, None);
+    let (mut cx, operator, dir) = super::item_look::open_with(cx, "apply", titled, None);
     show(&mut cx, &operator, "schedule-item-0");
     operator.update(&mut cx, |o, _| {
-        o.settings.current.fonts.default.color = Some([9, 8, 7]);
+        o.settings.current.fonts.default.underline = Some(true);
         o.settings.current.fonts.song.italic = Some(true);
         o.settings.current.fonts.show_label = true;
     });
-    rest(&mut cx, &operator);
+    options(&mut cx, &operator, false);
+    click(&mut cx, "options-tab-presentations");
+    cx.run_until_parked();
+    // By keys from the tab: its two neighbors, then the three buttons.
+    cx.simulate_keystrokes("tab tab tab enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("options-title-font-panel").is_some());
+    pick(&mut cx, "font-size", "font-size-7");
+    click(&mut cx, "options-tab-format");
+    assert!(
+        cx.debug_bounds("options-listed").is_none(),
+        "for songs only"
+    );
+    pick(&mut cx, "capitals", "capitals-3");
+    click(&mut cx, "options-subtitle-font");
+    pick(&mut cx, "font-style", "font-style-2");
+    click(&mut cx, "options-content-font");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("options-subtitle-font-panel").is_none());
+    settings_ui::scroll_options(&mut cx, -2000.);
+    pick(&mut cx, "font-align", "font-align-1");
+    ok(&mut cx, &operator);
     operator.read_with(&cx, |o, _| {
         let item = o.preview.as_ref().unwrap();
         assert!(item.is_presentation());
         assert_eq!(item.fonts_stamp, o.settings.current.fonts.stamp());
         assert!(labels(o).iter().all(Option::is_none));
-        let mut formats = formats(o).into_iter();
-        assert!(formats.all(|f| f.color.is_none() && f.italic.is_none()));
+        assert!(formats(o).iter().all(|f| f.italic.is_none()));
+        let slide = &item.slides[0];
+        assert_eq!(slide.said(), "WELCOME\nto all");
+        let of = |role| slide.elements.holding(role).unwrap().format.clone();
+        let (title, subtitle) = (of(Role::Title), of(Role::Subtitle));
+        assert_eq!(title.size, Some(Size::Fixed(54)));
+        assert_eq!((title.bold, subtitle.bold), (None, Some(true)));
+        assert_eq!(subtitle.size, Some(Size::Fixed(64)), "that of its box");
+        for format in [&title, &subtitle] {
+            assert_eq!(format.underline, Some(true), "of the default font");
+            assert_eq!(format.align, Some(Align::Center));
+        }
+        // Words that are in no box have the Content Font.
+        assert!(item.slides.len() > 1);
+        assert!(formats(o).iter().all(|f| f.align == Some(Align::Left)));
+    });
+    settle(&mut cx, &operator, "stored", |o| o.settings_idle());
+    let text = std::fs::read_to_string(dir.path().join("settings.txt")).unwrap();
+    let fonts = operator.read_with(&cx, |o, _| o.settings.current.fonts.clone());
+    assert_eq!(sela::settings::parse(&text).unwrap().fonts, fonts);
+}
+
+#[gpui::test]
+fn live_keeps_its_faces_when_options_change(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    click(&mut cx, "live-output");
+    settle(&mut cx, &operator, "output connection", connected);
+    click(&mut cx, "go-live");
+    settle(&mut cx, &operator, "live", |o| o.on_screen().is_some());
+    let faces = |o: &Operator, live: bool| {
+        let item = if live { &o.live } else { &o.preview };
+        item.as_ref().unwrap().resolved.clone().unwrap()
+    };
+    let was = operator.read_with(&cx, |o, _| faces(o, true));
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.fonts.song.bold = Some(true);
+    });
+    rest(&mut cx, &operator);
+    operator.read_with(&cx, |o, _| {
+        let bytes = |faces: &[sela::fonts::Resolved]| faces[0].face().bytes().to_vec();
+        assert!(bytes(&faces(o, false)) != bytes(&was), "Preview is bold");
+        assert!(std::sync::Arc::ptr_eq(&faces(o, true), &was));
     });
 }
 
@@ -543,4 +609,51 @@ fn the_other_details_of_a_font_are_chosen_and_stored(cx: &mut TestAppContext) {
         assert_eq!(formats(o)[0].opacity, None);
         assert_eq!(o.settings.current.copyright.font.opacity, Some(100));
     });
+}
+
+fn title_slide(song: &mut sela::storage::Song) {
+    let mut elements = Elements::of_kind(SlideKind::Title);
+    elements.holding_mut(Role::Title).unwrap().words = "Welcome".into();
+    song.sections[0].elements = elements;
+    song.sections[0].lyrics = "".into();
+}
+
+#[gpui::test]
+fn a_missing_font_of_a_box_is_named_and_one_that_is_not_drawn_is_not(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = super::item_look::open_with(cx, "apply", title_slide, None);
+    settle(&mut cx, &operator, "the fonts", |_| {
+        sela::fonts::shared().catalog().is_some()
+    });
+    show(&mut cx, &operator, "schedule-item-0");
+    operator.update(&mut cx, |o, _| {
+        let fonts = &mut o.settings.current.fonts;
+        fonts.title.font = Some("No Such Title".into());
+        fonts.subtitle.font = Some("No Such Subtitle".into());
+        fonts.content.font = Some("No Such Content".into());
+    });
+    rest(&mut cx, &operator);
+    let notes = operator.read_with(&cx, |o, _| o.theme_notes());
+    assert!(
+        notes.len() == 1 && notes[0].contains("No Such Title"),
+        "{notes:?}"
+    );
+}
+
+#[gpui::test]
+fn a_font_of_presentations_does_not_make_a_song_another_item(cx: &mut TestAppContext) {
+    let (mut cx, operator, _dir) = opened(cx);
+    let item = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| o.preview.as_ref().unwrap().projected())
+    };
+    let was = item(&cx);
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.fonts.title.bold = Some(true);
+    });
+    rest(&mut cx, &operator);
+    assert!(item(&cx) == was);
+    operator.update(&mut cx, |o, _| {
+        o.settings.current.fonts.song.bold = Some(true);
+    });
+    rest(&mut cx, &operator);
+    assert!(item(&cx) != was);
 }

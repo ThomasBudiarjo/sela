@@ -1478,6 +1478,11 @@ pub enum Msg {
     OptionsLabelFont,
     OptionsCopyrightFont,
     OptionsDefaultFont,
+    OptionsPresentationLayout,
+    OptionsPresentationHint,
+    OptionsTitleFont,
+    OptionsSubtitleFont,
+    OptionsContentFont,
     OptionsDefaultFontHint,
     OptionsFontOutline,
     OptionsFontShadow,
@@ -3121,6 +3126,11 @@ impl Msg {
         Msg::OptionsLabelFont,
         Msg::OptionsCopyrightFont,
         Msg::OptionsDefaultFont,
+        Msg::OptionsPresentationLayout,
+        Msg::OptionsPresentationHint,
+        Msg::OptionsTitleFont,
+        Msg::OptionsSubtitleFont,
+        Msg::OptionsContentFont,
         Msg::OptionsDefaultFontHint,
         Msg::OptionsFontOutline,
         Msg::OptionsFontShadow,
@@ -5002,6 +5012,11 @@ impl Msg {
             Self::OptionsLabelFont => "Label Font",
             Self::OptionsCopyrightFont => "Copyright Font",
             Self::OptionsDefaultFont => "Default Font",
+            Self::OptionsPresentationLayout => "Presentation Layout",
+            Self::OptionsPresentationHint => "What a presentation or its theme says comes first.",
+            Self::OptionsTitleFont => "Title Font",
+            Self::OptionsSubtitleFont => "Subtitle Font",
+            Self::OptionsContentFont => "Content Font",
             Self::OptionsDefaultFontHint => {
                 "For words that have no font from their slide, their theme or the Song Font."
             }
@@ -7048,6 +7063,13 @@ impl Msg {
             Self::OptionsLabelFont => "Font Label",
             Self::OptionsCopyrightFont => "Font Hak Cipta",
             Self::OptionsDefaultFont => "Font Bawaan",
+            Self::OptionsPresentationLayout => "Tata Letak Presentasi",
+            Self::OptionsPresentationHint => {
+                "Pilihan di presentasi atau temanya tetap didahulukan."
+            }
+            Self::OptionsTitleFont => "Font Judul",
+            Self::OptionsSubtitleFont => "Font Subjudul",
+            Self::OptionsContentFont => "Font Isi",
             Self::OptionsDefaultFontHint => {
                 "Untuk teks yang fontnya tidak diatur oleh slide, tema, atau Font Lagu."
             }
@@ -7512,7 +7534,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1638);
+        assert_eq!(Msg::ALL.len(), 1643);
     }
 
     #[test]

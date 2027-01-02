@@ -20,6 +20,8 @@ pub(crate) struct Projected {
     /// `Theme::key` of the look the slides were built with (M1-08): a font
     /// job for another theme of the same revision never lands on them.
     theme: u64,
+    /// `Item::fonts_key`: Live keeps the faces it has when Options change.
+    fonts: u64,
     /// Verses have other slides with other options.
     laid: Option<Laid>,
 }
@@ -32,6 +34,7 @@ impl From<Version> for Projected {
             version,
             chosen: None,
             theme: 0,
+            fonts: sela::output_fonts::OutputFonts::default().stamp(),
             laid: None,
         }
     }
@@ -43,6 +46,7 @@ impl Item {
             version: self.version,
             chosen: self.chosen,
             theme: self.theme_key,
+            fonts: self.fonts_key,
             laid: self.passage.as_ref().map(|passage| passage.laid.clone()),
         }
     }

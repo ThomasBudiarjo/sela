@@ -1,5 +1,6 @@
 //! The font menus of Options › Main Output (M1-16a, EW8-OBS-056): Default Font,
-//! Song Font, Label Font and Copyright Font. EasyWorship opens each as a small
+//! Song Font, Label Font, Copyright Font, and Title, Subtitle and Content Font of
+//! presentations (EW8-OBS-122). EasyWorship opens each as a small
 //! window with tabs; here it opens under its row, so its lists stay in reach of a
 //! small screen and of the Tab key.
 
@@ -28,17 +29,28 @@ pub(crate) enum Menu {
     Label,
     Copyright,
     Default,
+    Title,
+    Subtitle,
+    Content,
 }
 
 impl Menu {
-    pub(super) const ALL: [Self; 4] = [Self::Song, Self::Label, Self::Copyright, Self::Default];
+    pub(super) const ALL: [Self; 7] = [
+        Self::Song,
+        Self::Label,
+        Self::Copyright,
+        Self::Default,
+        Self::Title,
+        Self::Subtitle,
+        Self::Content,
+    ];
 
     /// Its place in the Tab order of its page.
     fn stop(self) -> isize {
         match self {
-            Self::Song => 790,
-            Self::Label => 803,
-            Self::Copyright => 816,
+            Self::Song | Self::Title => 790,
+            Self::Label | Self::Subtitle => 803,
+            Self::Copyright | Self::Content => 816,
             Self::Default => 830,
         }
     }
@@ -49,20 +61,26 @@ impl Menu {
             Self::Label => ("options-label-font", Msg::OptionsLabelFont),
             Self::Copyright => ("options-copyright-font", Msg::OptionsCopyrightFont),
             Self::Default => ("options-default-font", Msg::OptionsDefaultFont),
+            Self::Title => ("options-title-font", Msg::OptionsTitleFont),
+            Self::Subtitle => ("options-subtitle-font", Msg::OptionsSubtitleFont),
+            Self::Content => ("options-content-font", Msg::OptionsContentFont),
         }
     }
 
     /// The label and the strip have the effects and the place of the words.
     fn pages(self) -> &'static [Page] {
         match self {
-            Self::Song | Self::Default => &Page::ALL,
+            Self::Song | Self::Default | Self::Title | Self::Subtitle | Self::Content => &Page::ALL,
             Self::Label | Self::Copyright => &[Page::Font],
         }
     }
 
     fn fields(self, page: Page) -> &'static [Field] {
         match (page, self) {
-            (Page::Font, Self::Song | Self::Default) => &[
+            (
+                Page::Font,
+                Self::Song | Self::Default | Self::Title | Self::Subtitle | Self::Content,
+            ) => &[
                 Field::Name,
                 Field::Size,
                 Field::Color,
@@ -120,7 +138,9 @@ impl Menu {
     /// The sizes its list offers. Those of a label are percent of the words.
     fn sizes(self) -> &'static [u16] {
         match self {
-            Self::Song | Self::Default => &[24, 30, 36, 42, 48, 54, 60, 66, 72, 84, 96, 120, 144],
+            Self::Song | Self::Default | Self::Title | Self::Subtitle | Self::Content => {
+                &[24, 30, 36, 42, 48, 54, 60, 66, 72, 84, 96, 120, 144]
+            }
             Self::Label => &[30, 40, 50, 60, 70, 80, 90, 100],
             Self::Copyright => &[14, 18, 20, 24, 28, 32, 36, 42, 48, 60, 72],
         }
@@ -349,8 +369,8 @@ impl Field {
     fn lead(self, menu: Menu) -> usize {
         match (self, menu) {
             (Self::Size, Menu::Label) => 0,
-            (Self::Size, Menu::Song | Menu::Default) => 2,
-            (Self::Size | Self::Opacity, _) => 1,
+            (Self::Size, Menu::Copyright) | (Self::Opacity, _) => 1,
+            (Self::Size, _) => 2,
             (Self::Left | Self::Top | Self::Right | Self::Bottom, _) => 1,
             _ => 0,
         }
@@ -619,6 +639,9 @@ impl Draft {
             Menu::Label => &self.fonts.label,
             Menu::Copyright => &self.copyright,
             Menu::Default => &self.fonts.default,
+            Menu::Title => &self.fonts.title,
+            Menu::Subtitle => &self.fonts.subtitle,
+            Menu::Content => &self.fonts.content,
         }
     }
 
@@ -628,6 +651,9 @@ impl Draft {
             Menu::Label => &mut self.fonts.label,
             Menu::Copyright => &mut self.copyright,
             Menu::Default => &mut self.fonts.default,
+            Menu::Title => &mut self.fonts.title,
+            Menu::Subtitle => &mut self.fonts.subtitle,
+            Menu::Content => &mut self.fonts.content,
         }
     }
 
@@ -648,8 +674,8 @@ pub(crate) struct FontOptions {
     pub(crate) draft: Option<Draft>,
     open: Option<Menu>,
     page: Page,
-    stops: [[FocusHandle; STOPS]; 4],
-    resets: [FocusHandle; 4],
+    stops: [[FocusHandle; STOPS]; Menu::ALL.len()],
+    resets: [FocusHandle; Menu::ALL.len()],
     label_focus: FocusHandle,
     /// The listed words as they are typed, read on OK.
     words: Entity<TextInput>,
@@ -748,6 +774,33 @@ impl Operator {
             flip,
             cx,
         )
+    }
+
+    /// The Presentations tab, as in the manual's picture (EW8-OBS-122).
+    pub(super) fn presentation_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let rows = [
+            (Menu::Title, Msg::KindTitle),
+            (Menu::Subtitle, Msg::SampleSubtitle),
+            (Menu::Content, Msg::SampleContent),
+        ];
+        let rows = rows.map(|(menu, name)| {
+            let row = div().child(t!(name)).into_any_element();
+            self.font_menu(menu, row, true, cx)
+        });
+        let hint = div().text_size(px(TEXT_SMALL)).text_color(rgb(MUTED));
+        div()
+            .debug_selector(|| "options-presentations-page".into())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t!(Msg::OptionsPresentationLayout)),
+            )
+            .child(hint.child(t!(Msg::OptionsPresentationHint)))
+            .children(rows)
+            .into_any_element()
     }
 
     /// A row with the button of a menu at its end, and the menu while it is open.

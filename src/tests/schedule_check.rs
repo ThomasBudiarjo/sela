@@ -316,6 +316,52 @@ fn compare_shows_the_words_as_written(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn compare_shows_the_words_of_boxes_as_written(cx: &mut TestAppContext) {
+    use sela::element::{Elements, Role, SlideKind};
+    let mut f = start(cx);
+    let titled = |mut song: Song, words: &str| {
+        let mut elements = Elements::of_kind(SlideKind::Title);
+        elements.holding_mut(Role::Title).unwrap().words = words.into();
+        song.sections[0].elements = elements;
+        song.sections[0].lyrics.clear();
+        song
+    };
+    let mut repository = Repository::open(&f.library).unwrap();
+    let song = repository.song(f.hymn).unwrap();
+    let source = repository
+        .save_song(Some(f.hymn), titled(song.clone(), "welcome home"))
+        .unwrap();
+    let item = Item {
+        source: f.hymn,
+        song: titled(song, "Welcome Home"),
+        arrangement: None,
+        theme: None,
+        remarks: None,
+    };
+    assert_ne!(source, f.hymn);
+    let file = ScheduleFile {
+        title: "Sunday".into(),
+        items: vec![item; 4],
+        scripture: Vec::new(),
+    };
+    std::fs::write(&f.file, schedule_file::encode(&file).unwrap()).unwrap();
+    f.operator.update(&mut f.cx, |o, _| {
+        o.settings.current.fonts.title.capitals = Some(sela::capitals::Capitals::Words);
+    });
+    f.read();
+    f.cx.run_until_parked();
+    double_click(&mut f.cx, "check-row-0");
+    f.cx.run_until_parked();
+    let sides = f.operator.read_with(&f.cx, |o, _| {
+        o.schedule_check.probe_compared().expect("Compare is open")
+    });
+    assert_eq!(
+        [&sides[0][0], &sides[1][0]],
+        ["Welcome Home", "welcome home"]
+    );
+}
+
+#[gpui::test]
 fn a_song_changed_meanwhile_is_not_overwritten(cx: &mut TestAppContext) {
     let mut f = start(cx);
     f.read();

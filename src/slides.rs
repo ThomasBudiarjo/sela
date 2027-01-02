@@ -1112,18 +1112,25 @@ fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opti
     (size >= 1.).then_some(size.floor() as u16)
 }
 
-/// The words of `slide` with a break where a line of this size would be wider than
-/// the box, when its format says so. A word that is wider by itself stays whole.
+/// The words of `slide` for this size: `wrapped` when its format says so.
 fn broken<'a>(slide: &'a Slide, resolved: &Resolved, width: u32, size: u16) -> Cow<'a, str> {
-    let words = Cow::Borrowed(slide.text.as_str());
-    let (true, Some(measure)) = (slide.wraps(), Measure::of(resolved, Part::Words, 1.)) else {
-        return words;
+    match slide.wraps() {
+        true => wrapped(&slide.text, resolved, width, size),
+        false => Cow::Borrowed(&slide.text),
+    }
+}
+
+/// `words` with a break where a line of this size would be wider than the box. A
+/// word that is wider by itself stays whole.
+fn wrapped<'a>(words: &'a str, resolved: &Resolved, width: u32, size: u16) -> Cow<'a, str> {
+    let Some(measure) = Measure::of(resolved, Part::Words, 1.) else {
+        return Cow::Borrowed(words);
     };
     // As `fill_in` counts, so that the fitted size is one the lines fit at.
     let most = (width as f32 / f32::from(size) - measure.margin) / SHAPING;
     let length = |text: &str| -> f32 { text.chars().filter_map(|c| measure.advance(c)).sum() };
-    let mut text = String::with_capacity(slide.text.len());
-    for (at, line) in slide.text.split('\n').enumerate() {
+    let mut text = String::with_capacity(words.len());
+    for (at, line) in words.split('\n').enumerate() {
         if at > 0 {
             text.push('\n');
         }
@@ -1157,7 +1164,12 @@ fn fit_slide(slide: &Slide, resolved: &Resolved, room: TextBox) -> Option<u16> {
         return whole;
     }
     let fits = |size| fit(&broken(slide, resolved, room.width, size)) >= Some(size);
-    // Unbroken, a long line may fit at no size at all.
+    largest(whole, fits)
+}
+
+/// The largest size that fits. `whole` is what fits without breaks: a long line may
+/// fit at no size at all.
+fn largest(whole: Option<u16>, fits: impl Fn(u16) -> bool) -> Option<u16> {
     let (mut low, mut high) = (whole.unwrap_or(0), MAX_FONT_SIZE);
     while low < high {
         let size = high - (high - low) / 2;
@@ -1169,27 +1181,36 @@ fn fit_slide(slide: &Slide, resolved: &Resolved, room: TextBox) -> Option<u16> {
     (low > 0).then_some(low)
 }
 
-/// The size of an element's words in output pixels: its own, or as large as fits,
-/// and never more than that.
-pub(crate) fn box_size(
-    text: &str,
+/// The words of an element with their breaks, and their size in output pixels: its
+/// own, or as large as fits, and never more than that.
+pub(crate) fn box_words<'a>(
+    text: &'a str,
     resolved: &Resolved,
     format: &SlideFormat,
     (width, height): (u32, u32),
     scale: f32,
-) -> Option<u16> {
+) -> Option<(Cow<'a, str>, u16)> {
     let room = TextBox {
         x: 0,
         y: 0,
         width,
         height,
     };
-    let most = fill_in(text, &Marks::default(), resolved, room)?;
-    let size = match format.size {
-        Some(Size::Fixed(size)) => most.min((f32::from(size) * scale).round().max(1.)),
-        _ => most,
+    let own = match format.size {
+        Some(Size::Fixed(size)) => (f32::from(size) * scale).round().max(1.),
+        _ => f32::from(MAX_FONT_SIZE),
     };
-    (size >= 1.).then_some(size.floor() as u16)
+    let fit = |text: &str| {
+        let size = fill_in(text, &Marks::default(), resolved, room)?.min(own);
+        (size >= 1.).then_some(size.floor() as u16)
+    };
+    let whole = fit(text);
+    if format.wrap != Some(true) {
+        return Some((text.into(), whole?));
+    }
+    let broken = |size| wrapped(text, resolved, width, size);
+    let size = largest(whole, |size| fit(&broken(size)) >= Some(size))?;
+    Some((broken(size), size))
 }
 
 /// Shaped, letters can be a bit wider than one by one.

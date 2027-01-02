@@ -269,7 +269,7 @@ const MAIN_OUTPUT_TABS: [(Msg, &str, bool); 6] = [
     (Msg::OptionsTabGeneral, "general", true),
     (Msg::OptionsTabSong, "song", true),
     (Msg::OptionsTabScripture, "scripture", true),
-    (Msg::TabPresentations, "presentations", false),
+    (Msg::TabPresentations, "presentations", true),
     (Msg::OptionsTabTransitions, "transitions", true),
     (Msg::ToolbarAlerts, "alerts", true),
 ];
@@ -1097,6 +1097,8 @@ impl Operator {
         let alerts_page = alerts_tab.then(|| self.alert_options_page(cx));
         let scripture_tab = main_output && self.settings.song.tab == OptionsTab::Scripture;
         let scripture_page = scripture_tab.then(|| self.scripture_options_page(cx));
+        let presentation_tab = main_output && self.settings.song.tab == OptionsTab::Presentations;
+        let presentation_page = presentation_tab.then(|| self.presentation_page(cx));
         let transitions_tab = main_output && self.settings.song.tab == OptionsTab::Transitions;
         let transitions_page = transitions_tab.then(|| self.transitions_page(cx));
         let general_tab = main_output && self.settings.song.tab == OptionsTab::General;
@@ -1212,6 +1214,15 @@ impl Operator {
                                 .children(scripture_page.map(|page| {
                                     div()
                                         .id("options-scripture")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .p(px(DIALOG_PAD))
+                                        .child(page)
+                                }))
+                                .children(presentation_page.map(|page| {
+                                    div()
+                                        .id("options-presentation")
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()

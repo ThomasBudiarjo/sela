@@ -579,6 +579,7 @@ impl Operator {
             theme_key: look.key(),
             theme_stamp: look.stamp(),
             fonts_stamp: fonts.stamp(),
+            fonts_key: fonts.key(VERSES.kind),
             tried: entry.is_none() && self.themes.composed_for(version).is_some(),
             theme_name: theme_name(&look.theme),
             own_theme: None,

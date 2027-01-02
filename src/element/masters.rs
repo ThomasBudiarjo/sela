@@ -5,7 +5,7 @@
 use super::{Element, Elements, Role, SlideKind};
 use crate::{
     background::Background,
-    format::{Align, SlideFormat},
+    format::{Align, Margins, SlideFormat},
     theme::{MAX_NAME, Theme, ThemeId, name_ok},
     timing::Timing,
 };
@@ -144,7 +144,7 @@ impl Masters {
         let own = Self::built_in();
         let mut all = own.all.clone();
         for element in &mut all.list {
-            element.format = text_look(format).over(&element.format);
+            element.format = format.text_look().over(&element.format);
         }
         all.list.splice(0..0, standing.list.iter().cloned());
         own.with(None, all)
@@ -153,7 +153,7 @@ impl Masters {
     /// The look of words that are not in a box: that of the Master's content.
     pub(crate) fn look(&self) -> SlideFormat {
         let content = self.all.holding(Role::Content);
-        let look = content.map(|content| text_look(&content.format));
+        let look = content.map(|content| content.format.text_look());
         let look = look.unwrap_or_default();
         SlideFormat {
             // Which they have anyway.
@@ -450,6 +450,27 @@ impl Masters {
 }
 
 impl Elements {
+    /// Writes the words of its boxes as the `font` of each says, where the boxes are
+    /// as Sela has them. What a slide, its master or its theme changed stays.
+    pub(crate) fn write_in(&mut self, font: impl Fn(Role) -> SlideFormat) {
+        let Some(kind) = self.kind else {
+            return;
+        };
+        for element in &mut self.list {
+            let Some(role) = element.role else {
+                continue;
+            };
+            let own = kind.space(role);
+            let mut format = font(role).over(&own.format);
+            format.margins = format.margins.map(|m| within(m, element));
+            let new = Element {
+                format,
+                ..own.clone()
+            };
+            pass_on(&own, &new, element, false);
+        }
+    }
+
     /// Puts the boxes of a master in front of what stands there, as on its
     /// slides. Where the one at `at` is afterwards.
     pub fn boxes_in_front(&mut self, at: Option<usize>) -> Option<usize> {
@@ -462,15 +483,27 @@ impl Elements {
     }
 }
 
-/// What a look says of words wherever they stand: not their size, their place in
-/// a box or its margins.
-fn text_look(format: &SlideFormat) -> SlideFormat {
-    SlideFormat {
-        size: None,
-        valign: None,
-        margins: None,
-        timing: None,
-        ..format.clone()
+/// So much smaller that half of the room in its shape is left for its words.
+fn within(margins: Margins, element: &Element) -> Margins {
+    let (frame, [x0, y0, x1, y1]) = (element.frame, element.shape.room());
+    let fit = |a: u16, b: u16, side: u32, room: f32| {
+        let (both, most) = (
+            u32::from(a) + u32::from(b),
+            (side as f32 * room / 2.) as u32,
+        );
+        let less = |one: u16| (u32::from(one) * most / both) as u16;
+        match both > most {
+            true => (less(a), less(b)),
+            false => (a, b),
+        }
+    };
+    let (left, right) = fit(margins.left, margins.right, frame.width, 1. - x0 - x1);
+    let (top, bottom) = fit(margins.top, margins.bottom, frame.height, 1. - y0 - y1);
+    Margins {
+        left,
+        top,
+        right,
+        bottom,
     }
 }
 
@@ -509,6 +542,10 @@ fn pass_on(before: &Element, after: &Element, to: &mut Element, all: bool) {
     pass(&was.shadow, &new.shadow, &mut old.shadow, all);
     pass(&was.margins, &new.margins, &mut old.margins, all);
     pass(&was.size, &new.size, &mut old.size, all);
+    pass(&was.capitals, &new.capitals, &mut old.capitals, all);
+    pass(&was.script, &new.script, &mut old.script, all);
+    pass(&was.opacity, &new.opacity, &mut old.opacity, all);
+    pass(&was.wrap, &new.wrap, &mut old.wrap, all);
 }
 
 #[cfg(test)]

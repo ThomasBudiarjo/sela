@@ -54,7 +54,8 @@ format.
    is never re-enabled by a theme. Between the theme and the built-in default are the fonts of
    Options › Main Output (M1-16a): for songs the Song Font, then the Default Font
    (`output_fonts::OutputFonts::dress`); for verses the Scripture font, then the Default Font.
-   Presentations have neither. They are not part of a theme or a snapshot: they belong to the
+   For presentations the Title, Subtitle or Content Font of each box, then how the Default Font looks
+   (`OutputFonts::dress_presentation`; rules in [operator shell](operator-shell.md)). They are not part of a theme or a snapshot: they belong to the
    profile, so a schedule opened elsewhere has the fonts of that computer. `Item::fonts_stamp`
    loads Preview and the Schedule's slides again when they change; Live keeps what it has.
 3. **Background**: slide's own → song master (M1-05h) → theme background →

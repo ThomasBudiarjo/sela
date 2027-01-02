@@ -162,7 +162,7 @@ fn capitals() -> impl Strategy<Value = Option<Capitals>> {
     proptest::option::of(proptest::sample::select(&Capitals::ALL[..]))
 }
 
-/// A font of Options, which has no time but what only Options say. Boxed: four of
+/// A font of Options, which has no time but what only Options say. Boxed: seven of
 /// them overflow the stack.
 fn fonts() -> BoxedStrategy<SlideFormat> {
     let edge = (
@@ -241,6 +241,12 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             (any::<bool>(), any::<String>(), capitals(), capitals()),
             labels(),
             output(),
+            (
+                fonts(),
+                fonts(),
+                fonts(),
+                [capitals(), capitals(), capitals()],
+            ),
         ),
     )
         .prop_map(
@@ -261,10 +267,12 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     (on, words, all, songs),
                     labels,
                     (output_place, screen_margins, live_on_start),
+                    (mut title, mut subtitle, mut content, boxes),
                 ),
             )| {
                 (default.capitals, song.capitals) = (all, songs);
                 label.timing = None;
+                [title.capitals, subtitle.capitals, content.capitals] = boxes;
                 let mut settings = Settings {
                     output_monitor,
                     output_place,
@@ -286,6 +294,9 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                         show_label,
                         label,
                         label_percent,
+                        title,
+                        subtitle,
+                        content,
                     },
                     ..Settings::default()
                 };

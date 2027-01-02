@@ -175,7 +175,13 @@ Each button opens its choices under it: font, size, color, style, outline, shado
 margins and capitals. **Automatic** says nothing, so the next font in line is used. **Reset**
 makes all of them automatic again; the label stays underlined. Preview changes with
 **OK**. Press **Go Live** to send the new look; until then Live stays as it is.
-Presentations do not use these fonts, and the Song Editor does not show them.
+The editors do not show these fonts.
+
+**Main Output › Presentations** has **Title Font**, **Subtitle Font** and **Content
+Font**, for the boxes of a presentation. Content Font is also for Scripture boxes.
+What you changed in a slide, its Masters or its theme stays. The Default Font is
+used after them, without its size, vertical place and margins. A text box that you
+added yourself keeps its own look.
 
 The tab **Format** sets **Capitals**: as written, the first letter of each line, or
 all letters. In Song Font you can also tick **Capitalize the first letter of these

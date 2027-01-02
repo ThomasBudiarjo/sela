@@ -1103,11 +1103,21 @@ alerts.rs` holds the panel, `src/operator/options/alerts.rs` the Options page.
 
 ## Fonts of Main Output (M1-16a, 2027-01-01)
 
-Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/output_fonts.rs`,
-`src/operator/options/fonts.rs`, `slides::Footer`.
+Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119, EW8-OBS-122). Code: `src/output_fonts.rs`,
+`src/operator/options/fonts.rs`, `slides::Footer`, `Elements::write_in`.
 
 - **Order.** Slide, theme, Song Font, Default Font, Sela's own look, field by field
   ([themes](themes.md#inheritance-explicit-field-by-field)). How EW ranks them is not known (PP-OPT-02).
+- **Presentations** (2027-01-02) have a tab with Title, Subtitle and Content Font. For a box of a slide:
+  what the slide, its masters or its theme changed, then the font of its role, then the Default Font, then
+  Sela's own box. A property counts as changed when it differs from Sela's own box, as masters decide it
+  (`pass_on`), so one set by hand to just that value takes the font. Of the Default Font a box has only how
+  letters look, not size, vertical place or margins, which would undo the layout of every slide. A Scripture
+  box has the Content Font, and words in no box have it too, over the whole Default Font. A locked box and a
+  text box added to a slide stay as they were made. Margins leave half of the room in
+  its shape for the words. There is no label and no list of words. All of this is a best guess (PP-OPT-02).
+- **Live** keeps the faces it has when Options change, until the next Go Live (`Projected::fonts`).
+  Only the fonts an item uses count (`OutputFonts::key`): a new Title Font leaves a live song the same item.
 - **Menus.** EW opens a small window with tabs; here the same tabs open under the row, so that
   lists, Tab and a small window work.
 - **Superscript and Subscript** are one choice, Position. They are for the words as a whole: letters of
@@ -1151,17 +1161,19 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
   (`text::STRIP`) only when its color is not that of the words.
 - **Fonts that are missing.** Preview names them, those of Options too. The check of an opened
   schedule (`src/preflight.rs`) does not: it looks at what belongs to the schedule.
-- **Settings.** `font_default`, `font_song`, `font_label` and `font_copyright` hold
+- **Settings.** `font_default`, `font_song`, `font_label`, `font_title`, `font_subtitle`,
+  `font_content` and `font_copyright` hold
   `SlideFormat::encode` in hexadecimal, so the library's bounds apply; `font_default_capitals` and
-  `font_song_capitals` are keys of their own, which an older Sela passes by, and so are `_script`,
+  the same of the song and presentation fonts are keys of their own, which an older Sela passes by, and so are `_script`,
   `_opacity`, `_wrap` and `_outline` (place and join) of the same fonts; with `font_label_show=1` and
   `font_label_size=`, `font_words=1` and `font_word_list=` all are written only when not the default. A damaged value keeps the default.
 
-Themes and the editors have neither capitals nor these details yet (M1-05j, M1-05k, M1-05l): what
+Boxes of a slide are drawn with all of this (`element::paint`), but themes and the editors cannot
+set capitals or these details yet (M1-05j, M1-05k, M1-05l): what
 `SlideFormat::stored` leaves out needs a place in the codec, and a library or schedule version of its own.
 
-Tests: `tests::output_fonts`, `output_fonts`, `capitals`, `settings`, `slides`, `text`. Native:
-`scripts/output-fonts-x11.py`.
+Tests: `tests::output_fonts`, `output_fonts`, `capitals`, `settings`, `slides`, `text`,
+`element::paint`. Native: `scripts/output-fonts-x11.py`, `scripts/presentation-fonts-x11.py`.
 
 ## Slide Labels (M1-16a, 2027-01-01)
 

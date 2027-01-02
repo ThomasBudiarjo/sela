@@ -4,8 +4,8 @@
 //! opacities are applied where the masks are blended, not here.
 use crate::{
     fonts,
-    format::{Align as HAlign, Join, LinePlace, MAX_OPACITY, SlideFormat, VAlign},
-    scene::{Marks, OutlineStyle, Part, PartFace, PreparedCue, ShadowStyle, Side, TextStyle},
+    format::{Align as HAlign, Join, LineEdge, LinePlace, MAX_OPACITY, SlideFormat, VAlign},
+    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, Side, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 use cosmic_text::{
@@ -157,24 +157,12 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
             }
         }
         if let Some(line) = style.outline {
-            let (out, inside) = reach(&line, extent.height);
-            outline.copy_from_slice(&fill);
-            match line.edge.join {
-                Join::Round => dilate(&mut outline, width, height, out),
-                join => {
-                    for (path, bold) in paths.iter().zip(bolder) {
-                        let place = (lyrics.x as f32, lyrics.y as f32);
-                        if let Some(path) = path.as_ref().filter(|_| out > 0.) {
-                            stroke(&mut outline, (width, height), path, place, out + bold, join);
-                        }
-                    }
-                }
-            }
-            if inside > 0. {
-                let mut left = fill.clone();
-                erode(&mut left, width, height, inside);
-                core = Some(left);
-            }
+            let place = Transform::from_translate(lyrics.x as f32, lyrics.y as f32);
+            let paths = paths.into_iter().zip(bolder);
+            let paths = paths.filter_map(|(path, bold)| Some((path?.transform(place)?, bold)));
+            let size = f32::from(line.size) * extent.height as f32 / REFERENCE_HEIGHT as f32;
+            let paths: Vec<_> = paths.collect();
+            (outline, core) = outlined(&fill, (width, height), line.edge, size, &paths);
         }
     }
     if let Some(strip) = cue.footer() {
@@ -255,26 +243,42 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
     })
 }
 
-/// How far an outline reaches out of the letters and into them, in pixels.
-fn reach(line: &OutlineStyle, height: u32) -> (f32, f32) {
-    let size = f32::from(line.size) * height as f32 / REFERENCE_HEIGHT as f32;
-    match line.edge.place {
-        LinePlace::Outer => (size, 0.),
-        LinePlace::Center => (size / 2., size / 2.),
-        LinePlace::Inner => (0., size),
+/// The outline of the letters in `fill`, `line` pixels wide, and what it leaves of
+/// them when it reaches into them. `paths` are their edges, each with how much
+/// bolder the letters are; round corners need none.
+pub(crate) fn outlined(
+    fill: &[u8],
+    (width, height): (usize, usize),
+    edge: LineEdge,
+    line: f32,
+    paths: &[(Path, f32)],
+) -> (Vec<u8>, Option<Vec<u8>>) {
+    let (out, inside) = match edge.place {
+        LinePlace::Outer => (line, 0.),
+        LinePlace::Center => (line / 2., line / 2.),
+        LinePlace::Inner => (0., line),
+    };
+    let mut outline = fill.to_vec();
+    match edge.join {
+        Join::Round => dilate(&mut outline, width, height, out),
+        join if out > 0. => {
+            for (path, bold) in paths {
+                stroke(&mut outline, (width, height), path, out + bold, join);
+            }
+        }
+        _ => {}
     }
+    let core = (inside > 0.).then(|| {
+        let mut left = fill.to_vec();
+        erode(&mut left, width, height, inside);
+        left
+    });
+    (outline, core)
 }
 
 /// Adds the pixels up to `radius` from the edge of `path`, with the corners of
 /// `join`. `dilate` knows round ones only.
-fn stroke(
-    mask: &mut [u8],
-    (width, height): (usize, usize),
-    path: &Path,
-    (x, y): (f32, f32),
-    radius: f32,
-    join: Join,
-) {
+fn stroke(mask: &mut [u8], (width, height): (usize, usize), path: &Path, radius: f32, join: Join) {
     let pen = Stroke {
         width: 2. * radius,
         line_join: match join {
@@ -288,12 +292,7 @@ fn stroke(
     let drawn = Mask::new(width as u32, height as u32);
     if let (Some(line), Some(mut drawn)) = (line, drawn) {
         // Its pieces overlap: each point inside any of them is on the line.
-        drawn.fill_path(
-            &line,
-            FillRule::Winding,
-            true,
-            Transform::from_translate(x, y),
-        );
+        drawn.fill_path(&line, FillRule::Winding, true, Transform::identity());
         for (all, own) in mask.iter_mut().zip(drawn.data()) {
             *all = (*all).max(*own);
         }
@@ -331,7 +330,7 @@ fn erode(mask: &mut [u8], width: usize, height: usize, radius: f32) {
 /// over the other. `core` is what the outline leaves of the letters: in the rest
 /// of them it covers them by its `opacity`, and nowhere is it seen through them.
 /// `of` is the opacity of the letters at a pixel.
-fn weigh(
+pub(crate) fn weigh(
     fill: &mut [u8],
     core: Option<&[u8]>,
     outline: &mut [u8],
@@ -379,6 +378,15 @@ pub fn fill(
     )
 }
 
+/// The words of an element in a box of their own.
+pub struct Boxed {
+    pub ink: Vec<u8>,
+    /// Their edges, when the corners of their outline need them.
+    pub path: Option<Path>,
+    /// How much bolder than these the letters are.
+    pub bolder: f32,
+}
+
 /// The words of an element (M4-01a) in a box of their own, as large as its format
 /// says or as fits, without outline or shadow. `None` when not even the smallest
 /// letters fit. `scale` is output pixels per reference pixel.
@@ -388,20 +396,33 @@ pub fn boxed(
     format: &SlideFormat,
     (width, height): (u32, u32),
     scale: f32,
-) -> Option<Vec<u8>> {
+) -> Option<Boxed> {
     let words = crate::stage::covered(text, face.face().bytes(), face.face().index())?;
-    let size = slides::box_size(&words, face, format, (width, height), scale)?;
-    let (bytes, index) = (face.face().bytes(), face.face().index());
+    let (words, size) = slides::box_words(&words, face, format, (width, height), scale)?;
     let style = slides::style_of(format, face);
+    let own = FaceRef {
+        font: face.face().bytes(),
+        index: face.face().index(),
+        italic: style.italic,
+    };
+    let text = (&*words, &Marks::default());
     // The fit measures letters one by one; shaped they can be a bit wider.
     let mut fitted = f32::from(size);
     while fitted >= 1. {
-        match glyph_coverage(bytes, index, &words, width, height, fitted, &style) {
-            Ok(mut ink) => {
+        match part_coverage(
+            [Some(own), None, None],
+            text,
+            (width, height),
+            fitted,
+            &style,
+        ) {
+            Ok(([mut ink, ..], [path, ..])) => {
+                let mut bolder = 0.;
                 if style.synth_bold {
-                    dilate(&mut ink, width as usize, height as usize, fitted / 48.);
+                    bolder = fitted * style.script.share() / 48.;
+                    dilate(&mut ink, width as usize, height as usize, bolder);
                 }
-                return Some(ink);
+                return Some(Boxed { ink, path, bolder });
             }
             Err(TextError::Overflow) => fitted = (fitted * 0.9).floor(),
             Err(_) => return None,

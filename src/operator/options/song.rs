@@ -7,8 +7,9 @@
 use super::{fonts::Menu, *};
 use sela::slides::{CopyrightOptions, MAX_LICENSE_INFO};
 
-/// Tab headers sit before the page controls in the Tab order.
-pub(super) const TAB_HEADER_INDEX: isize = 760;
+/// Tab headers sit between the sections (`stage::SECTION_TAB_INDEX`) and the page
+/// controls in the Tab order.
+pub(super) const TAB_HEADER_INDEX: isize = 770;
 /// Between them is the Copyright Font (`fonts::Menu`).
 const CHECK_TABS: [isize; 2] = [815, 828];
 const LICENSE_TAB: isize = 829;
@@ -20,16 +21,18 @@ pub(crate) enum OptionsTab {
     General,
     Song,
     Scripture,
+    Presentations,
     Transitions,
     Alerts,
 }
 
 impl OptionsTab {
     /// Every choosable tab, in strip order (one focus handle each).
-    const ALL: [OptionsTab; 5] = [
+    const ALL: [OptionsTab; 6] = [
         Self::General,
         Self::Song,
         Self::Scripture,
+        Self::Presentations,
         Self::Transitions,
         Self::Alerts,
     ];
@@ -39,6 +42,7 @@ impl OptionsTab {
             Self::General => "general",
             Self::Song => "song",
             Self::Scripture => "scripture",
+            Self::Presentations => "presentations",
             Self::Transitions => "transitions",
             Self::Alerts => "alerts",
         }
@@ -172,8 +176,7 @@ impl Operator {
         }
     }
 
-    /// The Main Output tab strip: General, Song, Scripture, Transitions and Alerts can be
-    /// chosen, the other observed tabs are shown as not available yet.
+    /// The Main Output tab strip.
     pub(crate) fn options_tabs(
         &mut self,
         tabs: &[(Msg, &'static str, bool)],

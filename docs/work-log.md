@@ -58,8 +58,9 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
    Copyright Font, capitals, the table of Slide Labels, screen margins, custom position and Live
-   output at start, and the other details of the font menus, on Linux (records at the end). Next:
-   PP-OPT-02 to PP-OPT-04 with EW; open are the fonts of the Presentations tab and the Foldback.
+   output at start, the other details of the font menus and the fonts of presentations, on Linux (records at the end). Next:
+   PP-OPT-02 to PP-OPT-04 with EW; open are margins and custom
+   position of the Foldback.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6743,3 +6744,25 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the Windows cross-check and 37 X11 scripts. Only these lines changed afterwards.
 - Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
 - Next: the same in the Format pane and in themes (M1-05j, M1-05k, M1-05l), or the next ticket of the gaps.
+
+### M1-16a — Fonts of presentations (2027-01-02)
+
+- State: **active** (EW8-OBS-122, THO-1004). Options › Main Output › Presentations has Title, Subtitle and
+  Content Font with all choices of the Default Font. Boxes of slides are now drawn with opacity, Position,
+  all outlines and joins, word wrap and capitals. Rules: `docs/operator-shell.md`, Fonts of Main Output.
+- Decisions, best guesses until PP-OPT-02: what a slide, its masters or its theme changed comes first; of
+  the Default Font a box has only how letters look; a Scripture box has the Content Font; added text boxes
+  stay as they were made.
+- Found and fixed: after a change in Options, the faces made for Preview also landed on the same item in
+  Live. The Tab order of Options mixed tabs with sections.
+- Review of candidate `fe633955`: one major finding, margins of a font took all room in a box with a shape
+  such as a triangle, and its words vanished without a note. Three minor ones: Compare in Check Schedule
+  hid the capitals of boxes, Preview named a missing font that the slide does not use and not the one of
+  its box, and a font of presentations made a live song another item. All are fixed, each with a test.
+  297 random slides without these fonts were drawn as on `main`, pixel by pixel.
+- 49 rules were taken out one by one: each time a test failed, eleven of them only after a test was added
+  or made stricter.
+- Full gate `scripts/gate.sh` on candidate `e3bdbe5f`: PASS, 1,184 library and 851 program tests,
+  the Windows cross-check and 38 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
+- Next: margins and custom position of the Foldback, the last part of M1-16a.

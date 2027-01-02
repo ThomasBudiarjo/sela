@@ -333,7 +333,12 @@ impl ScheduleCheck {
     #[cfg(test)]
     pub(crate) fn probe_compared(&self) -> Option<[Vec<String>; 2]> {
         let sides = &self.review.as_ref()?.compare.as_ref()?.sides;
-        let words = |item: &Item| item.slides.iter().map(|slide| slide.text.clone()).collect();
+        let words = |item: &Item| {
+            item.slides
+                .iter()
+                .map(|slide| slide.said().into_owned())
+                .collect()
+        };
         Some(sides.each_ref().map(words))
     }
 }
@@ -661,9 +666,19 @@ impl Operator {
         for (item, written) in sides.iter_mut().zip([&own, &theirs]) {
             if item.slides.len() == written.len() {
                 let slides = item.slides.iter().zip(written);
-                let slides = slides.map(|(slide, written)| Slide {
-                    text: written.text.clone(),
-                    ..slide.clone()
+                let slides = slides.map(|(slide, written)| {
+                    let mut slide = slide.clone();
+                    slide.text = written.text.clone();
+                    for role in sela::element::Role::ALL {
+                        let both = (
+                            slide.elements.holding_mut(role),
+                            written.elements.holding(role),
+                        );
+                        if let (Some(shown), Some(written)) = both {
+                            shown.words = written.words.clone();
+                        }
+                    }
+                    slide
                 });
                 item.slides = slides.collect();
             }

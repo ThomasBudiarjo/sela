@@ -466,9 +466,16 @@ impl Operator {
         let mut projection = slides::project(&themed, chosen);
         let fonts = &self.settings.current.fonts;
         // A presentation has fonts of its own in EasyWorship's Options.
-        if !sela::deck::is_presentation(song) {
-            fonts.dress(&mut projection);
-        }
+        let kind = match sela::deck::is_presentation(song) {
+            true => {
+                fonts.dress_presentation(&mut projection.slides);
+                Kind::Presentation
+            }
+            false => {
+                fonts.dress(&mut projection);
+                Kind::Song
+            }
+        };
         Item {
             version,
             entry,
@@ -487,6 +494,7 @@ impl Operator {
             theme_key: applied.key(),
             theme_stamp: applied.stamp(),
             fonts_stamp: fonts.stamp(),
+            fonts_key: fonts.key(kind),
             theme_name: theme_name(&applied),
             own_theme: song.masters().theme().cloned(),
             tried: bare.is_some(),
@@ -645,10 +653,16 @@ impl Operator {
                 .and_then(|r| r.get(self.preview_slide)),
             item.slides.get(self.preview_slide),
         ) {
-            for part in Part::ALL {
-                let face = resolved.part(part);
-                let missing = face.warning().is_some();
-                let format = slide.part_format(part).filter(|_| missing);
+            let parts = Part::ALL
+                .into_iter()
+                .filter(|part| *part != Part::Words || !slide.text.trim().is_empty())
+                .map(|part| (resolved.part(part), slide.part_format(part)));
+            let boxes = slide.elements.list.iter().zip(resolved.boxes());
+            let boxes = boxes
+                .filter(|(element, _)| !element.words.trim().is_empty())
+                .map(|(element, face)| (face, Some(element.format.clone())));
+            for (face, format) in parts.chain(boxes) {
+                let format = format.filter(|_| face.warning().is_some());
                 if let Some(name) = format.and_then(|format| format.font) {
                     let note = match face.lacks_letters() {
                         true => t!(Msg::ThemeWarnLetters, name = name),

@@ -94,6 +94,8 @@ Files:
   `output-fonts-x11.py` (M1-16a, no Windows counterpart yet): sets the Default, Song, Label and
   Copyright Font in Options and reads their colors and places from a 1920x1080 audience, then
   capitals, word wrap, and the light that comes through clear letters inside their outline.
+  `presentation-fonts-x11.py` (M1-16a, no Windows counterpart yet): sets the Title, Subtitle and
+  Content Font in Options and reads the boxes of a presentation from the audience before and after.
   `slide-labels-x11.py` (M1-16a, no Windows counterpart yet): gives the chorus a color and a
   key in Options, reads the color in Live and the Song Editor, and jumps with the key.
   `output-place-x11.py` (M1-16a, no Windows counterpart yet, two monitors): sets margins with a

@@ -449,7 +449,7 @@ Common Windows prerequisites are listed once in
 
 ## Options and settings
 
-- [ ] **PP-OPT-02 Fonts of Main Output** (EW8-OBS-119, M1-16a). Steps, in a new EW profile: record
+- [ ] **PP-OPT-02 Fonts of Main Output** (EW8-OBS-119, EW8-OBS-122, M1-16a). Steps, in a new EW profile: record
   every value of Default Font, Song Font, Label Font and Copyright Font. Give Default Font, Song Font
   and a theme different colors and sizes, and look at a song with the theme, one with the default
   theme and one with a color of its own; then verses and a presentation. Show labels: on which slides,
@@ -466,7 +466,12 @@ Common Windows prerequisites are listed once in
   line, and Inner at Opacity 50. Is Word Wrapping on in a new profile? With a long line, a long word and
   a fixed size: where does it break, and do lists and Foldback break too? Sela now: letters of 65 percent
   in the same line; the shadow is seen through them and the outline is not; no join for Inner; word wrap
-  off, and only on the output. Re-run: `output-fonts-x11.py`.
+  off, and only on the output. Presentations: give Title, SubTitle and Content Font different colors and
+  sizes, and Default Font another color, size, margins and underline. Look at all kinds of slide in a new
+  presentation, in an older one, in one with a theme, and where a master or the box itself was changed;
+  at a Scripture box, a text box added by hand and an imported PowerPoint file. Sela now: slide, master,
+  theme, font of the box, how the Default Font looks; added text boxes stay.
+  Re-run: `output-fonts-x11.py`, `presentation-fonts-x11.py`.
 - [ ] **PP-OPT-03 Slide Labels** (EW8-OBS-120, M1-16a). Steps: in EW, read the colors of every row.
   Give CHORUS another color and key, add REFF, remove TAG, and try to add CHORUS again, an empty name
   and "VERSE 2". Look at Words, Slides and the slide lists, and at a label that is not in the table.

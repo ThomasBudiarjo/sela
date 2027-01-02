@@ -1,11 +1,14 @@
 //! Options › Main Output: Default Font, Song Font and "Show Verse/Chorus Label"
-//! with its Label Font (M1-16a, EW8-OBS-056). What a slide or its theme says comes
-//! first, then the Song Font, then the Default Font, then Sela's own look.
+//! with its Label Font, and the Title, Subtitle and Content Font of presentations
+//! (M1-16a, EW8-OBS-056, EW8-OBS-122). What a slide or its theme says comes first,
+//! then the font of its kind, then the Default Font, then Sela's own look.
 use crate::{
     capitals::{self, Capitals, Listed},
+    element::Role,
     format::SlideFormat,
     scene::Side,
-    slides::{MAX_TEXT_BYTES, Projection, Reference, Verse, VerseFont},
+    slides::{MAX_TEXT_BYTES, Projection, Reference, Slide, Verse, VerseFont},
+    theme::Kind,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -14,7 +17,8 @@ pub const LABEL_SIZES: std::ops::RangeInclusive<u8> = 30..=100;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct OutputFonts {
-    /// Of the words of songs and Bible verses.
+    /// Of all words. The boxes of a presentation keep their own size, place and
+    /// margins under it.
     pub default: SlideFormat,
     pub song: SlideFormat,
     /// Of songs only: no list changes the text of a Bible.
@@ -23,6 +27,11 @@ pub struct OutputFonts {
     /// Its font, style, underline and color. The rest follows the words.
     pub label: SlideFormat,
     pub label_percent: u8,
+    /// Of the boxes of a presentation.
+    pub title: SlideFormat,
+    pub subtitle: SlideFormat,
+    /// Of all its other words too.
+    pub content: SlideFormat,
 }
 
 impl Default for OutputFonts {
@@ -38,8 +47,25 @@ impl Default for OutputFonts {
                 ..SlideFormat::default()
             },
             label_percent: 100,
+            title: SlideFormat::default(),
+            subtitle: SlideFormat::default(),
+            content: SlideFormat::default(),
         }
     }
+}
+
+/// Writes `text` in capitals, and says whether that changed it. Some are longer,
+/// such as SS: what gets too long stays as it is written.
+fn capitalize(text: &mut String, how: Option<Capitals>, listed: &[String]) -> bool {
+    if how.is_none() && listed.is_empty() {
+        return false;
+    }
+    let new = capitals::write(text, how, listed);
+    let changed = new.len() <= MAX_TEXT_BYTES && new != *text;
+    if changed {
+        *text = new;
+    }
+    changed
 }
 
 impl OutputFonts {
@@ -50,6 +76,25 @@ impl OutputFonts {
         hasher.finish()
     }
 
+    /// The `stamp` of the fonts that an item of this kind uses, so that another font
+    /// of Options does not make it another item.
+    pub fn key(&self, kind: Kind) -> u64 {
+        let (mut used, none) = (self.clone(), Self::default());
+        if kind != Kind::Presentation {
+            (used.title, used.subtitle, used.content) = (none.title, none.subtitle, none.content);
+        }
+        if kind != Kind::Song {
+            used = Self {
+                default: used.default,
+                title: used.title,
+                subtitle: used.subtitle,
+                content: used.content,
+                ..Self::default()
+            };
+        }
+        used.stamp()
+    }
+
     /// Gives the slides of a song what neither they nor their theme say, its
     /// capitals, and its labels where they begin: the further pages of a part have none, as the
     /// slides without a label in EasyWorship.
@@ -58,16 +103,10 @@ impl OutputFonts {
         let listed = self.listed.wanted();
         for (slide, page) in song.slides.iter_mut().zip(&song.pages) {
             slide.format = slide.format.over(&base);
-            if slide.format.capitals.is_some() || !listed.is_empty() {
-                let text = capitals::write(&slide.text, slide.format.capitals, &listed);
-                // Some capitals are longer, such as SS: too long is as written.
-                if text.len() <= MAX_TEXT_BYTES && text != slide.text {
-                    slide.text = text;
-                    if !slide.format.in_capitals() {
-                        // The listed words make a line wider too.
-                        slide.format.capitals = Some(Capitals::Lines);
-                    }
-                }
+            let how = slide.format.capitals;
+            if capitalize(&mut slide.text, how, &listed) && !slide.format.in_capitals() {
+                // The listed words make a line wider too.
+                slide.format.capitals = Some(Capitals::Lines);
             }
             let label = slide.label.trim();
             let first = page.is_none_or(|page| page.number == 1);
@@ -90,6 +129,29 @@ impl OutputFonts {
         }
     }
 
+    /// Gives the slides of a presentation what neither they, their masters nor
+    /// their theme say, and their capitals. Text boxes that were added to a slide
+    /// are as they were made.
+    pub fn dress_presentation(&self, slides: &mut [Slide]) {
+        let look = self.default.text_look();
+        let loose = self.content.over(&self.default);
+        for slide in slides {
+            slide.format = slide.format.over(&loose);
+            capitalize(&mut slide.text, slide.format.capitals, &[]);
+            slide.elements.write_in(|role| {
+                let own = match role {
+                    Role::Title => &self.title,
+                    Role::Subtitle => &self.subtitle,
+                    Role::Content | Role::Scripture => &self.content,
+                };
+                own.over(&look)
+            });
+            for element in &mut slide.elements.list {
+                capitalize(&mut element.words, element.format.capitals, &[]);
+            }
+        }
+    }
+
     fn label_font(&self) -> VerseFont {
         let label = &self.label;
         let style = (label.bold, label.italic);
@@ -108,8 +170,9 @@ impl OutputFonts {
 mod tests {
     use super::*;
     use crate::{
+        element::{Element, Elements, SlideKind},
         fonts::Resolved,
-        format::{Join, LineEdge, LinePlace, Outline, Size},
+        format::{Join, LineEdge, LinePlace, Margins, Outline, Script, Size, VAlign},
         scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
         slides::{self, Page, Slide},
     };
@@ -248,6 +311,202 @@ mod tests {
         let mut song = projection(vec![slide], vec![None]);
         fonts.dress(&mut song);
         song.slides.remove(0)
+    }
+
+    #[test]
+    fn a_font_counts_only_for_the_items_that_use_it() {
+        type Change = fn(&mut OutputFonts);
+        let changes: [(Change, [bool; 3]); 6] = [
+            (|f| f.default.bold = Some(true), [true; 3]),
+            (|f| f.song.bold = Some(true), [true, false, false]),
+            (|f| f.show_label = true, [true, false, false]),
+            (|f| f.title.bold = Some(true), [false, false, true]),
+            (|f| f.subtitle.bold = Some(true), [false, false, true]),
+            (|f| f.content.bold = Some(true), [false, false, true]),
+        ];
+        let plain = OutputFonts::default();
+        for (at, (change, counts)) in changes.into_iter().enumerate() {
+            let mut fonts = plain.clone();
+            change(&mut fonts);
+            let other = Kind::ALL.map(|kind| fonts.key(kind) != plain.key(kind));
+            assert_eq!(other, counts, "{at}");
+        }
+    }
+
+    fn presentation(kind: SlideKind, words: &[(Role, &str)]) -> Slide {
+        let mut slide = slide("", "");
+        slide.elements = Elements::of_kind(kind);
+        for (role, words) in words {
+            slide.elements.holding_mut(*role).unwrap().words = (*words).into();
+        }
+        slide
+    }
+
+    fn of(slide: &Slide, role: Role) -> &SlideFormat {
+        &slide.elements.holding(role).unwrap().format
+    }
+
+    #[test]
+    fn the_boxes_of_a_presentation_have_the_fonts_of_their_words() {
+        let colored = |n| SlideFormat {
+            color: Some([n; 3]),
+            ..SlideFormat::default()
+        };
+        let mut fonts = OutputFonts {
+            title: colored(1),
+            subtitle: colored(2),
+            content: colored(3),
+            song: colored(9),
+            show_label: true,
+            ..OutputFonts::default()
+        };
+        fonts.title.size = Some(Size::Fixed(54));
+        // Of the Default Font only how the letters look.
+        fonts.default = SlideFormat {
+            italic: Some(true),
+            color: Some([8; 3]),
+            size: Some(Size::Fixed(30)),
+            valign: Some(VAlign::Bottom),
+            margins: Some(Margins::default()),
+            script: Some(Script::Super),
+            opacity: Some(40),
+            wrap: Some(true),
+            ..SlideFormat::default()
+        };
+        let mut slides = SlideKind::ALL.map(|kind| presentation(kind, &[]));
+        slides[3].text = "Loose".into();
+        let own = slides.clone();
+        fonts.dress_presentation(&mut slides);
+        for (slide, own) in slides.iter().zip(&own) {
+            for role in slide.elements.kind.unwrap().roles() {
+                let n = match role {
+                    Role::Title => 1,
+                    Role::Subtitle => 2,
+                    _ => 3,
+                };
+                let (now, was) = (of(slide, *role), of(own, *role));
+                assert_eq!((now.color, now.italic), (Some([n; 3]), Some(true)));
+                let size = match role {
+                    Role::Title => Some(Size::Fixed(54)),
+                    _ => was.size,
+                };
+                assert_eq!(now.size, size);
+                assert_eq!((now.valign, now.margins), (was.valign, None));
+                let details = (now.script, now.opacity, now.wrap);
+                assert_eq!(details, (Some(Script::Super), Some(40), Some(true)));
+            }
+        }
+        // Words that are in no box are as those of a song.
+        let loose = &slides[3];
+        assert_eq!(loose.format.color, Some([3; 3]));
+        assert_eq!(loose.format.size, Some(Size::Fixed(30)));
+        assert!(loose.verse.is_none(), "no label");
+        // Without a choice nothing changes.
+        let mut same = own.clone();
+        OutputFonts::default().dress_presentation(&mut same);
+        assert_eq!(same, own);
+    }
+
+    #[test]
+    fn what_a_presentation_says_itself_stays() {
+        let mut slide = presentation(SlideKind::TitleContent, &[]);
+        let title = slide.elements.holding_mut(Role::Title).unwrap();
+        title.format.size = Some(Size::Fixed(40));
+        title.format.color = Some([7; 3]);
+        slide.elements.holding_mut(Role::Content).unwrap().locked = true;
+        let frame = slide.elements.list[0].frame;
+        slide.elements.list.push(Element::text(frame));
+        let was = slide.clone();
+        let font = SlideFormat {
+            color: Some([1; 3]),
+            size: Some(Size::Fixed(54)),
+            bold: Some(true),
+            ..SlideFormat::default()
+        };
+        let fonts = OutputFonts {
+            default: font.clone(),
+            title: font.clone(),
+            content: font,
+            ..OutputFonts::default()
+        };
+        fonts.dress_presentation(std::slice::from_mut(&mut slide));
+        let title = of(&slide, Role::Title);
+        assert_eq!(title.size, Some(Size::Fixed(40)));
+        assert_eq!((title.color, title.bold), (Some([7; 3]), Some(true)));
+        assert_eq!(slide.elements.list[1..], was.elements.list[1..]);
+    }
+
+    #[test]
+    fn margins_of_a_font_leave_room_for_the_words_of_a_box() {
+        let margins = |left, top, right, bottom| {
+            let margins = Margins {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            let fonts = OutputFonts {
+                title: SlideFormat {
+                    margins: Some(margins),
+                    ..SlideFormat::default()
+                },
+                ..OutputFonts::default()
+            };
+            // 1728 by 180.
+            let mut slide = presentation(SlideKind::TitleContent, &[]);
+            fonts.dress_presentation(std::slice::from_mut(&mut slide));
+            let m = of(&slide, Role::Title).margins.unwrap();
+            [m.left, m.top, m.right, m.bottom]
+        };
+        assert_eq!(margins(400, 30, 464, 60), [400, 30, 464, 60]);
+        assert_eq!(margins(1000, 100, 728, 200), [500, 30, 364, 60]);
+    }
+
+    /// Half of the room that the shape has, not of the box.
+    #[test]
+    fn margins_of_a_font_leave_room_in_every_shape() {
+        let margins = Margins {
+            left: 1000,
+            top: 400,
+            right: 1000,
+            bottom: 400,
+        };
+        let fonts = OutputFonts {
+            title: SlideFormat {
+                margins: Some(margins),
+                ..SlideFormat::default()
+            },
+            ..OutputFonts::default()
+        };
+        for shape in crate::element::Shape::ALL {
+            let mut slide = presentation(SlideKind::TitleContent, &[(Role::Title, "I")]);
+            slide.elements.holding_mut(Role::Title).unwrap().shape = *shape;
+            fonts.dress_presentation(std::slice::from_mut(&mut slide));
+            let faces = slide.faces(Resolved::bundled);
+            let sizes = crate::element::paint::sizes(&slide.elements, &faces);
+            assert!(sizes[0].is_some(), "{shape:?}");
+        }
+    }
+
+    #[test]
+    fn boxes_are_written_in_capitals() {
+        let words = [(Role::Title, "my stra\u{df}e"), (Role::Content, "one\ntwo")];
+        let mut slide = presentation(SlideKind::TitleContent, &words);
+        let mut fonts = OutputFonts::default();
+        fonts.title.capitals = Some(Capitals::Words);
+        fonts.content.capitals = Some(Capitals::Lines);
+        // The list is for songs.
+        fonts.listed.on = true;
+        fonts.listed.words = Listed::parse("two");
+        fonts.dress_presentation(std::slice::from_mut(&mut slide));
+        assert_eq!(slide.said(), "MY STRASSE\nOne\nTwo");
+        let mut loose = self::slide("", "one\ntwo");
+        fonts.dress_presentation(std::slice::from_mut(&mut loose));
+        assert_eq!(loose.text, "One\nTwo");
+        fonts.content.capitals = None;
+        let mut slide = presentation(SlideKind::TitleContent, &words);
+        fonts.dress_presentation(std::slice::from_mut(&mut slide));
+        assert_eq!(slide.said(), "MY STRASSE\none\ntwo");
     }
 
     #[test]

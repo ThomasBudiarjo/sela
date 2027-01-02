@@ -765,6 +765,9 @@ fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
         "font_default" => accept_font(&mut fonts.default, value),
         "font_song" => accept_font(&mut fonts.song, value),
         "font_label" => accept_font(&mut fonts.label, value),
+        "font_title" => accept_font(&mut fonts.title, value),
+        "font_subtitle" => accept_font(&mut fonts.subtitle, value),
+        "font_content" => accept_font(&mut fonts.content, value),
         "font_words" => fonts.listed.on = value == "1",
         "font_word_list" => fonts.listed.words = Listed::parse(value),
         "font_label_show" => fonts.show_label = value == "1",
@@ -773,10 +776,16 @@ fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
             fonts.label_percent = percent.unwrap_or(fonts.label_percent);
         }
         _ => {
-            if let Some(look) = key.strip_prefix("font_default_") {
-                accept_look(&mut fonts.default, look, value);
-            } else if let Some(look) = key.strip_prefix("font_song_") {
-                accept_look(&mut fonts.song, look, value);
+            for (font, name) in [
+                (&mut fonts.default, "font_default_"),
+                (&mut fonts.song, "font_song_"),
+                (&mut fonts.title, "font_title_"),
+                (&mut fonts.subtitle, "font_subtitle_"),
+                (&mut fonts.content, "font_content_"),
+            ] {
+                if let Some(look) = key.strip_prefix(name) {
+                    accept_look(font, look, value);
+                }
             }
         }
     }
@@ -788,6 +797,9 @@ fn render_fonts(fonts: &OutputFonts, copyright: &SlideFormat, text: &mut String)
         ("font_default", &fonts.default, &default.default),
         ("font_song", &fonts.song, &default.song),
         ("font_label", &fonts.label, &default.label),
+        ("font_title", &fonts.title, &default.title),
+        ("font_subtitle", &fonts.subtitle, &default.subtitle),
+        ("font_content", &fonts.content, &default.content),
         ("font_copyright", copyright, &SlideFormat::default()),
     ] {
         if !font.is_valid() {
@@ -1405,6 +1417,29 @@ mod tests {
             .fonts
             .song;
         assert!(read.in_capitals() && read.outline.is_some());
+    }
+
+    #[test]
+    fn each_font_of_a_presentation_has_keys_of_its_own() {
+        let mut settings = Settings::default();
+        let fonts = &mut settings.fonts;
+        for (n, font) in [&mut fonts.title, &mut fonts.subtitle, &mut fonts.content]
+            .into_iter()
+            .enumerate()
+        {
+            font.color = Some([n as u8; 3]);
+            font.opacity = Some(40 + n as u8);
+        }
+        let text = render(&settings);
+        for line in [
+            "font_title_opacity=40",
+            "font_subtitle_opacity=41",
+            "font_content_opacity=42",
+        ] {
+            assert!(text.contains(&format!("{line}\n")), "{text}");
+        }
+        assert_eq!(text.matches("font_").count(), 6, "{text}");
+        assert_eq!(parse(&text), Ok(settings));
     }
 
     #[test]

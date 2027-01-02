@@ -6,7 +6,7 @@ use super::{Element, Elements, INSET, Pictures, Shape};
 use crate::{
     background::Fill,
     fonts::Resolved,
-    format::Margins,
+    format::{Join, LinePlace, MAX_OPACITY, Margins},
     light::{linear, srgb},
     scene::{Extent, Film, ShadowStyle, Sheet, VideoSource},
     slides, text,
@@ -117,7 +117,8 @@ pub fn sizes(elements: &Elements, faces: &Resolved) -> Vec<Option<u16>> {
         let room = canvas.words(element)?;
         let words = lines(element);
         let words = crate::stage::covered(&words, face.face().bytes(), face.face().index())?;
-        slides::box_size(&words, face, &element.format, room.size, 1.)
+        let fitted = slides::box_words(&words, face, &element.format, room.size, 1.);
+        fitted.map(|(_, size)| size)
     };
     elements.list.iter().zip(faces.boxes()).map(size).collect()
 }
@@ -259,7 +260,11 @@ fn place<'a>(
     }
     let outline = element.format.outline.filter(|o| o.enabled);
     let edge = element.border.map_or(0., |b| f32::from(b.size) / 2.)
-        + outline.map_or(0., |o| f32::from(o.size));
+        + outline.map_or(0., |o| match o.edge.join {
+            // As far as the points of a stroke go.
+            Join::Miter => f32::from(o.size) * 4.,
+            _ => f32::from(o.size),
+        });
     let reach = (shadow + edge) * scale + 3.;
     let foot =
         a.bottom().max(b.bottom()) + element.border.map_or(0., |b| f32::from(b.size) / 2.) * scale;
@@ -458,8 +463,9 @@ impl Placed<'_> {
         Some(mask.data().to_vec())
     }
 
-    /// The words, turned with the box but never mirrored.
-    fn words(&self, canvas: Canvas) -> Option<Vec<u8>> {
+    /// The words, turned with the box but never mirrored, and for `text::outlined`
+    /// their edges.
+    fn words(&self, canvas: Canvas) -> Option<text::Boxed> {
         let element = self.element;
         if element.words.trim().is_empty() {
             return None;
@@ -474,7 +480,13 @@ impl Placed<'_> {
             smaller,
         } = canvas.words(element)?;
         let scale = canvas.scale / smaller;
-        let ink = text::boxed(&lines(element), &face, &element.format, size, scale)?;
+        let text::Boxed { ink, path, bolder } =
+            text::boxed(&lines(element), &face, &element.format, size, scale)?;
+        let on_output = |ink, to| text::Boxed {
+            ink,
+            path: path.and_then(|path| path.transform(to)),
+            bolder: bolder * smaller,
+        };
         // From the text's own box to the output.
         let turn = Transform::from_scale(smaller, smaller)
             .post_translate(left - width / 2., top - height / 2.)
@@ -502,7 +514,10 @@ impl Placed<'_> {
                     }
                 }
             }
-            return Some(out);
+            return Some(on_output(
+                out,
+                Transform::from_translate(x0 as f32, y0 as f32),
+            ));
         }
         let back = turn.invert()?;
         let at = |x: i32, y: i32| match (0..w).contains(&x) && (0..h).contains(&y) {
@@ -524,7 +539,7 @@ impl Placed<'_> {
                 *ink_here = (above * (1. - fy) + below * fy).round() as u8;
             }
         }
-        Some(out)
+        Some(on_output(out, turn))
     }
 
     fn shadow(&self, ink: &[u8], shadow: &ShadowStyle, scale: f32) -> Vec<u8> {
@@ -612,17 +627,15 @@ impl Placed<'_> {
                 *all = (*all).max(line);
             }
         }
-        if let Some(fill) = self.words(canvas) {
+        if let Some(words) = self.words(canvas) {
+            let mut fill = words.ink;
+            let path = words.path.map(|path| (path, words.bolder));
             let format = &element.format;
-            let mut outline = Vec::new();
+            let opacity = format.opacity.unwrap_or(MAX_OPACITY);
+            let (mut outline, mut core) = (Vec::new(), None);
             if let Some(style) = format.outline.filter(|o| o.enabled) {
-                outline = fill.clone();
-                text::dilate(
-                    &mut outline,
-                    size.0,
-                    size.1,
-                    f32::from(style.size) * canvas.scale,
-                );
+                let line = f32::from(style.size) * canvas.scale;
+                (outline, core) = text::outlined(&fill, size, style.edge, line, path.as_slice());
             }
             if let Some(style) = format.shadow.filter(|s| s.enabled) {
                 let ink = if outline.is_empty() { &fill } else { &outline };
@@ -630,9 +643,15 @@ impl Placed<'_> {
                 own.paint(&shadow, style.color, share(style.opacity));
             }
             if let Some(style) = format.outline.filter(|o| o.enabled) {
-                own.paint(&outline, style.color, share(style.opacity));
+                let mut over = style.opacity;
+                // As on a slide's own words (`PreparedCue::weighs_outline`).
+                if style.edge.place != LinePlace::Outer || opacity < MAX_OPACITY {
+                    text::weigh(&mut fill, core.as_deref(), &mut outline, over, |_| opacity);
+                    over = MAX_OPACITY;
+                }
+                own.paint(&outline, style.color, share(over));
             }
-            own.paint(&fill, format.color.unwrap_or([255; 3]), 1.);
+            own.paint(&fill, format.color.unwrap_or([255; 3]), share(opacity));
         }
     }
 
@@ -944,7 +963,7 @@ mod tests {
     use crate::{
         background::Background,
         element::{Border, CANVAS, Filling, Frame, Reflection},
-        format::{Shadow, Size, SlideFormat},
+        format::{LineEdge, Outline, Script, Shadow, Size, SlideFormat},
     };
 
     const OUTPUT: Extent = Extent {
@@ -980,12 +999,16 @@ mod tests {
         };
         assert!(elements.is_valid());
         let boxes = elements.list.iter().map(|e| Resolved::bundled(&e.format));
-        let faces = Resolved::bundled(&SlideFormat::default()).with_boxes(boxes.collect());
+        drawn_in(&elements, boxes.collect(), output)
+    }
+
+    fn drawn_in(elements: &Elements, boxes: Vec<Resolved>, output: Extent) -> [Option<Sheet>; 2] {
+        let faces = Resolved::bundled(&SlideFormat::default()).with_boxes(boxes);
         let go = AtomicBool::new(false);
         let Drawn {
             sheets, missing, ..
         } = sheets(
-            &elements,
+            elements,
             &faces,
             &Pictures::default(),
             &Play::Still,
@@ -1011,6 +1034,297 @@ mod tests {
 
     fn solid([r, g, b]: [u8; 3]) -> [u8; 4] {
         [r, g, b, 255]
+    }
+
+    /// A text box with `words` on a canvas of its own size.
+    fn lettered(words: &str, format: SlideFormat) -> Element {
+        let mut element = Element::text(Frame {
+            left: 300,
+            top: 150,
+            width: 1200,
+            height: 600,
+        });
+        element.words = words.into();
+        element.format = SlideFormat {
+            size: Some(Size::Fixed(288)),
+            ..format
+        };
+        element
+    }
+
+    const CANVAS_SIZE: Extent = Extent {
+        width: CANVAS.0,
+        height: CANVAS.1,
+    };
+    const BLUE: [u8; 3] = [0, 0, 255];
+
+    fn lined(edge: LineEdge, opacity: u8) -> SlideFormat {
+        SlideFormat {
+            color: Some(RED),
+            opacity: Some(opacity),
+            outline: Some(Outline {
+                enabled: true,
+                color: BLUE,
+                size: 12,
+                opacity: 100,
+                edge,
+            }),
+            ..SlideFormat::default()
+        }
+    }
+
+    /// The box of the pixels of a sheet that `is` true of, as on the output.
+    fn bounds(sheet: &Option<Sheet>, is: impl Fn([u8; 4]) -> bool) -> [u32; 4] {
+        let sheet = sheet.as_ref().unwrap();
+        let [left, top, width, _] = sheet.place;
+        let mut all = [u32::MAX, u32::MAX, 0, 0];
+        for (at, pixel) in sheet.rgba.as_chunks::<4>().0.iter().enumerate() {
+            if is(*pixel) {
+                let (x, y) = (left + at as u32 % width, top + at as u32 / width);
+                all = [all[0].min(x), all[1].min(y), all[2].max(x), all[3].max(y)];
+            }
+        }
+        all
+    }
+
+    fn lettering(element: Element) -> Option<Sheet> {
+        let [_, front] = drawn(vec![element], 0, CANVAS_SIZE);
+        front
+    }
+
+    #[test]
+    fn letters_of_a_box_have_an_opacity_and_an_outline_that_covers_none_of_them() {
+        let clear = lettering(lettered(
+            "I",
+            SlideFormat {
+                color: Some(RED),
+                opacity: Some(40),
+                ..SlideFormat::default()
+            },
+        ));
+        let plain = bounds(&clear, |p| p == [255, 0, 0, 102]);
+        assert!(plain[2] > plain[0] + 15 && plain[3] > plain[1] + 150);
+        let most = clear
+            .unwrap()
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3])
+            .max();
+        assert_eq!(most, Some(102));
+        let close = |a: u32, b: u32| a.abs_diff(b) <= 1;
+        for (place, out, inside) in [
+            (LinePlace::Outer, 12, 0),
+            (LinePlace::Center, 6, 6),
+            (LinePlace::Inner, 0, 12),
+        ] {
+            let edge = LineEdge {
+                place,
+                join: Join::Round,
+            };
+            let shown = lettering(lettered("I", lined(edge, 40)));
+            let line = bounds(&shown, |p| p == [0, 0, 255, 255]);
+            assert!(close(line[0] + out, plain[0]) && close(line[3], plain[3] + out));
+            let letters = bounds(&shown, |p| p == [255, 0, 0, 102]);
+            assert!(
+                close(letters[0], plain[0] + inside) && close(letters[3] + inside, plain[3]),
+                "{place:?}: {letters:?} in {plain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outline_of_a_box_is_seen_as_much_as_it_says() {
+        for (place, letters) in [
+            (LinePlace::Outer, 100),
+            (LinePlace::Outer, 40),
+            (LinePlace::Center, 100),
+            (LinePlace::Inner, 100),
+        ] {
+            let mut format = lined(
+                LineEdge {
+                    place,
+                    join: Join::Round,
+                },
+                letters,
+            );
+            format.outline.as_mut().unwrap().opacity = 50;
+            let shown = lettering(lettered("I", format)).unwrap();
+            let pixels = shown.rgba.as_chunks::<4>().0;
+            let half = |p: &&[u8; 4]| p[2] > 0 && p[0] == 0 && p[3].abs_diff(128) <= 1;
+            // Inside of the letters it is half over them.
+            let mixed = |p: &&[u8; 4]| p[2] > 100 && p[0] > 100 && p[3] == 255;
+            let count = (
+                pixels.iter().filter(half).count() > 500,
+                pixels.iter().filter(mixed).count() > 500,
+            );
+            let wanted = (place != LinePlace::Inner, place != LinePlace::Outer);
+            assert_eq!(count, wanted, "{place:?} {letters}");
+        }
+    }
+
+    /// Bold letters that are drawn smaller and made larger afterwards.
+    #[test]
+    fn a_sharp_outline_is_as_wide_around_bold_letters_on_a_large_output() {
+        let output = Extent {
+            width: 2 * CANVAS.0,
+            height: 2 * CANVAS.1,
+        };
+        let shown = |join, line: bool| {
+            let place = LinePlace::Outer;
+            let mut element = lettered("I", lined(LineEdge { place, join }, 100));
+            element.frame = Frame {
+                left: -1040,
+                top: 0,
+                width: 4000,
+                height: CANVAS.1,
+            };
+            if !line {
+                element.format.outline = None;
+            }
+            let face = Resolved::bundled(&element.format).with_synth_bold();
+            let elements = Elements {
+                list: vec![element],
+                ..Elements::default()
+            };
+            let [_, front] = drawn_in(&elements, vec![face], output);
+            bounds(&front, |p| p[3] >= 128)
+        };
+        let letter = shown(Join::Bevel, false);
+        for join in [Join::Round, Join::Bevel] {
+            let line = shown(join, true);
+            let out = [letter[0] - line[0], line[2] - letter[2]];
+            assert!(
+                out.iter().all(|out| out.abs_diff(24) <= 2),
+                "{join:?}: {out:?}"
+            );
+        }
+    }
+
+    /// Sharp corners are where round ones are, also in a box that is turned.
+    #[test]
+    fn the_outline_of_a_box_has_its_corners() {
+        for (rotate, flat) in [(0, true), (90, true), (30, false)] {
+            let of = |join| {
+                let place = LinePlace::Outer;
+                let mut element = lettered("H", lined(LineEdge { place, join }, 100));
+                element.rotate = rotate;
+                let shown = lettering(element);
+                let line = bounds(&shown, |p| p[3] >= 128);
+                let ink = shown.unwrap();
+                let ink = ink.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128);
+                (line, ink.count())
+            };
+            let [bevel, round, miter] = [Join::Bevel, Join::Round, Join::Miter].map(of);
+            assert!(
+                bevel.1 + 200 < miter.1 && round.1 < miter.1,
+                "{rotate}: {bevel:?} {round:?} {miter:?}"
+            );
+            for (a, b) in round.0.into_iter().zip(miter.0) {
+                assert!(!flat || a.abs_diff(b) <= 1, "{rotate}: {round:?} {miter:?}");
+            }
+        }
+    }
+
+    /// A point of a stroke goes far beyond its width.
+    #[test]
+    fn a_sharp_outline_is_not_cut_off_at_the_edge_of_its_box() {
+        let edge = LineEdge {
+            place: LinePlace::Outer,
+            join: Join::Miter,
+        };
+        let mut format = lined(edge, 100);
+        format.outline.as_mut().unwrap().size = 50;
+        let mut element = lettered("\u{25b2}", format);
+        element.format.size = Some(Size::Fixed(200));
+        let wide = |element: &Element| {
+            let [left, _, right, _] = bounds(&lettering(element.clone()), |p| p[3] > 0);
+            right - left
+        };
+        let free = wide(&element);
+        // Hardly wider than the letter.
+        element.frame.width = 200;
+        element.frame.left = 800;
+        assert_eq!(wide(&element), free);
+        element.format.outline = None;
+        let letter = wide(&element);
+        assert!(free > letter + 150, "{free} {letter}");
+    }
+
+    #[test]
+    fn a_box_breaks_long_lines_when_its_format_says_so() {
+        let words = "Many original words that go on and on in one line";
+        let of = |wrap, size| {
+            let mut element = lettered(words, SlideFormat::default());
+            element.format.size = size;
+            element.format.wrap = wrap;
+            let faces = Resolved::bundled(&element.format);
+            let elements = Elements {
+                list: vec![element.clone()],
+                ..Elements::default()
+            };
+            let size = sizes(&elements, &faces.clone().with_boxes(vec![faces]))[0].unwrap();
+            let ink = bounds(&lettering(element), |p| p[3] >= 128);
+            (size, ink[3] - ink[1])
+        };
+        let whole = of(None, None);
+        assert_eq!(of(Some(false), None), whole);
+        let broken = of(Some(true), None);
+        assert!(broken.0 > 2 * whole.0, "{broken:?} {whole:?}");
+        assert!(broken.1 > 300 && broken.1 < 600, "{broken:?} high");
+        // A size of its own is kept as long as it fits.
+        let small = whole.0 * 2;
+        let fixed = of(Some(true), Some(Size::Fixed(small)));
+        assert_eq!(fixed.0, small);
+        assert!(fixed.1 > 2 * u32::from(small));
+        assert_eq!(of(Some(true), Some(Size::Fixed(288))).0, broken.0);
+    }
+
+    #[test]
+    fn the_shadow_of_a_box_is_that_of_its_outline() {
+        let edge = LineEdge {
+            place: LinePlace::Outer,
+            join: Join::Round,
+        };
+        let mut element = lettered("I", lined(edge, 100));
+        let line = bounds(&lettering(element.clone()), |p| p[3] >= 128);
+        element.format.shadow = Some(Shadow {
+            enabled: true,
+            color: RED,
+            angle: 0,
+            offset: 60,
+            blur: 0,
+            opacity: 100,
+        });
+        let all = bounds(&lettering(element), |p| p[3] >= 128);
+        let far = line.into_iter().zip(all).map(|(a, b)| a.abs_diff(b)).max();
+        assert!(far.is_some_and(|far| far.abs_diff(60) <= 1), "{far:?}");
+    }
+
+    /// A synthetic bold is as strong as the letters are large.
+    #[test]
+    fn raised_words_of_a_box_are_as_bold_as_they_are_large() {
+        let wide = |script, bold| {
+            let element = lettered("I", SlideFormat::default());
+            let format = SlideFormat {
+                script: Some(script),
+                ..element.format
+            };
+            let mut face = Resolved::bundled(&format);
+            if bold {
+                face = face.with_synth_bold();
+            }
+            let ink = text::boxed("I", &face, &format, (1200, 600), 1.)
+                .unwrap()
+                .ink;
+            let columns = ink.iter().enumerate().filter(|(_, ink)| **ink >= 128);
+            let columns: Vec<_> = columns.map(|(at, _)| at % 1200).collect();
+            columns.iter().max().unwrap() - columns.iter().min().unwrap()
+        };
+        let bolder = |script| wide(script, true) - wide(script, false);
+        let (plain, small) = (bolder(Script::Normal), bolder(Script::Super));
+        assert!(small + 2 < plain && small > 4, "{small} {plain}");
     }
 
     #[test]

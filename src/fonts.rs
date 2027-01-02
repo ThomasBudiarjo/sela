@@ -147,6 +147,13 @@ impl Resolved {
     pub fn with_boxes(self, boxes: Vec<Self>) -> Self {
         Self { boxes, ..self }
     }
+    #[cfg(test)]
+    pub(crate) fn with_synth_bold(self) -> Self {
+        Self {
+            synth_bold: true,
+            ..self
+        }
+    }
     pub fn boxes(&self) -> &[Self] {
         &self.boxes
     }

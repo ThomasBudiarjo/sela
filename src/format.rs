@@ -205,6 +205,18 @@ impl SlideFormat {
         }
     }
 
+    /// What it says of words wherever they stand: not their size, their place in a
+    /// box or its margins.
+    pub(crate) fn text_look(&self) -> Self {
+        Self {
+            size: None,
+            valign: None,
+            margins: None,
+            timing: None,
+            ..self.clone()
+        }
+    }
+
     /// This format's fields over `base`: every field set here wins, every
     /// unset field takes `base`'s value. Lays a slide's own format over its
     /// theme, field by field (M1-08 inheritance).
