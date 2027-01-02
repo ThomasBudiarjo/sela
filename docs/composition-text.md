@@ -100,7 +100,7 @@ The M0-07a single-mask diagnostic grew into the product text path. One path
 now carries the whole per-slide `SlideFormat`: `slides::cue` resolves the
 format (face, synth flags, fitted or fixed size, alignment), then
 `audience::text::layers` renders three RGBA coverage channels (fill incl.
-underline, Outer outline by chamfer dilation, shadow by offset + box blur)
+underline, outline by chamfer dilation or along the letters' paths (M1-16a), shadow by offset + box blur)
 and the compositor blends them shadow under outline under fill, in linear
 light, with each layer's color and opacity. Point-valued effects (outline
 size, shadow offset/blur) scale by the 1080-line reference height, so the

@@ -180,6 +180,7 @@ fn built_in() -> SlideFormat {
             color: [0; 3],
             size: 1,
             opacity: 100,
+            edge: Default::default(),
         }),
         shadow: Some(Shadow {
             enabled: false,
@@ -197,6 +198,9 @@ fn built_in() -> SlideFormat {
         }),
         timing: None,
         capitals: None,
+        script: None,
+        opacity: None,
+        wrap: None,
     }
 }
 

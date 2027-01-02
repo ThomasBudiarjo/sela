@@ -2329,6 +2329,7 @@ mod tests {
                 color: [0, 0, 0],
                 size: 4,
                 opacity: 100,
+                edge: Default::default(),
             }),
             shadow: Some(sela::format::Shadow {
                 enabled: true,

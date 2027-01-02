@@ -109,7 +109,7 @@ mod tests {
     use super::*;
     use crate::{
         fonts::Resolved,
-        format::Size,
+        format::{Join, LineEdge, LinePlace, Outline, Size},
         scene::{ContentVersion, Extent, PreparedCue, RendererCapabilities},
         slides::{self, Page, Slide},
     };
@@ -341,6 +341,53 @@ mod tests {
             ..SlideFormat::default()
         };
         assert_eq!(color(own), [0, 9, 0]);
+    }
+
+    #[test]
+    fn a_strip_is_as_clear_as_the_words_unless_its_font_says() {
+        let opacity = |words: &str, own| {
+            let mut one = slide("", words);
+            one.format.opacity = Some(40);
+            let font = SlideFormat {
+                opacity: own,
+                ..SlideFormat::default()
+            };
+            let cue = cue(&one, font, Resolved::bundled).unwrap();
+            cue.footer().unwrap().style().opacity
+        };
+        assert_eq!(opacity("a", None), 40);
+        assert_eq!(opacity("a", Some(100)), 100);
+        assert_eq!(opacity("", None), 100, "there are no words");
+        assert_eq!(opacity("", Some(70)), 70);
+    }
+
+    /// An outline as wide as the letters of the strip would leave nothing of them.
+    #[test]
+    fn an_inner_outline_is_around_the_letters_of_the_strip() {
+        let mut one = slide("", "Holy");
+        let drawn = |slide: &Slide| {
+            let cue = cue(slide, SlideFormat::default(), Resolved::bundled).unwrap();
+            crate::text::layers(&cue).unwrap()
+        };
+        let plain = drawn(&one);
+        one.format.outline = Some(Outline {
+            enabled: true,
+            color: [0; 3],
+            size: 20,
+            opacity: 100,
+            edge: LineEdge {
+                place: LinePlace::Inner,
+                join: Join::Miter,
+            },
+        });
+        let inner = drawn(&one);
+        // The last lines of the screen have the strip only.
+        let strip = 1920 * 950..;
+        let ink = |mask: &[u8]| mask.iter().filter(|a| **a > 128).count();
+        assert!(ink(&plain.fill[strip.clone()]) > 500);
+        assert_eq!(inner.fill[strip.clone()], plain.fill[strip.clone()]);
+        assert!(ink(&inner.outline[strip.clone()]) > 2 * ink(&inner.fill[strip.clone()]));
+        assert!(ink(&inner.fill[..strip.start]) < ink(&plain.fill[..strip.start]));
     }
 
     fn in_capitals(mut slide: Slide, size: u16) -> Slide {

@@ -1350,6 +1350,7 @@ mod tests {
                 color: [0, 200, 0],
                 size: 12,
                 opacity: 100,
+                edge: Default::default(),
             }),
             shadow: Some(Shadow {
                 enabled: true,

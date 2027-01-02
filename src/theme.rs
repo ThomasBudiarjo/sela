@@ -1203,6 +1203,7 @@ pub(crate) mod tests {
                     color: [0, 0, 0],
                     size: 7,
                     opacity: 100,
+                    edge: Default::default(),
                 }),
                 ..Default::default()
             },
@@ -1216,6 +1217,7 @@ pub(crate) mod tests {
                     color: [0, 0, 0],
                     size: 7,
                     opacity: 100,
+                    edge: Default::default(),
                 }),
                 ..Default::default()
             },

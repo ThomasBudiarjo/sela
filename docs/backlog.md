@@ -224,7 +224,7 @@ which replaces the limits of the October plan.
 | M1-08c | Scripture and presentation themes with a default of each; Copy to Theme from Media | implemented-unqualified (2026-12-29, Linux only). Compare with EW (PP-TH-09) |
 | M4-04a | Scripture options: verse numbers, place and form of the reference, a slide for each verse, smallest size; phrases in quotes; references with spaces | implemented-unqualified (2026-12-30, Linux only). Compare with EW (PP-BIB-05) |
 | M4-04b | Fonts of the words, the verse number and the reference in Options › Scripture; Enable Scripture Support; more free Bibles; a short name of the translation that can be changed | active: all but more free Bibles is done (2026-12-30, Linux only). Compare with EW (PP-BIB-12 to PP-BIB-14) |
-| M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | active: Default Font and Song Font with outline, shadow and margins, Show Verse/Chorus Label with its font, the Copyright Font, capitals with a list of words, the table of Slide Labels, screen margins, custom position and Live output at start are done (2027-01-01, Linux only). Open: superscript, opacity of the letters, other outlines and word wrap of the font menus; the fonts of the Presentations tab; margins and custom position of the Foldback. Compare with EW (PP-OPT-02 to PP-OPT-04) |
+| M1-16a | Options: default font with outline, shadow, margins and capitals; label text, colors and keys; screen margins; custom position; Live output at start | active: Default Font and Song Font with outline, shadow and margins, Show Verse/Chorus Label with its font, the Copyright Font, capitals with a list of words, the table of Slide Labels, screen margins, custom position and Live output at start are done (2027-01-01, Linux only), and superscript, opacity of the letters, Center and Inner outlines, joins and word wrap of the font menus (2027-01-02, Linux only). Open: the fonts of the Presentations tab; margins and custom position of the Foldback. Compare with EW (PP-OPT-02 to PP-OPT-04) |
 | M4-01a | Slides made of elements: text boxes, pictures, videos, shapes, scripture; order, size, rotation, fill, border, shadow, reflection, opacity | active: text boxes, Bible verses, shapes, pictures and videos on the slides of songs and presentations, and on themes for every slide, are done (2026-12-31, Linux only). Open: Media as the fill of a shape, elements on the master of a song, several elements at once. Compare with EW (PP-ED-08, PP-ED-09) |
 | M4-01b | Presentation Editor with Words, Slides and Masters; New Presentation; Title, Title and Content, Content Only, Blank and Scripture slides | active: the editor with Words, Slides, Masters, the five kinds, slide timing, Loop Slide, Loop Presentation, themes, New and Edit is done (2027-01-01, Linux only): implemented-unqualified. Compare with EW (PP-ED-10) |
 | M4-01c | Editor extras: gradient fill, bullets and numbers, superscript, import of a text document, spell check | planned |
@@ -740,13 +740,15 @@ Follow-ups:
 - [x] M1-05 copyright display follow-up (songs-browser, 2026-10-22, implemented-unqualified): Options › Main Output › Song › Copyright Info with the observed Display Copyright Information (on), Show on first displayed slide only (off) and License Info (EW8-OBS-055/056), persisted in settings.txt; first-slide meaning and the "CCLI Song # N · License Info" third line are UNOBSERVED best guesses (PP-SB-05..07). Open: Copyright Font, Song Font and Show Verse/Chorus Label of the same tab (PP-SB-08, M1-05t below).
 - M1-05t Options › Main Output › Song: Song Font, Show Verse/Chorus Label with Label Font, and the Copyright Font menu (EW8-OBS-056). Done with M1-16a (2027-01-01, implemented-unqualified).
 - M1-05j Text › Style superscript/subscript and indent (EW8-OBS-028), and
-  bullets (EW8-OBS-029). Planned.
+  bullets (EW8-OBS-029). Planned. The renderer has superscript, subscript and the opacity of
+  letters (M1-16a) for whole words of a slide, not for a part of them.
 - M1-05k Text › Layout: margins, auto sizing with normalize, word wrap,
   capitalization and rotation (EW8-OBS-030). Planned. Capitals exist in Options
-  (M1-16a, `src/capitals.rs`); in slides and themes they need a library schema
-  and a schedule version.
+  (M1-16a, `src/capitals.rs`), and word wrap too; in slides and themes they need a library
+  schema and a schedule version.
 - M1-05l Center and Inner outline types and outline join (EW8-OBS-029).
-  Planned.
+  Planned. The renderer has them (M1-16a); the editors need the codec and the lists, and
+  text boxes (`element::paint`) their own drawing.
 - M1-05m Color popover Spectrum and Values tabs (EW8-OBS-028). Planned.
 - M1-05n Format Style tab: element fill, border and reflection
   (EW8-OBS-031). Planned.

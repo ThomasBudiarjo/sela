@@ -8,7 +8,7 @@
 use crate::alerts::{Backing, Corner, Edge, Look, MAX_SPEED};
 use crate::capitals::{Capitals, Listed};
 use crate::clocks::{self, Format};
-use crate::format::{Margins, SlideFormat};
+use crate::format::{Join, LineEdge, LinePlace, MAX_OPACITY, Margins, Script, SlideFormat};
 use crate::i18n::Language;
 use crate::labels::{Label, Labels};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
@@ -497,6 +497,8 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
             settings.copyright.license_info = CopyrightOptions::clean_license(value);
         } else if key == "font_copyright" {
             accept_font(&mut settings.copyright.font, value);
+        } else if let Some(look) = key.strip_prefix("font_copyright_") {
+            accept_look(&mut settings.copyright.font, look, value);
         } else if key.starts_with("font_") {
             accept_fonts(&mut settings.fonts, key, value);
         } else if key == "preview_text" {
@@ -689,6 +691,7 @@ fn accept_font(font: &mut SlideFormat, value: &str) {
     };
     if let Some(decoded) = decoded.filter(|font| font.timing.is_none()) {
         *font = SlideFormat {
+            // Sela wrote it before the font at first.
             capitals: font.capitals,
             ..decoded
         };
@@ -701,20 +704,67 @@ const CAPITALS: [(&str, Capitals); 3] = [
     ("all", Capitals::Words),
 ];
 
+const SCRIPTS: [(&str, Script); 3] = [
+    ("normal", Script::Normal),
+    ("super", Script::Super),
+    ("sub", Script::Sub),
+];
+const LINE_PLACES: [(&str, LinePlace); 3] = [
+    ("outer", LinePlace::Outer),
+    ("center", LinePlace::Center),
+    ("inner", LinePlace::Inner),
+];
+const JOINS: [(&str, Join); 3] = [
+    ("round", Join::Round),
+    ("bevel", Join::Bevel),
+    ("miter", Join::Miter),
+];
+
+fn named<T: Copy>(all: &[(&str, T)], name: &str) -> Option<T> {
+    let found = all.iter().find(|(own, _)| *own == name);
+    found.map(|(_, value)| *value)
+}
+
+fn name_of<T: PartialEq>(all: &[(&'static str, T)], value: &T) -> &'static str {
+    let found = all.iter().find(|(_, own)| own == value);
+    found.map_or("", |(name, _)| name)
+}
+
+/// What `SlideFormat::encode` leaves out has keys of its own, since an older Sela
+/// would refuse the whole font for it. The edge of an outline comes after it.
+fn accept_look(font: &mut SlideFormat, look: &str, value: &str) {
+    match look {
+        "capitals" => font.capitals = named(&CAPITALS, value),
+        "script" => font.script = named(&SCRIPTS, value),
+        "opacity" => font.opacity = value.parse().ok().filter(|o| *o <= MAX_OPACITY),
+        "wrap" => {
+            font.wrap = match value {
+                "0" => Some(false),
+                "1" => Some(true),
+                _ => None,
+            }
+        }
+        "outline" => {
+            let edge = value.split_once(',').and_then(|(place, join)| {
+                Some(LineEdge {
+                    place: named(&LINE_PLACES, place)?,
+                    join: named(&JOINS, join)?,
+                })
+            });
+            if let Some(outline) = &mut font.outline {
+                outline.edge = edge.unwrap_or_default();
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Takes one `font_*` line; a value out of bounds keeps the default.
 fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
     match key {
         "font_default" => accept_font(&mut fonts.default, value),
         "font_song" => accept_font(&mut fonts.song, value),
         "font_label" => accept_font(&mut fonts.label, value),
-        "font_default_capitals" | "font_song_capitals" => {
-            let font = match key {
-                "font_song_capitals" => &mut fonts.song,
-                _ => &mut fonts.default,
-            };
-            let found = CAPITALS.iter().find(|(name, _)| *name == value);
-            font.capitals = found.map(|(_, how)| *how);
-        }
         "font_words" => fonts.listed.on = value == "1",
         "font_word_list" => fonts.listed.words = Listed::parse(value),
         "font_label_show" => fonts.show_label = value == "1",
@@ -722,7 +772,13 @@ fn accept_fonts(fonts: &mut OutputFonts, key: &str, value: &str) {
             let percent = value.parse().ok().filter(|p| LABEL_SIZES.contains(p));
             fonts.label_percent = percent.unwrap_or(fonts.label_percent);
         }
-        _ => {}
+        _ => {
+            if let Some(look) = key.strip_prefix("font_default_") {
+                accept_look(&mut fonts.default, look, value);
+            } else if let Some(look) = key.strip_prefix("font_song_") {
+                accept_look(&mut fonts.song, look, value);
+            }
+        }
     }
 }
 
@@ -734,26 +790,42 @@ fn render_fonts(fonts: &OutputFonts, copyright: &SlideFormat, text: &mut String)
         ("font_label", &fonts.label, &default.label),
         ("font_copyright", copyright, &SlideFormat::default()),
     ] {
-        if let Some(how) = font.capitals {
-            let name = CAPITALS.iter().find(|(_, own)| *own == how);
-            let name = name.map_or("", |(name, _)| name);
-            text.push_str(&format!("{key}_capitals={name}\n"));
-        }
-        // A key of its own: an older Sela would refuse the whole font.
-        let font = &SlideFormat {
-            capitals: None,
-            ..font.clone()
-        };
-        if font == was || !font.is_valid() {
+        if !font.is_valid() {
             continue;
         }
-        let bytes = if font.is_default() {
-            Vec::new()
-        } else {
-            font.encode()
+        let stored = font.stored();
+        if stored != *was {
+            let bytes = if stored.is_default() {
+                Vec::new()
+            } else {
+                stored.encode()
+            };
+            let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            text.push_str(&format!("{key}={digits}\n"));
+        }
+        let mut look = |look: &str, value: &str| {
+            text.push_str(&format!("{key}_{look}={value}\n"));
         };
-        let digits: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        text.push_str(&format!("{key}={digits}\n"));
+        if let Some(how) = font.capitals {
+            look("capitals", name_of(&CAPITALS, &how));
+        }
+        if let Some(script) = font.script {
+            look("script", name_of(&SCRIPTS, &script));
+        }
+        if let Some(opacity) = font.opacity {
+            look("opacity", &opacity.to_string());
+        }
+        if let Some(wrap) = font.wrap {
+            look("wrap", if wrap { "1" } else { "0" });
+        }
+        let edge = font.outline.map(|outline| outline.edge);
+        if let Some(edge) = edge.filter(|edge| *edge != LineEdge::OUTER) {
+            let (place, join) = (
+                name_of(&LINE_PLACES, &edge.place),
+                name_of(&JOINS, &edge.join),
+            );
+            look("outline", &format!("{place},{join}"));
+        }
     }
     if fonts.listed.on {
         text.push_str("font_words=1\n");
@@ -1160,6 +1232,7 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::Outline;
     use std::time::{Duration, Instant};
 
     fn chosen(name: &str) -> Settings {
@@ -1279,6 +1352,59 @@ mod tests {
                 .sort,
             SongSort::SongNumber
         );
+    }
+
+    #[test]
+    fn what_an_older_sela_does_not_know_of_a_font_has_keys_of_its_own() {
+        let mut settings = Settings::default();
+        let song = &mut settings.fonts.song;
+        song.outline = Some(Outline {
+            enabled: true,
+            color: [1, 2, 3],
+            size: 6,
+            opacity: 90,
+            edge: LineEdge::OUTER,
+        });
+        let plain = render(&settings);
+        let song = &mut settings.fonts.song;
+        song.outline.as_mut().unwrap().edge = LineEdge {
+            place: LinePlace::Inner,
+            join: Join::Miter,
+        };
+        song.script = Some(Script::Sub);
+        song.wrap = Some(false);
+        settings.fonts.default.opacity = Some(40);
+        settings.copyright.font.opacity = Some(70);
+        let text = render(&settings);
+        assert_eq!(parse(&text), Ok(settings));
+        for line in [
+            "font_song_outline=inner,miter\n",
+            "font_song_script=sub\n",
+            "font_song_wrap=0\n",
+            "font_default_opacity=40\n",
+            "font_copyright_opacity=70\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in {text}");
+        }
+        let font = plain.lines().find(|line| line.starts_with("font_song="));
+        assert!(text.lines().any(|line| Some(line) == font), "{text}");
+        // Values that there are not say nothing.
+        for bad in [
+            "font_song_script=high",
+            "font_song_wrap=2",
+            "font_song_opacity=101",
+            "font_song_opacity=-1",
+            "font_song_outline=inner,miter",
+        ] {
+            let read = parse(&format!("sela-settings 1\n{bad}\n"));
+            assert_eq!(read, Ok(Settings::default()), "{bad}");
+        }
+        let early = format!("font_song_capitals=all\n{}\n", font.unwrap());
+        let read = parse(&format!("sela-settings 1\n{early}"))
+            .unwrap()
+            .fonts
+            .song;
+        assert!(read.in_capitals() && read.outline.is_some());
     }
 
     #[test]

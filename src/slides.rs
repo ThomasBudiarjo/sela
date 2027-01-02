@@ -8,7 +8,7 @@ use crate::{
     background::{self, Background, Fill},
     element::{Elements, Pictures, paint},
     fonts::Resolved,
-    format::{Align, Shadow, Size, SlideFormat, VAlign},
+    format::{Align, MAX_OPACITY, Shadow, Size, SlideFormat, VAlign},
     scene::{
         ContentVersion, Extent, Insets, MAX_SCENE_BYTES, Marks, OutlineStyle, OwnedText, Part,
         PartFace, PartFaces, PartLook, PrepareError, PreparedBackground, PreparedCue,
@@ -53,6 +53,12 @@ impl Slide {
             let reference = verse.reference.as_ref();
             reference.is_none_or(|r| r.side != Side::Words)
         })
+    }
+
+    /// Its long lines are broken where the box ends (EW "Word Wrapping"). Verses come
+    /// with their lines (`scripture::passage`).
+    fn wraps(&self) -> bool {
+        self.format.wrap == Some(true) && !self.is_scripture()
     }
 
     /// Its words, for lists, the stage and a screen reader. On a slide of a
@@ -207,12 +213,13 @@ pub fn reference_indent(width: u32) -> u32 {
     width / 16
 }
 
-/// The text of a slide as the audience gets it, with its marks.
+/// The text of a slide as the audience gets it, with its marks. `words` are those
+/// of the slide, broken into lines (`broken`).
 ///
 /// A label that cannot be written is left out: the words would be missing too.
-fn composed<'a>(slide: &'a Slide, resolved: &Resolved) -> (Cow<'a, str>, Marks) {
+fn composed<'a>(slide: &'a Slide, words: &'a str, resolved: &Resolved) -> (Cow<'a, str>, Marks) {
     let Some(verse) = &slide.verse else {
-        return (Cow::Borrowed(&slide.text), Marks::default());
+        return (Cow::Borrowed(words), Marks::default());
     };
     let mut marks = Marks {
         numbers: verse.numbers.clone(),
@@ -224,10 +231,10 @@ fn composed<'a>(slide: &'a Slide, resolved: &Resolved) -> (Cow<'a, str>, Marks) 
         reference.side != Side::Words || resolved.part(Part::Reference).writes(&reference.text)
     };
     let Some(reference) = verse.shown().filter(written) else {
-        return (Cow::Borrowed(&slide.text), marks);
+        return (Cow::Borrowed(words), marks);
     };
     marks.side = reference.side;
-    if reference.only || slide.text.is_empty() {
+    if reference.only || words.is_empty() {
         marks.numbers.clear();
         marks.reference = Some(0..reference.text.len());
         return (Cow::Borrowed(&reference.text), marks);
@@ -241,10 +248,10 @@ fn composed<'a>(slide: &'a Slide, resolved: &Resolved) -> (Cow<'a, str>, Marks) 
             *number = number.start + moved..number.end + moved;
         }
         marks.reference = Some(0..line.len());
-        format!("{line}\n{}", slide.text)
+        format!("{line}\n{words}")
     } else {
-        let start = slide.text.len() + 1;
-        let content = format!("{}\n{gap}{}", slide.text, reference.text);
+        let start = words.len() + 1;
+        let content = format!("{words}\n{gap}{}", reference.text);
         marks.reference = Some(start..content.len());
         content
     };
@@ -472,6 +479,7 @@ impl<'a> Footer<'a> {
             font: format.font.clone(),
             bold: format.bold,
             color: format.color,
+            opacity: format.opacity,
             ..SlideFormat::default()
         };
         let own = SlideFormat {
@@ -512,10 +520,8 @@ pub fn size_cap_with_footer(
             .zip(resolved)
             .filter(|(s, _)| !matches!(s.format.size, Some(Size::Fixed(_))))
             .filter_map(|(s, r)| {
-                let (text, marks) = composed(s, r);
                 let strip = footer.and_then(|f| footer_plan(f, &s.format, r, extent));
-                let room = slide_box(&s.format, extent, strip.as_ref())?;
-                (!text.is_empty()).then(|| fit_in(&text, &marks, r, room))?
+                fit_slide(s, r, slide_box(&s.format, extent, strip.as_ref())?)
             })
             .min(),
     }
@@ -914,28 +920,35 @@ pub fn cue_with_footer(
         return Err(PrepareError::InvalidImage);
     }
     let mut strip = footer.and_then(|f| footer_plan(f, &slide.format, resolved, extent));
-    let (content, marks) = composed(slide, resolved);
-    let text = if content.is_empty() {
+    let text = if composed(slide, &slide.text, resolved).0.is_empty() {
         None
     } else {
+        // The strip takes height only.
+        let width = slide_box(&slide.format, extent, None).map_or(0, |room| room.width);
         // A Fixed size that would not fit is refused like other unshowable
         // text; the raster still checks the shaped glyphs exactly.
-        let size = match slide.format.size {
+        let (size, words) = match slide.format.size {
             Some(Size::Fixed(fixed)) => {
                 let scaled = (f32::from(fixed) * extent.height as f32 / REFERENCE_HEIGHT as f32)
                     .round()
                     .max(1.) as u16;
+                let words = broken(slide, resolved, width, scaled);
+                let (content, marks) = composed(slide, &words, resolved);
                 // A label takes neither the strip away nor a refusal.
                 let label = marks.side == Side::Words && marks.reference.is_some();
                 let bare = Marks::default();
                 let (own, own_marks) = match label {
-                    true => (slide.text.as_str(), &bare),
+                    true => (&*words, &bare),
                     false => (&*content, &marks),
                 };
                 // Nor do capitals, which only make the lines wider than they were
-                // written: their number alone decides.
+                // written: the number of the written lines alone decides.
                 let wider = slide.format.in_capitals();
-                let lines = own.split('\n').count() as f32;
+                let written = match slide.wraps() {
+                    true => &slide.text,
+                    false => own,
+                };
+                let lines = written.split('\n').count() as f32;
                 let high = |room: TextBox| {
                     let size =
                         (room.height as f32 / (lines * LINE_HEIGHT)).min(room.height as f32 / 6.);
@@ -953,21 +966,25 @@ pub fn cue_with_footer(
                     strip = None;
                 }
                 let most = slide_box(&slide.format, extent, strip.as_ref())
-                    .and_then(|room| fit_in(&content, &marks, resolved, room))
+                    .and_then(|room| fit_slide(slide, resolved, room))
                     .ok_or(PrepareError::InvalidScene)?;
                 // The lines of verses are Sela's, not the operator's.
                 if (slide.verse.is_none() || label) && !fits(strip.as_ref()) {
                     return Err(PrepareError::InvalidScene);
                 }
-                scaled.min(most)
+                // Capitals and a label can make it smaller, with fewer breaks.
+                let size = scaled.min(most);
+                (size, broken(slide, resolved, width, size))
             }
             _ => {
                 let size = slide_box(&slide.format, extent, strip.as_ref())
-                    .and_then(|room| fit_in(&content, &marks, resolved, room))
+                    .and_then(|room| fit_slide(slide, resolved, room))
                     .ok_or(PrepareError::InvalidScene)?;
-                cap.map_or(size, |cap| size.min(cap.max(1)))
+                let size = cap.map_or(size, |cap| size.min(cap.max(1)));
+                (size, broken(slide, resolved, width, size))
             }
         };
+        let (content, marks) = composed(slide, &words, resolved);
         Some(OwnedText {
             content: content.into_owned(),
             marks,
@@ -986,9 +1003,11 @@ pub fn cue_with_footer(
     if let Some(insets) = insets(&slide.format, extent).filter(|_| cue.text().is_some()) {
         cue = cue.with_insets(insets)?;
     }
-    if let (Some(strip), None, None) = (&mut strip, cue.text(), footer.and_then(|f| f.font.color)) {
-        // There are no words whose color it could have.
-        strip.style.color = TextStyle::default().color;
+    if let (Some(strip), None, Some(footer)) = (&mut strip, cue.text(), footer) {
+        // There are no words whose color and opacity it could have.
+        let plain = TextStyle::default();
+        strip.style.color = footer.font.color.unwrap_or(plain.color);
+        strip.style.opacity = footer.font.opacity.unwrap_or(plain.opacity);
     }
     match strip {
         Some(strip) => cue.with_footer(OwnedText {
@@ -1031,6 +1050,8 @@ fn part_face(slide: &Slide, resolved: &Resolved, part: Part) -> Option<PartFace>
 pub(crate) fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
     TextStyle {
         color: format.color.unwrap_or([255, 255, 255]),
+        opacity: format.opacity.unwrap_or(MAX_OPACITY),
+        script: format.script.unwrap_or_default(),
         align: format.align.unwrap_or(Align::Center),
         valign: format.valign.unwrap_or(VAlign::Middle),
         underline: format.underline == Some(true),
@@ -1041,6 +1062,7 @@ pub(crate) fn style_of(format: &SlideFormat, resolved: &Resolved) -> TextStyle {
             color: o.color,
             size: o.size,
             opacity: o.opacity,
+            edge: o.edge,
         }),
         shadow: format
             .shadow
@@ -1090,6 +1112,63 @@ fn fit_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opti
     (size >= 1.).then_some(size.floor() as u16)
 }
 
+/// The words of `slide` with a break where a line of this size would be wider than
+/// the box, when its format says so. A word that is wider by itself stays whole.
+fn broken<'a>(slide: &'a Slide, resolved: &Resolved, width: u32, size: u16) -> Cow<'a, str> {
+    let words = Cow::Borrowed(slide.text.as_str());
+    let (true, Some(measure)) = (slide.wraps(), Measure::of(resolved, Part::Words, 1.)) else {
+        return words;
+    };
+    // As `fill_in` counts, so that the fitted size is one the lines fit at.
+    let most = (width as f32 / f32::from(size) - measure.margin) / SHAPING;
+    let length = |text: &str| -> f32 { text.chars().filter_map(|c| measure.advance(c)).sum() };
+    let mut text = String::with_capacity(slide.text.len());
+    for (at, line) in slide.text.split('\n').enumerate() {
+        if at > 0 {
+            text.push('\n');
+        }
+        // From `start` to `end` is on this line; `used` is its length.
+        let (mut start, mut end, mut used) = (0, 0, 0.);
+        for (next, _) in unicode_linebreak::linebreaks(line) {
+            let piece = &line[end..next];
+            let before = &line[start..end];
+            if used + length(piece.trim_end()) > most && !before.trim().is_empty() {
+                text.push_str(before.trim_end());
+                text.push('\n');
+                (start, used) = (end, 0.);
+            }
+            used += length(piece);
+            end = next;
+        }
+        text.push_str(&line[start..]);
+    }
+    Cow::Owned(text)
+}
+
+/// `fit_in` of a whole slide. Smaller letters break into fewer lines, so what fits
+/// at one size fits at every smaller one.
+fn fit_slide(slide: &Slide, resolved: &Resolved, room: TextBox) -> Option<u16> {
+    let fit = |words: &str| {
+        let (text, marks) = composed(slide, words, resolved);
+        (!text.is_empty()).then(|| fit_in(&text, &marks, resolved, room))?
+    };
+    let whole = fit(&slide.text);
+    if !slide.wraps() {
+        return whole;
+    }
+    let fits = |size| fit(&broken(slide, resolved, room.width, size)) >= Some(size);
+    // Unbroken, a long line may fit at no size at all.
+    let (mut low, mut high) = (whole.unwrap_or(0), MAX_FONT_SIZE);
+    while low < high {
+        let size = high - (high - low) / 2;
+        match fits(size) {
+            true => low = size,
+            false => high = size - 1,
+        }
+    }
+    (low > 0).then_some(low)
+}
+
 /// The size of an element's words in output pixels: its own, or as large as fits,
 /// and never more than that.
 pub(crate) fn box_size(
@@ -1113,16 +1192,19 @@ pub(crate) fn box_size(
     (size >= 1.).then_some(size.floor() as u16)
 }
 
-/// The largest size at which `text` fills `room`.
-fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Option<f32> {
-    if text.len() > MAX_TEXT_BYTES || text.split('\n').count() > MAX_LINES {
-        return None;
-    }
-    let width = room.width as f32;
-    let height = room.height as f32;
-    // Of each part: the face, the size of a font unit and the margin for a
-    // synthetic style, both in the words' size.
-    let measure = |part| {
+/// Shaped, letters can be a bit wider than one by one.
+const SHAPING: f32 = 1.05;
+
+/// How wide the letters of a part are, in the size of the words.
+struct Measure<'a> {
+    face: ttf_parser::Face<'a>,
+    unit: f32,
+    /// What a synthetic style adds to a line.
+    margin: f32,
+}
+
+impl<'a> Measure<'a> {
+    fn of(resolved: &'a Resolved, part: Part, scale: f32) -> Option<Self> {
         let own = resolved.part(part);
         let face = ttf_parser::Face::parse(own.face().bytes(), own.face().index()).ok()?;
         let bold = if own.synth_bold() { SYNTH_BOLD_EM } else { 0. };
@@ -1131,10 +1213,28 @@ fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opt
         } else {
             0.
         };
-        let scale = marks.scale(part);
-        let unit = scale / f32::from(face.units_per_em());
-        Some((face, unit, (bold + italic) * scale))
-    };
+        Some(Self {
+            unit: scale / f32::from(face.units_per_em()),
+            margin: (bold + italic) * scale,
+            face,
+        })
+    }
+
+    /// `None` when the font lacks the letter.
+    fn advance(&self, c: char) -> Option<f32> {
+        let glyph = self.face.glyph_index(c)?;
+        Some(f32::from(self.face.glyph_hor_advance(glyph).unwrap_or(0)) * self.unit)
+    }
+}
+
+/// The largest size at which `text` fills `room`.
+fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Option<f32> {
+    if text.len() > MAX_TEXT_BYTES || text.split('\n').count() > MAX_LINES {
+        return None;
+    }
+    let width = room.width as f32;
+    let height = room.height as f32;
+    let measure = |part| Measure::of(resolved, part, marks.scale(part));
     let words = measure(Part::Words)?;
     let (number, reference) = (measure(Part::Number)?, measure(Part::Reference)?);
     let small = marks.scale(Part::Reference);
@@ -1142,17 +1242,16 @@ fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opt
     let mut lines: f32 = 0.;
     let mut start = 0;
     for line in text.split('\n') {
-        let (mut advance, mut synth) = (0., words.2);
+        let (mut advance, mut synth) = (0., words.margin);
         for (at, c) in line.char_indices() {
-            let (face, unit, margin) = match marks.part(start + at) {
+            let own = match marks.part(start + at) {
                 Part::Words => &words,
                 Part::Number => &number,
                 Part::Reference => &reference,
             };
-            let glyph = face.glyph_index(c)?;
-            advance += f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * unit;
+            advance += own.advance(c)?;
             // What a slanted letter needs, it needs at the end of the line.
-            synth = *margin;
+            synth = own.margin;
         }
         if marks.is_reference_line(start) {
             lines += small;
@@ -1162,7 +1261,7 @@ fn fill_in(text: &str, marks: &Marks, resolved: &Resolved, room: TextBox) -> Opt
         } else {
             lines += 1.;
         }
-        widest = widest.max(advance * 1.05 + synth);
+        widest = widest.max(advance * SHAPING + synth);
         start += line.len() + 1;
     }
     let size = (height / (lines * LINE_HEIGHT)).min(width / widest.max(f32::EPSILON));
@@ -2257,6 +2356,7 @@ mod tests {
                 color: [0, 0, 0],
                 size: 7,
                 opacity: 100,
+                edge: Default::default(),
             })
         );
         assert_eq!(
@@ -2724,5 +2824,189 @@ mod tests {
         let unknown = project(&song, Some(VariantId(SectionId::allocate().0)));
         assert_eq!(unknown, default, "an unknown arrangement falls back");
         assert_eq!(slides(&song), default.slides);
+    }
+
+    fn wrapping(text: &str, size: Option<Size>) -> Slide {
+        Slide {
+            label: "Verse 1".into(),
+            text: text.into(),
+            format: SlideFormat {
+                wrap: Some(true),
+                size,
+                ..SlideFormat::default()
+            },
+            background: None,
+            verse: None,
+            elements: Default::default(),
+        }
+    }
+
+    fn built(slide: &Slide, resolved: &Resolved) -> Result<(String, u16), PrepareError> {
+        let version = ContentVersion { id: 1, revision: 1 };
+        let cue = cue(version, slide, resolved, EXTENT, CAPS, None, black())?;
+        crate::text::layers(&cue).expect("the renderer draws it");
+        let text = cue.text().unwrap();
+        Ok((text.content().to_owned(), text.font_size()))
+    }
+
+    #[test]
+    fn a_long_line_is_broken_between_words_and_gets_larger() {
+        let words = "A long line of original words that goes on and on without an end in sight";
+        let face = Resolved::bundled(&SlideFormat::default());
+        let wrapped = wrapping(words, None);
+        let mut whole = wrapped.clone();
+        whole.format.wrap = None;
+        let (text, small) = built(&whole, &face).unwrap();
+        assert_eq!(text, words, "off unless it is chosen");
+        whole.format.wrap = Some(false);
+        assert_eq!(built(&whole, &face).unwrap(), (text, small));
+        let (text, large) = built(&wrapped, &face).unwrap();
+        assert!(large > 2 * small, "{large} {small}");
+        assert!(text.lines().count() > 2);
+        assert_eq!(text.replace('\n', " "), words, "between words");
+        // One size larger, something does not fit.
+        let room = lyrics_box(EXTENT, None, 0).unwrap();
+        let next = broken(&wrapped, &face, room.width, large + 1).into_owned();
+        assert!(fit_in(&next, &Marks::default(), &face, room).unwrap() <= large);
+    }
+
+    #[test]
+    fn breaks_leave_short_lines_spaces_and_long_words_alone() {
+        let face = Resolved::bundled(&SlideFormat::default());
+        let at = |text: &str, width| {
+            let slide = wrapping(text, None);
+            broken(&slide, &face, width, 100).into_owned()
+        };
+        assert_eq!(at("one\n\n  two\n", 1000), "one\n\n  two\n");
+        assert_eq!(at("one two", 250), "one\ntwo");
+        // As wide as the two words, not as the space after them.
+        let width = (270..500).find(|width| at("one two", *width) == "one two");
+        assert_eq!(at("one two   ", width.unwrap()), "one two   ");
+        assert_eq!(
+            at("one  two ", 250),
+            "one\ntwo ",
+            "spaces are at neither end"
+        );
+        assert_eq!(at("   Wonderful", 250), "   Wonderful", "no empty line");
+        assert_eq!(at("a Wonderful b", 250), "a\nWonderful\nb");
+        assert_eq!(at("one-two", 250), "one-\ntwo");
+        assert_eq!(at("one\u{a0}two", 250), "one\u{a0}two");
+    }
+
+    #[test]
+    fn a_fixed_size_breaks_lines_instead_of_being_refused() {
+        let face = Resolved::bundled(&SlideFormat::default());
+        let words = "A long line of original words that goes on and on";
+        let mut slide = wrapping(words, Some(Size::Fixed(120)));
+        let (text, size) = built(&slide, &face).unwrap();
+        assert_eq!(size, 120);
+        assert!(text.lines().count() > 1);
+        slide.format.wrap = None;
+        assert_eq!(built(&slide, &face), Err(PrepareError::InvalidScene));
+        // Slanted letters need room of their own beside the line.
+        let mut slanted = wrapping("original words of it and more", None);
+        slanted.format.italic = Some(true);
+        let face = Resolved::bundled(&slanted.format);
+        for size in 90..=150 {
+            slanted.format.size = Some(Size::Fixed(size));
+            assert_eq!(built(&slanted, &face).map(|(_, size)| size), Ok(size));
+        }
+        // More lines than there is room for are still refused.
+        let many = wrapping(&words.repeat(4), Some(Size::Fixed(120)));
+        assert_eq!(built(&many, &face), Err(PrepareError::InvalidScene));
+    }
+
+    #[test]
+    fn capitals_that_need_more_lines_get_smaller_instead_of_being_refused() {
+        let face = Resolved::bundled(&SlideFormat::default());
+        let written = ["Amazing grace how sweet the sound"; 6].join("\n");
+        let mut slide = wrapping(&written, Some(Size::Fixed(84)));
+        assert_eq!(built(&slide, &face), Ok((written.clone(), 84)));
+        slide.text = written.to_uppercase();
+        slide.format.capitals = Some(crate::capitals::Capitals::Words);
+        let (_, size) = built(&slide, &face).expect("shown as without word wrap");
+        assert!((70..84).contains(&size), "{size}");
+    }
+
+    #[test]
+    fn lines_that_fill_the_height_exactly_are_drawn() {
+        let mut slide = wrapping(&["Ia"; 20].join("\n"), None);
+        // 728 pixels: 20 lines of 28.
+        slide.format.margins = Some(Margins {
+            left: 48,
+            top: 48,
+            right: 48,
+            bottom: 48,
+        });
+        let face = Resolved::bundled(&slide.format);
+        let extent = Extent {
+            width: 1280,
+            height: 800,
+        };
+        let version = ContentVersion { id: 1, revision: 1 };
+        let cue = cue(version, &slide, &face, extent, CAPS, None, black()).unwrap();
+        assert_eq!(cue.text().unwrap().font_size(), 28);
+        assert!(crate::text::layers(&cue).is_ok());
+    }
+
+    #[test]
+    fn a_line_too_long_for_any_size_is_shown_broken() {
+        let face = Resolved::bundled(&SlideFormat::default());
+        let mut slide = wrapping("words of it ".repeat(333).trim_end(), None);
+        assert!(built(&slide, &face).unwrap().1 > 20);
+        slide.format.wrap = None;
+        assert_eq!(built(&slide, &face), Err(PrepareError::InvalidScene));
+    }
+
+    #[test]
+    fn a_wrapped_song_has_one_size_and_lines_that_fit_it() {
+        let slides = [
+            wrapping("Short", None),
+            wrapping(&"Many original words ".repeat(20), None),
+        ];
+        let faces = [(); 2].map(|()| Resolved::bundled(&SlideFormat::default()));
+        let cap = size_cap(&slides, &faces, EXTENT, Sizing::Normalized).unwrap();
+        assert_eq!(cap, built(&slides[1], &faces[1]).unwrap().1);
+        // One that no size can show does not make the others smaller.
+        let lost = [slides[1].clone(), wrapping("\u{10fffd}", None)];
+        let same = size_cap(&lost, &faces, EXTENT, Sizing::Normalized);
+        assert_eq!(same, Some(cap));
+        // A smaller size than its own has longer lines.
+        let version = ContentVersion { id: 1, revision: 1 };
+        let lines = |cap| {
+            let built = cue(version, &slides[1], &faces[1], EXTENT, CAPS, cap, black());
+            let built = built.unwrap();
+            built.text().unwrap().content().lines().count()
+        };
+        assert!(lines(Some(cap / 2)) < lines(None));
+    }
+
+    #[test]
+    fn verses_keep_their_lines_and_a_label_its_own() {
+        let words = "A long line of original words that goes on and on without an end in sight";
+        let face = Resolved::bundled(&SlideFormat::default());
+        let mut slide = wrapping(words, None);
+        let reference = Reference {
+            text: "Verse 1".into(),
+            before: true,
+            side: Side::Words,
+            spaced: false,
+            only: false,
+            shown: true,
+        };
+        slide.verse = Some(Verse {
+            reference: Some(reference),
+            ..Verse::default()
+        });
+        let (text, _) = built(&slide, &face).unwrap();
+        let (label, rest) = text.split_once('\n').unwrap();
+        assert_eq!(label, "Verse 1");
+        assert!(rest.lines().count() > 1);
+        slide.verse = Some(Verse::default());
+        assert_eq!(built(&slide, &face).unwrap().0, words);
+        slide.format.size = Some(Size::Fixed(120));
+        let (text, size) = built(&slide, &face).unwrap();
+        assert_eq!(text, words, "smaller instead");
+        assert!(size < 120);
     }
 }

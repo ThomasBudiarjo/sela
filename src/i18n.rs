@@ -1504,6 +1504,15 @@ pub enum Msg {
     CapitalsAsWritten,
     CapitalsLines,
     CapitalsAll,
+    OptionsWrap,
+    OptionsFontScript,
+    ScriptNormal,
+    ScriptSuper,
+    ScriptSub,
+    OptionsFontJoin,
+    JoinRound,
+    JoinBevel,
+    JoinMiter,
     OptionsListed,
     OptionsListedHint,
     FontRegular,
@@ -3138,6 +3147,15 @@ impl Msg {
         Msg::CapitalsAsWritten,
         Msg::CapitalsLines,
         Msg::CapitalsAll,
+        Msg::OptionsWrap,
+        Msg::OptionsFontScript,
+        Msg::ScriptNormal,
+        Msg::ScriptSuper,
+        Msg::ScriptSub,
+        Msg::OptionsFontJoin,
+        Msg::JoinRound,
+        Msg::JoinBevel,
+        Msg::JoinMiter,
         Msg::OptionsListed,
         Msg::OptionsListedHint,
         Msg::FontRegular,
@@ -5014,6 +5032,15 @@ impl Msg {
             Self::CapitalsAsWritten => "As written",
             Self::CapitalsLines => "First letter of each line",
             Self::CapitalsAll => "All letters",
+            Self::OptionsWrap => "Word wrap",
+            Self::OptionsFontScript => "Position",
+            Self::ScriptNormal => "Normal",
+            Self::ScriptSuper => "Superscript",
+            Self::ScriptSub => "Subscript",
+            Self::OptionsFontJoin => "Join",
+            Self::JoinRound => "Round",
+            Self::JoinBevel => "Bevel",
+            Self::JoinMiter => "Miter",
             Self::OptionsListed => "Capitalize the first letter of these words",
             Self::OptionsListedHint => {
                 "Separate words with commas. Used for songs, not for Bible text."
@@ -7051,6 +7078,15 @@ impl Msg {
             Self::CapitalsAsWritten => "Seperti tertulis",
             Self::CapitalsLines => "Awal setiap baris",
             Self::CapitalsAll => "Semua huruf",
+            Self::OptionsWrap => "Lipat baris panjang",
+            Self::OptionsFontScript => "Posisi huruf",
+            Self::ScriptNormal => "Normal",
+            Self::ScriptSuper => "Superskrip",
+            Self::ScriptSub => "Subskrip",
+            Self::OptionsFontJoin => "Sudut",
+            Self::JoinRound => "Bulat",
+            Self::JoinBevel => "Terpotong",
+            Self::JoinMiter => "Runcing",
             Self::OptionsListed => "Kapitalkan huruf pertama kata-kata ini",
             Self::OptionsListedHint => {
                 "Pisahkan kata dengan koma. Dipakai untuk lagu, bukan teks Alkitab."
@@ -7476,7 +7512,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1629);
+        assert_eq!(Msg::ALL.len(), 1638);
     }
 
     #[test]

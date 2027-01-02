@@ -1,7 +1,8 @@
 //! Owned editable inputs and immutable, resolved scene snapshots. No GPUI types.
 use crate::background::{self, Aspect};
 use crate::format::{
-    Align, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET, VAlign,
+    Align, LineEdge, LinePlace, MAX_OPACITY, MAX_OUTLINE_SIZE, MAX_SHADOW_BLUR, MAX_SHADOW_OFFSET,
+    Script, VAlign,
 };
 use sha2::{Digest, Sha256};
 use std::ops::Range;
@@ -63,6 +64,9 @@ pub struct TextSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextStyle {
     pub color: [u8; 3],
+    /// Of the letters, in percent.
+    pub opacity: u8,
+    pub script: Script,
     pub align: Align,
     pub valign: VAlign,
     pub underline: bool,
@@ -80,6 +84,8 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             color: [255, 255, 255],
+            opacity: MAX_OPACITY,
+            script: Script::Normal,
             align: Align::Center,
             valign: VAlign::Middle,
             underline: false,
@@ -96,8 +102,10 @@ impl TextStyle {
     /// Same bounds as `format::SlideFormat`, so a valid format resolves to a
     /// valid style and the wire never widens them.
     pub fn is_valid(&self) -> bool {
-        self.outline
-            .is_none_or(|o| (1..=MAX_OUTLINE_SIZE).contains(&o.size) && o.opacity <= MAX_OPACITY)
+        self.opacity <= MAX_OPACITY
+            && self.outline.is_none_or(|o| {
+                (1..=MAX_OUTLINE_SIZE).contains(&o.size) && o.opacity <= MAX_OPACITY
+            })
             && self.shadow.is_none_or(|s| {
                 s.angle < 360
                     && s.offset <= MAX_SHADOW_OFFSET
@@ -107,13 +115,14 @@ impl TextStyle {
     }
 }
 
-/// EW outline type None/Outer with round join; Center and Inner are open.
+/// EW outline type None/Outer/Center/Inner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutlineStyle {
     pub color: [u8; 3],
-    /// Reference-canvas points; dilation radius at 1080 lines.
+    /// Reference-canvas points: its width at 1080 lines.
     pub size: u8,
     pub opacity: u8,
+    pub edge: LineEdge,
 }
 
 /// EW shadow with the observed dial convention (315 = down-right).
@@ -798,6 +807,19 @@ impl PreparedCue {
     /// The copyright strip, if the slide shows one.
     pub fn footer(&self) -> Option<&PreparedText> {
         self.footer.as_ref()
+    }
+    /// `text::layers` weighs the outline itself, by its opacity and by what the
+    /// letters leave of it: one that reaches into the letters, or that would be
+    /// seen through them.
+    pub fn weighs_outline(&self) -> bool {
+        let clear = |text: &PreparedText| text.style.opacity < MAX_OPACITY;
+        self.text.as_ref().is_some_and(|text| {
+            text.style.outline.is_some_and(|outline| {
+                outline.edge.place != LinePlace::Outer
+                    || clear(text)
+                    || self.footer.as_ref().is_some_and(clear)
+            })
+        })
     }
     /// The lyrics box, when margins replace the fixed renderer inset.
     pub fn insets(&self) -> Option<Insets> {

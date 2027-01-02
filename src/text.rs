@@ -4,14 +4,15 @@
 //! opacities are applied where the masks are blended, not here.
 use crate::{
     fonts,
-    format::{Align as HAlign, SlideFormat, VAlign},
-    scene::{Marks, Part, PartFace, PreparedCue, ShadowStyle, Side, TextStyle},
+    format::{Align as HAlign, Join, LinePlace, MAX_OPACITY, SlideFormat, VAlign},
+    scene::{Marks, OutlineStyle, Part, PartFace, PreparedCue, ShadowStyle, Side, TextStyle},
     slides::{self, REFERENCE_HEIGHT},
 };
 use cosmic_text::{
-    Align, Attrs, AttrsList, Buffer, Color, Family, FeatureTag, FontSystem, Metrics, PhysicalGlyph,
-    Renderer, Shaping, Style, SwashCache, UnderlineStyle, Wrap, render_decoration,
+    Align, Attrs, AttrsList, Buffer, Color, Command, Family, FeatureTag, FontSystem, Metrics,
+    PhysicalGlyph, Renderer, Shaping, Style, SwashCache, UnderlineStyle, Wrap, render_decoration,
 };
+use tiny_skia::{FillRule, LineJoin, Mask, Path, PathBuilder, Stroke, Transform};
 
 /// Scene's owned-text bound; the auto fit stays below 288 px.
 pub const MAX_FONT_SIZE: f32 = 512.0;
@@ -30,10 +31,6 @@ const SEED: u8 = 128;
 const INF: u16 = u16::MAX;
 const ORTHO: u16 = 12;
 const DIAG: u16 = 16;
-/// A `Part` as the red of its color, which a coverage mask does not need, while
-/// a text is laid out.
-const NUMBER: u8 = Part::Number as u8;
-const REFERENCE: u8 = Part::Reference as u8;
 /// The copyright strip in `Layers::parts`, after every `Part`.
 pub const STRIP: u8 = Part::ALL.len() as u8;
 
@@ -45,7 +42,8 @@ pub enum TextError {
     Bounds,
 }
 
-/// Fill, outline and shadow coverage over the cue's extent.
+/// Fill, outline and shadow coverage over the cue's extent. Of a cue that weighs
+/// its outline (`PreparedCue::weighs_outline`), the outline has its opacity in it.
 pub struct Layers {
     pub fill: Vec<u8>,
     pub outline: Vec<u8>,
@@ -87,6 +85,8 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
     let mut parts = Vec::new();
     let mut outline = empty();
     let mut shadow = empty();
+    // What an outline that reaches into the letters leaves of them.
+    let mut core = None;
     let (area_width, area_height) = (
         extent
             .width
@@ -114,7 +114,7 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         };
         let faces = text.faces();
         let of = |face| Option::as_ref(face).map(FaceRef::of);
-        let areas = part_coverage(
+        let (areas, paths) = part_coverage(
             [Some(words), of(&faces.number), of(&faces.reference)],
             (text.content(), text.marks()),
             (lyrics.width, lyrics.height),
@@ -124,18 +124,25 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         if !text.marks().is_empty() {
             parts = empty();
         }
+        // How much bolder than its path each part is.
+        let mut bolder = [0.; 3];
         for (mut area, part) in areas.into_iter().zip(Part::ALL) {
             if area.is_empty() {
                 continue;
             }
+            let letters = match part {
+                Part::Reference => 1.,
+                _ => style.script.share(),
+            };
             let own = match part {
                 Part::Words => None,
                 Part::Number => faces.number.as_ref(),
                 Part::Reference => faces.reference.as_ref(),
             };
             if own.map_or(style.synth_bold, |face| face.synth_bold) {
-                let radius = size * text.marks().scale(part) / 48.;
+                let radius = size * text.marks().scale(part) * letters / 48.;
                 dilate(&mut area, w, lyrics.height as usize, radius);
+                bolder[part as usize] = radius;
             }
             for y in 0..lyrics.height as usize {
                 let start = (y + y0) * width + x;
@@ -149,13 +156,34 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
                 }
             }
         }
+        if let Some(line) = style.outline {
+            let (out, inside) = reach(&line, extent.height);
+            outline.copy_from_slice(&fill);
+            match line.edge.join {
+                Join::Round => dilate(&mut outline, width, height, out),
+                join => {
+                    for (path, bold) in paths.iter().zip(bolder) {
+                        let place = (lyrics.x as f32, lyrics.y as f32);
+                        if let Some(path) = path.as_ref().filter(|_| out > 0.) {
+                            stroke(&mut outline, (width, height), path, place, out + bold, join);
+                        }
+                    }
+                }
+            }
+            if inside > 0. {
+                let mut left = fill.clone();
+                erode(&mut left, width, height, inside);
+                core = Some(left);
+            }
+        }
     }
     if let Some(strip) = cue.footer() {
         // The strip shares the lyrics' fill mask, so it takes their effects; it is
-        // laid out in the whole inset box, bottom aligned. A color of its own
-        // needs its pixels told apart.
-        let words = cue.text().map_or([255; 3], |text| text.style().color);
-        if strip.style().color != words && parts.is_empty() {
+        // laid out in the whole inset box, bottom aligned. A color or an opacity of
+        // its own needs its pixels told apart.
+        let words = cue.text().map_or(TextStyle::default(), |text| text.style());
+        let look = |style: TextStyle| (style.color, style.opacity);
+        if look(strip.style()) != look(words) && parts.is_empty() {
             parts = empty();
         }
         let mut area = glyph_coverage(
@@ -170,26 +198,36 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         if strip.style().synth_bold {
             dilate(&mut area, row, rows, f32::from(strip.font_size()) / 48.);
         }
+        // Its letters are small: an outline is around them, never in them.
+        let line = cue.text().and_then(|text| text.style().outline);
+        let mut around = line.map(|_| empty());
         for y in 0..rows {
             let start = (y + INSET as usize) * width + INSET as usize;
             for (at, ink) in (start..).zip(&area[y * row..(y + 1) * row]) {
+                if let Some(around) = &mut around {
+                    around[at] = *ink;
+                }
                 if *ink > fill[at] {
                     fill[at] = *ink;
+                    if let Some(core) = &mut core {
+                        core[at] = *ink;
+                    }
                     if let Some(owner) = parts.get_mut(at) {
                         *owner = STRIP;
                     }
                 }
             }
         }
+        if let (Some(mut around), Some(line)) = (around, line) {
+            let radius = f32::from(line.size) * extent.height as f32 / REFERENCE_HEIGHT as f32;
+            dilate(&mut around, width, height, radius);
+            for (all, own) in outline.iter_mut().zip(around) {
+                *all = (*all).max(own);
+            }
+        }
     }
     if let Some(text) = cue.text() {
         let style = text.style();
-        if let Some(outline_style) = style.outline {
-            let radius =
-                f32::from(outline_style.size) * extent.height as f32 / REFERENCE_HEIGHT as f32;
-            outline.copy_from_slice(&fill);
-            dilate(&mut outline, width, height, radius);
-        }
         if let Some(shadow_style) = style.shadow {
             let scale = extent.height as f32 / REFERENCE_HEIGHT as f32;
             shadow_of(
@@ -200,6 +238,14 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
                 shadow_reach(&shadow_style, scale),
             );
         }
+        if let Some(line) = style.outline.filter(|_| cue.weighs_outline()) {
+            let strip = cue.footer().map_or(style.opacity, |f| f.style().opacity);
+            let of = |at: usize| match parts.get(at) {
+                Some(&STRIP) => strip,
+                _ => style.opacity,
+            };
+            weigh(&mut fill, core.as_deref(), &mut outline, line.opacity, of);
+        }
     }
     Ok(Layers {
         fill,
@@ -207,6 +253,105 @@ pub fn layers(cue: &PreparedCue) -> Result<Layers, TextError> {
         shadow,
         parts,
     })
+}
+
+/// How far an outline reaches out of the letters and into them, in pixels.
+fn reach(line: &OutlineStyle, height: u32) -> (f32, f32) {
+    let size = f32::from(line.size) * height as f32 / REFERENCE_HEIGHT as f32;
+    match line.edge.place {
+        LinePlace::Outer => (size, 0.),
+        LinePlace::Center => (size / 2., size / 2.),
+        LinePlace::Inner => (0., size),
+    }
+}
+
+/// Adds the pixels up to `radius` from the edge of `path`, with the corners of
+/// `join`. `dilate` knows round ones only.
+fn stroke(
+    mask: &mut [u8],
+    (width, height): (usize, usize),
+    path: &Path,
+    (x, y): (f32, f32),
+    radius: f32,
+    join: Join,
+) {
+    let pen = Stroke {
+        width: 2. * radius,
+        line_join: match join {
+            Join::Round => LineJoin::Round,
+            Join::Bevel => LineJoin::Bevel,
+            Join::Miter => LineJoin::Miter,
+        },
+        ..Stroke::default()
+    };
+    let line = path.stroke(&pen, 1.);
+    let drawn = Mask::new(width as u32, height as u32);
+    if let (Some(line), Some(mut drawn)) = (line, drawn) {
+        // Its pieces overlap: each point inside any of them is on the line.
+        drawn.fill_path(
+            &line,
+            FillRule::Winding,
+            true,
+            Transform::from_translate(x, y),
+        );
+        for (all, own) in mask.iter_mut().zip(drawn.data()) {
+            *all = (*all).max(*own);
+        }
+    }
+}
+
+/// Takes the pixels up to `radius` from the edge off the letters.
+fn erode(mask: &mut [u8], width: usize, height: usize, radius: f32) {
+    let (left, top, right, bottom) = ink_box(mask, width, height);
+    if left >= right || top >= bottom {
+        return;
+    }
+    // What is around them, one pixel wide, grows into them. Fainter ink outside
+    // of this box is nothing but their edge.
+    let (w, h) = (right - left + 2, bottom - top + 2);
+    let mut around = vec![255; w * h];
+    for y in 0..h - 2 {
+        let row = &mask[(top + y) * width + left..][..w - 2];
+        for (all, ink) in around[(y + 1) * w + 1..].iter_mut().zip(row) {
+            *all = 255 - ink;
+        }
+    }
+    dilate(&mut around, w, h, radius);
+    for (at, ink) in mask.iter_mut().enumerate() {
+        let (x, y) = (at % width, at / width);
+        let inside = (left..right).contains(&x) && (top..bottom).contains(&y);
+        *ink = match inside {
+            true => 255 - around[(y - top + 1) * w + x - left + 1],
+            false => 0,
+        };
+    }
+}
+
+/// Divides each pixel between letters and outline, which the compositor draws one
+/// over the other. `core` is what the outline leaves of the letters: in the rest
+/// of them it covers them by its `opacity`, and nowhere is it seen through them.
+/// `of` is the opacity of the letters at a pixel.
+fn weigh(
+    fill: &mut [u8],
+    core: Option<&[u8]>,
+    outline: &mut [u8],
+    opacity: u8,
+    of: impl Fn(usize) -> u8,
+) {
+    let opacity = f32::from(opacity) / f32::from(MAX_OPACITY);
+    for (at, (fill, outline)) in fill.iter_mut().zip(outline).enumerate() {
+        if *outline == 0 {
+            continue;
+        }
+        let whole = f32::from(*fill) / 255.;
+        let core = core.map_or(whole, |core| f32::from(core[at]) / 255.);
+        let letters = core + (whole - core) * (1. - opacity);
+        let line = (f32::from(*outline) / 255. - core).max(0.) * opacity;
+        let seen = 1. - letters * f32::from(of(at)) / f32::from(MAX_OPACITY);
+        let line = if seen > 0. { (line / seen).min(1.) } else { 0. };
+        *fill = (letters * 255.).round() as u8;
+        *outline = (line * 255.).round() as u8;
+    }
 }
 
 /// Top-left fill coverage at an exact size, with no inset or effects:
@@ -503,7 +648,7 @@ pub fn glyph_coverage(
         italic: style.italic,
     };
     let text = (text, &Marks::default());
-    let [words, ..] = part_coverage(
+    let ([words, ..], _) = part_coverage(
         [Some(words), None, None],
         text,
         (width, height),
@@ -518,33 +663,84 @@ pub fn glyph_coverage(
 struct Ink<'a, F> {
     fonts: &'a mut FontSystem,
     cache: SwashCache,
+    /// How far each part is from where it was laid out.
+    moved: [(i32, i32); 3],
+    /// The edges of each part, for an outline whose corners are not round.
+    paths: Option<[PathBuilder; 3]>,
     /// Part, place, size and alpha.
     put: F,
 }
 
+/// Adds the outline of a glyph, which has y upwards.
+fn add_glyph(path: &mut PathBuilder, commands: &[Command], (x, y): (f32, f32)) {
+    let at = |dx: f32, dy: f32| (x + dx, y - dy);
+    for command in commands {
+        match command {
+            Command::MoveTo(p) => {
+                let (x, y) = at(p.x, p.y);
+                path.move_to(x, y);
+            }
+            Command::LineTo(p) => {
+                let (x, y) = at(p.x, p.y);
+                path.line_to(x, y);
+            }
+            Command::QuadTo(c, p) => {
+                let ((cx, cy), (x, y)) = (at(c.x, c.y), at(p.x, p.y));
+                path.quad_to(cx, cy, x, y);
+            }
+            Command::CurveTo(c, d, p) => {
+                let ((cx, cy), (dx, dy)) = (at(c.x, c.y), at(d.x, d.y));
+                let (x, y) = at(p.x, p.y);
+                path.cubic_to(cx, cy, dx, dy, x, y);
+            }
+            Command::Close => path.close(),
+        }
+    }
+}
+
 impl<F: FnMut(u8, (i32, i32), (u32, u32), u8)> Renderer for Ink<'_, F> {
     fn rectangle(&mut self, x: i32, y: i32, w: u32, h: u32, color: Color) {
-        (self.put)(color.r(), (x, y), (w, h), color.a());
+        let part = color.r();
+        let (dx, dy) = self.moved[usize::from(part)];
+        let (x, y) = (x + dx, y + dy);
+        if let Some(paths) = &mut self.paths
+            && let Some(rect) = tiny_skia::Rect::from_xywh(x as f32, y as f32, w as f32, h as f32)
+        {
+            paths[usize::from(part)].push_rect(rect);
+        }
+        (self.put)(part, (x, y), (w, h), color.a());
     }
 
     fn glyph(&mut self, glyph: PhysicalGlyph, color: Color) {
+        let part = color.r();
+        let (dx, dy) = self.moved[usize::from(part)];
+        let (left, top) = (glyph.x + dx, glyph.y + dy);
+        let key = glyph.cache_key;
+        if let Some(paths) = &mut self.paths
+            && let Some(commands) = self.cache.get_outline_commands(self.fonts, key)
+        {
+            let place = (left as f32 + key.x_bin.as_float(), top as f32);
+            add_glyph(&mut paths[usize::from(part)], commands, place);
+        }
         let put = &mut self.put;
         self.cache
-            .with_pixels(self.fonts, glyph.cache_key, color, |x, y, pixel| {
-                put(color.r(), (glyph.x + x, glyph.y + y), (1, 1), pixel.a());
+            .with_pixels(self.fonts, key, color, |x, y, pixel| {
+                put(part, (left + x, top + y), (1, 1), pixel.a());
             });
     }
 }
 
 /// `glyph_coverage` of the words, the numbers and the reference each, empty
-/// where the text has none. A part without a face has the words'.
+/// where the text has none, and their edges when the corners of the outline need
+/// them. A part without a face has the words'.
+#[allow(clippy::type_complexity)]
 fn part_coverage(
     faces: [Option<FaceRef>; 3],
     (text, marks): (&str, &Marks),
     (width, height): (u32, u32),
     font_size: f32,
     style: &TextStyle,
-) -> Result<[Vec<u8>; 3], TextError> {
+) -> Result<([Vec<u8>; 3], [Option<Path>; 3]), TextError> {
     let given: Vec<FaceRef> = faces.into_iter().flatten().collect();
     if given.iter().any(|face| face.font.len() > MAX_FONT_FILE)
         || text.len() > MAX_TEXT_BYTES
@@ -568,11 +764,17 @@ fn part_coverage(
     let faces = faces.map(|face| face.and_then(|_| own.next()));
     let words = faces[0].ok_or(TextError::InvalidFont)?;
     let faces = faces.map(|face| face.unwrap_or(words));
+    let line_height = font_size * LINE_HEIGHT;
+    // Raised or lowered words are smaller in a line that is as high as before.
+    let letters = font_size * style.script.share();
     let of = |part: Part| {
         let (face, given) = faces[part as usize];
-        attributes(face, given.italic, style)
+        let own = attributes(face, given.italic, style);
+        match part {
+            Part::Words if letters != font_size => own.metrics(Metrics::new(letters, line_height)),
+            _ => own,
+        }
     };
-    let line_height = font_size * LINE_HEIGHT;
     let mut buffer = Buffer::new_empty(Metrics::new(font_size, line_height));
     buffer.set_size(Some(width as f32), Some(height as f32));
     buffer.set_wrap(Wrap::None);
@@ -591,7 +793,7 @@ fn part_coverage(
                 Part::Words => {}
                 Part::Number => {
                     own.text_decoration.underline = UnderlineStyle::None;
-                    own = own.metrics(Metrics::new(font_size * scale, line_height));
+                    own = own.metrics(Metrics::new(letters * scale, line_height));
                 }
                 Part::Reference => {
                     if let Some(underline) = marks.reference_look.underline {
@@ -623,7 +825,8 @@ fn part_coverage(
         }));
         start += content.len() + 1;
     }
-    let raise = (font_size * slides::number_raise(marks.scale(Part::Number))).round() as i32;
+    let raise = letters * slides::number_raise(marks.scale(Part::Number));
+    let lift = font_size * style.script.lift();
     let indent = if marks.side == Side::Indented {
         slides::reference_indent(width) as i32
     } else {
@@ -646,7 +849,9 @@ fn part_coverage(
             let line_h = line.line_height_opt.unwrap_or(line_height);
             // A face may be taller than the line (Segoe UI is, and two faces on
             // one line can be): its lines are close, which hides no letter.
-            if !line.w.is_finite() || line.w > width as f32 || top + line_h > height as f32 {
+            // Lines that fill the height exactly may add up to a bit more.
+            let bottom = top + line_h - 0.01;
+            if !line.w.is_finite() || line.w > width as f32 || bottom > height as f32 {
                 return Err(TextError::Overflow);
             }
             top += line_h;
@@ -662,24 +867,25 @@ fn part_coverage(
         false => Vec::new(),
     });
     let words = Color::rgb(Part::Words as u8, 0, 0);
+    let corners = style.outline.is_some_and(|o| o.edge.join != Join::Round);
     let mut ink = Ink {
         fonts: &mut fonts,
         cache: SwashCache::new(),
+        moved: Part::ALL.map(|part| match part {
+            Part::Words => (0, offset - lift.round() as i32),
+            Part::Number => (0, offset - (raise + lift).round() as i32),
+            Part::Reference => (-indent, offset),
+        }),
+        paths: corners.then(Default::default),
         put: |part: u8, (x, y): (i32, i32), (w, h): (u32, u32), a: u8| {
             if a == 0 {
                 return;
             }
             let a = u32::from(a);
-            let (x, y) = match part {
-                NUMBER => (x, y - raise),
-                REFERENCE => (x - indent, y),
-                _ => (x, y),
-            };
             let alpha = &mut areas[usize::from(part)];
             // The line box above is the overflow authority; the fake-italic
             // shear and antialias fringe may cross the area edge, and clip
             // there like any effect clips at the canvas edge.
-            let y = y + offset;
             let (right, bottom) = (x + w as i32, y + h as i32);
             for row in y.max(0)..bottom.min(height as i32) {
                 for col in x.max(0)..right.min(width as i32) {
@@ -696,7 +902,8 @@ fn part_coverage(
         }
         render_decoration(&mut ink, &run, words);
     }
-    Ok(areas)
+    let paths = ink.paths.take().map(|paths| paths.map(PathBuilder::finish));
+    Ok((areas, paths.unwrap_or_default()))
 }
 
 /// Box of ink at or above the seed threshold, as exclusive bounds.
@@ -924,7 +1131,7 @@ pub(crate) fn box_blur<T: Copy + Default + Into<u32> + TryFrom<u32>>(
 mod tests {
     use super::*;
     use crate::{
-        format::{Align as HAlign, Outline, Shadow, SlideFormat, VAlign},
+        format::{Align as HAlign, LineEdge, Outline, Script, Shadow, SlideFormat, VAlign},
         scene::{ContentVersion, Extent, OutlineStyle, OwnedText, PreparedBackground, ShadowStyle},
     };
 
@@ -1398,7 +1605,8 @@ mod tests {
             };
             let text = (text, marks);
             let style = TextStyle::default();
-            part_coverage([Some(face), None, None], text, (320, 160), 48., &style).unwrap()
+            let drawn = part_coverage([Some(face), None, None], text, (320, 160), 48., &style);
+            drawn.unwrap().0
         };
         for red in [0, 1, 2, 115] {
             let font = colored(FONT, "8HR", [red, 0, 0]);
@@ -1465,7 +1673,7 @@ mod tests {
                 ink.map(|(ink, of)| if *of == part { *ink } else { 0 })
                     .collect()
             };
-            (only(Part::Words as u8), only(REFERENCE))
+            (only(Part::Words as u8), only(Part::Reference as u8))
         };
         let sides = |mask: &[u8]| {
             let (left, _, right, _) = bbox(mask, width).unwrap();
@@ -1485,18 +1693,22 @@ mod tests {
 
     #[test]
     fn a_strip_in_another_color_is_told_apart_from_the_words() {
-        let strip = |color| {
+        let strip = |color, opacity, outline| {
             let slide = slides::Slide {
                 elements: Default::default(),
                 verse: None,
                 label: String::new(),
                 text: "Words".into(),
-                format: SlideFormat::default(),
+                format: SlideFormat {
+                    outline,
+                    ..Default::default()
+                },
                 background: None,
             };
             let footer = slides::Footer {
                 font: SlideFormat {
                     color,
+                    opacity,
                     ..Default::default()
                 },
                 ..slides::Footer::plain("Signal Hymn\n(c) 2020")
@@ -1516,8 +1728,9 @@ mod tests {
             );
             layers(&cue.unwrap()).unwrap()
         };
-        assert!(strip(None).parts.is_empty(), "as before");
-        let drawn = strip(Some([1, 2, 3]));
+        let plain = strip(None, None, None);
+        assert!(plain.parts.is_empty(), "as before");
+        let drawn = strip(Some([1, 2, 3]), None, None);
         let rows = |part: u8| {
             let ink = drawn.fill.iter().zip(&drawn.parts).enumerate();
             let of = ink.filter(|(_, (ink, of))| **ink > 0 && **of == part);
@@ -1525,6 +1738,29 @@ mod tests {
             (rows[0], rows[rows.len() - 1])
         };
         assert!(rows(Part::Words as u8).1 < rows(STRIP).0);
+        // One that is clear alone has its outline around it, not under it.
+        let outline = Outline {
+            enabled: true,
+            color: [0; 3],
+            size: 6,
+            opacity: 100,
+            edge: Default::default(),
+        };
+        let clear = strip(None, Some(40), Some(outline));
+        let strip = rows(STRIP).0 * 1280..;
+        assert_eq!(clear.fill[strip.clone()], plain.fill[strip.clone()]);
+        let seen = (strip.start..plain.fill.len()).filter(|at| plain.fill[*at] > 0);
+        let seen = seen.map(|at| leaves(plain.fill[at], 40, clear.outline[at]));
+        assert!(seen.filter(|leaves| *leaves).count() > 500);
+    }
+
+    /// The outline has of a pixel what letters of this ink and opacity leave.
+    #[track_caller]
+    fn leaves(ink: u8, opacity: u8, outline: u8) -> bool {
+        let over = f32::from(ink) / 255. * f32::from(opacity) / 100.;
+        let adds = f32::from(outline) * (1. - over);
+        assert!((adds - f32::from(255 - ink)).abs() < 2., "{ink} {outline}");
+        true
     }
 
     /// The size a slide is fitted to is one the raster takes, however large the
@@ -1837,6 +2073,7 @@ mod tests {
                     color: [0, 0, 0],
                     size: 7,
                     opacity: 100,
+                    edge: Default::default(),
                 }),
                 ..TextStyle::default()
             },
@@ -2053,6 +2290,7 @@ mod tests {
                         color: [0; 3],
                         size: 12,
                         opacity: 100,
+                        edge: Default::default(),
                     }),
                     shadow: Some(ShadowStyle {
                         color: [0; 3],
@@ -2096,6 +2334,7 @@ mod tests {
                 color: [0, 0, 0],
                 size: 7,
                 opacity: 100,
+                edge: Default::default(),
             }),
             shadow: Some(Shadow {
                 enabled: true,
@@ -2145,5 +2384,337 @@ mod tests {
         assert!(fill_box.3 > 1080 - 60, "bottom aligned: {fill_box:?}");
         assert!(outline_box.0 < fill_box.0 && outline_box.3 > fill_box.3);
         assert!(shadow_box.3 > outline_box.3 && shadow_box.2 > outline_box.2);
+    }
+
+    /// A letter of straight edges, 1080 lines high, so that sizes are pixels.
+    fn lined(text: &str, size: u8, place: LinePlace, join: Join, style: TextStyle) -> Layers {
+        let extent = Extent {
+            width: 1280,
+            height: 1080,
+        };
+        let style = TextStyle {
+            outline: Some(OutlineStyle {
+                color: [0; 3],
+                size,
+                opacity: 100,
+                edge: LineEdge { place, join },
+            }),
+            ..style
+        };
+        layers(&styled(text, style, extent, 400)).unwrap()
+    }
+
+    #[test]
+    fn an_outline_is_around_the_edge_on_it_or_inside() {
+        let solid = |mask: &[u8]| {
+            let solid: Vec<u8> = mask.iter().map(|a| u8::from(*a >= 128)).collect();
+            bbox(&solid, 1280).unwrap()
+        };
+        let of = |place| lined("I", 12, place, Join::Round, TextStyle::default());
+        let plain = solid(&of(LinePlace::Outer).fill);
+        let (w, h) = (plain.2 - plain.0, plain.3 - plain.1);
+        assert!(w > 30 && h > 200, "{plain:?}");
+        for (place, out, inside) in [
+            (LinePlace::Outer, 12, 0),
+            (LinePlace::Center, 6, 6),
+            (LinePlace::Inner, 0, 12),
+        ] {
+            let drawn = of(place);
+            let (line, letters) = (solid(&drawn.outline), solid(&drawn.fill));
+            let close = |a: usize, b: usize| a.abs_diff(b) <= 1;
+            assert!(
+                close(line.0 + out, plain.0) && close(line.3, plain.3 + out),
+                "{place:?}: {line:?} around {plain:?}"
+            );
+            assert!(
+                close(letters.0, plain.0 + inside) && close(letters.3 + inside, plain.3),
+                "{place:?}: {letters:?} in {plain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inner_outline_leaves_no_trace_of_the_edge_to_the_letters() {
+        let of = |place| lined("SOCo", 12, place, Join::Round, TextStyle::default()).fill;
+        let (whole, inner) = (of(LinePlace::Outer), of(LinePlace::Inner));
+        let edge = || (0..whole.len()).filter(|at| (1..128).contains(&whole[*at]));
+        assert!(edge().count() > 500);
+        assert_eq!(edge().filter(|at| inner[*at] > 0).count(), 0);
+    }
+
+    #[test]
+    fn a_sharp_outline_follows_letters_between_two_pixels() {
+        let style = TextStyle::default();
+        let drawn = lined("HHIl", 12, LinePlace::Outer, Join::Bevel, style);
+        let (_, top, _, bottom) = bbox(&drawn.fill, 1280).unwrap();
+        // Six strokes of letters, above the bar of the H.
+        let row = (top + (bottom - top) / 4) * 1280;
+        let row = row..row + 1280;
+        let (fill, line) = (&drawn.fill[row.clone()], &drawn.outline[row]);
+        let middle = |ink: &[u8]| {
+            let (mut sum, mut all) = (0., 0.);
+            for (x, a) in ink.iter().enumerate() {
+                sum += x as f32 * f32::from(*a);
+                all += f32::from(*a);
+            }
+            sum / all
+        };
+        let (mut x, mut strokes) = (0, 0);
+        for run in line.chunk_by(|a, b| (*a > 0) == (*b > 0)) {
+            if run[0] > 0 {
+                let off = middle(run) - middle(&fill[x..][..run.len()]);
+                assert!(off.abs() < 0.2, "{off} pixels at {x}");
+                strokes += 1;
+            }
+            x += run.len();
+        }
+        assert_eq!(strokes, 6);
+    }
+
+    #[test]
+    fn corners_of_an_outline_are_round_cut_or_sharp() {
+        let radius = 40;
+        let whole = lined("I", 1, LinePlace::Outer, Join::Round, TextStyle::default());
+        let (left, _, _, bottom) = bbox(&whole.fill, 1280).unwrap();
+        let of = |place, join| {
+            let drawn = lined("I", radius, place, join, TextStyle::default());
+            // Out of the corner at the bottom left by these shares of the width.
+            let at = |share: f32| {
+                let out = (f32::from(radius) * share) as usize;
+                drawn.outline[(bottom - 1 + out) * 1280 + left - out] > 128
+            };
+            [0.4, 0.6, 0.9].map(at)
+        };
+        assert_eq!(of(LinePlace::Outer, Join::Bevel), [true, false, false]);
+        assert_eq!(of(LinePlace::Outer, Join::Round), [true, true, false]);
+        assert_eq!(of(LinePlace::Outer, Join::Miter), [true, true, true]);
+        // Half as wide.
+        assert_eq!(of(LinePlace::Center, Join::Miter), [true, false, false]);
+    }
+
+    /// The path of a letter is where its pixels are, however it is placed.
+    #[test]
+    fn sharp_and_round_outlines_are_in_the_same_place() {
+        for style in [
+            TextStyle::default(),
+            TextStyle {
+                italic: true,
+                synth_italic: true,
+                synth_bold: true,
+                underline: true,
+                valign: VAlign::Bottom,
+                ..TextStyle::default()
+            },
+            TextStyle {
+                underline: true,
+                script: Script::Super,
+                align: HAlign::Right,
+                ..TextStyle::default()
+            },
+        ] {
+            let [round, sharp] = [Join::Round, Join::Miter]
+                .map(|join| lined("Ho", 10, LinePlace::Outer, join, style));
+            assert_eq!(round.fill, sharp.fill);
+            let (a, b) = (bbox(&round.outline, 1280), bbox(&sharp.outline, 1280));
+            let (a, b) = (a.unwrap(), b.unwrap());
+            for (a, b) in [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)] {
+                assert!(a.abs_diff(b) <= 6, "{a} {b} {style:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_outline_is_not_seen_through_clear_letters() {
+        let clear = TextStyle {
+            opacity: 40,
+            ..TextStyle::default()
+        };
+        let solid = lined("I", 12, LinePlace::Outer, Join::Round, TextStyle::default());
+        let drawn = lined("I", 12, LinePlace::Outer, Join::Round, clear);
+        assert_eq!(drawn.fill, solid.fill, "the opacity is not in the mask");
+        let (mut inside, mut around, mut on) = (0, 0, 0);
+        for (at, ink) in solid.fill.iter().enumerate() {
+            match (*ink, solid.outline[at]) {
+                (255, _) => {
+                    assert_eq!(drawn.outline[at], 0);
+                    inside += 1;
+                }
+                (0, line) => {
+                    assert_eq!(drawn.outline[at], line);
+                    around += usize::from(line == 255);
+                }
+                (ink, 255) => on += usize::from(leaves(ink, 40, drawn.outline[at])),
+                _ => {}
+            }
+        }
+        assert!(inside > 1000 && around > 1000 && on > 100, "{on}");
+    }
+
+    #[test]
+    fn letters_are_seen_through_a_clear_outline_on_them() {
+        let extent = Extent {
+            width: 1280,
+            height: 1080,
+        };
+        let style = TextStyle {
+            outline: Some(OutlineStyle {
+                color: [0; 3],
+                size: 12,
+                opacity: 50,
+                edge: LineEdge {
+                    place: LinePlace::Inner,
+                    join: Join::Round,
+                },
+            }),
+            ..TextStyle::default()
+        };
+        let drawn = layers(&styled("I", style, extent, 400)).unwrap();
+        let covered = drawn.fill.iter().zip(&drawn.outline);
+        let covered = covered.filter(|(fill, line)| fill.abs_diff(128) <= 1 && **line >= 254);
+        assert!(covered.count() > 1000);
+    }
+
+    #[test]
+    fn raised_and_lowered_words_are_smaller_inside_their_line() {
+        let extent = Extent {
+            width: 1280,
+            height: 720,
+        };
+        let of = |script, underline| {
+            let style = TextStyle {
+                script,
+                underline,
+                valign: VAlign::Top,
+                ..TextStyle::default()
+            };
+            let drawn = layers(&styled("H", style, extent, 200)).unwrap();
+            bbox(&drawn.fill, 1280).unwrap()
+        };
+        let [plain, above, below] = Script::ALL.map(|script| of(script, false));
+        let high = |ink: (usize, usize, usize, usize)| (ink.3 - ink.1) as f32;
+        for small in [above, below] {
+            assert!((high(small) / high(plain) - 0.65).abs() < 0.02);
+        }
+        assert!(above.3 + 50 < plain.3, "{above:?} {plain:?}");
+        assert!(below.3 > plain.3 + 15, "{below:?} {plain:?}");
+        // The line is 260 px high, from the inset on.
+        assert!(above.1 > 32 && below.3 < 32 + 260);
+        let under = Script::ALL.map(|script| of(script, true).3 - of(script, false).3);
+        assert!(under.iter().all(|below| *below > 0), "{under:?}");
+        // A synthetic bold is as strong as the letters are large.
+        let wide = |script, synth_bold| {
+            let style = TextStyle {
+                script,
+                synth_bold,
+                ..TextStyle::default()
+            };
+            let drawn = layers(&styled("I", style, extent, 400)).unwrap();
+            let ink = bbox(&drawn.fill, 1280).unwrap();
+            ink.2 - ink.0
+        };
+        let bolder = |script| wide(script, true) - wide(script, false);
+        let [plain, small] = [Script::Normal, Script::Sub].map(bolder);
+        assert!(small + 4 < plain && small > 8, "{small} {plain}");
+    }
+
+    #[test]
+    fn a_label_stays_where_it_is_over_raised_and_lowered_words() {
+        let of = |script| {
+            let format = SlideFormat {
+                script: Some(script),
+                ..Default::default()
+            };
+            let mut slides = slides::Projection {
+                sections: Vec::new(),
+                slides: vec![crate::slides::Slide {
+                    elements: Default::default(),
+                    verse: None,
+                    label: "Verse 1".into(),
+                    text: "Holy".into(),
+                    format: format.clone(),
+                    background: None,
+                }],
+                pages: vec![None],
+            };
+            let fonts = crate::output_fonts::OutputFonts {
+                show_label: true,
+                ..Default::default()
+            };
+            fonts.dress(&mut slides);
+            let cue = crate::slides::cue(
+                ContentVersion { id: 9, revision: 1 },
+                &slides.slides[0],
+                &crate::fonts::Resolved::bundled(&format),
+                Extent {
+                    width: 1280,
+                    height: 720,
+                },
+                CAPS,
+                None,
+                crate::slides::color_background([0, 0, 0]),
+            )
+            .unwrap();
+            let drawn = layers(&cue).unwrap();
+            let label = (0..drawn.fill.len())
+                .filter(|at| drawn.fill[*at] > 128 && drawn.parts[*at] == Part::Reference as u8);
+            let rows: Vec<_> = label.map(|at| at / 1280).collect();
+            (rows[0], rows[rows.len() - 1])
+        };
+        let [plain, above, below] = Script::ALL.map(of);
+        assert_eq!((above, below), (plain, plain));
+    }
+
+    #[test]
+    fn a_number_goes_with_raised_and_lowered_words() {
+        let extent = Extent {
+            width: 1280,
+            height: 1080,
+        };
+        let of = |script| {
+            let format = SlideFormat {
+                script: Some(script),
+                ..Default::default()
+            };
+            let slide = crate::slides::Slide {
+                elements: Default::default(),
+                verse: Some(slides::Verse {
+                    numbers: std::iter::once(0..1).collect(),
+                    ..Default::default()
+                }),
+                label: String::new(),
+                text: "1 H".into(),
+                format: format.clone(),
+                background: None,
+            };
+            let cue = crate::slides::cue(
+                ContentVersion { id: 9, revision: 1 },
+                &slide,
+                &crate::fonts::Resolved::bundled(&format),
+                extent,
+                CAPS,
+                None,
+                crate::slides::color_background([0, 0, 0]),
+            )
+            .unwrap();
+            let drawn = layers(&cue).unwrap();
+            let rows = |part: Part| {
+                let mut rows = (0..drawn.fill.len())
+                    .filter(|at| drawn.fill[*at] > 128 && drawn.parts[*at] == part as u8)
+                    .map(|at| (at / 1280) as f32);
+                let first = rows.next().unwrap();
+                (first, rows.next_back().unwrap() - first)
+            };
+            let ((number, small), (word, large)) = (rows(Part::Number), rows(Part::Words));
+            ((number - word) / large, small / large)
+        };
+        let (top, size) = of(Script::Normal);
+        for script in [Script::Super, Script::Sub] {
+            let own = of(script);
+            assert!((own.0 - top).abs() < 0.04, "{script:?}: {own:?}, not {top}");
+            assert!(
+                (own.1 - size).abs() < 0.04,
+                "{script:?}: {own:?}, not {size}"
+            );
+        }
     }
 }

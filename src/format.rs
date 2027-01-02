@@ -47,13 +47,86 @@ pub enum VAlign {
     Bottom,
 }
 
-/// EW outline type None/Outer; Center and Inner are not supported yet.
+/// EW outline type None/Outer/Center/Inner (`edge`).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Outline {
     pub enabled: bool,
     pub color: [u8; 3],
     pub size: u8,
     pub opacity: u8,
+    /// Left out of `encode`, as `SlideFormat::capitals` is.
+    pub edge: LineEdge,
+}
+
+/// Where an outline is drawn, and its corners.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub struct LineEdge {
+    pub place: LinePlace,
+    pub join: Join,
+}
+
+impl LineEdge {
+    pub const OUTER: Self = Self {
+        place: LinePlace::Outer,
+        join: Join::Round,
+    };
+}
+
+/// On which side of the edge of the letters.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub enum LinePlace {
+    #[default]
+    Outer,
+    /// Half of it on each side.
+    Center,
+    Inner,
+}
+
+impl LinePlace {
+    pub const ALL: [Self; 3] = [Self::Outer, Self::Center, Self::Inner];
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub enum Join {
+    #[default]
+    Round,
+    Bevel,
+    Miter,
+}
+
+impl Join {
+    pub const ALL: [Self; 3] = [Self::Round, Self::Bevel, Self::Miter];
+}
+
+/// Superscript and Subscript of the words as a whole.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+pub enum Script {
+    #[default]
+    Normal,
+    Super,
+    Sub,
+}
+
+impl Script {
+    pub const ALL: [Self; 3] = [Self::Normal, Self::Super, Self::Sub];
+
+    /// How large its letters are, in the size of the words.
+    pub fn share(self) -> f32 {
+        match self {
+            Self::Normal => 1.,
+            _ => 0.65,
+        }
+    }
+
+    /// How far they are above the middle of their line, in the size of the words.
+    /// Either way they stay inside the line.
+    pub fn lift(self) -> f32 {
+        match self {
+            Self::Normal => 0.,
+            Self::Super => 0.2,
+            Self::Sub => -0.22,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -103,8 +176,13 @@ pub struct SlideFormat {
     /// When the next slide follows by itself; `None` is On Click.
     pub timing: Option<Timing>,
     /// Only the fonts of Options say it so far (M1-16a), and `settings` has keys of
-    /// its own for it: `encode` leaves it out.
+    /// its own for it: `encode` leaves it out. So it is with the three below.
     pub capitals: Option<Capitals>,
+    pub script: Option<Script>,
+    /// Of the letters, in percent. Outline and shadow have their own.
+    pub opacity: Option<u8>,
+    /// Long lines are broken where the box ends. Lines of Bible verses always are.
+    pub wrap: Option<bool>,
 }
 
 impl SlideFormat {
@@ -145,6 +223,24 @@ impl SlideFormat {
             margins: self.margins.or(base.margins),
             timing: self.timing.or(base.timing),
             capitals: self.capitals.or(base.capitals),
+            script: self.script.or(base.script),
+            opacity: self.opacity.or(base.opacity),
+            wrap: self.wrap.or(base.wrap),
+        }
+    }
+
+    /// What `encode` keeps.
+    pub fn stored(&self) -> Self {
+        Self {
+            capitals: None,
+            script: None,
+            opacity: None,
+            wrap: None,
+            outline: self.outline.map(|outline| Outline {
+                edge: LineEdge::default(),
+                ..outline
+            }),
+            ..self.clone()
         }
     }
 
@@ -166,7 +262,8 @@ impl SlideFormat {
         });
         let margins = self.margins.is_none_or(|m| m.is_valid());
         let timing = self.timing.is_none_or(|t| t.is_valid());
-        font && size && outline && shadow && margins && timing
+        let opacity = self.opacity.is_none_or(|o| o <= MAX_OPACITY);
+        font && size && outline && shadow && margins && timing && opacity
     }
 
     /// Canonical bytes: codec, presence mask, then present fields in order.
@@ -295,6 +392,7 @@ impl SlideFormat {
                 color: r.rgb()?,
                 size: r.u8()?,
                 opacity: r.u8()?,
+                edge: LineEdge::default(),
             });
         }
         if has(9) {
@@ -368,6 +466,7 @@ pub(crate) mod tests {
                 color: [0, 0, 0],
                 size: 7,
                 opacity: 100,
+                edge: LineEdge::default(),
             }),
             shadow: Some(Shadow {
                 enabled: true,
@@ -389,6 +488,9 @@ pub(crate) mod tests {
                 looped: false,
             }),
             capitals: None,
+            script: None,
+            opacity: None,
+            wrap: None,
         }
     }
 
@@ -411,6 +513,17 @@ pub(crate) mod tests {
         // An explicit "off" on the slide is not re-enabled by the theme.
         assert!(!merged.outline.unwrap().enabled);
         assert_eq!(merged.margins, Some(Margins::default()));
+        // What only Options say, each way around.
+        let font = SlideFormat {
+            capitals: Some(Capitals::Lines),
+            script: Some(Script::Super),
+            opacity: Some(40),
+            wrap: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(SlideFormat::default().over(&font), font);
+        assert_eq!(font.over(&SlideFormat::default()), font);
+        assert!(font.stored().is_default());
         assert_eq!(SlideFormat::default().over(&theme), theme);
         assert_eq!(theme.over(&SlideFormat::default()), theme);
         assert_eq!(slide.over(&SlideFormat::default()), slide);
@@ -595,6 +708,11 @@ pub(crate) mod tests {
             assert!(!format.is_valid(), "{format:?}");
             assert_eq!(SlideFormat::decode(&format.encode()), None, "{format:?}");
         }
+        let clear = |opacity| SlideFormat {
+            opacity: Some(opacity),
+            ..base.clone()
+        };
+        assert!(clear(MAX_OPACITY).is_valid() && !clear(MAX_OPACITY + 1).is_valid());
         assert!(full().encode().len() <= MAX_ENCODED);
         let longest = SlideFormat {
             font: Some("a".repeat(MAX_FONT_NAME)),

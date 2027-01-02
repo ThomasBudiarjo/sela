@@ -1145,9 +1145,15 @@ impl<'a> Reader<'a> {
             opacity: self.byte()?,
         })
     }
+    fn one_of<T: Copy>(&mut self, all: &[T]) -> io::Result<T> {
+        let at = usize::from(self.byte()?);
+        all.get(at).copied().ok_or_else(invalid)
+    }
     /// Color, placement, flags and effects; see `put_style`.
     fn style(&mut self) -> io::Result<crate::scene::TextStyle> {
         let color: [u8; 3] = self.take(3)?.try_into().unwrap();
+        let opacity = self.byte()?;
+        let script = self.one_of(&crate::format::Script::ALL)?;
         let align = match self.byte()? {
             0 => crate::format::Align::Left,
             1 => crate::format::Align::Center,
@@ -1170,6 +1176,10 @@ impl<'a> Reader<'a> {
                 color: self.take(3)?.try_into().unwrap(),
                 size: self.byte()?,
                 opacity: self.byte()?,
+                edge: crate::format::LineEdge {
+                    place: self.one_of(&crate::format::LinePlace::ALL)?,
+                    join: self.one_of(&crate::format::Join::ALL)?,
+                },
             }),
             _ => return Err(invalid()),
         };
@@ -1186,6 +1196,8 @@ impl<'a> Reader<'a> {
         };
         Ok(crate::scene::TextStyle {
             color,
+            opacity,
+            script,
             align,
             valign,
             underline: flags & 1 != 0,
@@ -1448,6 +1460,7 @@ fn put_part(
 }
 fn put_style(bytes: &mut Vec<u8>, style: &crate::scene::TextStyle) {
     bytes.extend_from_slice(&style.color);
+    bytes.extend_from_slice(&[style.opacity, style.script as u8]);
     bytes.push(style.align as u8);
     bytes.push(style.valign as u8);
     let mut flags = 0u8;
@@ -1469,6 +1482,7 @@ fn put_style(bytes: &mut Vec<u8>, style: &crate::scene::TextStyle) {
             bytes.push(1);
             bytes.extend_from_slice(&outline.color);
             bytes.extend_from_slice(&[outline.size, outline.opacity]);
+            bytes.extend_from_slice(&[outline.edge.place as u8, outline.edge.join as u8]);
         }
         None => bytes.push(0),
     }
@@ -2264,6 +2278,7 @@ mod tests {
                     color: [0, 0, 0],
                     size: 51,
                     opacity: 100,
+                    edge: Default::default(),
                 }),
                 ..TextStyle::default()
             },
@@ -2272,6 +2287,7 @@ mod tests {
                     color: [0, 0, 0],
                     size: 7,
                     opacity: 101,
+                    edge: Default::default(),
                 }),
                 ..TextStyle::default()
             },
@@ -2620,7 +2636,13 @@ mod tests {
             width: 641,
             height: 360,
         };
-        let format = crate::format::tests::full();
+        let mut format = crate::format::tests::full();
+        format.opacity = Some(40);
+        format.script = Some(crate::format::Script::Sub);
+        format.outline.as_mut().unwrap().edge = crate::format::LineEdge {
+            place: crate::format::LinePlace::Inner,
+            join: crate::format::Join::Bevel,
+        };
         let resolved = crate::fonts::Resolved::bundled(&format);
         let slide = crate::slides::Slide {
             elements: Default::default(),
@@ -2718,13 +2740,18 @@ mod tests {
         // Stream wire: 8-byte header, 4-byte resource length, the fixed
         // 61-byte body (stamp, lane, budget, version, extent), a color
         // background, then the text section: tag, version, face index, size,
-        // color, align, valign, flags, outline, shadow, then the blobs.
+        // color, opacity, script, align, valign, flags, outline, shadow, then the
+        // blobs.
         let text = HEADER + 4 + 61 + 5;
-        let [align, valign, flags, outline_size, shadow_blur] =
-            [text + 34, text + 35, text + 36, text + 41, text + 50];
+        let [opacity, script, align, valign, flags] = [34, 35, 36, 37, 38].map(|at| text + at);
+        let [outline_size, place, join, shadow_blur] = [43, 45, 46, 54].map(|at| text + at);
         for (at, value, what) in [
             (text, 1u8, "removed unstyled tag"),
             (text, 3, "unknown text tag"),
+            (opacity, 101, "opacity"),
+            (script, 3, "script"),
+            (place, 3, "place of the outline"),
+            (join, 3, "join"),
             (align, 3, "align"),
             (valign, 3, "valign"),
             (flags, 16, "flag bits"),

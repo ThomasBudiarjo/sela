@@ -92,7 +92,8 @@ Files:
   monitor and steps aside with Ctrl+Space, read from the pixels of the whole screen; stops an
   output in front with SIGSTOP and kills the operator behind one.
   `output-fonts-x11.py` (M1-16a, no Windows counterpart yet): sets the Default, Song, Label and
-  Copyright Font in Options and reads their colors and places from a 1920x1080 audience.
+  Copyright Font in Options and reads their colors and places from a 1920x1080 audience, then
+  capitals, word wrap, and the light that comes through clear letters inside their outline.
   `slide-labels-x11.py` (M1-16a, no Windows counterpart yet): gives the chorus a color and a
   key in Options, reads the color in Live and the Song Editor, and jumps with the key.
   `output-place-x11.py` (M1-16a, no Windows counterpart yet, two monitors): sets margins with a

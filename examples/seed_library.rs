@@ -570,6 +570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     color: [0, 0, 0],
                                     size: 7,
                                     opacity: 100,
+                                    edge: Default::default(),
                                 }),
                                 shadow: Some(Shadow {
                                     enabled: true,

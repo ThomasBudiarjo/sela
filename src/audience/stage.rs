@@ -51,6 +51,7 @@ pub fn blend() -> Blend {
             color: NEXT,
             size: 1,
             opacity: 100,
+            edge: Default::default(),
         }),
         shadow: Some(ShadowStyle {
             color: NOTE,

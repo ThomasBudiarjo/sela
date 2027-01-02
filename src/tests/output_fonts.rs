@@ -478,3 +478,69 @@ fn verses_have_capitals_by_verse_and_no_listed_words(cx: &mut TestAppContext) {
     // Each verse begins with a capital already: no wrapped line begins anew.
     assert_eq!(shown(&cx), written);
 }
+
+#[gpui::test]
+fn the_other_details_of_a_font_are_chosen_and_stored(cx: &mut TestAppContext) {
+    use sela::format::{Join, LineEdge, LinePlace, Script};
+    let (mut cx, operator, dir) = opened(cx);
+    let written = operator.read_with(&cx, |o, _| words(o));
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    pick(&mut cx, "font-script", "font-script-2");
+    pick(&mut cx, "font-opacity", "font-opacity-4");
+    click(&mut cx, "options-tab-outline");
+    // Without an outline it has no corners.
+    click(&mut cx, "outline-join");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("outline-join-0").is_none());
+    pick(&mut cx, "outline-style", "outline-style-3");
+    pick(&mut cx, "outline-join", "outline-join-2");
+    let edge = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            let draft = o.settings.fonts.draft.as_ref().unwrap();
+            let outline = draft.fonts.song.outline.unwrap();
+            (outline.enabled, outline.edge)
+        })
+    };
+    let center = LineEdge {
+        place: LinePlace::Center,
+        join: Join::Miter,
+    };
+    assert_eq!(edge(&cx), (true, center));
+    // Off and on again, its corners are as they were; inside there are none.
+    pick(&mut cx, "outline-style", "outline-style-1");
+    assert_eq!(edge(&cx), (false, center));
+    pick(&mut cx, "outline-style", "outline-style-4");
+    click(&mut cx, "outline-join");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("outline-join-0").is_none());
+    let inner = LineEdge {
+        place: LinePlace::Inner,
+        ..center
+    };
+    assert_eq!(edge(&cx), (true, inner));
+    click(&mut cx, "options-tab-format");
+    pick(&mut cx, "word-wrap", "word-wrap-2");
+    ok(&mut cx, &operator);
+    let format = operator.read_with(&cx, |o, _| formats(o)[0].clone());
+    assert_eq!(format.script, Some(Script::Super));
+    assert_eq!((format.opacity, format.wrap), (Some(40), Some(true)));
+    assert_eq!(format.outline.unwrap().edge, inner);
+    assert_eq!(operator.read_with(&cx, |o, _| words(o)), written);
+    settle(&mut cx, &operator, "stored", |o| o.settings_idle());
+    let text = std::fs::read_to_string(dir.path().join("settings.txt")).unwrap();
+    assert_eq!(sela::settings::parse(&text).unwrap().fonts.song, format);
+    // Automatic is the first choice again, and the strip has an opacity too.
+    options(&mut cx, &operator, true);
+    click(&mut cx, "options-song-font");
+    pick(&mut cx, "font-opacity", "font-opacity-0");
+    click(&mut cx, "options-song-font");
+    cx.run_until_parked();
+    click(&mut cx, "options-copyright-font");
+    pick(&mut cx, "font-opacity", "font-opacity-10");
+    ok(&mut cx, &operator);
+    operator.read_with(&cx, |o, _| {
+        assert_eq!(formats(o)[0].opacity, None);
+        assert_eq!(o.settings.current.copyright.font.opacity, Some(100));
+    });
+}

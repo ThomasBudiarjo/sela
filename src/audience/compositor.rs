@@ -49,8 +49,8 @@ pub struct Blend {
     /// Linear colors of the fill of verse numbers and of the reference.
     pub number: [f32; 3],
     pub reference: [f32; 3],
-    /// The same of the copyright strip.
-    pub strip: [f32; 3],
+    /// The copyright strip, which has an opacity of its own.
+    pub strip: Layer,
     pub sheets: [Option<Sheet>; 2],
     /// The video between them. The CPU twin has none: what it draws is still.
     pub film: Option<Film>,
@@ -65,7 +65,7 @@ impl Blend {
             fill: Layer::WHITE,
             number: Layer::WHITE.rgb,
             reference: Layer::WHITE.rgb,
-            strip: Layer::WHITE.rgb,
+            strip: Layer::WHITE,
             sheets: [None, None],
             film: None,
         }
@@ -85,10 +85,10 @@ impl Blend {
             outline: style
                 .outline
                 .map_or(Layer::OFF, |o| effect(o.color, o.opacity)),
-            fill: effect(style.color, 100),
+            fill: effect(style.color, style.opacity),
             number: style.color.map(linear),
             reference: style.color.map(linear),
-            strip: style.color.map(linear),
+            strip: effect(style.color, style.opacity),
             sheets: [None, None],
             film: None,
         }
@@ -99,16 +99,22 @@ impl Blend {
     #[allow(dead_code)] // Cues; offscreen examples share this module.
     pub fn of(cue: &PreparedCue) -> Self {
         let (sheets, film) = (cue.sheets().clone(), cue.film().cloned());
-        let strip = cue.footer().map(|strip| strip.style().color.map(linear));
+        let strip = cue
+            .footer()
+            .map(|strip| Self::from_style(&strip.style()).fill);
         let Some(text) = cue.text() else {
             return Self {
-                strip: strip.unwrap_or(Layer::WHITE.rgb),
+                strip: strip.unwrap_or(Layer::WHITE),
                 sheets,
                 film,
                 ..Self::plain()
             };
         };
-        let plain = Self::from_style(&text.style());
+        let mut plain = Self::from_style(&text.style());
+        if cue.weighs_outline() {
+            // Its opacity is in the mask.
+            plain.outline.opacity = 1.;
+        }
         let marks = text.marks();
         let own = |color: Option<[u8; 3]>| color.map(|color| color.map(linear));
         Self {
@@ -126,7 +132,7 @@ impl Blend {
         let rgb = match part {
             NUMBER => self.number,
             REFERENCE => self.reference,
-            STRIP => self.strip,
+            STRIP => return self.strip,
             _ => self.fill.rgb,
         };
         Layer { rgb, ..self.fill }
@@ -1666,7 +1672,10 @@ impl Compositor {
             },
             number: [1., 1., 0.],
             reference: [0., 0.5, 0.5],
-            strip: [0.5, 0., 0.5],
+            strip: Layer {
+                rgb: [0.5, 0., 0.5],
+                opacity: 0.5,
+            },
             sheets: [None, None],
             film: None,
         };
@@ -2000,6 +2009,7 @@ mod tests {
                 color: [128, 128, 128],
                 size: 7,
                 opacity: 100,
+                edge: Default::default(),
             }),
             shadow: Some(ShadowStyle {
                 color: [10, 10, 10],
@@ -2020,6 +2030,160 @@ mod tests {
         let plain = Blend::plain();
         assert_eq!(plain.fill.rgb, [1., 1., 1.]);
         assert_eq!((plain.outline.opacity, plain.shadow.opacity), (0., 0.));
+    }
+
+    /// Blue letters with a red outline over green: what each opacity leaves.
+    #[test]
+    fn letters_and_outline_cover_each_other_by_their_opacity() {
+        use sela::format::{LineEdge, LinePlace, Outline, SlideFormat};
+        let seen = |place, letters: u8, line: u8| {
+            let format = SlideFormat {
+                color: Some([0, 0, 255]),
+                opacity: Some(letters),
+                outline: Some(Outline {
+                    enabled: true,
+                    color: [255, 0, 0],
+                    size: 4,
+                    opacity: line,
+                    edge: LineEdge {
+                        place,
+                        ..LineEdge::OUTER
+                    },
+                }),
+                size: Some(sela::format::Size::Fixed(130)),
+                ..SlideFormat::default()
+            };
+            let slide = sela::slides::Slide {
+                elements: Default::default(),
+                verse: None,
+                label: String::new(),
+                text: "I".into(),
+                format: format.clone(),
+                background: None,
+            };
+            let extent = Extent {
+                width: 640,
+                height: 2160,
+            };
+            let cue = sela::slides::cue(
+                sela::scene::ContentVersion { id: 1, revision: 1 },
+                &slide,
+                &sela::fonts::Resolved::bundled(&format),
+                extent,
+                sela::scene::RendererCapabilities {
+                    max_texture_dimension: 4096,
+                },
+                None,
+                sela::slides::color_background([0, 255, 0]),
+            )
+            .unwrap();
+            let coverage = sela::text::layers(&cue).unwrap().coverage();
+            let pixels = blend_pixels([0, 255, 0, 255], &coverage, &Blend::of(&cue), 640);
+            // Along the middle of the letter, each color in linear light and once.
+            let row = &pixels[1080 * 640 * 4..1081 * 640 * 4];
+            let mut seen: Vec<[u8; 3]> = Vec::new();
+            for pixel in row.as_chunks::<4>().0 {
+                let share = |at: usize| (linear(pixel[at]) * 100.).round() as u8;
+                seen.push([share(2), share(1), share(0)]);
+            }
+            // Red, green and blue in percent, without the blurred edges.
+            let mut runs: Vec<([u8; 3], usize)> = Vec::new();
+            for color in seen {
+                match runs.last_mut() {
+                    Some((last, count)) if *last == color => *count += 1,
+                    _ => runs.push((color, 1)),
+                }
+            }
+            runs.retain(|(_, count)| *count > 1);
+            runs.into_iter().map(|(color, _)| color).collect::<Vec<_>>()
+        };
+        let green = [0, 100, 0];
+        let (red, blue) = ([100, 0, 0], [0, 0, 100]);
+        for place in LinePlace::ALL {
+            let all = seen(place, 100, 100);
+            assert_eq!(all, [green, red, blue, red, green], "{place:?}");
+        }
+        // Green is seen through the letters, and no red.
+        let clear = [0, 60, 40];
+        let outer = LinePlace::Outer;
+        assert_eq!(seen(outer, 40, 100), [green, red, clear, red, green]);
+        // An outline inside is over the letters, not over what is behind them.
+        let half = [50, 0, 50];
+        let inner = LinePlace::Inner;
+        assert_eq!(seen(inner, 100, 50), [green, half, blue, half, green]);
+        let both = seen(LinePlace::Center, 100, 50);
+        assert_eq!(
+            both,
+            [green, [50, 50, 0], half, blue, half, [50, 50, 0], green]
+        );
+    }
+
+    /// The copyright strip is as clear as its own font says, beside words that are
+    /// not, and neither shows the outline behind it.
+    #[test]
+    fn a_strip_has_its_own_opacity() {
+        use sela::format::{LineEdge, Outline, SlideFormat};
+        let extent = Extent {
+            width: 1920,
+            height: 1080,
+        };
+        for (words, strip) in [(40, 100), (100, 40)] {
+            let format = SlideFormat {
+                color: Some([0, 0, 255]),
+                opacity: Some(words),
+                outline: Some(Outline {
+                    enabled: true,
+                    color: [255, 0, 0],
+                    size: 3,
+                    opacity: 100,
+                    edge: LineEdge::OUTER,
+                }),
+                ..SlideFormat::default()
+            };
+            let slide = sela::slides::Slide {
+                elements: Default::default(),
+                verse: None,
+                label: String::new(),
+                text: "I".into(),
+                format: format.clone(),
+                background: None,
+            };
+            let footer = sela::slides::Footer {
+                font: SlideFormat {
+                    opacity: Some(strip),
+                    size: Some(sela::format::Size::Fixed(72)),
+                    ..SlideFormat::default()
+                },
+                ..sela::slides::Footer::plain("IIII\nIIII")
+            };
+            let cue = sela::slides::cue_with_footer(
+                sela::scene::ContentVersion { id: 1, revision: 1 },
+                &slide,
+                Some(&footer),
+                &sela::fonts::Resolved::bundled(&format),
+                extent,
+                sela::scene::RendererCapabilities {
+                    max_texture_dimension: 4096,
+                },
+                None,
+                sela::slides::color_background([0, 255, 0]),
+            )
+            .unwrap();
+            let coverage = sela::text::layers(&cue).unwrap().coverage();
+            let pixels = blend_pixels([0, 255, 0, 255], &coverage, &Blend::of(&cue), 1920);
+            let count = |rows: std::ops::Range<usize>, opacity: u8| {
+                let (green, blue) = (i32::from(100 - opacity), i32::from(opacity));
+                let rows = &pixels[rows.start * 1920 * 4..rows.end * 1920 * 4];
+                let near = |pixel: &&[u8; 4]| {
+                    let share = |at: usize| (linear(pixel[at]) * 100.).round() as i32;
+                    let wanted = [blue, green, 0];
+                    (0..3).all(|at| (share(at) - wanted[at]).abs() <= 1)
+                };
+                rows.as_chunks::<4>().0.iter().filter(near).count()
+            };
+            assert!(count(300..800, words) > 500, "the words at {words}");
+            assert!(count(850..1080, strip) > 500, "the strip at {strip}");
+        }
     }
 
     /// A long alert is wider than one texture: its slices must meet without a

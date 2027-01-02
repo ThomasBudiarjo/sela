@@ -953,6 +953,7 @@ mod tests {
                 color: [0; 3],
                 size: 0,
                 opacity: 100,
+                edge: Default::default(),
             })));
         assert!(bad(|l| l.messages[0].text = "a\nb".into()));
         assert!(bad(|l| l.messages[0].text = "é".repeat(201)));

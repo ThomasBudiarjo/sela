@@ -4,7 +4,9 @@
 use super::codecs::slide_formats;
 use super::{config, corpus, mutated, within};
 use crate::capitals::{Capitals, Listed};
-use crate::format::{Margins, SlideFormat};
+use crate::format::{
+    Join, LineEdge, LinePlace, MAX_OPACITY, Margins, Outline, Script, SlideFormat,
+};
 use crate::i18n::Language;
 use crate::labels::{Label, Labels, OTHER};
 use crate::output_fonts::{LABEL_SIZES, OutputFonts};
@@ -66,6 +68,11 @@ const TOKENS: &[&str] = &[
     "font_words=1\n",
     "font_word_list=",
     "font_copyright=",
+    "font_copyright_opacity=40\n",
+    "font_song_script=super\n",
+    "font_song_wrap=1\n",
+    "font_song_outline=inner,miter\n",
+    "font_default_opacity=",
     "CCLI License # 1",
     "stage_enabled=1\n",
     "stage_monitor=",
@@ -155,13 +162,31 @@ fn capitals() -> impl Strategy<Value = Option<Capitals>> {
     proptest::option::of(proptest::sample::select(&Capitals::ALL[..]))
 }
 
-/// A font of Options, which has no time. Boxed: five of them overflow the stack.
+/// A font of Options, which has no time but what only Options say. Boxed: four of
+/// them overflow the stack.
 fn fonts() -> BoxedStrategy<SlideFormat> {
-    let untimed = |format| SlideFormat {
+    let edge = (
+        proptest::sample::select(&LinePlace::ALL[..]),
+        proptest::sample::select(&Join::ALL[..]),
+    );
+    let look = (
+        proptest::option::of(proptest::sample::select(&Script::ALL[..])),
+        proptest::option::of(0..=MAX_OPACITY),
+        proptest::option::of(any::<bool>()),
+        edge,
+    );
+    let said = |(format, (script, opacity, wrap, (place, join))): (SlideFormat, _)| SlideFormat {
         timing: None,
+        script,
+        opacity,
+        wrap,
+        outline: format.outline.map(|outline| Outline {
+            edge: LineEdge { place, join },
+            ..outline
+        }),
         ..format
     };
-    slide_formats().prop_map(untimed).boxed()
+    (slide_formats(), look).prop_map(said).boxed()
 }
 
 /// Settings as the operator UI produces them: names and paths without
@@ -211,7 +236,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             fonts(),
             fonts(),
             any::<bool>(),
-            fonts(),
+            slide_formats(),
             LABEL_SIZES,
             (any::<bool>(), any::<String>(), capitals(), capitals()),
             labels(),
@@ -231,7 +256,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                     mut default,
                     mut song,
                     show_label,
-                    label,
+                    mut label,
                     label_percent,
                     (on, words, all, songs),
                     labels,
@@ -239,6 +264,7 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
                 ),
             )| {
                 (default.capitals, song.capitals) = (all, songs);
+                label.timing = None;
                 let mut settings = Settings {
                     output_monitor,
                     output_place,

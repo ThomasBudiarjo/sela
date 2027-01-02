@@ -58,8 +58,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
    Copyright Font, capitals, the table of Slide Labels, screen margins, custom position and Live
-   output at start, on Linux (records at the end). Next: PP-OPT-02 to PP-OPT-04 with EW; open are
-   superscript, letter opacity, other outlines, word wrap and the Presentations tab.
+   output at start, and the other details of the font menus, on Linux (records at the end). Next:
+   PP-OPT-02 to PP-OPT-04 with EW; open are the fonts of the Presentations tab and the Foldback.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6719,3 +6719,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
 - Not run: Windows, monitors of different scale, a real GPU, comparison with EW (PP-OPT-04).
 - Next: superscript, letter opacity, other outlines and word wrap of the font menus, or the next ticket
   of the gaps.
+
+### M1-16a — The other details of the font menus (2027-01-02)
+
+- State: **active** (EW8-OBS-119, THO-1004). Default Font and Song Font in Options › Main Output have
+  Position (Superscript, Subscript), Opacity, Center and Inner outlines, Join and Word wrap; the Copyright
+  Font has Opacity. Rules: `docs/operator-shell.md`, Fonts of Main Output.
+- Decisions, best guesses until PP-OPT-02: word wrap is off at first, unlike EW, so that no song changes
+  by itself; it breaks lines on the output only; an outline is not seen through clear letters, a shadow
+  is; the corners of an outline inside the letters cannot be chosen.
+- Review of candidate `eeea4f8`: one major finding, a slide in capitals with a fixed size was refused with
+  word wrap and shown without it. Two minor ones: a line too long for any size was refused instead of
+  broken, and a label its font cannot write could refuse a slide of many lines. All are fixed, with
+  tests for the first two. Second review, of `ad01d984`: nothing to fix. In 20,000 random cues without word wrap, size,
+  text, strip and refusals were as on `main`.
+- 43 rules were taken out one by one: each time a test failed, many of them only after a test was added
+  or made stricter.
+- A cue with a fixed size and word wrap takes up to 26 ms for 4,000 letters, and 3 ms for 8 lines (debug build).
+- The second review also found an older fault, which `main` had: lines that fill the height to the pixel
+  could add up to a bit more, and the output refused the slide (8 of 2,744 slides of short lines). Fixed
+  in `text::part_coverage`, with a test that fails without it.
+- Full gate `scripts/gate.sh` on candidate `11aa49ed`: PASS, 1,169 library and 847 program tests,
+  the Windows cross-check and 37 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
+- Next: the same in the Format pane and in themes (M1-05j, M1-05k, M1-05l), or the next ticket of the gaps.

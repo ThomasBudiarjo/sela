@@ -239,6 +239,7 @@ const OUTLINE: Outline = Outline {
     color: [0; 3],
     size: 7,
     opacity: 100,
+    edge: crate::format::LineEdge::OUTER,
 };
 const SHADOW: Shadow = Shadow {
     enabled: true,

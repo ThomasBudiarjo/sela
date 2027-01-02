@@ -16,6 +16,7 @@ const OUTLINE: OutlineStyle = OutlineStyle {
     color: [0, 0, 0],
     size: 3,
     opacity: 100,
+    edge: crate::format::LineEdge::OUTER,
 };
 const SHADOW: ShadowStyle = ShadowStyle {
     color: [0, 0, 0],

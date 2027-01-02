@@ -1,8 +1,7 @@
 //! The font menus of Options › Main Output (M1-16a, EW8-OBS-056): Default Font,
 //! Song Font, Label Font and Copyright Font. EasyWorship opens each as a small
 //! window with tabs; here it opens under its row, so its lists stay in reach of a
-//! small screen and of the Tab key. Superscript, opacity of the letters, the other
-//! kinds of outline and word wrapping are not built yet.
+//! small screen and of the Tab key.
 
 use super::super::controls::{
     BUNDLED, DropDown, DropDownEvent, DropDowns, chosen_color, chosen_font, color_choice,
@@ -12,13 +11,16 @@ use super::*;
 use crate::ui::icons;
 use sela::{
     capitals::{Capitals, Listed, MAX_LIST},
-    format::{Align, Margins, Outline, Shadow, Size, SlideFormat, VAlign},
+    format::{
+        Align, Join, LineEdge, LinePlace, Margins, Outline, Script, Shadow, Size, SlideFormat,
+        VAlign,
+    },
     output_fonts::OutputFonts,
     slides::INSET,
 };
 
 /// Every menu has its button, five tabs and as many fields as the longest tab.
-const STOPS: usize = 1 + Page::ALL.len() + 7;
+const STOPS: usize = 1 + Page::ALL.len() + 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Menu {
@@ -66,6 +68,8 @@ impl Menu {
                 Field::Color,
                 Field::Style,
                 Field::Underline,
+                Field::Script,
+                Field::Opacity,
                 Field::Align,
                 Field::VAlign,
             ],
@@ -82,11 +86,13 @@ impl Menu {
                 Field::Color,
                 Field::Style,
                 Field::Underline,
+                Field::Opacity,
                 Field::Align,
             ],
             (Page::Outline, _) => &[
                 Field::Outline,
                 Field::OutlineColor,
+                Field::Join,
                 Field::OutlineSize,
                 Field::OutlineOpacity,
             ],
@@ -99,7 +105,7 @@ impl Menu {
                 Field::ShadowOpacity,
             ],
             (Page::Margins, _) => &[Field::Left, Field::Top, Field::Right, Field::Bottom],
-            (Page::Format, _) => &[Field::Capitals],
+            (Page::Format, _) => &[Field::Wrap, Field::Capitals],
         }
     }
 
@@ -158,10 +164,13 @@ pub(crate) enum Field {
     Color,
     Style,
     Underline,
+    Script,
+    Opacity,
     Align,
     VAlign,
     Outline,
     OutlineColor,
+    Join,
     OutlineSize,
     OutlineOpacity,
     Shadow,
@@ -174,6 +183,7 @@ pub(crate) enum Field {
     Top,
     Right,
     Bottom,
+    Wrap,
     Capitals,
 }
 
@@ -198,6 +208,21 @@ const CAPITALS: [(Capitals, Msg); 3] = [
     (Capitals::Lines, Msg::CapitalsLines),
     (Capitals::Words, Msg::CapitalsAll),
 ];
+const SCRIPTS: [(Script, Msg); 3] = [
+    (Script::Normal, Msg::ScriptNormal),
+    (Script::Super, Msg::ScriptSuper),
+    (Script::Sub, Msg::ScriptSub),
+];
+const PLACES: [(LinePlace, Msg); 3] = [
+    (LinePlace::Outer, Msg::OutlineOuter),
+    (LinePlace::Center, Msg::OutlineCenter),
+    (LinePlace::Inner, Msg::OutlineInner),
+];
+const JOINS: [(Join, Msg); 3] = [
+    (Join::Round, Msg::JoinRound),
+    (Join::Bevel, Msg::JoinBevel),
+    (Join::Miter, Msg::JoinMiter),
+];
 const OPACITIES: [u16; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 
 /// The outline and the shadow in the pictures of EasyWorship's manual.
@@ -206,6 +231,7 @@ const OUTLINE: Outline = Outline {
     color: [0; 3],
     size: 6,
     opacity: 100,
+    edge: LineEdge::OUTER,
 };
 const SHADOW: Shadow = Shadow {
     enabled: true,
@@ -224,10 +250,13 @@ impl Field {
             Self::Color => ("font-color", Msg::ColorLabel),
             Self::Style => ("font-style", Msg::OptionsFontStyle),
             Self::Underline => ("font-underline", Msg::TemplateUnderline),
+            Self::Script => ("font-script", Msg::OptionsFontScript),
+            Self::Opacity => ("font-opacity", Msg::OpacityLabel),
             Self::Align => ("font-align", Msg::OptionsFontAlign),
             Self::VAlign => ("font-valign", Msg::OptionsFontVAlign),
             Self::Outline => ("outline-style", Msg::OptionsFontStyle),
             Self::OutlineColor => ("outline-color", Msg::ColorLabel),
+            Self::Join => ("outline-join", Msg::OptionsFontJoin),
             Self::OutlineSize => ("outline-size", Msg::NumSize),
             Self::OutlineOpacity => ("outline-opacity", Msg::OpacityLabel),
             Self::Shadow => ("shadow-style", Msg::OptionsFontStyle),
@@ -240,6 +269,7 @@ impl Field {
             Self::Top => ("margin-top", Msg::MarginTop),
             Self::Right => ("margin-right", Msg::MarginRight),
             Self::Bottom => ("margin-bottom", Msg::MarginBottom),
+            Self::Wrap => ("word-wrap", Msg::OptionsWrap),
             Self::Capitals => ("capitals", Msg::OptionsCapitals),
         }
     }
@@ -257,9 +287,13 @@ impl Field {
         matches!(self, Self::Color | Self::OutlineColor | Self::ShadowColor)
     }
 
-    /// The fields of an effect do something while it is on.
+    /// The fields of an effect do something while it is on. Inside of the letters
+    /// an outline has no corners to choose (`text::erode`).
     fn enabled(self, font: &SlideFormat) -> bool {
         match self {
+            Self::Join => font
+                .outline
+                .is_some_and(|outline| outline.enabled && outline.edge.place != LinePlace::Inner),
             Self::OutlineColor | Self::OutlineSize | Self::OutlineOpacity => {
                 font.outline.is_some_and(|outline| outline.enabled)
             }
@@ -291,6 +325,7 @@ impl Field {
                 Some(u16::from(outline.size)),
             ),
             Self::OutlineOpacity => (&OPACITIES, Some(u16::from(outline.opacity))),
+            Self::Opacity => (&OPACITIES, font.opacity.map(u16::from)),
             Self::Angle => (&[0, 45, 90, 135, 180, 225, 270, 315], Some(shadow.angle)),
             Self::Offset => (
                 &[0, 2, 4, 8, 12, 16, 20, 30, 40, 60, 80, 100],
@@ -315,7 +350,8 @@ impl Field {
         match (self, menu) {
             (Self::Size, Menu::Label) => 0,
             (Self::Size, Menu::Song | Menu::Default) => 2,
-            (Self::Size | Self::Left | Self::Top | Self::Right | Self::Bottom, _) => 1,
+            (Self::Size | Self::Opacity, _) => 1,
+            (Self::Left | Self::Top | Self::Right | Self::Bottom, _) => 1,
             _ => 0,
         }
     }
@@ -353,7 +389,24 @@ impl Field {
                 let at = |own| CAPITALS.iter().position(|(how, _)| *how == own);
                 listed(CAPITALS.len(), font.capitals.and_then(at))
             }
-            Self::Outline => listed(2, font.outline.map(|o| usize::from(o.enabled))),
+            Self::Script => {
+                let at = |own| SCRIPTS.iter().position(|(script, _)| *script == own);
+                listed(SCRIPTS.len(), font.script.and_then(at))
+            }
+            Self::Wrap => listed(2, font.wrap.map(usize::from)),
+            Self::Join => {
+                let own = font.outline.unwrap_or(OUTLINE).edge.join;
+                let at = JOINS.iter().position(|(join, _)| *join == own);
+                (JOINS.len(), at.unwrap_or(0))
+            }
+            Self::Outline => {
+                let place = |own| PLACES.iter().position(|(place, _)| *place == own);
+                let at = font.outline.map(|outline| match outline.enabled {
+                    true => 1 + place(outline.edge.place).unwrap_or(0),
+                    false => 0,
+                });
+                listed(1 + PLACES.len(), at)
+            }
             Self::Shadow => listed(2, font.shadow.map(|s| usize::from(s.enabled))),
             _ => color_choice(self.color(font)),
         }
@@ -369,8 +422,10 @@ impl Field {
                     _ => t!(Msg::OptionsFontFit).into(),
                 };
             };
-            let percent = matches!(self, Self::OutlineOpacity | Self::ShadowOpacity)
-                || self == Self::Size && menu == Menu::Label;
+            let percent = matches!(
+                self,
+                Self::Opacity | Self::OutlineOpacity | Self::ShadowOpacity
+            ) || self == Self::Size && menu == Menu::Label;
             let unit = match (percent, self) {
                 (true, _) => "%",
                 (_, Self::Angle) => "\u{b0}",
@@ -378,16 +433,24 @@ impl Field {
             };
             return format!("{}{unit}", numbers[at]).into();
         }
+        if self == Self::Join {
+            return t!(JOINS[choice].1).into();
+        }
         let Some(at) = choice.checked_sub(1) else {
             return automatic();
         };
         match self {
+            Self::Script => t!(SCRIPTS[at].1).into(),
+            Self::Wrap => t!([Msg::RepeatingOff, Msg::RepeatingOn][at]).into(),
             Self::Style => t!(STYLES[at].1).into(),
             Self::Underline => t!([Msg::RepeatingOff, Msg::RepeatingOn][at]).into(),
             Self::Align => t!(ALIGNS[at].1).into(),
             Self::VAlign => t!(VALIGNS[at].1).into(),
             Self::Capitals => t!(CAPITALS[at].1).into(),
-            Self::Outline => t!([Msg::FillNone, Msg::OutlineOuter][at]).into(),
+            Self::Outline => match at.checked_sub(1) {
+                Some(at) => t!(PLACES[at].1).into(),
+                None => t!(Msg::FillNone).into(),
+            },
             Self::Shadow => t!([Msg::FillNone, Msg::ShadowEnabled][at]).into(),
             _ => automatic(),
         }
@@ -431,12 +494,27 @@ impl Field {
             Self::Align => font.align = own.map(|at| ALIGNS[at].0),
             Self::VAlign => font.valign = own.map(|at| VALIGNS[at].0),
             Self::Capitals => font.capitals = own.map(|at| CAPITALS[at].0),
+            Self::Script => font.script = own.map(|at| SCRIPTS[at].0),
+            Self::Wrap => font.wrap = own.map(|at| at == 1),
             // Turned off and on again, an effect is as it was.
             Self::Outline => {
-                font.outline = own.map(|at| Outline {
-                    enabled: at == 1,
-                    ..font.outline.unwrap_or(OUTLINE)
+                let was = font.outline.unwrap_or(OUTLINE);
+                font.outline = own.map(|at| {
+                    let place = at.checked_sub(1).map(|at| PLACES[at].0);
+                    Outline {
+                        enabled: place.is_some(),
+                        edge: LineEdge {
+                            place: place.unwrap_or(was.edge.place),
+                            ..was.edge
+                        },
+                        ..was
+                    }
                 });
+            }
+            Self::Join => {
+                if let Some(outline) = &mut font.outline {
+                    outline.edge.join = JOINS[choice].0;
+                }
             }
             Self::Shadow => {
                 font.shadow = own.map(|at| Shadow {
@@ -470,6 +548,10 @@ impl Field {
                 Some(size) => Some(Size::Fixed(size)),
                 None => (!first).then_some(Size::Auto),
             };
+            return;
+        }
+        if self == Self::Opacity {
+            font.opacity = number.map(|percent| percent.min(100) as u8);
             return;
         }
         let Some(number) = number else {
@@ -582,9 +664,9 @@ impl FontOptions {
     }
 
     pub(crate) fn new(cx: &mut Context<Operator>) -> Self {
-        // After the check box on the page Format of the Song Font.
+        // After the lists and the check box on the page Format of the Song Font.
         let words = cx.new(|cx| {
-            TextInput::new("", false, MAX_LIST, Menu::Song.stop() + 8, cx)
+            TextInput::new("", false, MAX_LIST, Menu::Song.stop() + 9, cx)
                 .expect("empty text is valid")
         });
         let stop = |at: isize| cx.focus_handle().tab_index(at).tab_stop(true);
@@ -750,7 +832,7 @@ impl Operator {
             }
         };
         let listed = (menu, options.page) == (Menu::Song, Page::Format);
-        let listed = listed.then(|| self.listed_words(&stops[first + 1], cx));
+        let listed = listed.then(|| self.listed_words(&stops[first + 2], cx));
         div()
             .id((id, 1usize))
             .debug_selector(move || format!("{id}-panel"))

@@ -95,6 +95,7 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     color,
                     size,
                     opacity,
+                    edge: Default::default(),
                 },
             ),
         ),
@@ -159,6 +160,9 @@ pub(crate) fn slide_formats() -> impl Strategy<Value = SlideFormat> {
                     margins,
                     timing,
                     capitals: None,
+                    script: None,
+                    opacity: None,
+                    wrap: None,
                 }
             },
         )

@@ -32,6 +32,7 @@ pub(super) const OUTLINE: Outline = Outline {
     color: [0, 0, 0],
     size: 7,
     opacity: 100,
+    edge: sela::format::LineEdge::OUTER,
 };
 pub(super) const SHADOW: Shadow = Shadow {
     enabled: true,

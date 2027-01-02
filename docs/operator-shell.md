@@ -1109,8 +1109,23 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
 - **Order.** Slide, theme, Song Font, Default Font, Sela's own look, field by field
   ([themes](themes.md#inheritance-explicit-field-by-field)). How EW ranks them is not known (PP-OPT-02).
 - **Menus.** EW opens a small window with tabs; here the same tabs open under the row, so that
-  lists, Tab and a small window work. Not built: superscript, subscript, opacity of the letters,
-  Center and Inner outlines, joins and word wrap.
+  lists, Tab and a small window work.
+- **Superscript and Subscript** are one choice, Position. They are for the words as a whole: letters of
+  65 percent, higher or lower in a line that stays as high as it was (`format::Script`). The size that
+  fits is counted as if they were not chosen. The label and the strip do not take part.
+- **Opacity** is that of the letters. The background and the shadow are seen through them, the outline is
+  not. Numbers, references and labels follow the words; the Copyright Font has its own.
+- **Outline.** Outer, Center and Inner (`format::LinePlace`) with the whole size outside of the edge, half
+  on each side, or all inside. Joins are Round, Bevel and Miter. Round corners are pixels around pixels
+  (`text::dilate`, `text::erode`); the others are a pen along the paths of the letters (`text::stroke`),
+  used outside of them only, since paths that overlap would leave lines inside. So Join is not offered
+  for Inner. The strip always has a round Outer outline: one inside would leave nothing of its letters.
+  `text::weigh` puts opacities and places into the mask, so the shader and its CPU twin stay as they are.
+- **Word wrap** breaks a line between words (UAX #14) where the box ends. With a size that fits,
+  the letters are then as large as all lines allow; with a fixed size a long line is broken instead of
+  refused. `slides::broken` does it when the cue is made, so the song, the lists, Text mode and the stage
+  keep the lines as they are written. A word wider than the box stays whole. EW has it on; here it is off,
+  so that no song changes by itself. Bible verses are always wrapped (`scripture::passage`).
 - **Label.** It is drawn as the reference of a slide of Bible verses is: `Verse::reference` with
   `Side::Words`, so it is part of the fitted size and not of the slide's words. Lists, the stage and
   a screen reader have the words alone. Underlined at first, as in the manual's picture. A label never
@@ -1124,7 +1139,8 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
   are only where it was wrapped. Verses are laid out after that, since capitals are wider. A capital
   that the bundled font lacks is not used (Georgian), and a text that would be too long stays as it is.
   Capitals keep no slide off the output: a line that they make too wide for a fixed size makes the words
-  smaller (only the number of lines is refused), and the bundled font stands in for one without them.
+  smaller (only the number of lines as written is refused), and the bundled font stands in for one without them.
+  Nor do they take the strip away: with word wrap they are smaller above it.
   Compare in Check Schedule shows the words as written.
 - **Listed words.** In Song Font, for songs only. A word is listed when all of it is, without regard to
   capitals; "God's", "l'Éternel" and "kasih-Mu" have the words God, Éternel and Mu. EW has it on with a list of which the
@@ -1137,11 +1153,12 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-119). Code: `src/ou
   schedule (`src/preflight.rs`) does not: it looks at what belongs to the schedule.
 - **Settings.** `font_default`, `font_song`, `font_label` and `font_copyright` hold
   `SlideFormat::encode` in hexadecimal, so the library's bounds apply; `font_default_capitals` and
-  `font_song_capitals` are keys of their own, which an older Sela passes by; with `font_label_show=1` and
+  `font_song_capitals` are keys of their own, which an older Sela passes by, and so are `_script`,
+  `_opacity`, `_wrap` and `_outline` (place and join) of the same fonts; with `font_label_show=1` and
   `font_label_size=`, `font_words=1` and `font_word_list=` all are written only when not the default. A damaged value keeps the default.
 
-Themes and the editors do not have capitals yet (M1-05k): `SlideFormat::capitals` in a library or a
-schedule needs a place in the codec and a version of its own.
+Themes and the editors have neither capitals nor these details yet (M1-05j, M1-05k, M1-05l): what
+`SlideFormat::stored` leaves out needs a place in the codec, and a library or schedule version of its own.
 
 Tests: `tests::output_fonts`, `output_fonts`, `capitals`, `settings`, `slides`, `text`. Native:
 `scripts/output-fonts-x11.py`.

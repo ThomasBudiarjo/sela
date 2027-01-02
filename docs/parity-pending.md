@@ -459,7 +459,14 @@ Common Windows prerequisites are listed once in
   the strip at most 72 large; Live keeps its slide. Format: record the whole
   list of words. Show a song and verses with each check box and with both, a listed word with 's and
   after a hyphen, and look at Words in the editor, the slide lists and the Foldback. Sela now: a verse
-  is one line, the list is for songs and off, and lists and stage show the capitals too. Re-run: `output-fonts-x11.py`.
+  is one line, the list is for songs and off, and lists and stage show the capitals too. Font: turn on
+  Superscript, then Subscript, with auto size and with a fixed one: how large and how high are the
+  letters, and can both be on? With Opacity 50 and an outline and a shadow: is either seen through the
+  letters? Outline: Outer, Center and Inner in size 20 with each join, on letters and on the copyright
+  line, and Inner at Opacity 50. Is Word Wrapping on in a new profile? With a long line, a long word and
+  a fixed size: where does it break, and do lists and Foldback break too? Sela now: letters of 65 percent
+  in the same line; the shadow is seen through them and the outline is not; no join for Inner; word wrap
+  off, and only on the output. Re-run: `output-fonts-x11.py`.
 - [ ] **PP-OPT-03 Slide Labels** (EW8-OBS-120, M1-16a). Steps: in EW, read the colors of every row.
   Give CHORUS another color and key, add REFF, remove TAG, and try to add CHORUS again, an empty name
   and "VERSE 2". Look at Words, Slides and the slide lists, and at a label that is not in the table.

@@ -5490,6 +5490,7 @@ dependencies = [
  "tempfile",
  "tiny-skia",
  "ttf-parser",
+ "unicode-linebreak",
  "unicode-segmentation",
  "ureq",
  "wgpu",

@@ -183,6 +183,13 @@ words** and type words such as Tuhan, Yesus, Mu, with commas between them. Only
 what is shown changes, not the song. Bible text follows Capitals of the Default Font
 and never the list of words.
 
+**Word wrap** in the same tab breaks a long line in two, so the letters can be larger. It is
+off at first. The song keeps its lines, and Bible text is always wrapped.
+
+**Position** makes the words Superscript or Subscript, and **Opacity** lets the background be
+seen through them. Under **Outline**, **Outer** is around the letters, **Inner** inside them and
+**Center** half and half; **Join** sets the corners: Round, Bevel (cut) or Miter (sharp).
+
 Choose a fixed size with care: a song with too many lines for it cannot go live,
 as with a fixed size in a theme.
 

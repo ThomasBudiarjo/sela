@@ -14,7 +14,10 @@ A song with copyright text goes to a 1920x1080 output. By pointer and keyboard:
    copyright strip in its color below them.
 4. Song Font, Format: all letters as capitals, and a word typed in the list. The
    words on the output are wider in the same size, the label is as before.
-5. A second start of Sela shows the same picture from what was stored.
+5. Song Font again: words as large as fit with Word wrap are higher on two lines
+   than on one. With an opacity and a sharp outline on the edge, the background is
+   seen through the letters in their color, and the outline is not.
+6. A second start of Sela shows the same picture from what was stored.
 """
 
 from __future__ import annotations
@@ -201,7 +204,104 @@ def body(session: nx.Session) -> str:
         raise nx.Failure(f"the words are not in capitals: {boxes['words']}")
     if boxes["label"][0] != boxes["label"][1]:
         raise nx.Failure(f"the label changed with the words: {boxes['label']}")
-    fonts = capitals.digest()
+
+    def song_font() -> None:
+        nx.press(window, "alt+e")
+        time.sleep(0.4)
+        nx.press(window, "Up", "Return")
+        time.sleep(0.6)
+        click("options-tab-song")
+        press("options-song-font")
+
+    def sent(name: str) -> nx.Image:
+        """Sends the song again with what was chosen."""
+        known = settings.read_text()
+        click("dialog-confirm")
+        nx.wait_until(lambda: settings.read_text() != known, 10, "the stored font")
+        on_screen = nx.digest(screen)
+        click("go-live")
+        nx.wait_for_change(screen, on_screen, 8.0, f"{name} live")
+        time.sleep(1.0)
+        image = nx.capture_stable(screen)
+        session.save(image, f"audience-{name}")
+        return image
+
+    def high(image: nx.Image) -> int:
+        _, top, _, bottom = box(image, "words")
+        return bottom - top
+
+    # A Bold face is wider: one line of it is smaller than the largest size.
+    song_font()
+    press("font-size")
+    click("font-size-1")
+    press("font-style")
+    click("font-style-2")
+    whole = sent("whole")
+    song_font()
+    press("options-tab-format")
+    press("word-wrap")
+    capture("11-word-wrap")
+    click("word-wrap-2")
+    wrapped = sent("wrapped")
+    summary["high"] = (high(whole), high(wrapped))
+    if high(wrapped) <= high(whole) * 1.5:
+        raise nx.Failure(f"the line was not broken: {summary['high']}")
+
+    song_font()
+    press("font-script")
+    capture("12-position")
+    click("font-script-2")
+    press("font-opacity")
+    click("font-opacity-5")
+    capture("13-font")
+    press("options-tab-outline")
+    press("outline-style")
+    capture("14-outline-places")
+    click("outline-style-3")
+    press("outline-join")
+    capture("15-joins")
+    click("outline-join-2")
+    press("outline-color")
+    swatch = control("outline-color-45")
+    nx.click(window, *swatch.center)
+    line = tuple(bytes.fromhex(swatch.name.removeprefix("#")))
+    time.sleep(0.4)
+    press("outline-size")
+    click("outline-size-3")
+    capture("16-outline")
+    clear = sent("clear")
+    counts: dict[tuple[int, int, int], int] = {}
+    for _, _, rgb in clear.samples(1):
+        counts[rgb] = counts.get(rgb, 0) + 1
+
+    def half(value: int) -> int:
+        """Half of its light, as over black."""
+        linear = value / 255
+        linear = (
+            linear / 12.92 if linear <= 0.04045 else ((linear + 0.055) / 1.055) ** 2.4
+        )
+        linear /= 2
+        share = (
+            linear * 12.92
+            if linear <= 0.0031308
+            else 1.055 * linear ** (1 / 2.4) - 0.055
+        )
+        return round(share * 255)
+
+    faint = tuple(half(value) for value in colors["words"])
+    near = sum(
+        count
+        for rgb, count in counts.items()
+        if all(abs(a - b) <= 2 for a, b in zip(rgb, faint, strict=True))
+    )
+    summary["clear"] = {
+        "letters": near,
+        "outline": counts.get(line, 0),
+        "opaque": counts.get(colors["words"], 0),
+    }
+    if near < 2000 or counts.get(line, 0) < 2000 or counts.get(colors["words"], 0):
+        raise nx.Failure(f"opacity or outline are wrong: {summary['clear']}")
+    fonts = clear.digest()
     nx.press(window, "ctrl+q")
     summary["exit"] = app.wait_exit()
     session.close_app(app)
@@ -216,7 +316,7 @@ def body(session: nx.Session) -> str:
     if (summary["exit"], summary["reopened_exit"]) != (0, 0):
         raise nx.Failure("the operator did not end well")
     return (
-        "Default, Song, Label and Copyright Font and capitals reach the output with the next Go Live, "
+        "Default, Song, Label and Copyright Font, capitals, word wrap, opacity and outline reach the output with the next Go Live, "
         "the slide on it stays until then, and a second start shows the same"
     )
 
