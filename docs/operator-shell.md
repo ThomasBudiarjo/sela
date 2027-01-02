@@ -1220,20 +1220,28 @@ Implemented-unqualified, on Linux only (EW8-OBS-056, EW8-OBS-121). Code: `src/ou
   the output that is on without starting it again: the picture, the logo too, stays as it was until the
   one made for the new size takes its place. A video is opened again in the new size. One that plays
   once goes on from its place; a background that repeats begins again; one that was paused or had
-  ended stays so. The stage has no margins (EW has them there too).
+  ended stays so.
 - **Custom Position** is the last row under Output monitor. The four numbers are pixels of the whole
   desktop; with a monitor chosen they show where that is and cannot be edited. A change starts the
   output again, as another monitor does. OK refuses a place that no monitor shows. One that was stored
   stays when its monitor is gone, with a note in the status row, and Live output then fails to start.
   It never takes turns with Sela by Ctrl+Space, even on the only monitor. The stage by itself takes no
   monitor that shows a part of it. Options looks for the monitors again each time it opens.
+- **Foldback** (2027-01-02) has both on its own General page, with the same rules, for the stage alone: new
+  margins reach it as it runs, a new position starts only the stage again, and the audience output is not
+  touched. Chosen by hand, a position may lie over the audience's picture, as a monitor may. OK refuses less than
+  320 by 180 pixels within the margins, which the stage cannot draw, and goes to the number that is the reason.
+  When no monitor is free for the stage, Custom Position begins with empty numbers, not over Sela. While Foldback is off the numbers
+  can only be read, and one that cannot be is not stored. A stored position that no monitor shows has a note
+  of its own. `SELA_STAGE_MONITOR` comes before the position, as before the monitor.
 - **Show live screen on startup** (Advanced) turns Live output on once, when the settings and the
   monitors are known. Not after Live was pressed before that, and not when another profile opens. It is
   off at first, where EW has it on: covering the projector is the operator's choice.
 - **Settings.** `output_place=left,top,width,height`, `screen_margins=left,top,right,bottom` and
-  `live_on_start=1`, each only when it is not the default. A damaged one counts as the default.
+  `live_on_start=1`, and for the stage `stage_place=` and `stage_margins=`, each only when it is not the
+  default. A damaged one counts as the default.
 
-Tests: `tests::output_place`, `output_place`, `settings`, `output_process`,
+Tests: `tests::output_place`, `tests::stage_display`, `output_place`, `settings`, `output_process`,
 `the_stage_avoids_every_monitor_of_a_custom_position`, `a_video_in_another_size_goes_on_as_it_was`,
 `a_picture_with_margins_is_the_same_pixels_in_its_place_on_black`. Native:
-`scripts/output-place-x11.py`.
+`scripts/output-place-x11.py`, `scripts/stage-place-x11.py`.

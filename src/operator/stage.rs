@@ -33,7 +33,15 @@ pub(crate) type StageLauncher = Arc<dyn Fn(Epoch, String) -> Launch + Send + Syn
 const SHOWN: usize = 8;
 /// Message text bound in bytes (160 characters of up to four bytes).
 const MESSAGE_BYTES: usize = stage::MAX_MESSAGE_CHARS * 4;
-const FOLDBACK_TAB_INDEX: isize = 820;
+/// Before those of the place (`options::output`): first the check box, then the
+/// monitors in their order.
+const FOLDBACK_TAB_INDEX: isize = 817;
+/// That of the last number of Output Position, which is before it on the page.
+const NEXT_TAB_INDEX: isize = 823;
+/// In `StageState::rows`; the monitors come after them.
+const ENABLE: usize = 0;
+const NEXT: usize = 1;
+const MONITORS: usize = 2;
 const SECTION_TAB_INDEX: isize = 760;
 
 /// Options sections that have a page (EW8-OBS-054 order).
@@ -103,6 +111,18 @@ fn idle_face() -> (ContentVersion, Arc<[u8]>, u32) {
     (face.version(), face.bytes_arc(), face.index())
 }
 
+impl StageState {
+    /// Which item of its page in Options has the keyboard, but for the place.
+    pub(crate) fn focused_item(&self, window: &Window) -> Option<usize> {
+        let row = self.rows.iter().position(|row| row.is_focused(window))?;
+        Some(match row {
+            ENABLE => 0,
+            NEXT => 6,
+            _ => 3,
+        })
+    }
+}
+
 impl Operator {
     /// Installs the stage child command (`main` and tests); without one the
     /// stage cannot start. `placement_override` means the launcher places
@@ -167,6 +187,8 @@ impl Operator {
         let current = &self.settings.current;
         let monitor = if self.stage.placement_override {
             Some("secondary".to_owned())
+        } else if let Some(place) = current.stage.place {
+            Some(format!("at:{}", place.render()))
         } else {
             settings::stage_monitor_arg(
                 current.stage.monitor.as_deref(),
@@ -190,6 +212,9 @@ impl Operator {
             move |epoch| launcher(epoch, monitor),
             Instant::now(),
         ));
+        if self.settings.current.stage.margins != Default::default() {
+            self.send_stage_margins();
+        }
         self.stage.extent = None;
         self.stage.sent = None;
         self.stage.note = None;
@@ -412,7 +437,10 @@ impl Operator {
                 }
             },
         }
-        if let Some((_, error)) = self.stage.output.as_ref().and_then(Supervisor::rejected) {
+        // One made for the size before the margins changed has been replaced.
+        let refused = self.stage.output.as_ref().and_then(Supervisor::rejected);
+        let newest = self.stage.shown.back().map(|(version, _)| *version);
+        if let Some((_, error)) = refused.filter(|(version, _)| Some(*version) == newest) {
             lines.push((t!(Msg::StageNotShown, error = error), ERROR));
         }
         if let Some(note) = &self.stage.note {
@@ -538,8 +566,9 @@ impl Operator {
     }
 
     /// OK in Options: applies the Foldback draft. Returns whether it changed.
-    /// A running stage follows at once: disabled stops it, a new monitor
-    /// restarts it, enabled with Live output on starts it.
+    /// A running stage follows at once: disabled stops it, a new monitor or
+    /// position restarts it, enabled with Live output on starts it. New margins
+    /// reach it as it runs.
     pub(crate) fn apply_stage_options(&mut self) -> bool {
         let Some(draft) = self.stage.draft.take() else {
             return false;
@@ -549,12 +578,18 @@ impl Operator {
             return false;
         }
         self.settings.current.stage = draft.clone();
+        // Under a custom position the monitor does not count.
+        let moved =
+            draft.place != before.place || draft.place.is_none() && draft.monitor != before.monitor;
         if !draft.enabled {
             self.stop_stage();
-        } else if self.stage.output.is_some() && draft.monitor != before.monitor {
+        } else if self.stage.output.is_some() && moved {
             self.stop_stage();
             self.start_stage();
         } else {
+            if draft.margins != before.margins {
+                self.send_stage_margins();
+            }
             self.follow_live_output();
         }
         true
@@ -613,15 +648,18 @@ impl Operator {
                 Some(info.name.clone()),
             ));
         }
-        let count = 2 + monitor_rows.len();
+        let count = MONITORS + monitor_rows.len();
+        monitor_rows.push((t!(Msg::CustomPosition).to_string(), None));
         while self.stage.rows.len() < count {
-            let index = self.stage.rows.len() as isize;
-            self.stage.rows.push(
-                cx.focus_handle()
-                    .tab_index(FOLDBACK_TAB_INDEX + index)
-                    .tab_stop(true),
-            );
+            let index = match self.stage.rows.len() {
+                ENABLE => FOLDBACK_TAB_INDEX,
+                NEXT => NEXT_TAB_INDEX,
+                _ => FOLDBACK_TAB_INDEX + 1,
+            };
+            let row = cx.focus_handle().tab_index(index).tab_stop(true);
+            self.stage.rows.push(row);
         }
+        let custom = self.settings.output.of(Which::Stage).custom;
         let check = |this: &Self,
                      index: usize,
                      id: &'static str,
@@ -680,7 +718,7 @@ impl Operator {
         let mut page = vec![
             check(
                 self,
-                0,
+                ENABLE,
                 "options-stage-enabled",
                 t!(Msg::FoldbackEnable),
                 draft.enabled,
@@ -701,25 +739,33 @@ impl Operator {
                 .child(t!(Msg::FoldbackMonitorHeading))
                 .into_any_element(),
         ];
-        if monitors.is_none() && self.waits.options.slow() {
-            page.push(
-                div()
-                    .text_size(px(TEXT_SMALL))
-                    .text_color(rgb(MUTED))
-                    .child(t!(Msg::DetectingMonitors))
-                    .into_any_element(),
-            );
-        }
+        let detecting = (monitors.is_none() && self.waits.options.slow()).then(|| {
+            div()
+                .text_size(px(TEXT_SMALL))
+                .text_color(rgb(MUTED))
+                .child(t!(Msg::DetectingMonitors))
+        });
+        let last = monitor_rows.len() - 1;
         let rows = monitor_rows
             .into_iter()
             .enumerate()
             .map(|(offset, (label, name))| {
-                let index = 2 + offset;
-                let selected = draft.monitor == name;
-                let id: &'static str = STAGE_MONITOR_IDS
-                    .get(offset)
-                    .copied()
-                    .unwrap_or("options-stage-monitor");
+                let place = self.settings.output.of(Which::Stage);
+                let (id, focus, selected) = match offset == last {
+                    true => ("options-stage-custom", &place.custom_row, custom),
+                    false => (
+                        *STAGE_MONITOR_IDS
+                            .get(offset)
+                            .unwrap_or(&"options-stage-monitor"),
+                        &self.stage.rows[MONITORS + offset],
+                        !custom && draft.monitor == name,
+                    ),
+                };
+                let (pressed, clicked) = (focus.clone(), focus.clone());
+                let choose = move |this: &mut Self, cx: &mut Context<Self>| {
+                    this.choose_stage_monitor((offset < last).then(|| name.clone()), cx);
+                };
+                let choose_by_key = choose.clone();
                 let row = div()
                     .id(id)
                     .debug_selector(move || id.into())
@@ -731,7 +777,7 @@ impl Operator {
                     } else {
                         Toggled::False
                     })
-                    .track_focus(&self.stage.rows[index])
+                    .track_focus(focus)
                     .key_context("SelaControl")
                     .h(px(CONTROL_H + 2.))
                     .px_2()
@@ -750,28 +796,23 @@ impl Operator {
                             .focus_visible(|d| d.bg(rgb(FOCUS_BG)))
                     })
                     .when(!enabled, |d| d.text_color(rgb(DISABLED)))
-                    .on_action({
-                        let name = name.clone();
-                        cx.listener(move |this, _: &ActivateControl, window, cx| {
-                            if this.stage.rows[index].is_focused(window) {
-                                window.prevent_default();
-                                if enabled {
-                                    let name = name.clone();
-                                    this.edit_stage_draft(|d| d.monitor = name);
-                                }
-                                cx.notify();
+                    .on_action(cx.listener(move |this, _: &ActivateControl, window, cx| {
+                        if pressed.is_focused(window) {
+                            window.prevent_default();
+                            if enabled {
+                                choose_by_key(this, cx);
                             }
-                        })
-                    })
+                            cx.notify();
+                        }
+                    }))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             if matches!(event, gpui::ClickEvent::Keyboard(_)) {
                                 return;
                             }
-                            this.stage.rows[index].focus(window, cx);
+                            clicked.focus(window, cx);
                             if enabled {
-                                let name = name.clone();
-                                this.edit_stage_draft(|d| d.monitor = name);
+                                choose(this, cx);
                             }
                             cx.notify();
                         }),
@@ -781,34 +822,39 @@ impl Operator {
                 if enabled { row } else { mark_disabled(row) }.into_any_element()
             })
             .collect::<Vec<_>>();
+        let missing = enabled
+            && !custom
+            && settings::monitor_missing(draft.monitor.as_deref(), monitors.as_deref());
+        let missing = missing.then(|| {
+            div()
+                .debug_selector(|| "options-stage-missing".into())
+                .text_size(px(TEXT_SMALL))
+                .text_color(rgb(WARNING))
+                .child(t!(
+                    Msg::StageMonitorMissing,
+                    name = draft
+                        .monitor
+                        .as_deref()
+                        .map(|n| n.rsplit('\\').next().unwrap_or(n))
+                        .unwrap_or_default()
+                ))
+        });
+        // One item, so that those after it stay at `Which::items`.
         page.push(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .children(rows)
+                .gap(px(6.))
+                .children(detecting)
+                .child(div().flex().flex_col().gap_1().children(rows))
+                .children(missing)
                 .into_any_element(),
         );
-        if enabled && settings::monitor_missing(draft.monitor.as_deref(), monitors.as_deref()) {
-            page.push(
-                div()
-                    .debug_selector(|| "options-stage-missing".into())
-                    .text_size(px(TEXT_SMALL))
-                    .text_color(rgb(WARNING))
-                    .child(t!(
-                        Msg::StageMonitorMissing,
-                        name = draft
-                            .monitor
-                            .as_deref()
-                            .map(|n| n.rsplit('\\').next().unwrap_or(n))
-                            .unwrap_or_default()
-                    ))
-                    .into_any_element(),
-            );
-        }
+        let [position, margins] = self.output_fields(Which::Stage, enabled, cx);
+        page.push(position.into_any_element());
         page.push(
             div()
-                .mt_2()
+                .mt_4()
                 .font_weight(FontWeight::MEDIUM)
                 .when(!enabled, |d| d.text_color(rgb(DISABLED)))
                 .child(t!(Msg::FoldbackContentHeading))
@@ -817,7 +863,7 @@ impl Operator {
         page.push(
             check(
                 self,
-                1,
+                NEXT,
                 "options-stage-next",
                 t!(Msg::FoldbackShowNext),
                 draft.next,
@@ -827,7 +873,20 @@ impl Operator {
             )
             .into_any_element(),
         );
+        page.push(margins.into_any_element());
         page
+    }
+
+    /// Automatic or a monitor, or `None` for Custom Position.
+    fn choose_stage_monitor(&mut self, monitor: Option<Option<String>>, cx: &mut Context<Self>) {
+        self.settings.output.of_mut(Which::Stage).wrong = None;
+        match monitor {
+            Some(name) => {
+                self.edit_stage_draft(|draft| draft.monitor = name);
+                self.settings.output.of_mut(Which::Stage).custom = false;
+            }
+            None => self.choose_place(Which::Stage, cx),
+        }
     }
 }
 

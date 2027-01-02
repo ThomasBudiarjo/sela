@@ -1312,6 +1312,8 @@ pub enum Msg {
     FoldbackAutoMonitor,
     FoldbackContentHeading,
     FoldbackShowNext,
+    FoldbackNowhere,
+    FoldbackSmall,
     ClocksHeading,
     ClocksEnable,
     ClocksOff,
@@ -2961,6 +2963,8 @@ impl Msg {
         Msg::FoldbackAutoMonitor,
         Msg::FoldbackContentHeading,
         Msg::FoldbackShowNext,
+        Msg::FoldbackNowhere,
+        Msg::FoldbackSmall,
         Msg::ClocksHeading,
         Msg::ClocksEnable,
         Msg::ClocksOff,
@@ -4848,6 +4852,8 @@ impl Msg {
             Self::StageServiceHeading => "Service Interval Options",
             Self::StageServiceEnable => "Enable Service Interval",
             Self::FoldbackShowNext => "Show next slide",
+            Self::FoldbackNowhere => "No monitor shows the custom position of Foldback",
+            Self::FoldbackSmall => "Foldback needs at least 320 × 180 pixels within its margins",
             Self::AlertsNursery => "Nursery Alert",
             Self::AlertsNurseryField => "Nursery alert text",
             Self::AlertsNurseryPlaceholder => "Number or name",
@@ -6897,6 +6903,8 @@ impl Msg {
             Self::StageServiceHeading => "Opsi Interval Ibadah",
             Self::StageServiceEnable => "Aktifkan Interval Ibadah",
             Self::FoldbackShowNext => "Tampilkan slide berikutnya",
+            Self::FoldbackNowhere => "Tidak ada monitor yang menampilkan posisi khusus Foldback",
+            Self::FoldbackSmall => "Foldback perlu minimal 320 × 180 piksel di dalam marginnya",
             Self::AlertsNursery => "Panggilan Anak",
             Self::AlertsNurseryField => "Teks panggilan anak",
             Self::AlertsNurseryPlaceholder => "Nomor atau nama",
@@ -7534,7 +7542,7 @@ mod tests {
         assert_eq!(sorted.len(), Msg::ALL.len(), "duplicate variant in ALL");
         // Match arms are exhaustive, so a variant missing from ALL still has
         // both translations; this count guard keeps ALL honest as it grows.
-        assert_eq!(Msg::ALL.len(), 1643);
+        assert_eq!(Msg::ALL.len(), 1645);
     }
 
     #[test]

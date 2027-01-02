@@ -562,6 +562,7 @@ impl Operator {
         // must not show a moment of default options.
         let transitions_differ = settings.transitions != old_settings.current.transitions;
         let margins_differ = settings.screen_margins != old_settings.current.screen_margins;
+        let stage_margins_differ = settings.stage.margins != old_settings.current.stage.margins;
         self.settings.current = settings;
         self.leave_scriptures(cx);
         self.settings.sync_slot();
@@ -570,6 +571,9 @@ impl Operator {
         }
         if margins_differ {
             self.send_margins();
+        }
+        if stage_margins_differ {
+            self.send_stage_margins();
         }
         self.video.cue_request = video.cue_request;
         self.video.take_posters(video.thumb_cache, cx);

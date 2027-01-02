@@ -1,4 +1,4 @@
-//! Where the audience output is (Options › Main Output, M1-16a): a place the
+//! Where an output is (Options › Main Output and Foldback, M1-16a): a place the
 //! operator typed instead of a monitor, and the margins around the picture.
 use crate::{
     format::Margins,
@@ -29,6 +29,13 @@ impl OutputPlace {
             y: monitor.y,
             width: monitor.width,
             height: monitor.height,
+        }
+    }
+
+    pub fn extent(&self) -> Extent {
+        Extent {
+            width: self.width,
+            height: self.height,
         }
     }
 
@@ -95,6 +102,19 @@ pub fn inside(margins: Margins, output: Extent) -> ([u32; 2], Extent) {
 /// Left, top, right and bottom, as Options and the settings file have them.
 pub fn sides(margins: Margins) -> [u16; 4] {
     [margins.left, margins.top, margins.right, margins.bottom]
+}
+
+/// `200,100,120,80`, as the settings file has them.
+pub fn render_margins(margins: Margins) -> String {
+    sides(margins).map(|side| side.to_string()).join(",")
+}
+
+/// None at all when the text is damaged.
+pub fn parse_margins(text: &str) -> Margins {
+    let sides = text.split(',').map(|side| side.parse().ok());
+    let sides = sides.collect::<Option<Vec<u16>>>();
+    let margins = sides.and_then(|sides| margins(sides.try_into().ok()?));
+    margins.unwrap_or_default()
 }
 
 /// `None` when one is too large.

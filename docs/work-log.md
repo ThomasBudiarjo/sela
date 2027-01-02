@@ -11,7 +11,7 @@ include timezone for timed hardware/rehearsal evidence.
 and the [status index](#ticket-status-index). The summaries below are dated
 history. Later results supersede their "next" and "not run" notes.
 
-**Resume here:** M1-16a (the rest of Options), in the order of
+**Resume here:** M3-02a (fonts, colors and lines of the Foldback), in the order of
 [Gaps found in the whole manual](backlog.md#gaps-found-in-the-whole-manual). What needs
 Windows, speakers, a projector or EW is in [hardware-checks.md](hardware-checks.md). Tools for
 work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs are
@@ -58,9 +58,8 @@ work in an orb are in `scripts/orb` ([e2e-linux.md](e2e-linux.md)). Known bugs a
    must stay with Sela.
 0. **M1-16a the rest of Options**: the fonts of Main Output, the label above the words and the
    Copyright Font, capitals, the table of Slide Labels, screen margins, custom position and Live
-   output at start, the other details of the font menus and the fonts of presentations, on Linux (records at the end). Next:
-   PP-OPT-02 to PP-OPT-04 with EW; open are margins and custom
-   position of the Foldback.
+   output at start, the other details of the font menus, the fonts of presentations, and
+   margins and position of the Foldback, on Linux (records at the end). Next: PP-OPT-02 to PP-OPT-04 with EW, and a run on Windows.
 0. **M1-08c themes of each kind**: themes for scriptures and presentations, each with a
    default, and Copy to Theme, on Linux (record at the end). Next: PP-TH-09 with EW.
 0. **M4-04a Scripture options**: verses with small numbers and the reference beside them, laid
@@ -6766,3 +6765,27 @@ Done: audience footer raster, Song Editor Administrator/Song Number with validat
   the Windows cross-check and 38 X11 scripts. Only these lines changed afterwards.
 - Not run: Windows, a real GPU, comparison with EW (PP-OPT-02).
 - Next: margins and custom position of the Foldback, the last part of M1-16a.
+
+### M1-16a — Place of the Foldback, last part (2027-01-02)
+
+- State: **implemented-unqualified** (EW8-OBS-121, THO-1004). Options › Foldback › General has Custom Position
+  and Screen Margins, by the same code as Main Output. Rules: `docs/operator-shell.md`, Where the output is.
+- Decisions, best guesses until PP-OPT-04: black around the stage; a position may lie over the audience's
+  picture when it is typed; less than 320 by 180 pixels is refused; numbers can only be read while Foldback is
+  off.
+- Review by a second agent (Opus 5.6): 2 majors, 4 minors, all fixed. A red line stayed in the Live pane after
+  new margins, for a panel of the old size that had long been replaced; one new test read the list of started
+  processes too early. OK now selects the number that is the reason, a message goes when its number is put
+  right, a position no monitor shows is not stored while Foldback is off, and Custom Position no longer begins
+  over Sela when no monitor is free.
+- 47 rules switched off one at a time: 46 were noticed by a test, the last one after its test was added
+  (new margins are stored beside a position that no monitor shows).
+- `scripts/stage-place-x11.py` passed in English at 1180x740 and Indonesian at 760x460. Eight times a margin and
+  Show next slide in one OK with the real renderer: no red line.
+- Test only: `a_deleted_profile_keeps_its_files_and_the_open_one_stays` failed in 2 of 30 runs beside tests that
+  start processes, which have the lock of the folder for a moment. It waits for the lock now.
+- Full gate PASS on the tree of this commit: 1,184 library tests, 868 program tests, the Windows cross-check and
+  39 X11 scripts. Only these lines changed afterwards.
+- Not run: Windows, monitors of different scale, a real GPU, comparison with EW (PP-OPT-04).
+- Next: M3-02a, the rest of EW's Foldback pages: Default Font, Next Item Font, Background Color and Show
+  Two Lines, then Song and Scripture.

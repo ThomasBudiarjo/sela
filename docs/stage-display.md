@@ -110,13 +110,14 @@ interval (M3-05, 2026-12-29) ran on Linux only.
   over the audience by default; choosing any monitor explicitly is honoured.
   `SELA_STAGE_MONITOR` (index, `secondary`, `window`, `name:DEVICE`)
   overrides the placement for development and the X11 harness.
-- **Options.** Foldback › General has the monitor and the next slide. Alerts
+- **Options.** Foldback › General has the monitor or a custom position, the next slide and the screen
+  margins ([rules](operator-shell.md)). Alerts
   and Clocks (`src/operator/options/foldback.rs`) has the clock (corner, EW's
   six formats or a custom one) and the service interval (corner, four formats,
   Allow Overrun). The two never share a corner: choosing a taken one swaps them.
   Fonts, background colors and the message alerts of EW's page are not built.
 - **Settings** (profile `settings.txt`, version 1 unchanged): `stage_enabled`,
-  `stage_monitor`, `stage_clock=0`, `stage_clock_format`, `stage_clock_corner`,
+  `stage_monitor`, `stage_place`, `stage_margins`, `stage_clock=0`, `stage_clock_format`, `stage_clock_corner`,
   `stage_next=0`, `stage_service=1`, `stage_service_format`,
   `stage_service_overrun=1`, `stage_service_corner`, written only when not
   the default; older builds ignore them. No SQLite schema change.

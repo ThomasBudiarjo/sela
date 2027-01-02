@@ -923,10 +923,13 @@ slide and a clock.
 
 1. Open **Edit › Options...** and choose **Foldback**.
 2. Tick **Enable support for Foldback Output**.
-3. Under **Foldback monitor**, keep the Automatic row or choose a monitor.
+3. Under **Foldback monitor**, keep the Automatic row or choose a monitor. **Custom
+   Position** lets you type where the picture is, in pixels of the whole desktop.
 4. Under **Stage content**, set **Show next slide**.
-5. On the **Alerts and Clocks** tab, choose the corner and format of the clock.
-6. Press **OK**.
+5. If the stage screen cuts off the edges, type **Screen margins**. They change the
+   stage while it is on, and never the audience output.
+6. On the **Alerts and Clocks** tab, choose the corner and format of the clock.
+7. Press **OK**.
 
 The stage starts and stops with Live output. Automatic needs a monitor that is
 neither primary nor the audience's. If there is none, the Live pane says "No

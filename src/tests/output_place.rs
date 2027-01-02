@@ -23,7 +23,11 @@ fn ok(cx: &mut VisualTestContext) {
 fn wrong(cx: &VisualTestContext, operator: &Entity<Operator>) -> Option<Msg> {
     operator.read_with(cx, |o, _| {
         assert_eq!(o.dialog, Some(Dialog::Options), "still open");
-        o.settings.output.wrong.map(|(message, _)| message)
+        o.settings
+            .output
+            .of(crate::operator::Which::Main)
+            .wrong
+            .map(|(message, _)| message)
     })
 }
 

@@ -97,8 +97,15 @@ fn fake_output_child() {
     }
     let stage_role = role == "stage";
     let mut session = RendererSession::new(epoch);
-    let mut scenes = 0u64;
+    let (mut scenes, mut surface) = (0u64, FAKE_EXTENT);
     while let Ok(frame) = Frame::read(std::io::stdin()) {
+        if frame.is_margins() {
+            let (_, margins) = frame.into_margins().unwrap();
+            let inside = sela::output_place::inside(margins, FAKE_EXTENT).1;
+            Frame::surface(epoch, inside).write(out()).unwrap();
+            surface = inside;
+            continue;
+        }
         let now = Instant::now();
         let stamp = frame.command_stamp().unwrap();
         let lane = frame.command_lane().unwrap();
@@ -160,7 +167,8 @@ fn fake_output_child() {
                         Err(DeliveryError::RenderFailed)
                     }
                     Payload::Scene(cue) => {
-                        if cue.stage().is_some() != stage_role {
+                        // As the real one: no picture of another size.
+                        if cue.stage().is_some() != stage_role || cue.extent() != surface {
                             return Err(DeliveryError::RenderFailed);
                         }
                         scenes += 1;
@@ -232,7 +240,7 @@ fn audience_launcher(mode: &'static str, log: std::path::PathBuf) -> Launcher {
 }
 
 /// Records each stage spawn's monitor argument.
-fn stage_launcher(
+pub(super) fn stage_launcher(
     modes: Vec<&'static str>,
     log: std::path::PathBuf,
     monitors: Arc<std::sync::Mutex<Vec<String>>>,
@@ -347,7 +355,7 @@ fn rig_with(
     }
 }
 
-const ENABLED: &str = "stage_enabled=1\n";
+pub(super) const ENABLED: &str = "stage_enabled=1\n";
 
 fn lines(log: &std::path::Path, role: &str) -> Vec<Vec<String>> {
     std::fs::read_to_string(log_of(log, role))
@@ -1512,4 +1520,610 @@ fn the_times_of_the_stage_are_set_on_their_own_options_tab(cx: &mut TestAppConte
     click(&mut rig.cx, "service-remove-0");
     click(&mut rig.cx, "dialog-confirm");
     wait_for_panel(&mut rig, "the clock alone", |p| p[5] == "11");
+}
+
+/// A number of Options is typed over.
+fn number(cx: &mut VisualTestContext, field: &'static str, text: &str) {
+    // The numbers are below the monitors.
+    super::settings_ui::scroll_options(cx, -2000.);
+    click(cx, field);
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+fn foldback(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("alt-e up enter");
+    click(cx, "options-section-foldback");
+    cx.run_until_parked();
+}
+
+fn beside(cx: &mut TestAppContext, stored: &str) -> Rig {
+    let at = |name, x| settings::MonitorInfo {
+        x,
+        ..monitor(name, x == 0)
+    };
+    let monitors = vec![at("P", 0), at("AUD", 1920), at("STG", 3840)];
+    let stage = vec!["apply"];
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        stage,
+        stored,
+        false,
+        monitors,
+    );
+    let operator = rig.operator.clone();
+    settle(&mut rig.cx, &operator, "monitors listed", |o| {
+        o.settings.monitors.is_some()
+    });
+    rig
+}
+
+pub(super) fn stage_extent(o: &Operator) -> Option<Extent> {
+    match o.stage.output.as_ref()?.status() {
+        Status::Connected { extent, .. } => Some(extent),
+        _ => None,
+    }
+}
+
+#[gpui::test]
+fn margins_of_the_stage_reach_it_as_it_runs_and_leave_the_audience_alone(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "both outputs", |o| {
+        connected(o) && stage_connected(o)
+    });
+    let before = operator.read_with(&rig.cx, |o, _| stage_epoch(o));
+    let panels = lines(&rig.log, "stage").len();
+    foldback(&mut rig.cx);
+    number(&mut rig.cx, "stage-margin-left", "40");
+    number(&mut rig.cx, "stage-margin-bottom", "36");
+    click(&mut rig.cx, "dialog-confirm");
+    let margins = sela::output_place::margins([40, 0, 0, 36]).unwrap();
+    let inside = sela::output_place::inside(margins, FAKE_EXTENT).1;
+    settle(&mut rig.cx, &operator, "the smaller stage", |o| {
+        stage_extent(o) == Some(inside)
+    });
+    let log = rig.log.clone();
+    settle(&mut rig.cx, &operator, "a panel for it", |_| {
+        lines(&log, "stage").len() > panels
+    });
+    operator.read_with(&rig.cx, |o, _| {
+        assert_eq!(stage_epoch(o), before, "the stage stays");
+        assert_eq!(o.output_extent, Some(FAKE_EXTENT), "the audience");
+        assert_eq!(o.settings.current.screen_margins, Default::default());
+    });
+    let file = settings::path_in(rig.log.parent().unwrap());
+    settle(&mut rig.cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&file).is_ok_and(|text| text.contains("stage_margins=40,0,0,36\n"))
+    });
+    // The next session has them from the start, and so has one after a switch off.
+    click(&mut rig.cx, "live-output");
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "again", |o| {
+        stage_extent(o) == Some(inside)
+    });
+}
+
+#[gpui::test]
+fn a_custom_position_of_the_stage_starts_at_its_monitor_and_moves_it_alone(
+    cx: &mut TestAppContext,
+) {
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "both outputs", |o| {
+        connected(o) && stage_connected(o)
+    });
+    let audience = operator.read_with(&rig.cx, |o, _| o.output.as_ref().unwrap().epoch());
+    foldback(&mut rig.cx);
+    // Shown, and not to be edited.
+    number(&mut rig.cx, "stage-left", "5");
+    click(&mut rig.cx, "options-stage-custom");
+    rig.cx.run_until_parked();
+    number(&mut rig.cx, "stage-width", "1280");
+    click(&mut rig.cx, "dialog-confirm");
+    // Another thread starts it.
+    let started = rig.monitors.clone();
+    let spawned = move || started.lock().unwrap().clone();
+    settle(&mut rig.cx, &operator, "the stage there", |o| {
+        spawned().len() > 1 && stage_connected(o)
+    });
+    assert_eq!(spawned(), ["name:STG", "at:3840,0,1280,1080"]);
+    operator.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.output.as_ref().unwrap().epoch(), audience);
+        assert_eq!(o.settings.current.output_place, None);
+    });
+    // Nothing changed, nothing starts again; a monitor takes it back.
+    let stage = operator.read_with(&rig.cx, |o, _| stage_epoch(o));
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "dialog-confirm");
+    assert_eq!(operator.read_with(&rig.cx, |o, _| stage_epoch(o)), stage);
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-monitor-1");
+    click(&mut rig.cx, "dialog-confirm");
+    settle(&mut rig.cx, &operator, "the stage on a monitor", |_| {
+        spawned().len() > 2
+    });
+    assert_eq!(spawned()[2..], ["name:P"]);
+    let file = settings::path_in(rig.log.parent().unwrap());
+    settle(&mut rig.cx, &operator, "settings written", |_| {
+        std::fs::read_to_string(&file)
+            .is_ok_and(|text| text.contains("stage_monitor=P\n") && !text.contains("stage_place"))
+    });
+}
+
+#[gpui::test]
+fn a_number_of_the_stage_that_cannot_be_is_pointed_at(cx: &mut TestAppContext) {
+    use sela::i18n::Msg;
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    let wrong = |cx: &VisualTestContext| {
+        operator.read_with(cx, |o, _| {
+            let wrong = o.settings.output.of(crate::operator::Which::Stage).wrong;
+            wrong.map(|(message, _)| message)
+        })
+    };
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-custom");
+    rig.cx.run_until_parked();
+    for (field, text, wanted) in [
+        ("stage-left", "9000", Msg::FoldbackNowhere),
+        ("stage-width", "119", Msg::OutputPlaceBad),
+        ("stage-width", "319", Msg::FoldbackSmall),
+        ("stage-margin-top", "2001", Msg::ScreenMarginBad),
+    ] {
+        number(&mut rig.cx, "stage-left", "3840");
+        number(&mut rig.cx, "stage-width", "1280");
+        number(&mut rig.cx, field, text);
+        // From another page it comes back to the number.
+        click(&mut rig.cx, "options-tab-alerts-clocks");
+        click(&mut rig.cx, "options-section-advanced");
+        click(&mut rig.cx, "dialog-confirm");
+        rig.cx.run_until_parked();
+        assert_eq!(wrong(&rig.cx), Some(wanted), "{field} {text}");
+        assert!(rig.cx.debug_bounds("output-message").is_some());
+        // It is selected, so typing replaces it.
+        rig.cx.simulate_input("7");
+        let typed = operator.read_with(&rig.cx, |o, cx| {
+            o.settings
+                .output
+                .of(crate::operator::Which::Stage)
+                .probe(field, cx)
+        });
+        assert_eq!(typed, "7", "{field}");
+    }
+    // While Foldback is off nobody can correct it, so it does not count.
+    number(&mut rig.cx, "stage-margin-top", "2001");
+    super::settings_ui::scroll_options(&mut rig.cx, 2000.);
+    click(&mut rig.cx, "options-stage-enabled");
+    rig.cx.run_until_parked();
+    number(&mut rig.cx, "stage-margin-top", "5");
+    click(&mut rig.cx, "dialog-confirm");
+    operator.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.dialog, None);
+        assert_eq!(o.settings.current.stage, Default::default());
+    });
+}
+
+#[gpui::test]
+fn a_stored_position_of_the_stage_that_no_monitor_shows_has_a_note(cx: &mut TestAppContext) {
+    use sela::i18n::Msg;
+    let mut rig = beside(cx, &format!("{ENABLED}stage_place=9000,0,1280,720\n"));
+    let operator = rig.operator.clone();
+    let note = |cx: &VisualTestContext| operator.read_with(cx, |o, _| o.settings_note());
+    assert_eq!(
+        note(&rig.cx).as_deref(),
+        Some(sela::t!(Msg::FoldbackNowhere))
+    );
+    foldback(&mut rig.cx);
+    number(&mut rig.cx, "stage-margin-left", "9");
+    click(&mut rig.cx, "dialog-confirm");
+    operator.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.dialog, None, "it stays");
+        assert!(o.settings.current.stage.place.is_some());
+        assert_eq!(o.settings.current.stage.margins.left, 9);
+    });
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-enabled");
+    click(&mut rig.cx, "dialog-confirm");
+    operator.read_with(&rig.cx, |o, _| {
+        assert!(!o.stage_enabled());
+        assert!(o.settings.current.stage.place.is_some(), "also while off");
+    });
+    assert_eq!(note(&rig.cx), None, "off");
+}
+
+#[gpui::test]
+fn stage_margins_read_after_live_output_came_on_reach_it(cx: &mut TestAppContext) {
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let loader: settings::Loader = Arc::new(move |path| {
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        settings::load(path)
+    });
+    let stored = format!("{ENABLED}stage_margins=40,0,0,0\n");
+    let outputs = ("apply", vec!["apply"]);
+    let mut rig = rig_with(
+        cx,
+        library_with_song,
+        outputs,
+        &stored,
+        true,
+        Vec::new(),
+        Some(loader),
+    );
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    // By hand, before it is known whether it is wanted.
+    operator.update(&mut rig.cx, |o, _| o.toggle_stage_output());
+    settle(&mut rig.cx, &operator, "without margins", |o| {
+        stage_extent(o) == Some(FAKE_EXTENT)
+    });
+    release.send(()).unwrap();
+    settle(&mut rig.cx, &operator, "with margins", |o| {
+        stage_extent(o).is_some_and(|extent| extent.width == 600)
+    });
+}
+
+#[gpui::test]
+fn tab_goes_down_the_foldback_page_and_keeps_it_in_sight(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, ENABLED);
+    rig.cx.simulate_resize(size(px(760.), px(460.)));
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-enabled");
+    click(&mut rig.cx, "options-stage-enabled");
+    let mut in_sight = |keys: &str, id: &'static str| {
+        rig.cx.simulate_keystrokes(keys);
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let page = rig.cx.debug_bounds("options-dialog").unwrap();
+        let at = rig.cx.debug_bounds(id).unwrap();
+        let inside = at.top() > page.top() + px(44.) && at.bottom() < page.bottom() - px(48.);
+        assert!(inside, "{id} {at:?} in {page:?}");
+    };
+    // Automatic, the three monitors and Custom Position.
+    in_sight("tab tab tab tab tab enter", "options-stage-custom");
+    for field in ["stage-left", "stage-top", "stage-width", "stage-height"] {
+        in_sight("tab", field);
+    }
+    in_sight("tab", "options-stage-next");
+    in_sight("space", "options-stage-next");
+    for field in [
+        "stage-margin-left",
+        "stage-margin-top",
+        "stage-margin-right",
+        "stage-margin-bottom",
+    ] {
+        in_sight("tab", field);
+    }
+    rig.cx.simulate_keystrokes("ctrl-a 9");
+    click(&mut rig.cx, "dialog-confirm");
+    rig.operator.read_with(&rig.cx, |o, _| {
+        let stage = &o.settings.current.stage;
+        assert!(stage.place.is_some() && !stage.next);
+        assert_eq!(stage.margins.bottom, 9);
+    });
+}
+
+#[gpui::test]
+fn a_panel_for_the_size_before_leaves_no_note(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "the stage", |o| {
+        let output = o.stage.output.as_ref();
+        output.is_some_and(|output| output.live() != LiveState::Unknown)
+    });
+    // It leaves before the stage says how large it is now, or else once more.
+    for left in 1..=20 {
+        let before = operator.read_with(&rig.cx, |o, _| o.stage.output.as_ref().unwrap().live());
+        operator.update(&mut rig.cx, |o, _| {
+            let stage = &mut o.settings.current.stage;
+            stage.margins = sela::output_place::margins([left, 0, 0, 0]).unwrap();
+            stage.next ^= true;
+            o.send_stage_margins();
+            o.poll_stage();
+        });
+        settle(&mut rig.cx, &operator, "the panel in the new size", |o| {
+            let output = o.stage.output.as_ref().unwrap();
+            output.in_flight().is_none()
+                && output.live() != before
+                && stage_extent(o).is_some_and(|extent| extent.width == 640 - u32::from(left))
+        });
+        let refused = |o: &Operator| o.stage.output.as_ref().and_then(|output| output.rejected());
+        if operator.read_with(&rig.cx, |o, _| refused(o).is_some()) {
+            break;
+        }
+        assert!(left < 20, "none was refused");
+    }
+    let lines = operator.read_with(&rig.cx, |o, _| o.stage_lines());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+#[gpui::test]
+fn a_position_nobody_can_see_is_not_stored_while_foldback_is_off(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-custom");
+    rig.cx.run_until_parked();
+    number(&mut rig.cx, "stage-left", "9000");
+    super::settings_ui::scroll_options(&mut rig.cx, 2000.);
+    click(&mut rig.cx, "options-stage-enabled");
+    rig.cx.run_until_parked();
+    // It can only be read now.
+    number(&mut rig.cx, "stage-left", "3840");
+    click(&mut rig.cx, "dialog-confirm");
+    operator.read_with(&rig.cx, |o, _| {
+        assert_eq!((o.dialog.clone(), o.stage_enabled()), (None, false));
+        assert_eq!(o.settings.current.stage.place, None);
+    });
+}
+
+#[gpui::test]
+fn the_number_that_makes_the_stage_small_is_the_one_selected(cx: &mut TestAppContext) {
+    use crate::operator::Which;
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-custom");
+    rig.cx.run_until_parked();
+    for (width, height, margin, at) in [
+        ("319", "360", "0", 2),
+        ("640", "150", "0", 3),
+        ("640", "1000", "200", 4),
+        ("1000", "360", "200", 5),
+    ] {
+        number(&mut rig.cx, "stage-width", width);
+        number(&mut rig.cx, "stage-height", height);
+        for field in ["stage-margin-left", "stage-margin-right"] {
+            number(&mut rig.cx, field, margin);
+        }
+        for field in ["stage-margin-top", "stage-margin-bottom"] {
+            number(&mut rig.cx, field, margin);
+        }
+        click(&mut rig.cx, "dialog-confirm");
+        rig.cx.run_until_parked();
+        let wrong = operator.read_with(&rig.cx, |o, _| o.settings.output.of(Which::Stage).wrong);
+        assert_eq!(
+            wrong.map(|(_, at)| at),
+            Some(at),
+            "{width} {height} {margin}"
+        );
+    }
+}
+
+/// On a monitor only the margins can be the reason; each takes a third at most.
+#[gpui::test]
+fn margins_that_leave_a_small_stage_on_a_monitor_are_refused(cx: &mut TestAppContext) {
+    let low = settings::MonitorInfo {
+        width: 900,
+        height: 500,
+        ..monitor("LOW", true)
+    };
+    let stored = format!("{ENABLED}stage_monitor=LOW\n");
+    let outputs = vec!["apply"];
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        outputs,
+        &stored,
+        false,
+        vec![low],
+    );
+    let operator = rig.operator.clone();
+    settle(&mut rig.cx, &operator, "monitors listed", |o| {
+        o.settings.monitors.is_some()
+    });
+    foldback(&mut rig.cx);
+    for (sides, at) in [
+        (["291", "0", "290", "0"], Some(4)),
+        (["0", "161", "0", "160"], Some(5)),
+        (["290", "160", "290", "160"], None),
+    ] {
+        let fields = ["left", "top", "right", "bottom"];
+        for (side, text) in fields.into_iter().zip(sides) {
+            let field = match side {
+                "left" => "stage-margin-left",
+                "top" => "stage-margin-top",
+                "right" => "stage-margin-right",
+                _ => "stage-margin-bottom",
+            };
+            number(&mut rig.cx, field, text);
+        }
+        click(&mut rig.cx, "dialog-confirm");
+        rig.cx.run_until_parked();
+        let (wrong, open) = operator.read_with(&rig.cx, |o, _| {
+            let wrong = o.settings.output.of(crate::operator::Which::Stage).wrong;
+            (wrong.map(|(_, at)| at), o.dialog.is_some())
+        });
+        assert_eq!((wrong, open), (at, at.is_some()), "{sides:?}");
+    }
+}
+
+/// Automatic keeps off what is chosen for the audience and not stored yet.
+#[gpui::test]
+fn the_automatic_monitor_of_the_stage_follows_the_choice_for_main_output(cx: &mut TestAppContext) {
+    use crate::operator::Which;
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    let mut left = |main: &[&'static str]| {
+        rig.cx.simulate_keystrokes("alt-e up enter");
+        rig.cx.run_until_parked();
+        for row in main {
+            click(&mut rig.cx, row);
+            rig.cx.run_until_parked();
+        }
+        if main.len() > 1 {
+            number(&mut rig.cx, "output-left", "3840");
+        }
+        click(&mut rig.cx, "options-section-foldback");
+        rig.cx.run_until_parked();
+        click(&mut rig.cx, "options-stage-custom");
+        let left = operator.read_with(&rig.cx, |o, cx| {
+            o.settings.output.of(Which::Stage).probe("stage-left", cx)
+        });
+        click(&mut rig.cx, "dialog-cancel");
+        rig.cx.run_until_parked();
+        left
+    };
+    assert_eq!(left(&[]), "3840");
+    assert_eq!(left(&["options-monitor-3"]), "1920");
+    assert_eq!(left(&["options-monitor-2", "options-monitor-4"]), "1920");
+}
+
+#[gpui::test]
+fn a_number_put_right_has_no_message_while_another_is_wrong(cx: &mut TestAppContext) {
+    use crate::operator::Which;
+    let mut rig = beside(cx, ENABLED);
+    let operator = rig.operator.clone();
+    rig.cx.simulate_keystrokes("alt-e up enter");
+    rig.cx.run_until_parked();
+    number(&mut rig.cx, "screen-left", "x");
+    click(&mut rig.cx, "options-section-foldback");
+    rig.cx.run_until_parked();
+    number(&mut rig.cx, "stage-margin-left", "x");
+    click(&mut rig.cx, "dialog-confirm");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("5");
+    click(&mut rig.cx, "dialog-confirm");
+    let wrong = |which| operator.read_with(&rig.cx, |o, _| o.settings.output.of(which).wrong);
+    assert!(wrong(Which::Main).is_none() && wrong(Which::Stage).is_some());
+}
+
+/// The harness places the stage itself.
+#[gpui::test]
+fn a_placement_from_outside_comes_before_the_position(cx: &mut TestAppContext) {
+    let stored = format!("{ENABLED}stage_place=0,0,1280,720\n");
+    let outputs = vec!["apply"];
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        outputs,
+        &stored,
+        true,
+        Vec::new(),
+    );
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "the stage", stage_connected);
+    assert_eq!(*rig.monitors.lock().unwrap(), ["secondary"]);
+}
+
+/// A control is within what its page shows.
+fn in_sight(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let page = cx.debug_bounds("options-foldback-page").unwrap();
+    let at = cx.debug_bounds(id).unwrap();
+    at.top() >= page.top() && at.bottom() <= page.bottom()
+}
+
+#[gpui::test]
+fn the_foldback_page_goes_back_up_and_to_what_is_wrong(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, ENABLED);
+    rig.cx.simulate_resize(size(px(760.), px(400.)));
+    foldback(&mut rig.cx);
+    for (back, id) in [
+        (2, "options-stage-custom"),
+        (3, "options-stage-monitor-3"),
+        (7, "options-stage-enabled"),
+    ] {
+        number(&mut rig.cx, "stage-margin-left", "0");
+        for _ in 0..back {
+            rig.cx.simulate_keystrokes("shift-tab");
+        }
+        assert!(in_sight(&mut rig.cx, id), "{id}");
+    }
+    number(&mut rig.cx, "stage-margin-left", "x");
+    super::settings_ui::scroll_options(&mut rig.cx, 2000.);
+    click(&mut rig.cx, "dialog-confirm");
+    rig.cx.run_until_parked();
+    assert!(in_sight(&mut rig.cx, "stage-margin-left"));
+}
+
+#[gpui::test]
+fn the_arrows_and_rows_of_foldback_are_its_own(cx: &mut TestAppContext) {
+    use crate::operator::Which;
+    let mut rig = beside(cx, &format!("{ENABLED}stage_monitor=GONE\n"));
+    let operator = rig.operator.clone();
+    foldback(&mut rig.cx);
+    assert!(rig.cx.debug_bounds("options-stage-missing").is_some());
+    click(&mut rig.cx, "options-stage-custom");
+    rig.cx.run_until_parked();
+    let missing = rig.cx.debug_bounds("options-stage-missing");
+    assert!(missing.is_none(), "the monitor does not count");
+    super::settings_ui::scroll_options(&mut rig.cx, -2000.);
+    click(&mut rig.cx, "stage-margin-left-up");
+    operator.read_with(&rig.cx, |o, cx| {
+        let typed = |which, id| o.settings.output.of(which).probe(id, cx);
+        assert_eq!(typed(Which::Stage, "stage-margin-left"), "1");
+        assert_eq!(typed(Which::Main, "screen-left"), "0");
+    });
+    number(&mut rig.cx, "stage-margin-left", "x");
+    click(&mut rig.cx, "dialog-confirm");
+    rig.cx.run_until_parked();
+    super::settings_ui::scroll_options(&mut rig.cx, 2000.);
+    click(&mut rig.cx, "options-stage-monitor-1");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("output-message").is_none());
+}
+
+#[gpui::test]
+fn another_monitor_under_a_custom_position_starts_nothing(cx: &mut TestAppContext) {
+    let mut rig = beside(cx, &format!("{ENABLED}stage_place=3840,0,1280,720\n"));
+    let operator = rig.operator.clone();
+    click(&mut rig.cx, "live-output");
+    settle(&mut rig.cx, &operator, "the stage", stage_connected);
+    operator.update(&mut rig.cx, |o, _| {
+        let epoch = stage_epoch(o);
+        o.open_stage_options();
+        o.edit_stage_draft(|draft| draft.monitor = Some("P".into()));
+        assert!(o.apply_stage_options());
+        assert_eq!(stage_epoch(o), epoch);
+    });
+}
+
+/// It would begin over Sela, which has the only other monitor.
+#[gpui::test]
+fn a_position_without_a_free_monitor_is_asked_for(cx: &mut TestAppContext) {
+    use crate::operator::Which;
+    let monitors = vec![
+        monitor("P", true),
+        settings::MonitorInfo {
+            x: 1920,
+            ..monitor("AUD", false)
+        },
+    ];
+    let outputs = vec!["apply"];
+    let mut rig = rig(
+        cx,
+        library_with_song,
+        "apply",
+        outputs,
+        ENABLED,
+        false,
+        monitors,
+    );
+    let operator = rig.operator.clone();
+    settle(&mut rig.cx, &operator, "monitors listed", |o| {
+        o.settings.monitors.is_some()
+    });
+    foldback(&mut rig.cx);
+    click(&mut rig.cx, "options-stage-custom");
+    click(&mut rig.cx, "dialog-confirm");
+    rig.cx.run_until_parked();
+    operator.read_with(&rig.cx, |o, cx| {
+        let place = o.settings.output.of(Which::Stage);
+        for field in ["stage-left", "stage-top", "stage-width", "stage-height"] {
+            assert_eq!(place.probe(field, cx), "", "{field}");
+        }
+        assert_eq!(place.wrong, Some((sela::i18n::Msg::OutputPlaceBad, 0)));
+    });
 }

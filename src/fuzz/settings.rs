@@ -50,6 +50,8 @@ const TOKENS: &[&str] = &[
     "output_place=-1920,0,1280,720\n",
     "screen_margins=10,20,30,40\n",
     "live_on_start=1\n",
+    "stage_place=0,0,1280,720\n",
+    "stage_margins=40,30,20,10\n",
     "language=",
     "id",
     "en",
@@ -224,10 +226,13 @@ fn operator_settings() -> impl Strategy<Value = Settings> {
             proptest::option::of("[^\\x00-\\x1f\\x7f-\\x9f]{1,40}"),
             any::<bool>(),
             any::<bool>(),
+            output(),
         )
-            .prop_map(|(enabled, monitor, clock, next)| StageSettings {
+            .prop_map(|(enabled, monitor, clock, next, at)| StageSettings {
                 enabled,
                 monitor,
+                place: at.0,
+                margins: at.1,
                 clock,
                 next,
                 ..StageSettings::default()

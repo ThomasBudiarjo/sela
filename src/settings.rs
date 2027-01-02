@@ -288,6 +288,10 @@ pub struct StageSettings {
     /// Device name of the stage monitor; `None` means the first monitor that
     /// is neither primary nor the audience monitor.
     pub monitor: Option<String>,
+    /// Custom Position, which counts instead of the monitor, and Screen Margins
+    /// (M1-16a), written as those of the audience output.
+    pub place: Option<OutputPlace>,
+    pub margins: Margins,
     /// Time of day (default on), its `clocks::clock` format and its corner.
     pub clock: bool,
     pub clock_format: String,
@@ -306,6 +310,8 @@ impl Default for StageSettings {
         Self {
             enabled: false,
             monitor: None,
+            place: None,
+            margins: Margins::default(),
             clock: true,
             clock_format: "HH:NN".into(),
             clock_corner: Corner::TopRight,
@@ -328,6 +334,8 @@ impl StageSettings {
             "stage_monitor" if !value.is_empty() && !value.chars().any(char::is_control) => {
                 self.monitor = Some(value.to_owned());
             }
+            "stage_place" => self.place = OutputPlace::parse(value),
+            "stage_margins" => self.margins = output_place::parse_margins(value),
             "stage_clock" => self.clock = value != "0",
             "stage_clock_format" if clocks::is_pattern(value) => {
                 self.clock_format = value.to_owned();
@@ -359,6 +367,14 @@ impl StageSettings {
             let writable = !name.is_empty() && !name.chars().any(char::is_control);
             line(writable, "stage_monitor", name);
         }
+        if let Some(place) = self.place {
+            line(true, "stage_place", &place.render());
+        }
+        line(
+            self.margins != was.margins,
+            "stage_margins",
+            &output_place::render_margins(self.margins),
+        );
         line(!self.clock, "stage_clock", "0");
         line(
             self.clock_format != was.clock_format && clocks::is_pattern(&self.clock_format),
@@ -475,10 +491,7 @@ pub fn parse(text: &str) -> Result<Settings, ParseError> {
         } else if key == "output_place" {
             settings.output_place = OutputPlace::parse(value);
         } else if key == "screen_margins" {
-            let sides = value.split(',').map(|side| side.parse().ok());
-            let sides = sides.collect::<Option<Vec<u16>>>();
-            let margins = sides.and_then(|sides| output_place::margins(sides.try_into().ok()?));
-            settings.screen_margins = margins.unwrap_or_default();
+            settings.screen_margins = output_place::parse_margins(value);
         } else if key == "live_on_start" {
             settings.live_on_start = value == "1";
         } else if key == "language" {
@@ -575,8 +588,8 @@ pub fn render(settings: &Settings) -> String {
         text.push_str(&format!("output_place={}\n", place.render()));
     }
     if settings.screen_margins != Margins::default() {
-        let [left, top, right, bottom] = output_place::sides(settings.screen_margins);
-        text.push_str(&format!("screen_margins={left},{top},{right},{bottom}\n"));
+        let margins = output_place::render_margins(settings.screen_margins);
+        text.push_str(&format!("screen_margins={margins}\n"));
     }
     if settings.live_on_start {
         text.push_str("live_on_start=1\n");
@@ -1108,25 +1121,33 @@ pub fn monitor_arg(saved: Option<&str>, monitors: Option<&[MonitorInfo]>) -> Str
     }
 }
 
-/// The `--stage` monitor argument: the saved stage monitor while it is
-/// connected (or the list is unknown), else the first monitor that is neither
-/// primary nor the audience's. `None` when there is no such monitor (or the
-/// list is still unknown and nothing was chosen): the stage is then not
-/// started, so a stage feed is never silently mapped over the audience
-/// (M3-01). Choosing the audience or primary monitor explicitly is allowed.
+/// The `--stage` monitor argument: that of `stage_monitor`, or the saved one
+/// while the list is unknown. `None`: the stage is not started.
 pub fn stage_monitor_arg(
     saved: Option<&str>,
     audience: Option<&str>,
     place: Option<OutputPlace>,
     monitors: Option<&[MonitorInfo]>,
 ) -> Option<String> {
-    let Some(list) = monitors else {
-        return saved.map(|name| format!("name:{name}"));
+    let name = match monitors {
+        Some(list) => &stage_monitor(saved, audience, place, list)?.name,
+        None => saved?,
     };
-    if let Some(name) = saved
-        && list.iter().any(|m| m.name == name)
-    {
-        return Some(format!("name:{name}"));
+    Some(format!("name:{name}"))
+}
+
+/// The saved stage monitor while it is connected, else the first monitor that is
+/// neither primary nor the audience's. `None` when there is no such monitor, so a
+/// stage feed is never silently mapped over the audience (M3-01). Choosing the
+/// audience or primary monitor explicitly is allowed.
+pub fn stage_monitor<'a>(
+    saved: Option<&str>,
+    audience: Option<&str>,
+    place: Option<OutputPlace>,
+    list: &'a [MonitorInfo],
+) -> Option<&'a MonitorInfo> {
+    if let Some(saved) = saved.and_then(|name| list.iter().find(|m| m.name == name)) {
+        return Some(saved);
     }
     // The audience monitor as `monitor_arg` resolves it.
     let audience = audience
@@ -1136,9 +1157,7 @@ pub fn stage_monitor_arg(
         Some(place) => place.shared(&OutputPlace::of(m)) > 0,
         None => Some(m.name.as_str()) == audience,
     };
-    list.iter()
-        .find(|m| !m.primary && !taken(m))
-        .map(|free| format!("name:{}", free.name))
+    list.iter().find(|m| !m.primary && !taken(m))
 }
 
 /// True when a saved choice is known to name no connected monitor.
@@ -1724,6 +1743,8 @@ mod tests {
         settings.stage = StageSettings {
             enabled: true,
             monitor: Some(r"\\.\DISPLAY7".into()),
+            place: OutputPlace::parse("-1280,40,1280,720"),
+            margins: output_place::margins([1, 20, 300, 2000]).unwrap(),
             clock: false,
             clock_format: "hh:nn:ss am/pm".into(),
             clock_corner: Corner::TopLeft,
@@ -1736,10 +1757,12 @@ mod tests {
         let text = render(&settings);
         assert!(text.contains("stage_enabled=1\n") && text.contains("stage_clock=0\n"));
         assert!(text.contains("stage_service_format=nn:ss\nstage_service_overrun=1\n"));
+        assert!(text.contains("stage_place=-1280,40,1280,720\nstage_margins=1,20,300,2000\n"));
         assert_eq!(parse(&text), Ok(settings));
         // Values it does not know, and two times in one corner.
         let bad = "stage_clock_format= \nstage_service_format=x\nstage_clock_corner=middle\n\
-                   stage_service_corner=top-right\n";
+                   stage_service_corner=top-right\nstage_place=0,0,100,720\n\
+                   stage_margins=1,2,3,2001\n";
         assert_eq!(
             parse(&format!("sela-settings 1\n{bad}")).unwrap().stage,
             StageSettings::default()

@@ -484,7 +484,10 @@ Common Windows prerequisites are listed once in
   the largest number? Choose Custom Position: which numbers are there first, what does a place outside
   every monitor do, and one over two monitors? Start EW with and without "Show live screen on startup",
   also with one monitor. Sela now: see [Where the output is](operator-shell.md). On Windows also with
-  two monitors of different scale. Re-run: `output-place-x11.py`.
+  two monitors of different scale. The same with Foldback › General on a third monitor: is the color around
+  it black or that of the stage, does the audience output blink on OK, and what does a position over the
+  audience's monitor do? Sela now: black, no, and the stage covers it.
+  Re-run: `output-place-x11.py`, `stage-place-x11.py`.
 - [ ] **PP-OPT-01 Unread Options pages** (EW8-OBS-056). Steps: scroll Main
   Output › Scripture to the end, open Transitions › Show More, read every
   Alternate Output and Foldback tab, scroll Slide Labels below <EMPTY>.

@@ -202,19 +202,39 @@ fn a_switch_keeps_the_audience_and_swaps_library_and_schedule(cx: &mut TestAppCo
 fn a_switch_takes_the_margins_along_and_never_turns_live_output_on(cx: &mut TestAppContext) {
     use sela::{
         output_place,
-        settings::{self, Settings},
+        settings::{self, Settings, StageSettings},
     };
+    let stage_width = |o: &Operator| stage_display::stage_extent(o).map(|extent| extent.width);
     let profiles = two();
     save_song(&library_in(&profiles.youth), None, "Youth Song", "Words");
     let margins = output_place::margins([100, 0, 0, 20]).unwrap();
     let youth = Settings {
         screen_margins: margins,
         live_on_start: true,
+        stage: StageSettings {
+            enabled: true,
+            margins: output_place::margins([40, 0, 0, 0]).unwrap(),
+            ..StageSettings::default()
+        },
         ..Settings::default()
     };
     settings::save(&settings::path_in(&profiles.youth), &youth).unwrap();
+    let default = Settings {
+        stage: StageSettings {
+            enabled: true,
+            ..StageSettings::default()
+        },
+        ..Settings::default()
+    };
+    settings::save(&settings::path_in(profiles.default.path()), &default).unwrap();
     let library = library_with_song(&profiles.default);
     let (mut cx, operator) = start(cx, &profiles, library);
+    let log = profiles.default.path().join("outputs");
+    std::fs::create_dir(&log).unwrap();
+    operator.update(&mut cx, |o, _| {
+        let launcher = stage_display::stage_launcher(vec!["apply"], log, Default::default());
+        o.set_stage_launcher(launcher, true);
+    });
     choose(&mut cx, "bar-profiles-1");
     finish_switch(&mut cx, &operator);
     settle(&mut cx, &operator, "the other library", |o| {
@@ -225,13 +245,13 @@ fn a_switch_takes_the_margins_along_and_never_turns_live_output_on(cx: &mut Test
     let inside = output_place::inside(margins, FAKE_EXTENT).1;
     click(&mut cx, "live-output");
     settle(&mut cx, &operator, "with margins", |o| {
-        o.output_extent == Some(inside)
+        o.output_extent == Some(inside) && stage_width(o) == Some(600)
     });
     let session = operator.read_with(&cx, |o, _| o.output_session);
     choose(&mut cx, "bar-profiles-0");
     finish_switch(&mut cx, &operator);
     settle(&mut cx, &operator, "without them", |o| {
-        o.output_extent == Some(FAKE_EXTENT)
+        o.output_extent == Some(FAKE_EXTENT) && stage_width(o) == Some(FAKE_EXTENT.width)
     });
     assert_eq!(operator.read_with(&cx, |o, _| o.output_session), session);
 }
@@ -657,10 +677,15 @@ fn a_deleted_profile_keeps_its_files_and_the_open_one_stays(cx: &mut TestAppCont
     // With one profile left − does nothing.
     let kept = profiles.registry.load().unwrap().list[0].folder.clone();
     drop(cx.update(|_, cx| std::mem::take(cx.default_global::<HeldProfiles>())));
-    profiles
+    // A process that another test starts just now has the lock until it runs.
+    let end = Instant::now() + Duration::from_secs(10);
+    while let Err(error) = profiles
         .registry
         .remove(&kept, std::slice::from_ref(&choir))
-        .unwrap();
+    {
+        assert!(Instant::now() < end, "{error:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     cx.simulate_keystrokes("escape");
     open_manager(&mut cx, &operator);
     click(&mut cx, "profile-delete");

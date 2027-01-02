@@ -24,6 +24,7 @@ mod scripture;
 mod services;
 mod song;
 mod transitions;
+pub(crate) use output::Which;
 pub(crate) use song::OptionsTab;
 pub(crate) use transitions::{DURATION_TAB, EASE_TAB};
 
@@ -311,6 +312,7 @@ impl Operator {
                         crate::ui::theme::set_dark(loaded.settings.dark);
                         let before = self.settings.current.transitions;
                         let margins = self.settings.current.screen_margins;
+                        let stage_margins = self.settings.current.stage.margins;
                         self.settings.current = loaded.settings;
                         self.leave_scriptures(cx);
                         self.settings.sync_slot();
@@ -320,6 +322,9 @@ impl Operator {
                         }
                         if self.settings.current.screen_margins != margins {
                             self.send_margins();
+                        }
+                        if self.settings.current.stage.margins != stage_margins {
+                            self.send_stage_margins();
                         }
                         if self.settings.draft.is_some() {
                             self.settings.draft =
@@ -484,8 +489,11 @@ impl Operator {
                     .unwrap_or_default()
             ));
         }
-        if self.settings.output_hidden() {
+        if self.settings.output_hidden(Which::Main) {
             notes.push(t!(Msg::PlaceNowhere).into());
+        }
+        if self.stage_enabled() && self.settings.output_hidden(Which::Stage) {
+            notes.push(t!(Msg::FoldbackNowhere).into());
         }
         notes.extend(self.settings.save_error.clone());
         (!notes.is_empty()).then(|| notes.join(" · "))
@@ -555,6 +563,7 @@ impl Operator {
             .unwrap_or(self.settings.current.hold_schedule);
         // Reaches the next Go Live; the Schedule selection stays as it is.
         let hold_changed = hold != self.settings.current.hold_schedule;
+        self.draft_stage_place(cx);
         let stage_changed = self.apply_stage_options();
         let alerts = alerts.unwrap_or(self.settings.current.alerts);
         let alerts_changed = alerts != self.settings.current.alerts;
@@ -757,9 +766,9 @@ impl Operator {
 
     /// The default, then the monitors, then Custom Position.
     fn choose_monitor(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.settings.output.wrong = None;
+        self.settings.output.of_mut(Which::Main).wrong = None;
         if index > self.settings.monitors.as_ref().map_or(0, Vec::len) {
-            return self.choose_place(cx);
+            return self.choose_place(Which::Main, cx);
         }
         let name = index
             .checked_sub(1)
@@ -767,7 +776,7 @@ impl Operator {
             .map(|m| m.name.clone());
         if self.settings.loaded && self.settings.draft.is_some() {
             self.settings.draft = Some(name);
-            self.settings.output.custom = false;
+            self.settings.output.of_mut(Which::Main).custom = false;
         }
     }
 
@@ -887,7 +896,7 @@ impl Operator {
                     .tab_stop(true),
             );
         }
-        let custom = self.settings.output.custom;
+        let custom = self.settings.output.of(Which::Main).custom;
         let draft_missing =
             !custom && settings::monitor_missing(draft.as_deref(), monitors.as_deref());
         let language_draft = self.settings.language_draft.unwrap_or_default();
@@ -964,7 +973,7 @@ impl Operator {
             .enumerate()
             .map(|(index, (label, name))| {
                 let (focus, selected) = match index == last {
-                    true => (&self.settings.output.custom_row, custom),
+                    true => (&self.settings.output.of(Which::Main).custom_row, custom),
                     false => (&self.settings.rows[index], !custom && draft == name),
                 };
                 let (pressed, clicked) = (focus.clone(), focus.clone());
@@ -1135,7 +1144,7 @@ impl Operator {
                 note(t!(Msg::MonitorMissingDialog, name = name).into(), WARNING)
                     .debug_selector(|| "options-missing".into())
             }));
-        let output_fields = self.output_fields(cx);
+        let output_fields = self.output_fields(Which::Main, true, cx);
         let dialog = {
             dialog_surface()
                 .id("options-dialog")
@@ -1263,6 +1272,7 @@ impl Operator {
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()
+                                        .track_scroll(&self.settings.output.of(Which::Stage).scroll)
                                         .p(px(DIALOG_PAD))
                                         .flex()
                                         .flex_col()
@@ -1276,7 +1286,9 @@ impl Operator {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
-                                            .track_scroll(&self.settings.output.scroll)
+                                            .track_scroll(
+                                                &self.settings.output.of(Which::Main).scroll,
+                                            )
                                             .p(px(DIALOG_PAD))
                                             .flex()
                                             .flex_col()
@@ -1312,7 +1324,7 @@ impl Operator {
                                                     .child(t!(Msg::MonitorHint)),
                                             )
                                             .child(monitor_rows)
-                                            // At `output::FIRST_ITEM`.
+                                            // At `Which::items`, as on the page of Foldback.
                                             .children(output_fields)
                                             .child(
                                                 div()

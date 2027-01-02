@@ -94,6 +94,7 @@ use menus::{
 use menus::{MenuCloseSub, MenuOpenSub};
 #[cfg(test)]
 pub(super) use menus::{SONG_MENU, SongItem, TOP_MENUS, commands};
+pub(crate) use options::Which;
 pub(super) use options::{MonitorSlot, SettingsConfig};
 use options::{RecentChange, SettingsState};
 pub(super) use profiles::{HeldProfiles, ProfileRegistry};
